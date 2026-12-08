@@ -484,6 +484,61 @@ void main() {
     });
 
     test(
+      'source switches can be saved together without changing other sources',
+      () async {
+        final store = await _open();
+        final previous = SourceSite.allValues;
+        addTearDown(() => SourceSite.install(previous));
+        SourceSite.install(const [
+          SourceSite('a', 'A', ''),
+          SourceSite('b', 'B', ''),
+          SourceSite('c', 'C', ''),
+        ]);
+        await expectLater(
+          store.setSourcesEnabled(['a', 'missing'], false),
+          throwsStateError,
+        );
+        expect(store.sourceEnabled('a'), isTrue);
+
+        var notifications = 0;
+        store.addListener(() => notifications++);
+        await store.setSourcesEnabled(['a', 'b', 'b'], false);
+        expect(notifications, 1);
+
+        final restarted = await restartStore(store);
+        expect(restarted.sources.map((source) => source.id), ['c']);
+        await restarted.setSourcesEnabled(['b'], true);
+        expect(restarted.sourceEnabled('a'), isFalse);
+        expect(restarted.sourceEnabled('b'), isTrue);
+        expect(restarted.sourceEnabled('c'), isTrue);
+      },
+    );
+
+    test(
+      'moving filtered sources keeps the positions of hidden sources',
+      () async {
+        final store = await _open();
+        final previous = SourceSite.allValues;
+        addTearDown(() => SourceSite.install(previous));
+        SourceSite.install(const [
+          SourceSite('a', 'A', ''),
+          SourceSite('b', 'B', ''),
+          SourceSite('c', 'C', ''),
+          SourceSite('d', 'D', ''),
+        ]);
+        await store.setSourceOrder(['a', 'b', 'c', 'd']);
+        await store.setSourceEnabled('b', false);
+        await store.moveSource(['a', 'c'], 1, 0);
+
+        final restarted = await restartStore(store);
+        expect(restarted.sourceOrder, ['c', 'b', 'a', 'd']);
+        expect(restarted.sources.map((site) => site.id), ['c', 'a', 'd']);
+        await restarted.setSourceEnabled('b', true);
+        expect(restarted.sources.map((site) => site.id), ['c', 'b', 'a', 'd']);
+      },
+    );
+
+    test(
       'the admin source order sorts sources and survives a round trip',
       () async {
         installSourceFixture();
@@ -898,12 +953,18 @@ void main() {
     final snapshot = await store.exportSyncSnapshot();
     await store.toggleFavorite(first);
     expect(store.favorites, isEmpty);
-    expect(await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch), isTrue);
+    expect(
+      await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch),
+      isTrue,
+    );
     final restarted = await restartStore(store);
     expect(restarted.favorites.single.id, first.id);
     expect(restarted.following(first.id), isNotNull);
     final restored = await restarted.exportSyncSnapshot();
-    expect(restored.followStates[first.id]?.toJson(), snapshot.followStates[first.id]?.toJson());
+    expect(
+      restored.followStates[first.id]?.toJson(),
+      snapshot.followStates[first.id]?.toJson(),
+    );
   });
 
   test('erasing all data clears preferences and blocks later writes', () async {

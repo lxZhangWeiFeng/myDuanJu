@@ -105,6 +105,7 @@ type nativeInput struct {
 	File            string                  `json:"file"`
 	URL             string                  `json:"url"`
 	Token           string                  `json:"token"`
+	Tokens          []string                `json:"tokens"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
 }
@@ -424,6 +425,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.moduleStore(ctx)
 	case "prepareModule":
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
+	case "prepareModuleBundle":
+		items, err := engine.prepareModuleBundle(ctx, input.File)
+		return map[string]any{"items": items}, err
+	case "discardModulePackages":
+		return true, engine.discardModulePackages(input.Tokens)
 	case "installModule":
 		return engine.installModule(input.Token)
 	case "uninstallModule":

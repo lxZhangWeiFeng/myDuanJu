@@ -190,6 +190,7 @@ abstract class AppRepository {
       listener();
     }
   }
+
   Future<void> cancelPreload() async {}
   Future<PlaybackPlan?> preload(
     Drama drama,
@@ -247,6 +248,9 @@ abstract class AppRepository {
     String indexed = '',
     bool bundled = false,
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
+  Future<List<ModuleBundleItem>> prepareModuleBundle(String file) async =>
+      throw AppFailure(tr('当前环境不支持安装模块'));
+  Future<void> discardModulePackages(List<String> tokens) async {}
   Future<String> installModule(String token) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
@@ -1130,6 +1134,23 @@ class NativeRepository extends AppRepository {
         'bundled': bundled,
       }),
     );
+  }
+
+  @override
+  Future<List<ModuleBundleItem>> prepareModuleBundle(String file) async {
+    _adminPermission();
+    final result = await _call({'action': 'prepareModuleBundle', 'file': file});
+    return [
+      for (final row in result['items'] as List? ?? const [])
+        ModuleBundleItem.fromJson(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  @override
+  Future<void> discardModulePackages(List<String> tokens) async {
+    _adminPermission();
+    if (tokens.isEmpty) return;
+    await _call({'action': 'discardModulePackages', 'tokens': tokens});
   }
 
   @override

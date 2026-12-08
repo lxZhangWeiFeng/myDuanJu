@@ -21,6 +21,7 @@ enum PhoneListLayout { threeColumns, twoColumns, cards }
 final _phoneListLayouts = PhoneListLayout.values.asNameMap();
 const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
+const _maxSourceSettings = 1000;
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
 const _languages = {'system', 'zh', 'en'};
@@ -503,15 +504,26 @@ class LocalStore extends ChangeNotifier {
     _ => true,
   };
 
-  Future<void> setSourceEnabled(String source, bool enabled) {
-    if (!SourceSite.isAvailable(source)) {
+  Future<void> setSourceEnabled(String source, bool enabled) =>
+      setSourcesEnabled([source], enabled);
+
+  Future<void> setSourcesEnabled(Iterable<String> sources, bool enabled) {
+    final ids = sources.toSet();
+    if (ids.isEmpty) return Future.value();
+    if (ids.any((id) => !SourceSite.isAvailable(id))) {
       return Future.error(StateError(tr('站源无效')));
     }
     final epoch = _epoch;
     return _queue(() async {
       _requireAdmin();
       if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final switches = {..._map(_settings['sourceSwitches']), source: enabled};
+      if (ids.any((id) => !SourceSite.isAvailable(id))) {
+        throw StateError(tr('站源无效'));
+      }
+      final switches = {
+        ..._map(_settings['sourceSwitches']),
+        for (final id in ids) id: enabled,
+      };
       await _saveSettings({..._settings, 'sourceSwitches': switches});
     });
   }
@@ -527,8 +539,52 @@ class LocalStore extends ChangeNotifier {
     return _queue(() async {
       _requireAdmin();
       if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final merged = {...order, ...sourceOrder}.take(100).toList();
+      final merged = {
+        ...order,
+        ...sourceOrder,
+      }.take(_maxSourceSettings).toList();
       await _saveSettings({..._settings, 'sourceOrder': merged});
+    });
+  }
+
+  Future<void> moveSource(
+    List<String> visible,
+    int from,
+    int to, {
+    Iterable<String> otherInstalled = const [],
+  }) {
+    if (from == to) return Future.value();
+    final members = visible.toSet();
+    if (members.length != visible.length ||
+        members.any((id) => !validSourceId(id)) ||
+        from < 0 ||
+        from >= visible.length ||
+        to < 0 ||
+        to >= visible.length) {
+      return Future.error(StateError(tr('站源无效')));
+    }
+    final moved = [...visible];
+    moved.insert(to, moved.removeAt(from));
+    final epoch = _epoch;
+    final extra = otherInstalled.where(validSourceId).toList();
+    return _queue(() async {
+      _requireAdmin();
+      if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      final order = {
+        ...sourceOrder,
+        for (final site in SourceSite.allValues) site.id,
+        ...extra,
+        ...members,
+      };
+      var index = 0;
+      final merged = [
+        for (final id in order)
+          if (validSourceId(id)) members.contains(id) ? moved[index++] : id,
+      ];
+      await _saveSettings({
+        ..._settings,
+        'sourceOrder': merged.take(_maxSourceSettings).toList(),
+      });
     });
   }
 
@@ -984,11 +1040,9 @@ class LocalStore extends ChangeNotifier {
     bool flush = true,
   }) async {
     final rows = entries.toList();
-    await _write(
-      _userFile(_current, 'history'),
-      [for (final entry in rows) entry.toJson()],
-      flush: flush,
-    );
+    await _write(_userFile(_current, 'history'), [
+      for (final entry in rows) entry.toJson(),
+    ], flush: flush);
     _history
       ..clear()
       ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));
@@ -1723,7 +1777,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceSwitches'] case final Object switches) {
       if (switches is! Map ||
-          switches.length > 100 ||
+          switches.length > _maxSourceSettings ||
           switches.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -1735,14 +1789,14 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceOrder'] case final Object order) {
       if (order is! List ||
-          order.length > 100 ||
+          order.length > _maxSourceSettings ||
           order.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源顺序无效'));
       }
     }
     if (data['modules'] case final Object modules) {
       if (modules is! List ||
-          modules.length > 100 ||
+          modules.length > _maxSourceSettings ||
           modules.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份模块列表无效'));
       }

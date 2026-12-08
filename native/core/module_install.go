@@ -143,9 +143,17 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	if err := moduleConflict(module.manifest); err != nil {
 		return nativeModuleInfo{}, err
 	}
+	folder, err := engine.modulePackageStageDir()
+	if err != nil {
+		return nativeModuleInfo{}, err
+	}
+	return engine.stageModulePackage(folder, raw, module.manifest)
+}
+
+func (engine *nativeEngine) modulePackageStageDir() (string, error) {
 	folder := filepath.Join(engine.cacheDirectory, modulePackageFolder)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nativeModuleInfo{}, err
+		return "", err
 	}
 	if entries, err := os.ReadDir(folder); err == nil {
 		cutoff := time.Now().Add(-modulePackageTTL)
@@ -155,14 +163,18 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 			}
 		}
 	}
+	return folder, nil
+}
+
+func (engine *nativeEngine) stageModulePackage(folder string, raw []byte, manifest ModuleManifest) (nativeModuleInfo, error) {
 	token := make([]byte, 16)
 	_, _ = rand.Read(token)
-	info := moduleInfo(module.manifest)
+	info := moduleInfo(manifest)
 	info.Token = hex.EncodeToString(token)
 	if err := os.WriteFile(filepath.Join(folder, info.Token+".zip"), raw, 0o600); err != nil {
 		return nativeModuleInfo{}, err
 	}
-	if installed, err := readModule(filepath.Join(engine.downloader.moduleRoot(), module.manifest.ID)); err == nil {
+	if installed, err := readModule(filepath.Join(engine.downloader.moduleRoot(), manifest.ID)); err == nil {
 		info.Installed, info.Previous = true, installed.manifest.Version
 	}
 	return info, nil

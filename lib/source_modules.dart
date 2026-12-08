@@ -85,6 +85,20 @@ class SourceModule {
   final String error;
 }
 
+class ModuleBundleItem {
+  const ModuleBundleItem(this.path, this.module, this.error);
+
+  factory ModuleBundleItem.fromJson(Map<String, dynamic> json) =>
+      ModuleBundleItem(json['path'] as String? ?? '', switch (json['module']) {
+        final Map<String, dynamic> module => SourceModule.fromJson(module),
+        _ => null,
+      }, json['error'] as String? ?? '');
+
+  final String path;
+  final SourceModule? module;
+  final String error;
+}
+
 String describeDynamicHostPolicy(SourceModule module) {
   final policy = module.dynamicHosts;
   if (policy == null) return '';

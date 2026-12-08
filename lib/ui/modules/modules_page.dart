@@ -15,13 +15,15 @@ import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
-import 'lan_transfer_dialog.dart';
-import 'module_install.dart';
 import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import 'installed_modules_view.dart';
+import 'lan_transfer_dialog.dart';
+import 'module_bundle_install.dart';
+import 'module_install.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -57,11 +59,6 @@ Map<String, String> _missingSources(
   return {for (final source in sources) source: describe(source)};
 }
 
-List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
-  final byId = {for (final module in modules) module.id: module};
-  return [for (final id in order) ?byId.remove(id), ...byId.values];
-}
-
 List<String> get _tabLabels => [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动')];
 
 class _ModulesPageState extends State<ModulesPage>
@@ -69,12 +66,10 @@ class _ModulesPageState extends State<ModulesPage>
   late final _tabs = TabController(length: _tabLabels.length, vsync: this)
     ..addListener(_tabChanged);
   List<SourceModule>? _modules;
-  List<String>? _moving;
   String? _error;
   ModuleStore? _index;
   String? _indexError;
   bool _busy = false;
-  var _revision = 0;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -90,7 +85,8 @@ class _ModulesPageState extends State<ModulesPage>
 
   AppRepository get _repository => AppScope.of(context).repository;
 
-  bool get _canInstall => _store.profile.admin && !_store.locked && !_busy;
+  bool get _admin => _store.profile.admin && !_store.locked;
+  bool get _canInstall => _admin && !_busy;
 
   @override
   void initState() {
@@ -123,7 +119,6 @@ class _ModulesPageState extends State<ModulesPage>
         setState(() {
           _modules = modules;
           _error = null;
-          _revision++;
         });
       }
     } catch (failure) {
@@ -152,16 +147,18 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
-  Future<void> _run(Future<void> Function() work) async {
-    if (_busy) return;
+  Future<void> _run(Future<void> Function() work, {bool refresh = true}) async {
+    if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
       await work();
     } catch (failure) {
-      _show('$failure');
+      _show(tr('$failure'));
     } finally {
-      if (mounted) setState(() => _busy = false);
-      await _refresh();
+      if (mounted) {
+        if (refresh) await _refresh();
+        if (mounted) setState(() => _busy = false);
+      }
     }
   }
 
@@ -242,6 +239,15 @@ class _ModulesPageState extends State<ModulesPage>
     await _install(await _repository.prepareModule(file: location));
   });
 
+  Future<void> _installBundle() => _run(
+    () => installLocalModuleBundle(
+      context,
+      _repository,
+      _store,
+      onDetails: _details,
+    ),
+  );
+
   Future<void> _installAddress() async {
     final address = await showDialog<String>(
       context: context,
@@ -270,10 +276,6 @@ class _ModulesPageState extends State<ModulesPage>
           }
       }
     });
-  }
-
-  Future<void> _uninstall(SourceModule module) async {
-    if (await _confirmUninstall(module)) await _remove(module);
   }
 
   Future<bool> _confirmUninstall(SourceModule module) async {
@@ -312,21 +314,43 @@ class _ModulesPageState extends State<ModulesPage>
     _show(tr('{0} 已卸载', [module.name]));
   });
 
-  Future<void> _toggle(SourceModule module, bool value) {
+  Future<void> _setEnabled(List<SourceModule> modules, bool value) async {
+    if (!_canInstall) return;
+    final changed = [
+      for (final module in modules)
+        if (_store.sourceEnabled(module.id) != value) module,
+    ];
+    if (changed.isEmpty) return;
+    final epoch = _store.profileEpoch;
     final repository = _repository;
-    return saveSetting(context, () async {
-      await _store.setSourceEnabled(module.id, value);
-      if (!value && repository.supportsDownloads) {
-        await repository.controlDownloads('pauseSource', id: module.id);
+    await _run(() async {
+      await _store.setSourcesEnabled(changed.map((module) => module.id), value);
+      if (modules.length > 1) {
+        _show(
+          value
+              ? tr('已启用 {0} 个站源', [changed.length])
+              : tr('已禁用 {0} 个站源', [changed.length]),
+        );
       }
-    });
+      if (value || !repository.supportsDownloads) return;
+      final failures = <String>[];
+      for (final module in changed) {
+        if (_store.locked || _store.profileEpoch != epoch) return;
+        try {
+          await repository.controlDownloads('pauseSource', id: module.id);
+        } catch (_) {
+          failures.add(module.name);
+        }
+      }
+      if (failures.isNotEmpty) {
+        _show(tr('以下站源的下载未能暂停：{0}', [failures.join(tr('、'))]));
+      }
+    }, refresh: false);
   }
 
   ValueChanged<bool>? _toggleFor(SourceModule module) =>
-      _store.profile.admin &&
-          module.error.isEmpty &&
-          SourceSite.isAvailable(module.id)
-      ? (value) => _toggle(module, value)
+      _admin && module.error.isEmpty && SourceSite.isAvailable(module.id)
+      ? (value) => _setEnabled([module], value)
       : null;
 
   Future<void> _details(SourceModule module) => showDialog<void>(
@@ -340,11 +364,13 @@ class _ModulesPageState extends State<ModulesPage>
         builder: (menu) => ListenableBuilder(
           listenable: _store,
           builder: (menu, _) {
-            final enabled = _canInstall;
+            final enabled = _admin;
             return _ModuleMenu(
               module: module,
               update: update,
-              enabled: _store.sourceEnabled(module.id),
+              enabled:
+                  SourceSite.isAvailable(module.id) &&
+                  _store.sourceEnabled(module.id),
               onToggle: _toggleFor(module),
               admin: _store.profile.admin,
               onUpdate: update != null && enabled
@@ -376,54 +402,18 @@ class _ModulesPageState extends State<ModulesPage>
     separatorBuilder: (_, _) => const SizedBox(height: 12),
   );
 
-  Future<void> _reorder(List<SourceModule> modules, int from, int to) async {
-    final ids = [for (final module in modules) module.id];
-    ids.insert(to, ids.removeAt(from));
-    setState(() => _moving = ids);
-    await saveSetting(context, () => _store.setSourceOrder(ids));
-    if (mounted) setState(() => _moving = null);
-  }
-
-  Widget _reorderable(
-    List<SourceModule> modules,
-    List<Widget> header,
-    Widget Function(SourceModule) card,
-  ) => ReorderableListView(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-    buildDefaultDragHandles: false,
-    header: header.isEmpty
-        ? null
-        : Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Column(spacing: 12, children: header),
-          ),
-    onReorderItem: (from, to) => _reorder(modules, from, to),
-    proxyDecorator: (child, _, animation) => ScaleTransition(
-      scale: Tween(begin: 1.0, end: 1.03).animate(animation),
-      child: Material(type: MaterialType.transparency, child: child),
-    ),
-    children: [
-      for (final (index, module) in modules.indexed)
-        ReorderableDelayedDragStartListener(
-          key: ValueKey(module.id),
-          index: index,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: card(module),
-          ),
-        ),
-    ],
-  );
-
   Widget _installedTab() {
-    final modules = switch (_modules) {
-      final loaded? => _arranged(
-        loaded,
-        _moving ?? [for (final site in SourceSite.allValues) site.id],
-      ),
-      null => null,
-    };
-    final enabled = _canInstall;
+    final modules = _modules;
+    if (modules == null || modules.isEmpty) {
+      return _list([
+        if (_error case final error?)
+          _Note(error)
+        else if (modules == null)
+          const _Loading()
+        else
+          _Note(tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')),
+      ]);
+    }
     final latest = <String, ModuleIndexEntry>{};
     for (final entry in _index?.entries ?? const <ModuleIndexEntry>[]) {
       final current = latest[entry.id];
@@ -432,37 +422,18 @@ class _ModulesPageState extends State<ModulesPage>
         latest[entry.id] = entry;
       }
     }
-    Widget card(SourceModule module) => _InstalledCard(
-      key: ValueKey(module.id),
-      module: module,
-      update: _updateFor(module, latest[module.id]),
-      enabled: _store.sourceEnabled(module.id),
-      onToggle: _toggleFor(module),
-      admin: _store.profile.admin,
-      revision: _revision,
-      onDetails: AppScope.of(context).television
-          ? () => _menu(module, _updateFor(module, latest[module.id]))
-          : () => _details(module),
-      onUpdate: enabled ? () => _installIndexed(latest[module.id]!) : null,
-      onUninstall: enabled ? () => _uninstall(module) : null,
+    return InstalledModulesView(
+      modules: modules,
+      updates: {
+        for (final module in modules)
+          module.id: ?_updateFor(module, latest[module.id]),
+      },
+      store: _store,
+      busy: _busy,
+      error: _error,
+      onOpen: _menu,
+      onSetEnabled: _setEnabled,
     );
-    final header = [if (_error case final error?) _Note(error)];
-    if (modules != null &&
-        modules.length > 1 &&
-        _store.profile.admin &&
-        !_store.locked &&
-        !AppScope.of(context).television) {
-      return _reorderable(modules, header, card);
-    }
-    return _list([
-      ...header,
-      if (modules == null && _error == null)
-        const _Loading()
-      else if (modules != null && modules.isEmpty)
-        _Note(tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。'))
-      else if (modules != null)
-        for (final module in modules) card(module),
-    ]);
   }
 
   Widget _catalogTab({required bool bundled}) {
@@ -524,6 +495,16 @@ class _ModulesPageState extends State<ModulesPage>
             title: tr('选择本地文件'),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
+          ),
+        ],
+      ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            icon: Icons.folder_zip_outlined,
+            title: tr('导入多源 ZIP'),
+            enabled: enabled,
+            onTap: enabled ? _installBundle : null,
           ),
         ],
       ),
@@ -774,20 +755,14 @@ class _ModuleCard extends StatelessWidget {
     required this.version,
     required this.id,
     required this.body,
-    this.trailing,
-    this.leading = const [],
-    this.actions = const [],
-    this.onTap,
+    required this.trailing,
   });
   final String name;
   final bool adult;
   final String version;
   final String id;
   final List<Widget> body;
-  final Widget? trailing;
-  final List<Widget> leading;
-  final List<Widget> actions;
-  final VoidCallback? onTap;
+  final Widget trailing;
 
   void _reveal(BuildContext context) {
     final box = context.findRenderObject();
@@ -804,8 +779,6 @@ class _ModuleCard extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
       height: 1.35,
     );
-    final footer = leading.isNotEmpty || actions.isNotEmpty;
-    final bottom = footer ? 10.0 : 14.0;
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -822,28 +795,6 @@ class _ModuleCard extends StatelessWidget {
         if (body.isNotEmpty) ...[const SizedBox(height: 6), ...body],
       ],
     );
-    final header = television
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _televisionDetails(details, bottom)),
-              if (trailing case final trailing?)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 14, 12, 0),
-                  child: trailing,
-                ),
-            ],
-          )
-        : Padding(
-            padding: EdgeInsets.fromLTRB(18, 14, 12, bottom),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: details),
-                ?trailing,
-              ],
-            ),
-          );
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -852,46 +803,19 @@ class _ModuleCard extends StatelessWidget {
       },
       child: GroupCard(
         children: [
-          InkWell(
-            onTap: television ? null : onTap,
-            child: Column(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                header,
-                if (footer) ...[
-                  Divider(
-                    height: 1,
-                    indent: 18,
-                    endIndent: 18,
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.6,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                    child: Row(
-                      spacing: 8,
-                      children: [...leading, const Spacer(), ...actions],
-                    ),
-                  ),
-                ],
+                Expanded(child: details),
+                if (television) const SizedBox(width: 12),
+                trailing,
               ],
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _televisionDetails(Widget details, double bottom) {
-    final padded = Padding(
-      padding: EdgeInsets.fromLTRB(18, 14, 12, bottom),
-      child: details,
-    );
-    final tap = onTap;
-    if (tap == null) return padded;
-    return TileFocus(
-      builder: (focusNode) =>
-          InkWell(focusNode: focusNode, onTap: tap, child: padded),
     );
   }
 }
@@ -903,106 +827,6 @@ ButtonStyle _cardButton(ColorScheme colors, {bool primary = false}) =>
       backgroundColor: primary ? colors.primaryContainer : null,
       foregroundColor: primary ? colors.onPrimaryContainer : null,
     );
-
-class _InstalledCard extends StatelessWidget {
-  const _InstalledCard({
-    super.key,
-    required this.module,
-    required this.update,
-    required this.enabled,
-    required this.onToggle,
-    required this.admin,
-    required this.revision,
-    required this.onDetails,
-    required this.onUpdate,
-    required this.onUninstall,
-  });
-  final SourceModule module;
-  final ModuleIndexEntry? update;
-  final bool enabled;
-  final ValueChanged<bool>? onToggle;
-  final bool admin;
-  final int revision;
-  final VoidCallback onDetails;
-  final VoidCallback? onUpdate;
-  final VoidCallback? onUninstall;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final television = AppScope.of(context).television;
-    final card = _ModuleCard(
-      name: module.name,
-      adult: module.adult,
-      version: module.version,
-      id: module.id,
-      body: [
-        if (module.error.isNotEmpty)
-          Text(module.error, style: TextStyle(color: colors.error))
-        else ...[
-          if (module.description.isNotEmpty) Text(module.description),
-          if (update case final update?)
-            Text(
-              tr('可更新到 {0}', [update.version]),
-              style: TextStyle(color: colors.primary),
-            ),
-        ],
-      ],
-      trailing: television
-          ? null
-          : FocusRing(
-              radius: 20,
-              child: Switch(value: enabled, onChanged: onToggle),
-            ),
-      onTap: onDetails,
-      leading: [
-        if (!television && sourceAccountAvailable(module.id))
-          SourceAccountButton(
-            key: ValueKey(module.id),
-            source: module.id,
-            sourceName: module.name,
-            admin: admin,
-            revision: revision,
-            style: _cardButton(colors),
-          ),
-      ],
-      actions: television
-          ? const []
-          : [
-              if (update != null) ...[
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton.tonalIcon(
-                    style: _cardButton(colors, primary: true),
-                    onPressed: onUpdate,
-                    icon: const Icon(Icons.cloud_upload_outlined),
-                    label: Text(tr('更新')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: IconButton.filledTonal(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: tr('卸载'),
-                    onPressed: onUninstall,
-                    icon: const Icon(Icons.delete_outline_rounded),
-                  ),
-                ),
-              ] else
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton.tonalIcon(
-                    style: _cardButton(colors),
-                    onPressed: onUninstall,
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    label: Text(tr('卸载')),
-                  ),
-                ),
-            ],
-    );
-    return television && !enabled ? Opacity(opacity: 0.4, child: card) : card;
-  }
-}
 
 class _IndexCard extends StatelessWidget {
   const _IndexCard({
