@@ -37,6 +37,12 @@ String platformDisplayMode(String mode) =>
 String _languageLabel(String key) =>
     key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;
 
+String _phoneListLayoutLabel(PhoneListLayout layout) => switch (layout) {
+  PhoneListLayout.threeColumns => tr('三列海报'),
+  PhoneListLayout.twoColumns => tr('两列海报'),
+  PhoneListLayout.cards => tr('单列卡片'),
+};
+
 class AppearanceSettings extends StatelessWidget {
   const AppearanceSettings({super.key, required this.store});
   final LocalStore store;
@@ -183,6 +189,30 @@ class AppearanceSettings extends StatelessWidget {
         ),
         GroupCard(
           children: [
+            if (AppScope.isMobilePhone(context)) ...[
+              SettingsTile(
+                title: tr('手机列表布局'),
+                subtitle: _phoneListLayoutLabel(store.phoneListLayout),
+                onTap: () async {
+                  final selection = await showOptionDialog(
+                    context,
+                    title: tr('手机列表布局'),
+                    options: {
+                      for (final layout in PhoneListLayout.values)
+                        layout: _phoneListLayoutLabel(layout),
+                    },
+                    selected: store.phoneListLayout,
+                  );
+                  if (selection != null && context.mounted) {
+                    await saveSetting(
+                      context,
+                      () => store.setPhoneListLayout(selection),
+                    );
+                  }
+                },
+              ),
+              const Divider(indent: 16, endIndent: 16),
+            ],
             SwitchTile(
               title: tr('发现页显示横幅卡片'),
               subtitle: tr('关闭后不显示发现页顶部的继续观看与今日推荐横幅'),

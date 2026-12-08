@@ -134,9 +134,13 @@ class DramaTile extends StatelessWidget {
     this.showScore = false,
     this.exploreBlur = false,
     this.watched = false,
+    this.asCard = false,
+    this.coverFit = BoxFit.cover,
   });
   final Drama drama;
   final VoidCallback onTap;
+  final bool asCard;
+  final BoxFit coverFit;
   final bool showScore;
   final bool exploreBlur;
   final bool watched;
@@ -167,23 +171,35 @@ class DramaTile extends StatelessWidget {
     return (width * 1.5 + 9 + title + 4 + subtitle).ceilToDouble();
   }
 
-  @override
-  Widget build(BuildContext context) => _PosterButton(
-    cover: DramaCover(
-      drama: drama,
-      radius: _coverRadius,
-      rank: rank,
-      showScore: showScore,
-      exploreBlur: exploreBlur,
-    ),
-    label: [
-      if (rank != null) tr('第{0}名', [rank]),
-      drama.title,
-      if (watched) tr('已看过'),
+  Widget _cover() => DramaCover(
+    drama: drama,
+    radius: _coverRadius,
+    fit: coverFit,
+    details: !asCard,
+    rank: rank,
+    showScore: showScore,
+    exploreBlur: exploreBlur,
+  );
+
+  String get _label => [
+    if (rank != null) tr('第{0}名', [rank]),
+    drama.title,
+    if (watched) tr('已看过'),
+    if (asCard && drama.badge.isNotEmpty)
+      drama.badge
+    else
       tr('{0}集', [drama.episodes]),
-      if (drama.vip) 'VIP',
-      if (showScore && drama.score.isNotEmpty) tr('评分{0}', [drama.score]),
-    ].join(tr('，')),
+    if (drama.vip) 'VIP',
+    if (showScore && drama.score.isNotEmpty) tr('评分{0}', [drama.score]),
+  ].join(tr('，'));
+
+  @override
+  Widget build(BuildContext context) =>
+      asCard ? _card(context) : _poster(context);
+
+  Widget _poster(BuildContext context) => _PosterButton(
+    cover: _cover(),
+    label: _label,
     onTap: onTap,
     onMore: onMore,
     focusNode: focusNode,
@@ -225,6 +241,125 @@ class DramaTile extends StatelessWidget {
           ),
         ),
     ],
+  );
+
+  Widget _card(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final supportingStyle = subtitleStyle(context);
+    final category = subtitle ?? drama.category;
+    final metadata = [
+      if (category.isNotEmpty) category,
+      if (drama.badge.isNotEmpty)
+        drama.badge
+      else if (drama.episodes > 0)
+        tr('共 {0} 集', [drama.episodes]),
+    ].join(' · ');
+    final score = showScore && drama.score.isNotEmpty
+        ? tr('评分{0}', [drama.score])
+        : null;
+    Widget title(int lines) => Text(
+      drama.title,
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+      style: titleStyle(context, watched: watched),
+    );
+    return Semantics(
+      label: _label,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.contextMenu): ?onMore,
+        },
+        child: Material(
+          color: colors.surfaceContainer,
+          borderRadius: DramaCardLayout.borderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            focusNode: focusNode,
+            autofocus: autofocus,
+            onTap: onTap,
+            onLongPress: onMore,
+            onSecondaryTap: onMore,
+            child: DramaCardLayout(
+              cover: _cover(),
+              info: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  TranslatedText(
+                    drama.title,
+                    placeholder: title(2),
+                    builder: (translation) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        title(1),
+                        Text(
+                          translation,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: supportingStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (metadata.isNotEmpty)
+                    Text(
+                      metadata,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: supportingStyle,
+                    ),
+                  if (drama.vip || score != null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (drama.vip) const VipBadge(),
+                        if (score != null)
+                          Text(
+                            score,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: supportingStyle.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DramaCardLayout extends StatelessWidget {
+  const DramaCardLayout({super.key, required this.cover, required this.info});
+  final Widget cover;
+  final Widget info;
+
+  static const _inset = 10.0;
+  static const _coverWidth = 84.0;
+  static const _coverHeight = _coverWidth * 1.5;
+  static const minimumExtent = _inset * 2 + _coverHeight;
+  static const borderRadius = BorderRadius.all(Radius.circular(_coverRadius));
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(_inset),
+    child: Row(
+      spacing: 12,
+      children: [
+        SizedBox(width: _coverWidth, height: _coverHeight, child: cover),
+        Expanded(child: info),
+      ],
+    ),
   );
 }
 

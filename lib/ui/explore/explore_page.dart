@@ -444,6 +444,7 @@ class ExplorePageState extends State<ExplorePage> {
       return DramaGridSkeleton(
         key: const ValueKey('loading'),
         padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
+        phoneLayout: widget.store.phoneListLayout,
       );
     }
     if (feed.error.isNotEmpty) {
@@ -517,6 +518,7 @@ class ExplorePageState extends State<ExplorePage> {
               padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
               sliver: DramaSliverGrid(
                 width: constraints.maxWidth - inset * 2,
+                phoneLayout: widget.store.phoneListLayout,
                 items: items,
                 rankOf: (drama) => explore.rankIn(tab, drama),
                 watchedOf: (drama) => widget.store.watched(drama.id) != null,

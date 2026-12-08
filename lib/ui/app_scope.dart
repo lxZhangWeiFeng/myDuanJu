@@ -39,6 +39,11 @@ class AppScope extends InheritedWidget {
   static AppScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
+  static bool isMobilePhone(BuildContext context) =>
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS) &&
+      formFactorOf(context) == FormFactor.phone;
+
   static FormFactor formFactorOf(BuildContext context) {
     if (of(context).formFactor case final form?) return form;
     final size = MediaQuery.sizeOf(context);

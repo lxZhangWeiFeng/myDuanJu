@@ -439,6 +439,8 @@ void main() {
       await store.setThemeColor(ThemeColor.violet);
       await store.setAutoExport(true);
       await store.setShareUsage(false);
+      expect(store.phoneListLayout, PhoneListLayout.threeColumns);
+      await store.setPhoneListLayout(PhoneListLayout.cards);
       await store.setHistoryTab(false);
       final backup = await store.exportBackup();
       expect(backup, isNot(contains('stays-local')));
@@ -450,10 +452,12 @@ void main() {
       await store.setThemeColor(ThemeColor.blue);
       await store.setAutoExport(false);
       await store.setShareUsage(true);
+      await store.setPhoneListLayout(PhoneListLayout.twoColumns);
       await store.setHistoryTab(true);
       await store.importBackup(backup);
 
       final restarted = await restartStore(store);
+      expect(restarted.phoneListLayout, PhoneListLayout.cards);
       expect(restarted.favorites.single.id, first.id);
       expect(restarted.watched(first.id)?.position, 11);
       expect(restarted.themeMode, 'dark');
@@ -533,7 +537,12 @@ void main() {
       final store = await _open();
       await store.toggleFavorite(first);
       final backup = jsonDecode(await store.exportBackup()) as Map;
-      for (final key in ['themeMode', 'followSystemColor', 'themeColor']) {
+      for (final key in [
+        'themeMode',
+        'followSystemColor',
+        'themeColor',
+        'phoneListLayout',
+      ]) {
         backup.remove(key);
       }
       backup['autoExport'] = true;
@@ -550,7 +559,9 @@ void main() {
       await store.toggleFavorite(first);
       await store.setThemeMode('dark');
       await store.setThemeColor(ThemeColor.rose);
+      await store.setPhoneListLayout(PhoneListLayout.twoColumns);
       await store.importBackup(jsonEncode(backup));
+      expect(store.phoneListLayout, PhoneListLayout.twoColumns);
       expect(store.favorites.single.id, first.id);
       expect(store.themeMode, 'dark');
       expect(store.themeColor, ThemeColor.rose);
@@ -625,6 +636,7 @@ void main() {
       ('another app', (data) => data['app'] = 'other'),
       ('an unknown theme mode', (data) => data['themeMode'] = 'sepia'),
       ('an unknown theme color', (data) => data['themeColor'] = 'gold'),
+      ('an unknown phone list layout', (data) => data['phoneListLayout'] = 1),
       ('a non-boolean setting', (data) => data['checkUpdates'] = 'yes'),
       ('a malformed module list', (data) => data['modules'] = ['../x']),
       ('a malformed source order', (data) => data['sourceOrder'] = ['../x']),

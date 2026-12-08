@@ -795,6 +795,10 @@ const englishTexts = <String, String>{
   '预设色板': 'Preset palette',
   '关闭「跟随系统取色」后可选': 'Available after turning off "Use system colors"',
   '选一个种子色生成整套配色': 'Pick a seed color to generate the color scheme',
+  '手机列表布局': 'Phone list layout',
+  '三列海报': 'Three-column posters',
+  '两列海报': 'Two-column posters',
+  '单列卡片': 'Single-column cards',
   '发现页显示横幅卡片': 'Show banner on Discover',
   '关闭后不显示发现页顶部的继续观看与今日推荐横幅':
       'When off, the Continue watching and Today\'s pick banner is hidden on Discover',

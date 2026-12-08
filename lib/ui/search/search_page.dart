@@ -242,6 +242,7 @@ class _SearchPageState extends State<SearchPage> {
                 ),
                 sliver: DramaSliverGrid(
                   width: constraints.maxWidth - inset * 2,
+                  phoneLayout: widget.store.phoneListLayout,
                   items: results.items,
                   watchedOf: (drama) => widget.store.watched(drama.id) != null,
                   autofocus: television,

@@ -16,6 +16,9 @@ import 'playback_preferences.dart';
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
 
+enum PhoneListLayout { threeColumns, twoColumns, cards }
+
+final _phoneListLayouts = PhoneListLayout.values.asNameMap();
 const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
@@ -621,6 +624,9 @@ class LocalStore extends ChangeNotifier {
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
+  PhoneListLayout get phoneListLayout =>
+      _phoneListLayouts[_settings['phoneListLayout']] ??
+      PhoneListLayout.threeColumns;
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
@@ -925,6 +931,8 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
+  Future<void> setPhoneListLayout(PhoneListLayout value) =>
+      _setting('phoneListLayout', value.name);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
@@ -1658,6 +1666,7 @@ class LocalStore extends ChangeNotifier {
       'themeMode': themeMode,
       'language': language,
       'themeColor': themeColor.name,
+      'phoneListLayout': phoneListLayout.name,
       'blurCoversLaunch': blurCoversLaunch,
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
@@ -1701,6 +1710,10 @@ class LocalStore extends ChangeNotifier {
     }
     if (data.containsKey('forceLogin') && data['forceLogin'] is! bool) {
       throw FormatException(tr('备份登录设置无效'));
+    }
+    if (data.containsKey('phoneListLayout') &&
+        !_phoneListLayouts.containsKey(data['phoneListLayout'])) {
+      throw FormatException(tr('备份设置无效'));
     }
     if ({
       ..._backupFlagDefaults.keys,
@@ -1795,6 +1808,8 @@ class LocalStore extends ChangeNotifier {
         if (data['language'] case final String language) 'language': language,
         if (ThemeColor.byName(data['themeColor']) case final color?)
           'themeColor': color.name,
+        if (data['phoneListLayout'] case final String layout)
+          'phoneListLayout': layout,
         for (final key in _backupFlagDefaults.keys)
           if (data[key] case final bool value) key: value,
         if (data['sourceSwitches'] case final Map switches)

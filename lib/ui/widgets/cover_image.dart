@@ -41,6 +41,7 @@ class DramaCover extends StatelessWidget {
     super.key,
     required this.drama,
     this.radius = 12,
+    this.fit = BoxFit.cover,
     this.details = true,
     this.rank,
     this.showScore = false,
@@ -48,6 +49,7 @@ class DramaCover extends StatelessWidget {
   });
   final Drama drama;
   final double radius;
+  final BoxFit fit;
   final bool details;
   final bool exploreBlur;
   final bool showScore;
@@ -67,16 +69,21 @@ class DramaCover extends StatelessWidget {
         ),
       ),
     );
+    final loadsImage = !imagesDisabled && drama.id.isNotEmpty;
     Widget image = Stack(
       fit: StackFit.expand,
       children: [
-        placeholder,
-        if (!imagesDisabled && drama.id.isNotEmpty)
+        if (loadsImage && fit == BoxFit.contain)
+          ColoredBox(color: colors.surfaceContainerHighest)
+        else
+          placeholder,
+        if (loadsImage)
           CoverImage(
             key: ValueKey('${drama.id}\u0000${drama.cover}'),
             drama: drama,
             repository: AppScope.of(context).repository,
             placeholder: placeholder,
+            fit: fit,
           ),
       ],
     );
@@ -188,11 +195,13 @@ class CoverImage extends StatefulWidget {
     required this.drama,
     required this.repository,
     required this.placeholder,
+    this.fit = BoxFit.cover,
     this.retryable = true,
   });
   final Drama drama;
   final AppRepository repository;
   final Widget placeholder;
+  final BoxFit fit;
   final bool retryable;
 
   @override
@@ -340,7 +349,7 @@ class _CoverImageState extends State<CoverImage> {
     if (asset.bytes case final bytes?) {
       return Image.memory(
         bytes,
-        fit: BoxFit.cover,
+        fit: widget.fit,
         cacheWidth: _decodeWidth,
         excludeFromSemantics: true,
         frameBuilder: fadeInFrameBuilder,
@@ -349,7 +358,7 @@ class _CoverImageState extends State<CoverImage> {
     }
     return Image.file(
       File(asset.path!),
-      fit: BoxFit.cover,
+      fit: widget.fit,
       cacheWidth: _decodeWidth,
       excludeFromSemantics: true,
       frameBuilder: fadeInFrameBuilder,
