@@ -43,7 +43,7 @@ python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 
 ### 双平台自测包
 
-在私有仓库推送 `test-build` 分支，或在 Actions 手动运行 **Build Android and Windows test packages**。从运行页的 Artifacts 下载 `android-test-apks` 或 `windows-x64-test-packages`，产物保留 7 天，不创建 Release。
+在私有仓库推送 `test-build` 分支，或在 Actions 手动运行 **Build Android and Windows test packages**。手动运行时可用 `platform` 选择 `all`、`android` 或 `windows`；Android 构建前会清理运行机的闲置 SDK 和工具以释放空间。从运行页的 Artifacts 下载 `android-test-apks` 或 `windows-x64-test-packages`，产物保留 7 天，不创建 Release。
 
 自测包使用独立包名 `com.lxzhangweifeng.myduanju`，不内置站源，可手动安装可信模块。Android 自测包使用构建机的调试签名；重跑后签名可能变化，覆盖安装失败时请先备份自测数据。
 

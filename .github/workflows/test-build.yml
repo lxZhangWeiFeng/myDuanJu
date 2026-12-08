@@ -4,6 +4,12 @@ on:
   push:
     branches: [test-build]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Build target
+        type: choice
+        default: all
+        options: [all, android, windows]
 
 permissions:
   contents: read
@@ -22,13 +28,20 @@ env:
 
 jobs:
   android:
-    if: github.event.repository.private
+    if: github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.platform != 'windows')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Free Android build space
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo rm -rf "${ANDROID_HOME:?}/ndk" "${ANDROID_HOME:?}/system-images"
+          df -h /
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -60,7 +73,7 @@ jobs:
           compression-level: 0
 
   windows:
-    if: github.event.repository.private
+    if: github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.platform != 'android')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
