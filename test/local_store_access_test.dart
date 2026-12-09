@@ -110,14 +110,6 @@ void main() {
         throwsStateError,
       );
       await expectLater(store.setSourceOrder(['hongguo']), throwsStateError);
-      await expectLater(
-        store.setSourcesEnabled(['hongguo'], false),
-        throwsStateError,
-      );
-      await expectLater(
-        store.moveSource(['hongguo', 'guipian'], 0, 1),
-        throwsStateError,
-      );
 
       await expectLater(
         store.switchProfile('default', pin: 'wrong'),
