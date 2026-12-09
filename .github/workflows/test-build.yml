@@ -10,6 +10,11 @@ on:
         type: choice
         default: all
         options: [all, android, windows]
+      android_abi:
+        description: Android ABI (ignored for Windows-only builds)
+        type: choice
+        default: all
+        options: [all, arm64-v8a, armeabi-v7a, x86_64]
       bundle_hongguo:
         description: Bundle Hongguo (requires read access to the module repository)
         type: boolean
@@ -94,7 +99,16 @@ jobs:
           ndk="$ANDROID_HOME/ndk/28.2.13676358"
           test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-      - run: python scripts/build_android.py
+      - name: Build Android APKs
+        shell: bash
+        env:
+          ANDROID_ABI: ${{ inputs.android_abi || 'all' }}
+        run: |
+          if [ "$ANDROID_ABI" = all ]; then
+            python scripts/build_android.py
+          else
+            python scripts/build_android.py --abi "$ANDROID_ABI"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: android-test-apks
