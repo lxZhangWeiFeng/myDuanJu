@@ -42,6 +42,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Require WYKDJ Android signing configuration
+        shell: bash
+        env:
+          WYKDJ_SIGNING_READY: ${{ (secrets.WYKDJ_ANDROID_KEYSTORE_BASE64 != '' && secrets.WYKDJ_ANDROID_KEYSTORE_PASSWORD != '') && 'yes' || 'no' }}
+          WYKDJ_CERT_SHA256: ${{ vars.WYKDJ_ANDROID_CERT_SHA256 }}
+        run: |
+          if [[ "$WYKDJ_SIGNING_READY" != yes ]]; then
+            echo '::error::请配置 WYKDJ_ANDROID_KEYSTORE_BASE64 和 WYKDJ_ANDROID_KEYSTORE_PASSWORD，拒绝使用临时签名。'
+            exit 1
+          fi
+          if [[ ! "$WYKDJ_CERT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo '::error::请设置仓库变量 WYKDJ_ANDROID_CERT_SHA256，填入不带冒号的 SHA-256 证书指纹。'
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -99,16 +113,57 @@ jobs:
           ndk="$ANDROID_HOME/ndk/28.2.13676358"
           test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-      - name: Build Android APKs
+      - name: Build signed Android APKs
         shell: bash
         env:
           ANDROID_ABI: ${{ inputs.android_abi || 'all' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.WYKDJ_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.WYKDJ_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: wykdj
         run: |
+          set -euo pipefail
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/wykdj-signing.XXXXXXXX")
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          export ANDROID_KEYSTORE_PATH="$signing_dir/wykdj.p12"
+          export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+          (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH")
+          unset ANDROID_KEYSTORE_BASE64
           if [ "$ANDROID_ABI" = all ]; then
             python scripts/build_android.py
           else
             python scripts/build_android.py --abi "$ANDROID_ABI"
           fi
+      - name: Verify WYKDJ APK signing certificate
+        shell: bash
+        env:
+          WYKDJ_CERT_SHA256: ${{ vars.WYKDJ_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          expected_fingerprint=$(printf '%s' "$WYKDJ_CERT_SHA256" | tr '[:upper:]' '[:lower:]')
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [[ ! -x "$apksigner" ]]; then
+            echo '::error::找不到 apksigner，无法校验 APK 签名。'
+            exit 1
+          fi
+          shopt -s nullglob
+          apks=(dist/android/*.apk)
+          if (( ${#apks[@]} == 0 )); then
+            echo '::error::没有可校验的 APK。'
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            if ! signer_info=$("$apksigner" verify --print-certs "$apk" 2>&1); then
+              printf '%s\n' "$signer_info" >&2
+              echo "::error::APK 验签失败：$apk"
+              exit 1
+            fi
+            fingerprint=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$signer_info")
+            if [[ "$fingerprint" != "$expected_fingerprint" ]]; then
+              echo "::error::APK 证书与 WYKDJ_ANDROID_CERT_SHA256 不匹配：$apk"
+              exit 1
+            fi
+            printf '已校验证书 SHA-256：%s  %s\n' "$fingerprint" "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: android-test-apks

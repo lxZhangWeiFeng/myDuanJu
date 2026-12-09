@@ -41,6 +41,16 @@ python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 
 其他脚本：`generate_brand_assets.py` 从 `brand_icon.svg` 生成各平台图标；`clear_app_data.py`、`clear_catalog_cache.py` 清理 Windows 上的应用数据和剧库缓存。
 
+### 私有 Android 自测签名
+
+私有自测工作流使用独立的 WYKDJ 签名，不读取正式发布的签名 Secrets。在私库的 **Settings → Secrets and variables → Actions** 配置：
+
+- Secret `WYKDJ_ANDROID_KEYSTORE_BASE64`：固定 PKCS#12 密钥库文件的 Base64（不换行）。密钥别名为 `wykdj`。
+- Secret `WYKDJ_ANDROID_KEYSTORE_PASSWORD`：密钥库和私钥共用的密码。
+- Variable `WYKDJ_ANDROID_CERT_SHA256`：签名证书的 SHA-256 指纹，去掉冒号后为 64 个十六进制字符。可用 `keytool -list -v -keystore /path/to/wykdj.p12 -alias wykdj` 查看。
+
+缺少签名配置或证书校验失败时，Android 作业不会上传 APK。妥善离线备份密钥库和密码，后续构建继续使用同一把密钥，不要每次重新生成。使用临时调试证书的旧包无法被第一个固定签名包覆盖；切换前先从「设置 → 备份」导出配置，并另行保存站源原始安装包和需要保留的视频，备份不包含站源文件、缓存或视频。
+
 ## 检查与测试
 
 ~~~sh
