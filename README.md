@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png" width="120" alt="小果影视图标">
+<img src="ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png" width="120" alt="WYKDJ 图标">
 
-# 小果影视
+# WYKDJ
 
 Flutter 多端独立影视应用，手机、平板、电脑和电视分别适配
 
@@ -70,9 +70,11 @@ Flutter 多端独立影视应用，手机、平板、电脑和电视分别适配
 
 在 [Releases](../../releases) 下载对应平台的包，文件名以 `guoapp-` 开头。
 
+Android 新包名为 `com.todayHappy.app`，会作为独立应用安装，不会覆盖旧版或自动迁移其缓存、站源和观看记录。
+
 | 平台 | 安装包 |
 | --- | --- |
-| Android 7.0+ | arm64-v8a / armeabi-v7a / x86_64 三种 APK，按设备架构选择（大多数手机选 arm64-v8a）；同一签名可覆盖升级，旧证书版本需卸载重装 |
+| Android 7.0+ | arm64-v8a / armeabi-v7a / x86_64 三种 APK，按设备架构选择（大多数手机选 arm64-v8a）；包名和签名一致才可覆盖升级 |
 | Windows 10/11 x64 | 安装包 `*-setup.exe`，默认安装到当前用户、无需管理员权限；或便携 ZIP，解压后运行 `guoapp.exe`，保留所有 DLL 与 `data` 目录；便携版的设置、记录、缓存和默认下载都存在程序旁的 `userdata` 目录，删掉该目录则改回存到系统用户目录 |
 | iOS 15.5+ | 未签名 IPA，需自行签名或用 iloader 等工具侧载；AltStore / SideStore 用户可添加下方更新源自动检测更新 |
 | macOS 12+ | 通用 dmg（Apple 芯片与 Intel），打开后拖入「应用程序」；未经公证，首次打开前需解除隔离（见下方） |
@@ -84,7 +86,7 @@ Flutter 多端独立影视应用，手机、平板、电脑和电视分别适配
 > macOS 首次打开前在终端执行：
 >
 > ```sh
-> xattr -dr com.apple.quarantine /Applications/小果影视.app
+> xattr -dr com.apple.quarantine /Applications/WYKDJ.app
 > ```
 
 ### iOS 侧载更新源

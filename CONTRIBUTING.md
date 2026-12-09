@@ -21,7 +21,7 @@
 
 官方安装包只内置红果模块（代码不在本仓库），其他模块由用户在应用内的模块商店安装，或用 zip 手动安装。商店读取 [guoapp-modules/index](https://github.com/guoapp-modules/index) 的索引，社区模块按其中的规则审核上架。模块的使用和分发责任由其作者和使用者承担。
 
-自行出包时请设置环境变量 `PACKAGE_NAME` 为自己的包名，避免覆盖安装官方版本。
+本分支默认包名为 `com.todayHappy.app`，不会覆盖原版。自行出包时可以用环境变量 `PACKAGE_NAME` 指定其他包名。
 
 ## 模块接口的改动
 

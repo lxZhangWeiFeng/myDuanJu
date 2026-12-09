@@ -1,15 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-<defs>
-<filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="15" stdDeviation="20" flood-color="#1E2837" flood-opacity="0.28"/></filter>
-<mask id="play" maskUnits="userSpaceOnUse" x="-500" y="-500" width="1000" height="1000"><rect x="-500" y="-500" width="1000" height="1000" fill="#FFFFFF"/><path d="M-50 -62 Q-50 -88 -27 -75 L82 -13 Q105 0 82 13 L-27 75 Q-50 88 -50 62 Z" fill="#000000"/></mask>
-<mask id="middle" maskUnits="userSpaceOnUse" x="-500" y="-500" width="1000" height="1000"><rect x="-500" y="-500" width="1000" height="1000" fill="#FFFFFF"/><rect x="-166" y="-236" width="332" height="472" rx="72" fill="#000000"/></mask>
-<mask id="back" maskUnits="userSpaceOnUse" x="-500" y="-500" width="1000" height="1000"><rect x="-500" y="-500" width="1000" height="1000" fill="#FFFFFF"/><rect x="-223" y="-280" width="302" height="428" rx="66" fill="#000000"/></mask>
-</defs>
-<g filter="url(#shadow)">
-<g transform="translate(540 548) scale(1.12) skewX(-10)">
-<rect x="-260" y="-304" width="240" height="352" rx="44" fill="#3B4552" opacity="0.34" mask="url(#back)"/>
-<rect x="-207" y="-264" width="270" height="396" rx="50" fill="#3B4552" opacity="0.62" mask="url(#middle)"/>
-<rect x="-150" y="-220" width="300" height="440" rx="56" fill="#3B4552" mask="url(#play)"/>
-</g>
-</g>
+  <defs>
+    <linearGradient id="screen" x1="288" y1="279" x2="715" y2="744" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#79F6D0"/>
+      <stop offset=".58" stop-color="#5AD0FA"/>
+      <stop offset="1" stop-color="#8D81FF"/>
+    </linearGradient>
+    <linearGradient id="echo" x1="220" y1="401" x2="304" y2="743" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#50B7E8"/>
+      <stop offset="1" stop-color="#726BF1"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="155%">
+      <feDropShadow dx="0" dy="18" stdDeviation="21" flood-color="#514EFF" flood-opacity=".32"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <path d="M216 415v165c0 62 27 117 75 153" fill="none" stroke="url(#echo)" stroke-width="28" stroke-linecap="round"/>
+    <path d="M374 265h284c63 0 114 51 114 114v202c0 63-51 114-114 114H477l-88 72c-21 17-53 2-53-26v-53c-45-16-76-59-76-107V379c0-63 51-114 114-114Z M455 384c0-19 21-31 38-21l155 89c17 10 17 35 0 45l-155 89c-17 10-38-2-38-21Z" fill="url(#screen)" fill-rule="evenodd"/>
+  </g>
+  <path d="M797 196c5 34 17 46 51 51-34 5-46 17-51 51-5-34-17-46-51-51 34-5 46-17 51-51Z" fill="#FFD08A"/>
 </svg>

@@ -452,7 +452,7 @@ jobs:
           - *-windows-x64.zip：便携版，解压后运行 guoapp.exe；设置、记录、海报缓存和默认下载都保存在程序旁的 userdata 目录，升级时把旧版的 userdata 目录复制过来即可
 
           macOS：
-          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/小果影视.app
+          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/WYKDJ.app
 
           Linux：
           - *-linux-x86_64.AppImage：适用于 x86_64 Linux 桌面（glibc 2.35 及以上），赋予执行权限（chmod +x）后运行
@@ -479,7 +479,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --output release/altstore.json \
             --notes-file changes.md
-          gh release create "$TAG" release/* --target "$SHA" --title "小果影视 ${VERSION}" --notes-file notes.md
+          gh release create "$TAG" release/* --target "$SHA" --title "WYKDJ ${VERSION}" --notes-file notes.md
       - name: 推送到 Telegram 频道
         if: needs.prepare.outputs.release_type == 'release'
         continue-on-error: true
@@ -496,7 +496,7 @@ jobs:
           fi
           changes="$(cat changes.md)"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          text="小果影视 ${VERSION} 已发布"
+          text="WYKDJ ${VERSION} 已发布"
           if [ -n "$changes" ]; then
             text="$(printf '%s\n\n更新内容：\n\n%s' "$text" "${changes:0:3500}")"
           fi
@@ -541,7 +541,7 @@ jobs:
           - *-windows-x64.zip：便携版，解压后运行 guoapp.exe；设置、记录、海报缓存和默认下载都保存在程序旁的 userdata 目录
 
           macOS：
-          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/小果影视.app
+          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/WYKDJ.app
 
           Linux：
           - *-linux-x86_64.AppImage：适用于 x86_64 Linux 桌面（glibc 2.35 及以上），赋予执行权限（chmod +x）后运行
@@ -576,7 +576,7 @@ jobs:
           git tag -f app-pre-release "$SHA"
           git push origin refs/tags/app-pre-release --force
 
-          title="小果影视 ${VERSION} 每夜测试版（${BUILD_DATE}）"
+          title="WYKDJ ${VERSION} 每夜测试版（${BUILD_DATE}）"
           if gh release view app-pre-release >/dev/null 2>&1; then
             gh release view app-pre-release --json assets --jq '.assets[].name' | while IFS= read -r asset; do
               if [ -n "$asset" ]; then

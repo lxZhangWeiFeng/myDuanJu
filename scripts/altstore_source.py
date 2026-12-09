@@ -7,21 +7,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from app_build import app
+
 ICON_PATH = 'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png'
-TINT_COLOR = '#FF664F'
+TINT_COLOR = '#5AD0FA'
 DEVELOPER_NAME = 'Xanerix'
-DISPLAY_NAME = '小果影视'
+DISPLAY_NAME = app.display_name
 DESCRIPTION = '影视聚合播放器，支持红果等站源、下载、弹幕与多用户。'
 
 CHANNELS = {
     'stable': {
         'identifier': 'com.guoapp.altstore.stable',
-        'name': '小果影视',
+        'name': DISPLAY_NAME,
         'subtitle': '正式版更新源',
     },
     'nightly': {
         'identifier': 'com.guoapp.altstore.nightly',
-        'name': '小果影视 每夜测试版',
+        'name': f'{DISPLAY_NAME} 每夜测试版',
         'subtitle': '每日自动构建的测试版更新源',
     },
 }

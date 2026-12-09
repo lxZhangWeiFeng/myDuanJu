@@ -5,13 +5,13 @@ project(runner LANGUAGES CXX)
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
 set(BINARY_NAME "guoapp")
-set(APP_DISPLAY_NAME "小果影视")
+set(APP_DISPLAY_NAME "WYKDJ")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 set(APPLICATION_ID "$ENV{PACKAGE_NAME}")
 string(STRIP "${APPLICATION_ID}" APPLICATION_ID)
 if(APPLICATION_ID STREQUAL "")
-  set(APPLICATION_ID "com.guoapp.app")
+  set(APPLICATION_ID "com.todayHappy.app")
 endif()
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent

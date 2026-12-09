@@ -17,9 +17,11 @@ def render(svg):
     png = resvg_py.svg_to_bytes(svg_string=svg, width=1024, height=1024)
     return Image.open(io.BytesIO(bytes(png))).convert('RGBA')
 
+background = '#0B1429'
 foreground = render(source)
-silhouette = render(source.replace(' filter="url(#shadow)"', ''))
-icon = Image.new('RGBA', (1024, 1024), '#CDE5F9')
+silhouette = Image.new('RGBA', foreground.size, 'white')
+silhouette.putalpha(render(source.replace(' filter="url(#shadow)"', '')).getchannel('A'))
+icon = Image.new('RGBA', foreground.size, background)
 icon.alpha_composite(foreground)
 rounded = icon.copy()
 corners = Image.new('L', (1024, 1024), 0)
@@ -62,7 +64,7 @@ for density, scale in [('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), 
          f'android/app/src/main/res/mipmap-{density}/ic_launcher_foreground.png')
     save(monochrome.resize((layer, layer), Image.Resampling.LANCZOS),
          f'android/app/src/main/res/mipmap-{density}/ic_launcher_monochrome.png')
-banner = Image.new('RGB', (640, 360), '#F5F9FC')
-badge = rounded.resize((220, 220), Image.Resampling.LANCZOS)
-banner.paste(badge, (210, 70), badge)
-save(banner, 'android/app/src/main/res/drawable-xhdpi/tv_banner.png')
+banner = Image.new('RGBA', (640, 360), background)
+badge = foreground.resize((344, 344), Image.Resampling.LANCZOS)
+banner.alpha_composite(badge, (148, 8))
+save(banner.convert('RGB'), 'android/app/src/main/res/drawable-xhdpi/tv_banner.png')

@@ -22,7 +22,7 @@ env:
   GOPROXY: https://proxy.golang.org,direct
   GOSUMDB: sum.golang.org
   PYTHONUTF8: '1'
-  PACKAGE_NAME: com.guoapp.app
+  PACKAGE_NAME: com.todayHappy.app
   PACKAGE_VERSION_SUFFIX: -test-${{ github.run_number }}
   BUILD_CHANNEL: test
 
