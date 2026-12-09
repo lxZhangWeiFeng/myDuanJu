@@ -104,7 +104,7 @@ jobs:
           cache: true
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-36'
+          packages: 'platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - name: Set up pinned Android NDK
         shell: bash
@@ -140,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           expected_fingerprint=$(printf '%s' "$WYKDJ_CERT_SHA256" | tr '[:upper:]' '[:lower:]')
-          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           if [[ ! -x "$apksigner" ]]; then
             echo '::error::找不到 apksigner，无法校验 APK 签名。'
             exit 1
@@ -159,6 +159,7 @@ jobs:
             fi
             fingerprint=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$signer_info")
             if [[ "$fingerprint" != "$expected_fingerprint" ]]; then
+              printf '%s\n' "$signer_info" >&2
               echo "::error::APK 证书与 WYKDJ_ANDROID_CERT_SHA256 不匹配：$apk"
               exit 1
             fi
