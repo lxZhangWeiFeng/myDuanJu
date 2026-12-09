@@ -18,6 +18,7 @@ class _PosterButton extends StatefulWidget {
     required this.caption,
     required this.label,
     required this.onTap,
+    this.coverAspectRatio = 2 / 3,
     this.onMore,
     this.focusNode,
     this.autofocus = false,
@@ -27,6 +28,7 @@ class _PosterButton extends StatefulWidget {
   final List<Widget> caption;
   final String label;
   final VoidCallback onTap;
+  final double coverAspectRatio;
   final VoidCallback? onMore;
   final FocusNode? focusNode;
   final bool autofocus;
@@ -41,15 +43,24 @@ class _PosterButtonState extends State<_PosterButton> {
   bool _hovered = false;
   bool _pressed = false;
 
+  void _triggerMore() {
+    final onMore = widget.onMore;
+    if (onMore == null) return;
+    HapticFeedback.mediumImpact();
+    onMore();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final television = AppScope.of(context).television;
     final visible = focusVisible(_focused);
-    final layer = _pressed ? 0.12 : (_hovered ? 0.08 : 0.0);
+    final layer = _pressed ? 0.08 : (_hovered ? 0.06 : 0.0);
+    final scale = television ? (visible ? 1.06 : 1.0) : (_pressed ? 0.97 : 1.0);
     final button = InkWell(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onTap: widget.onTap,
-      onLongPress: widget.onMore,
+      onLongPress: widget.onMore == null ? null : _triggerMore,
       onSecondaryTap: widget.onMore,
       onFocusChange: (focused) => setState(() => _focused = focused),
       onHover: (hovered) => setState(() => _hovered = hovered),
@@ -60,7 +71,7 @@ class _PosterButtonState extends State<_PosterButton> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AspectRatio(
-            aspectRatio: 2 / 3,
+            aspectRatio: widget.coverAspectRatio,
             child: FocusOutline(
               visible: visible,
               radius: _coverRadius,
@@ -70,12 +81,14 @@ class _PosterButtonState extends State<_PosterButton> {
                   widget.cover,
                   IgnorePointer(
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
+                      duration: Motion.of(
+                        context,
+                        const Duration(milliseconds: 120),
+                      ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(_coverRadius),
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: layer),
+                        color: Theme.of(context).colorScheme.onSurface
+                            .withValues(alpha: layer),
                       ),
                     ),
                   ),
@@ -95,8 +108,9 @@ class _PosterButtonState extends State<_PosterButton> {
           const SingleActivator(LogicalKeyboardKey.contextMenu): ?widget.onMore,
         },
         child: AnimatedScale(
-          scale: visible && AppScope.of(context).television ? 1.06 : 1,
-          duration: const Duration(milliseconds: 120),
+          scale: scale,
+          duration: Motion.of(context, const Duration(milliseconds: 110)),
+          curve: Curves.easeOutCubic,
           child: button,
         ),
       ),
@@ -136,11 +150,13 @@ class DramaTile extends StatelessWidget {
     this.watched = false,
     this.asCard = false,
     this.coverFit = BoxFit.cover,
+    this.coverAspectRatio = 2 / 3,
   });
   final Drama drama;
   final VoidCallback onTap;
   final bool asCard;
   final BoxFit coverFit;
+  final double coverAspectRatio;
   final bool showScore;
   final bool exploreBlur;
   final bool watched;
@@ -164,17 +180,22 @@ class DramaTile extends StatelessWidget {
     color: Theme.of(context).colorScheme.onSurfaceVariant,
   );
 
-  static double extentFor(BuildContext context, double width) {
+  static double extentFor(
+    BuildContext context,
+    double width, {
+    double aspectRatio = 2 / 3,
+  }) {
     final scaler = MediaQuery.textScalerOf(context);
     final title = scaler.scale(titleStyle(context).fontSize!) * 1.3 * 2;
     final subtitle = scaler.scale(subtitleStyle(context).fontSize!) * 1.3;
-    return (width * 1.5 + 9 + title + 4 + subtitle).ceilToDouble();
+    return (width / aspectRatio + 9 + title + 4 + subtitle).ceilToDouble();
   }
 
-  Widget _cover() => DramaCover(
+  Widget _cover(BuildContext context) => DramaCover(
     drama: drama,
     radius: _coverRadius,
     fit: coverFit,
+    smartFill: AppScope.isMobilePhone(context),
     details: !asCard,
     rank: rank,
     showScore: showScore,
@@ -198,7 +219,8 @@ class DramaTile extends StatelessWidget {
       asCard ? _card(context) : _poster(context);
 
   Widget _poster(BuildContext context) => _PosterButton(
-    cover: _cover(),
+    cover: _cover(context),
+    coverAspectRatio: coverAspectRatio,
     label: _label,
     onTap: onTap,
     onMore: onMore,
@@ -277,10 +299,16 @@ class DramaTile extends StatelessWidget {
             focusNode: focusNode,
             autofocus: autofocus,
             onTap: onTap,
-            onLongPress: onMore,
+            onLongPress: onMore == null
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    onMore!();
+                  },
             onSecondaryTap: onMore,
             child: DramaCardLayout(
-              cover: _cover(),
+              coverAspectRatio: coverAspectRatio,
+              cover: _cover(context),
               info: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -340,27 +368,43 @@ class DramaTile extends StatelessWidget {
 }
 
 class DramaCardLayout extends StatelessWidget {
-  const DramaCardLayout({super.key, required this.cover, required this.info});
+  const DramaCardLayout({
+    super.key,
+    required this.cover,
+    required this.info,
+    this.coverAspectRatio = 2 / 3,
+  });
   final Widget cover;
   final Widget info;
+  final double coverAspectRatio;
 
   static const _inset = 10.0;
-  static const _coverWidth = 84.0;
-  static const _coverHeight = _coverWidth * 1.5;
-  static const minimumExtent = _inset * 2 + _coverHeight;
-  static const borderRadius = BorderRadius.all(Radius.circular(_coverRadius));
+  static const borderRadius = BorderRadius.all(Radius.circular(14));
+
+  static Size coverSizeFor(double aspectRatio) {
+    if (aspectRatio > 1.18) return const Size(144, 90);
+    if (aspectRatio >= 0.85) return const Size(104, 104);
+    return const Size(92, 138);
+  }
+
+  static double minimumExtentFor(double aspectRatio) =>
+      _inset * 2 + coverSizeFor(aspectRatio).height;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(_inset),
-    child: Row(
-      spacing: 12,
-      children: [
-        SizedBox(width: _coverWidth, height: _coverHeight, child: cover),
-        Expanded(child: info),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final size = coverSizeFor(coverAspectRatio);
+    return Padding(
+      padding: const EdgeInsets.all(_inset),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        spacing: 12,
+        children: [
+          SizedBox(width: size.width, height: size.height, child: cover),
+          Expanded(child: info),
+        ],
+      ),
+    );
+  }
 }
 
 class ProgressPoster extends StatelessWidget {
@@ -377,6 +421,7 @@ class ProgressPoster extends StatelessWidget {
     this.selected,
     this.badge,
     this.cornerBadge,
+    this.smartFill = false,
   });
   final Drama drama;
   final double? progress;
@@ -389,6 +434,7 @@ class ProgressPoster extends StatelessWidget {
   final FocusNode? focusNode;
   final double width;
   final bool? selected;
+  final bool smartFill;
 
   static double extentFor(BuildContext context, double width) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -408,7 +454,12 @@ class ProgressPoster extends StatelessWidget {
         cover: Stack(
           fit: StackFit.expand,
           children: [
-            DramaCover(drama: drama, radius: _coverRadius, details: false),
+            DramaCover(
+              drama: drama,
+              radius: _coverRadius,
+              details: false,
+              smartFill: smartFill,
+            ),
             if (tag case final tag?)
               Positioned(
                 left: 8,

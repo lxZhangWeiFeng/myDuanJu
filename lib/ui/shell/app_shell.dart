@@ -114,10 +114,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _header = FocusNode();
   final _televisionTabs = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
-  static const _revealVelocity = 400.0;
+  static const _revealVelocity = 320.0;
+  static const _hideThreshold = 48.0;
+  static const _revealThreshold = 24.0;
   final _barsShown = ValueNotifier(true);
   final _scrollClock = Stopwatch()..start();
   var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+  var _scrollAccumulated = 0.0;
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   var _headerFocused = false;
   FocusNode? _lastFocus;
@@ -226,6 +229,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _select(AppTab tab) {
     _barsShown.value = true;
+    _scrollAccumulated = 0;
     setState(() => _tab = tab);
   }
 
@@ -234,8 +238,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (metrics.axis != Axis.vertical) return false;
     if (notification is ScrollStartNotification) {
       _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+      _scrollAccumulated = 0;
     }
-    if (metrics.pixels <= metrics.minScrollExtent) {
+    if (metrics.pixels <= metrics.minScrollExtent + 4) {
+      _scrollAccumulated = 0;
       _barsShown.value = true;
     } else if (notification is ScrollUpdateNotification &&
         !metrics.outOfRange) {
@@ -245,11 +251,22 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
       final delta = notification.scrollDelta ?? 0;
       if (delta > 0) {
-        _barsShown.value = false;
+        _scrollAccumulated = _scrollAccumulated < 0
+            ? delta
+            : _scrollAccumulated + delta;
+        if (_scrollAccumulated >= _hideThreshold && metrics.pixels > 36) {
+          _barsShown.value = false;
+        }
       } else if (delta < 0) {
+        _scrollAccumulated = _scrollAccumulated > 0
+            ? delta
+            : _scrollAccumulated + delta;
         final velocity =
             _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
-        if (-velocity >= _revealVelocity) _barsShown.value = true;
+        if (-_scrollAccumulated >= _revealThreshold ||
+            -velocity >= _revealVelocity) {
+          _barsShown.value = true;
+        }
       }
     }
     return false;
@@ -418,22 +435,41 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   if (!covered)
                     HideOnScroll(
                       alignment: Alignment.topCenter,
-                      child: NavigationBar(
-                        height: 72,
-                        selectedIndex: tabs.indexOf(_tab),
-                        onDestinationSelected: (index) => _tap(tabs[index]),
-                        destinations: [
-                          for (final tab in tabs)
-                            NavigationDestination(
-                              key: ValueKey('nav-${tab.name}'),
-                              icon: _badged(tab, Icon(tab.icon)),
-                              selectedIcon: _badged(
-                                tab,
-                                Icon(tab.selectedIcon),
-                              ),
-                              label: tab.label,
+                      child: DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .outlineVariant
+                                  .withValues(alpha: 0.45),
+                              width: 0.5,
                             ),
-                        ],
+                          ),
+                        ),
+                        child: NavigationBar(
+                          height: 66,
+                          selectedIndex: tabs.indexOf(_tab),
+                          onDestinationSelected: (index) {
+                            if (tabs[index] != _tab) {
+                              HapticFeedback.selectionClick();
+                            }
+                            _tap(tabs[index]);
+                          },
+                          destinations: [
+                            for (final tab in tabs)
+                              NavigationDestination(
+                                key: ValueKey('nav-${tab.name}'),
+                                icon: _badged(tab, Icon(tab.icon)),
+                                selectedIcon: _badged(
+                                  tab,
+                                  Icon(tab.selectedIcon),
+                                ),
+                                label: tab.label,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                 ],

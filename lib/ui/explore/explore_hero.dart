@@ -127,16 +127,19 @@ class ExploreHero extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final base = _metrics(context);
-      final k = math.max(
-        1.0,
-        dramaTileWidth(context, constraints.maxWidth) /
-            dramaTileWidth(context, base.design),
-      );
-      return _hero(context, _scale(base, k), k);
-    },
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: CoverAspectCache.instance,
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, constraints) {
+        final base = _metrics(context);
+        final k = math.max(
+          1.0,
+          dramaTileWidth(context, constraints.maxWidth) /
+              dramaTileWidth(context, base.design),
+        );
+        return _hero(context, _scale(base, k), k, constraints.maxWidth);
+      },
+    ),
   );
 
   Widget _title(
@@ -156,12 +159,41 @@ class ExploreHero extends StatelessWidget {
     ),
   );
 
-  Widget _hero(BuildContext context, _HeroMetrics metrics, double k) {
+  Widget _hero(
+    BuildContext context,
+    _HeroMetrics metrics,
+    double k,
+    double width,
+  ) {
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
+    final phone = AppScope.isMobilePhone(context);
     final muted = Colors.white.withValues(alpha: 0.78);
     final buttonSize = Size(0, metrics.button);
+    final play = FocusRing(
+      radius: 999,
+      child: FilledButton.icon(
+        autofocus: television && ShellForeground.of(context),
+        onPressed: onPlay,
+        style: FilledButton.styleFrom(
+          backgroundColor: colors.primaryFixedDim,
+          foregroundColor: colors.onPrimaryFixed,
+          minimumSize: buttonSize,
+          padding: phone
+              ? const EdgeInsets.symmetric(horizontal: 12)
+              : EdgeInsets.fromLTRB(14 * k, 0, 20 * k, 0),
+          iconSize: 18 * k,
+          textStyle: TextStyle(
+            fontSize: metrics.meta,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: Text(action),
+      ),
+    );
     final info = Column(
+      mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 6 * k,
       children: [
@@ -214,120 +246,129 @@ class ExploreHero extends StatelessWidget {
               stopIndicatorColor: Colors.transparent,
             ),
           ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: Row(
-              spacing: 12 * k,
-              children: [
-                FocusRing(
-                  radius: 999,
-                  child: FilledButton.icon(
-                    autofocus: television && ShellForeground.of(context),
-                    onPressed: onPlay,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colors.primaryFixedDim,
-                      foregroundColor: colors.onPrimaryFixed,
-                      minimumSize: buttonSize,
-                      padding: EdgeInsets.fromLTRB(14 * k, 0, 20 * k, 0),
-                      iconSize: 18 * k,
-                      textStyle: TextStyle(
-                        fontSize: metrics.meta,
-                        fontWeight: FontWeight.w700,
+        if (phone)
+          play
+        else
+          Expanded(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Row(
+                spacing: 12 * k,
+                children: [
+                  play,
+                  if (metrics.detail)
+                    FocusRing(
+                      radius: 999,
+                      child: FilledButton(
+                        onPressed: onDetail,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.16),
+                          foregroundColor: Colors.white,
+                          minimumSize: buttonSize,
+                          padding: EdgeInsets.symmetric(horizontal: 20 * k),
+                          textStyle: TextStyle(fontSize: metrics.meta),
+                        ),
+                        child: Text(tr('详情')),
                       ),
                     ),
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(action),
-                  ),
-                ),
-                if (metrics.detail)
-                  FocusRing(
-                    radius: 999,
-                    child: FilledButton(
-                      onPressed: onDetail,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.16),
-                        foregroundColor: Colors.white,
-                        minimumSize: buttonSize,
-                        padding: EdgeInsets.symmetric(horizontal: 20 * k),
-                        textStyle: TextStyle(fontSize: metrics.meta),
-                      ),
-                      child: Text(tr('详情')),
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
+    final cover = phone
+        ? switch (CoverAspectCache.instance.orientationOfDrama(drama)) {
+            CoverOrientation.landscape => Size(134 * k, 88 * k),
+            CoverOrientation.square => Size(116 * k, 116 * k),
+            CoverOrientation.portrait => metrics.cover,
+          }
+        : metrics.cover;
+    final maxCoverWidth = math.max(0.0, width - metrics.padding.horizontal) * 0.45;
+    final coverSize = phone && cover.width > maxCoverWidth
+        ? cover * (maxCoverWidth / cover.width)
+        : cover;
     return Semantics(
       container: true,
       label: kicker,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(metrics.radius),
-        child: SizedBox(
-          height: metrics.height,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: metrics.height,
+            maxHeight: phone ? double.infinity : metrics.height,
+          ),
           child: Stack(
-            fit: StackFit.expand,
+            fit: StackFit.passthrough,
             children: [
-              ColoredBox(color: _shade.withValues(alpha: 0.9)),
-              CoverBackdrop(
-                drama: drama,
-                sigma: 40,
-                overlay: LinearGradient(
-                  stops: metrics.detail ? const [0, 0.55, 1] : const [0, 1],
-                  colors: metrics.detail
-                      ? [
-                          _shade.withValues(alpha: 0.9),
-                          _shade.withValues(alpha: 0.7),
-                          _shade.withValues(alpha: 0.2),
-                        ]
-                      : [
-                          _shade.withValues(alpha: 0.88),
-                          _shade.withValues(alpha: 0.55),
-                        ],
+              const Positioned.fill(child: ColoredBox(color: _shade)),
+              Positioned.fill(
+                child: CoverBackdrop(
+                  drama: drama,
+                  sigma: 40,
+                  overlay: LinearGradient(
+                    stops: metrics.detail ? const [0, 0.55, 1] : const [0, 1],
+                    colors: metrics.detail
+                        ? [
+                            _shade.withValues(alpha: 0.9),
+                            _shade.withValues(alpha: 0.7),
+                            _shade.withValues(alpha: 0.2),
+                          ]
+                        : [
+                            _shade.withValues(alpha: 0.88),
+                            _shade.withValues(alpha: 0.55),
+                          ],
+                  ),
                 ),
               ),
-              Padding(
-                padding: metrics.padding,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: metrics.gap,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(
-                          metrics.coverRadius,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x59000000),
-                            blurRadius: 20,
-                            offset: Offset(0, 8),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: phone ? onDetail : null,
+                  splashColor: Colors.white.withValues(alpha: 0.08),
+                  highlightColor: Colors.white.withValues(alpha: 0.05),
+                  child: Padding(
+                    padding: metrics.padding,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      spacing: metrics.gap,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              metrics.coverRadius,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x59000000),
+                                blurRadius: 20,
+                                offset: Offset(0, 8),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: SizedBox.fromSize(
-                        size: metrics.cover,
-                        child: DramaCover(
-                          drama: drama,
-                          radius: metrics.coverRadius,
-                          details: false,
-                          exploreBlur: true,
+                          child: SizedBox.fromSize(
+                            size: coverSize,
+                            child: DramaCover(
+                              drama: drama,
+                              radius: metrics.coverRadius,
+                              details: false,
+                              exploreBlur: true,
+                              smartFill: phone,
+                            ),
+                          ),
                         ),
-                      ),
+                        if (metrics.width case final width?)
+                          Flexible(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: width),
+                              child: info,
+                            ),
+                          )
+                        else
+                          Expanded(child: info),
+                      ],
                     ),
-                    if (metrics.width case final width?)
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: width),
-                          child: info,
-                        ),
-                      )
-                    else
-                      Expanded(child: info),
-                  ],
+                  ),
                 ),
               ),
             ],

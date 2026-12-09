@@ -152,6 +152,8 @@ class FollowIcon extends StatelessWidget {
       return Semantics(
         label: followed ? tr('已追剧，轻点取消') : tr('追剧'),
         button: true,
+        toggled: followed,
+        onTap: () => _toggle(context, store, drama),
         excludeSemantics: true,
         child: IconButton(
           key: const ValueKey('follow-toggle'),

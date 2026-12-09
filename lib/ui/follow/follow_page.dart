@@ -668,6 +668,7 @@ class _FollowPageState extends State<FollowPage> {
         : null;
     return ProgressPoster(
       drama: drama,
+      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: watch != null && total > 0 ? watch.episode / total : 0,

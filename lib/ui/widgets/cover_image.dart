@@ -14,6 +14,87 @@ import 'motion/motion_widgets.dart';
 const vipGold = Color(0xFFF6C86B);
 const onVipGold = Color(0xFF40300D);
 
+enum CoverOrientation { portrait, square, landscape }
+
+class CoverAspectCache extends ChangeNotifier {
+  CoverAspectCache._();
+  static final instance = CoverAspectCache._();
+
+  final _dramas = <(String, String), (String, double)>{};
+  final _sourceSamples = <String, Map<String, double>>{};
+  final _sourceOrientation = <String, CoverOrientation>{};
+  final _sourceChanges = ValueNotifier(0);
+  bool _notifyScheduled = false;
+  bool _sourceChanged = false;
+
+  Listenable get sourceChanges => _sourceChanges;
+
+  double? ofDrama(Drama drama) {
+    final cached = _dramas[(drama.source, drama.id)];
+    return cached?.$1 == drama.cover ? cached?.$2 : null;
+  }
+
+  CoverOrientation orientationOfDrama(Drama drama) {
+    final ratio = ofDrama(drama);
+    return ratio == null ? orientationOfSource(drama.source) : classify(ratio);
+  }
+
+  CoverOrientation orientationOfSource(String sourceId) =>
+      _sourceOrientation[sourceId] ?? CoverOrientation.portrait;
+
+  double aspectForSource(String sourceId) =>
+      switch (orientationOfSource(sourceId)) {
+        CoverOrientation.portrait => 2 / 3,
+        CoverOrientation.square => 1.0,
+        CoverOrientation.landscape => 16 / 10,
+      };
+
+  static CoverOrientation classify(double ratio) {
+    if (ratio > 1.18) return CoverOrientation.landscape;
+    if (ratio >= 0.85) return CoverOrientation.square;
+    return CoverOrientation.portrait;
+  }
+
+  void record(Drama drama, double ratio) {
+    if (drama.id.isEmpty || ofDrama(drama) == ratio) return;
+    final key = (drama.source, drama.id);
+    _dramas.remove(key);
+    _dramas[key] = (drama.cover, ratio);
+    if (_dramas.length > 1024) _dramas.remove(_dramas.keys.first);
+
+    if (drama.source.isNotEmpty) {
+      final samples = _sourceSamples.putIfAbsent(drama.source, () => {});
+      if (samples.length < 32 || samples.containsKey(drama.id)) {
+        samples[drama.id] = ratio;
+        final values = samples.values.toList()..sort();
+        final median =
+            (values[(values.length - 1) ~/ 2] + values[values.length ~/ 2]) / 2;
+        final next = classify(median);
+        if (next != orientationOfSource(drama.source)) {
+          _sourceOrientation[drama.source] = next;
+          _sourceChanged = true;
+        }
+      }
+    }
+
+    _scheduleNotify();
+  }
+
+  void _scheduleNotify() {
+    if (_notifyScheduled) return;
+    _notifyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _notifyScheduled = false;
+      if (_sourceChanged) {
+        _sourceChanged = false;
+        _sourceChanges.value++;
+      }
+      notifyListeners();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+}
+
 class VipBadge extends StatelessWidget {
   const VipBadge({super.key});
 
@@ -42,6 +123,7 @@ class DramaCover extends StatelessWidget {
     required this.drama,
     this.radius = 12,
     this.fit = BoxFit.cover,
+    this.smartFill = false,
     this.details = true,
     this.rank,
     this.showScore = false,
@@ -50,6 +132,7 @@ class DramaCover extends StatelessWidget {
   final Drama drama;
   final double radius;
   final BoxFit fit;
+  final bool smartFill;
   final bool details;
   final bool exploreBlur;
   final bool showScore;
@@ -64,79 +147,108 @@ class DramaCover extends StatelessWidget {
       child: Center(
         child: Icon(
           Icons.movie_creation_outlined,
-          size: 36,
-          color: colors.onSurfaceVariant,
+          size: 32,
+          color: colors.onSurfaceVariant.withValues(alpha: 0.7),
         ),
       ),
     );
     final loadsImage = !imagesDisabled && drama.id.isNotEmpty;
-    Widget image = Stack(
-      fit: StackFit.expand,
-      children: [
-        if (loadsImage && fit == BoxFit.contain)
-          ColoredBox(color: colors.surfaceContainerHighest)
-        else
-          placeholder,
-        if (loadsImage)
-          CoverImage(
-            key: ValueKey('${drama.id}\u0000${drama.cover}'),
-            drama: drama,
-            repository: AppScope.of(context).repository,
-            placeholder: placeholder,
-            fit: fit,
-          ),
-      ],
-    );
     final blurred =
         CoverBlurScope.of(context)?.blurs(drama, explore: exploreBlur) ?? false;
-    image = ImageFiltered(
+    final image = ImageFiltered(
       enabled: blurred,
       imageFilter: ImageFilter.blur(
         sigmaX: 16,
         sigmaY: 16,
         tileMode: TileMode.clamp,
       ),
-      child: image,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (loadsImage)
+            ColoredBox(color: colors.surfaceContainerHighest)
+          else
+            placeholder,
+          if (loadsImage)
+            CoverImage(
+              key: ValueKey((drama.source, drama.id, drama.cover)),
+              drama: drama,
+              repository: AppScope.of(context).repository,
+              placeholder: placeholder,
+              fit: fit,
+              smartFill: smartFill,
+            ),
+        ],
+      ),
     );
+    final hasBadge = details && (drama.badge.isNotEmpty || drama.episodes > 0);
+    final hasScore = details && showScore && drama.score.isNotEmpty;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Stack(
         fit: StackFit.expand,
         children: [
           image,
-          if (details)
+          if (details && (hasBadge || hasScore))
             const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    begin: Alignment.center,
+                    begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Color(0xC7000000)],
+                    stops: [0.48, 1.0],
+                    colors: [Colors.transparent, Color(0xD6000000)],
                   ),
                 ),
               ),
             ),
-          if (details && (drama.badge.isNotEmpty || drama.episodes > 0))
+          if (hasBadge || hasScore)
             Positioned(
-              left: 9,
-              bottom: 9,
-              child: Text(
-                drama.badge.isNotEmpty
-                    ? drama.badge
-                    : tr('共 {0} 集', [drama.episodes]),
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          if (details && showScore && drama.score.isNotEmpty)
-            Positioned(
-              right: 9,
-              bottom: 9,
-              child: Text(
-                drama.score,
-                style: const TextStyle(
-                  color: Color(0xFFFFC542),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+              left: 8,
+              right: 8,
+              bottom: 7,
+              child: IgnorePointer(
+                child: Row(
+                  children: [
+                    if (hasBadge)
+                      Expanded(
+                        child: Text(
+                          drama.badge.isNotEmpty
+                              ? drama.badge
+                              : tr('共 {0} 集', [drama.episodes]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            shadows: [
+                              Shadow(color: Color(0x80000000), blurRadius: 4),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    if (hasScore) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          drama.score,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFFFCA4D),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            shadows: [
+                              Shadow(color: Color(0x99000000), blurRadius: 4),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -197,12 +309,14 @@ class CoverImage extends StatefulWidget {
     required this.placeholder,
     this.fit = BoxFit.cover,
     this.retryable = true,
+    this.smartFill = false,
   });
   final Drama drama;
   final AppRepository repository;
   final Widget placeholder;
   final BoxFit fit;
   final bool retryable;
+  final bool smartFill;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -218,6 +332,10 @@ class _CoverImageState extends State<CoverImage> {
   bool _retryOnFailure = false;
   bool _retryQueued = false;
   CoverAsset? _failedAsset;
+  ImageStream? _measuredStream;
+  ImageStreamListener? _measuredListener;
+  ImageProvider? _measuredProvider;
+  double? _imageRatio;
 
   @override
   void initState() {
@@ -230,12 +348,15 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.smartFill != widget.smartFill) _clearMeasure();
     if (oldWidget.repository != widget.repository) {
       oldWidget.repository.catalogUpdates.removeListener(_metadataChanged);
       widget.repository.catalogUpdates.addListener(_metadataChanged);
     }
     if (oldWidget.repository != widget.repository ||
-        oldWidget.drama.source != widget.drama.source) {
+        oldWidget.drama.source != widget.drama.source ||
+        oldWidget.drama.id != widget.drama.id) {
+      _clearMeasure();
       _failed = _retryOnFailure = false;
       _failedAsset = null;
       _revision = widget.repository.catalogUpdates.coverRevision(
@@ -247,9 +368,55 @@ class _CoverImageState extends State<CoverImage> {
 
   @override
   void dispose() {
+    _clearMeasure();
     _request?.cancel();
     widget.repository.catalogUpdates.removeListener(_metadataChanged);
     super.dispose();
+  }
+
+  void _stopMeasuring() {
+    final stream = _measuredStream;
+    final listener = _measuredListener;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
+    }
+    _measuredStream = null;
+    _measuredListener = null;
+  }
+
+  void _clearMeasure() {
+    _stopMeasuring();
+    _measuredProvider = null;
+    _imageRatio = null;
+  }
+
+  void _measureProvider(ImageProvider provider) {
+    if (_measuredProvider == provider) return;
+    _stopMeasuring();
+    _measuredProvider = provider;
+    final drama = widget.drama;
+    _imageRatio = CoverAspectCache.instance.ofDrama(drama);
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (info, synchronous) {
+        final ratio = info.image.width / info.image.height;
+        info.dispose();
+        if (!identical(_measuredStream, stream)) return;
+        _stopMeasuring();
+        CoverAspectCache.instance.record(drama, ratio);
+        if (synchronous) {
+          _imageRatio = ratio;
+        } else if (mounted && _imageRatio != ratio) {
+          setState(() => _imageRatio = ratio);
+        }
+      },
+      onError: (_, _) {
+        if (identical(_measuredStream, stream)) _stopMeasuring();
+      },
+    );
+    _measuredStream = stream;
+    _measuredListener = listener;
+    stream.addListener(listener);
   }
 
   void _load() {
@@ -302,6 +469,7 @@ class _CoverImageState extends State<CoverImage> {
       ).evict();
     }
     if (!mounted) return;
+    _clearMeasure();
     _request?.cancel();
     setState(() {
       _request = null;
@@ -346,23 +514,59 @@ class _CoverImageState extends State<CoverImage> {
   );
 
   Widget _image(CoverAsset asset) {
-    if (asset.bytes case final bytes?) {
-      return Image.memory(
-        bytes,
-        fit: widget.fit,
-        cacheWidth: _decodeWidth,
-        excludeFromSemantics: true,
-        frameBuilder: fadeInFrameBuilder,
-        errorBuilder: (_, _, _) => _failure(asset),
-      );
-    }
-    return Image.file(
-      File(asset.path!),
-      fit: widget.fit,
-      cacheWidth: _decodeWidth,
+    final provider = ResizeImage.resizeIfNeeded(
+      _decodeWidth,
+      null,
+      switch (asset.bytes) {
+        final bytes? => MemoryImage(bytes),
+        null => FileImage(File(asset.path!)),
+      },
+    );
+    Widget foreground(BoxFit fit) => Image(
+      image: provider,
+      fit: fit,
       excludeFromSemantics: true,
       frameBuilder: fadeInFrameBuilder,
       errorBuilder: (_, _, _) => _failure(asset),
+    );
+    if (!widget.smartFill) return foreground(widget.fit);
+
+    _measureProvider(provider);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final ratio = _imageRatio;
+        final size = constraints.biggest;
+        if (ratio == null || !size.isFinite || size.isEmpty) {
+          return foreground(widget.fit);
+        }
+
+        final scale = ratio / size.aspectRatio;
+        if (scale >= 0.78 && scale <= 1.28) return foreground(widget.fit);
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: 18,
+                  sigmaY: 18,
+                  tileMode: TileMode.clamp,
+                ),
+                child: Image(
+                  image: provider,
+                  fit: BoxFit.cover,
+                  color: const Color(0x48000000),
+                  colorBlendMode: BlendMode.darken,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+            foreground(BoxFit.contain),
+          ],
+        );
+      },
     );
   }
 }

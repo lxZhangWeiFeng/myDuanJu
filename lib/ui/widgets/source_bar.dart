@@ -48,7 +48,12 @@ class SourceBar extends StatelessWidget {
       onPressed: onOpenSearch,
     );
     return switch (form) {
-      FormFactor.phone || FormFactor.pad => PageHeader(
+      FormFactor.phone => _PhoneSourceHeader(
+        source: source,
+        onSwitchSource: onSwitchSource,
+        actions: [...leading, search, ...actions],
+      ),
+      FormFactor.pad => PageHeader(
         title: source,
         actions: [...leading, switcher, search, ...actions],
       ),
@@ -88,6 +93,90 @@ class SourceBar extends StatelessWidget {
         ),
       ),
     };
+  }
+}
+
+class _PhoneSourceHeader extends StatelessWidget {
+  const _PhoneSourceHeader({
+    required this.source,
+    required this.onSwitchSource,
+    required this.actions,
+  });
+  final String source;
+  final void Function(BuildContext anchor) onSwitchSource;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 54),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Builder(
+                  builder: (anchor) => Tooltip(
+                    message: tr('切换站源'),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onSwitchSource(anchor),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    source,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.headlineMedium
+                                        ?.copyWith(
+                                          fontSize: 24,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.3,
+                                        ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    color: colors.surfaceContainerHighest,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ...actions,
+          ],
+        ),
+      ),
+    );
   }
 }
 

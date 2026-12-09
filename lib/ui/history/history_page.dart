@@ -618,6 +618,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final long = tr('看到第 {0} 集 / 共 {1} 集', [entry.episode, total]);
     return ProgressPoster(
       drama: drama,
+      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: total > 0 ? entry.episode / total : 0,

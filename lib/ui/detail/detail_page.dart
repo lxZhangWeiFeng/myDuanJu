@@ -187,10 +187,13 @@ class _DetailPageState extends State<DetailPage> {
   final _played = <Object>{};
   final _groupKeys = <GlobalKey>[];
   PageController? _groupPager;
-  String? _groupPagerDrama;
+  (String, bool)? _groupPagerKey;
   int? _groupTarget;
   bool _groupDragging = false;
   final _groupScroll = ScrollController();
+  final _phoneScroll = ScrollController();
+  final _phoneBarTitle = ValueNotifier(false);
+  bool _reverseEpisodes = false;
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
   PlaybackHandle? _watched;
@@ -211,11 +214,27 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _phoneScroll.addListener(_onPhoneScroll);
+  }
+
+  void _onPhoneScroll() {
+    if (!_phoneScroll.hasClients) return;
+    final show = _phoneScroll.offset > 110;
+    if (show != _phoneBarTitle.value) _phoneBarTitle.value = show;
+  }
+
+  @override
   void dispose() {
     _handle?.dispose();
     _details?.dispose();
     _groupPager?.dispose();
     _groupScroll.dispose();
+    _phoneScroll
+      ..removeListener(_onPhoneScroll)
+      ..dispose();
+    _phoneBarTitle.dispose();
     super.dispose();
   }
 
@@ -229,9 +248,8 @@ class _DetailPageState extends State<DetailPage> {
     final details = _details!;
     await details.load();
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(details.error!)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(details.error!)));
   }
 
   double _startAt(int index, {required bool resume}) {
@@ -450,13 +468,29 @@ class _DetailPageState extends State<DetailPage> {
     builder: (_) => _OtherFollowsDialog(store: widget.store, drama: drama),
   );
 
+  int _groupIndex(DramaDetails details, int index, bool reversed) =>
+      reversed ? details.groupCount - 1 - index : index;
+
+  void _toggleReverseEpisodes(DramaDetails details) {
+    HapticFeedback.selectionClick();
+    final next = !_reverseEpisodes;
+    setState(() => _reverseEpisodes = next);
+    final group = _groupIndex(details, 0, next);
+    details.selectGroup(group);
+    _revealGroupChip(group);
+  }
+
   void _locate(int index) {
+    HapticFeedback.selectionClick();
+    final details = _details!;
     final group = index ~/ episodeGroupSize;
-    _details!.selectGroup(group);
+    details.selectGroup(group);
     final pager = _groupPager;
     if (pager != null && pager.hasClients) {
       _groupTarget = null;
-      pager.jumpToPage(group);
+      pager.jumpToPage(
+        _groupIndex(details, group, _groupPagerKey?.$2 ?? false),
+      );
     }
     _revealGroupChip(group);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -472,7 +506,7 @@ class _DetailPageState extends State<DetailPage> {
         position.ensureVisible(
           box,
           alignment: 0.3,
-          duration: const Duration(milliseconds: 180),
+          duration: Motion.of(target, Motion.short),
           curve: Curves.easeOut,
         ),
       );
@@ -559,70 +593,516 @@ class _DetailPageState extends State<DetailPage> {
     child: child,
   );
 
+  PreferredSizeWidget _phoneAppBar(DramaDetails details, double height) {
+    final colors = Theme.of(context).colorScheme;
+    return AppBar(
+      toolbarHeight: height,
+      titleSpacing: 0,
+      backgroundColor: WidgetStateColor.resolveWith(
+        (states) => states.contains(WidgetState.scrolledUnder)
+            ? colors.surfaceContainer.withValues(alpha: 0.96)
+            : Colors.transparent,
+      ),
+      title: ValueListenableBuilder<bool>(
+        valueListenable: _phoneBarTitle,
+        builder: (context, shown, _) => ExcludeSemantics(
+          excluding: !shown,
+          child: AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: Motion.of(context, Motion.short),
+            curve: Motion.standard,
+            child: Text(
+              details.drama.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        IconButton(
+          tooltip: tr('更新剧集信息'),
+          onPressed: details.loading ? null : _refresh,
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  void _previewCover(Drama drama) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.9),
+      builder: (context) => GestureDetector(
+        onTap: () => Navigator.pop(context),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Stack(
+              children: [
+                Center(
+                  child: InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: AspectRatio(
+                        aspectRatio:
+                            CoverAspectCache.instance.ofDrama(drama) ??
+                            CoverAspectCache.instance.aspectForSource(
+                              drama.source,
+                            ),
+                        child: DramaCover(
+                          drama: drama,
+                          radius: 16,
+                          fit: BoxFit.contain,
+                          details: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 12,
+                  top: 8,
+                  child: IconButton.filledTonal(
+                    tooltip: tr('关闭'),
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _phoneInfoPills(Drama drama) {
+    final colors = Theme.of(context).colorScheme;
+    final pills = <Widget>[
+      _InfoPill(
+        label: SourceSite.byId(drama.source).name,
+        background: colors.secondaryContainer,
+        foreground: colors.onSecondaryContainer,
+      ),
+      if (drama.score.isNotEmpty)
+        _InfoPill(
+          icon: Icons.star_rounded,
+          label: drama.score,
+          background: const Color(0x29FFC542),
+          foreground: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFFFFD15C)
+              : const Color(0xFF795200),
+        ),
+      if (drama.episodes > 0) _InfoPill(label: tr('共 {0} 集', [drama.episodes])),
+      if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
+        _InfoPill(label: drama.releaseLabel),
+      if (drama.category.isNotEmpty) _InfoPill(label: drama.category),
+      if (drama.vip) const VipBadge(),
+      if (drama.source == 'huangdou')
+        _InfoPill(
+          label: drama.vipStatus == null
+              ? tr('VIP 状态待补齐')
+              : drama.vip
+              ? tr('VIP 内容')
+              : tr('免费内容'),
+        ),
+    ];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: pills,
+    );
+  }
+
+  Widget _phoneHeroHeader(DramaDetails details, _Metrics m) {
+    final drama = details.drama;
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: CoverAspectCache.instance,
+      builder: (context, _) {
+        final orientation = CoverAspectCache.instance.orientationOfDrama(drama);
+        final title = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Text(
+              drama.title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: m.title,
+                fontWeight: FontWeight.w800,
+                height: 1.25,
+                letterSpacing: -0.2,
+              ),
+            ),
+            TranslatedText(
+              drama.title,
+              maxLines: 2,
+              style: TextStyle(
+                fontSize: m.meta,
+                height: 1.4,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: _phoneInfoPills(drama),
+            ),
+            if (_stats(drama, m) case final stats?)
+              Padding(padding: const EdgeInsets.only(top: 2), child: stats),
+          ],
+        );
+
+        Widget coverBox(Widget child) => DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x40000000),
+                blurRadius: 22,
+                offset: Offset(0, 8),
+              ),
+            ],
+          ),
+          child: FocusRing(
+            radius: 14,
+            child: Tooltip(
+              message: tr('查看封面'),
+              child: InkWell(
+                onTap: () => _previewCover(drama),
+                borderRadius: BorderRadius.circular(14),
+                child: child,
+              ),
+            ),
+          ),
+        );
+
+        if (orientation == CoverOrientation.landscape) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 16,
+            children: [
+              coverBox(
+                AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: DramaCover(
+                    drama: drama,
+                    radius: 16,
+                    details: false,
+                    smartFill: true,
+                  ),
+                ),
+              ),
+              _enter(0, title),
+            ],
+          );
+        }
+
+        final coverSize = orientation == CoverOrientation.square
+            ? const Size(124, 124)
+            : const Size(118, 177);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 16,
+          children: [
+            coverBox(
+              SizedBox.fromSize(
+                size: coverSize,
+                child: DramaCover(
+                  drama: drama,
+                  radius: 14,
+                  details: false,
+                  smartFill: true,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: _enter(0, title),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget? _phoneProgressCard(DramaDetails details) {
+    final watch = details.watch;
+    final current = details.currentIndex;
+    if (watch == null || current == null) return null;
+    final colors = Theme.of(context).colorScheme;
+    final total = details.episodes.length;
+    final resume = details.episodes[details.resumeIndex].number;
+    final done = watch.finished && current == total - 1;
+    final ratio = (current + 1) / total;
+    final percent = (ratio * 100).round();
+    return Material(
+      color: colors.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _ready ? () => _play(details.resumeIndex, resume: true) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          child: Column(
+            spacing: 10,
+            children: [
+              Row(
+                spacing: 10,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      size: 20,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(
+                          done ? tr('已看完') : tr('继续播放 · 第 {0} 集', [resume]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                        Text(
+                          tr('看到第 {0} 集 · 共 {1} 集', [watch.episode, total]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '$percent%',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: colors.primary,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 4,
+                  backgroundColor: colors.surfaceContainerHighest,
+                  stopIndicatorColor: Colors.transparent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _phoneEpisodeHeader(DramaDetails details, _Metrics m) {
+    final colors = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _episodeTitle(details, m),
+        if (details.episodes.length > 1)
+          TextButton.icon(
+            onPressed: () => _toggleReverseEpisodes(details),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              foregroundColor: _reverseEpisodes
+                  ? colors.primary
+                  : colors.onSurfaceVariant,
+            ),
+            icon: const Icon(Icons.swap_vert_rounded, size: 18),
+            label: Text(
+              _reverseEpisodes ? tr('倒序') : tr('正序'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        if (details.currentIndex case final current?)
+          TextButton.icon(
+            onPressed: () => _locate(current),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            icon: const Icon(Icons.my_location_rounded, size: 16),
+            label: Text(
+              tr('定位当前'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _phoneActions(DramaDetails details, _Metrics m) {
+    final colors = Theme.of(context).colorScheme;
+    final drama = details.drama;
+    final actions = [
+      FocusRing(
+        radius: m.button / 2,
+        child: Material(
+          color: colors.surfaceContainerHighest,
+          shape: const CircleBorder(),
+          child: FollowIcon(
+            store: widget.store,
+            drama: drama,
+            color: colors.onSurfaceVariant,
+            activeColor: colors.primary,
+            extent: m.button,
+          ),
+        ),
+      ),
+      if (widget.store.canManageOtherFollows)
+        FocusRing(
+          radius: m.button / 2,
+          child: IconButton.filledTonal(
+            tooltip: tr('为其他用户追剧'),
+            onPressed: () => _manageOtherFollows(drama),
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(m.button),
+              backgroundColor: colors.surfaceContainerHighest,
+            ),
+            icon: const Icon(Icons.group_add_outlined, size: 21),
+          ),
+        ),
+      if (_canDownload)
+        FocusRing(
+          radius: m.button / 2,
+          child: IconButton.filledTonal(
+            tooltip: tr('下载选集'),
+            onPressed: _ready ? _download : null,
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(m.button),
+              backgroundColor: colors.surfaceContainerHighest,
+            ),
+            icon: const Icon(Icons.download_rounded, size: 22),
+          ),
+        ),
+    ];
+    final play = _playButton(details, m);
+    const gap = 8.0;
+    final textSize = MediaQuery.textScalerOf(context).scale(m.buttonText);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final remaining =
+            constraints.maxWidth - actions.length * (m.button + gap);
+        if (remaining < 72 + 4 * textSize) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: [
+              play,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: gap,
+                runSpacing: gap,
+                children: actions,
+              ),
+            ],
+          );
+        }
+        return Row(spacing: gap, children: [...actions, Expanded(child: play)]);
+      },
+    );
+  }
+
   Widget _phonePage(DramaDetails details) {
     const m = _phone;
+    final colors = Theme.of(context).colorScheme;
     final padding = MediaQuery.paddingOf(context);
     final top = padding.top + kToolbarHeight;
     final left = padding.left;
     final right = padding.right;
     final drama = details.drama;
+    final progressCard = _phoneProgressCard(details);
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: _appBar(details, kToolbarHeight),
+      appBar: _phoneAppBar(details, kToolbarHeight),
       body: PullRefresh(
         edgeOffset: top,
         onRefresh: _refresh,
         child: CustomScrollView(
+          controller: _phoneScroll,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
               child: _withBackdrop(
                 drama,
-                top + 250,
+                top + 280,
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                    20 + left,
-                    top + 4,
-                    20 + right,
+                    16 + left,
+                    top + 6,
+                    16 + right,
                     0,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 16,
-                        children: [
-                          _cover(drama, m),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: _enter(
-                                0,
-                                _followingHeadline(details, m, 6),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_stats(drama, m) case final stats?)
+                      _phoneHeroHeader(details, m),
+                      if (progressCard != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 14),
-                          child: _enter(1, stats),
+                          child: _enter(1, progressCard),
                         ),
                       if (_tags(drama, m) case final tags?)
                         Padding(
-                          padding: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.only(top: 12),
                           child: _enter(2, tags),
                         ),
                       if (drama.description.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: _enter(3, _description(drama, m)),
+                          child: _enter(
+                            3,
+                            Material(
+                              color: colors.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(14),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: _description(drama, m),
+                              ),
+                            ),
+                          ),
                         ),
                       if (details.warning.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.only(top: 4),
+                          padding: const EdgeInsets.only(top: 8),
                           child: _warning(details.warning, m),
                         ),
                     ],
@@ -645,28 +1125,66 @@ class _DetailPageState extends State<DetailPage> {
             else ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(20 + left, 8, 8 + right, 0),
-                  child: _episodeHeader(details, m),
+                  padding: EdgeInsets.fromLTRB(16 + left, 14, 8 + right, 2),
+                  child: _phoneEpisodeHeader(details, m),
                 ),
               ),
               if (details.groupCount > 1)
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: m.chip + 2,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.fromLTRB(20 + left, 2, 20 + right, 0),
-                      itemCount: details.groupCount,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, group) =>
-                          _groupChip(details, m, group),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: left,
+                      right: 12 + right,
+                      top: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Row(
+                              spacing: 8,
+                              children: [
+                                for (var i = 0; i < details.groupCount; i++)
+                                  _groupChip(
+                                    details,
+                                    m,
+                                    _groupIndex(details, i, _reverseEpisodes),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Builder(
+                          builder: (anchor) => IconButton(
+                            tooltip: tr('选集分段'),
+                            onPressed: () => unawaited(
+                              _openGroupPicker(
+                                anchor,
+                                details,
+                                reversed: _reverseEpisodes,
+                              ),
+                            ),
+                            style: IconButton.styleFrom(
+                              foregroundColor: colors.onSurfaceVariant,
+                            ),
+                            icon: const Icon(Icons.apps_rounded, size: 20),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(left, 12, right, 24),
+                padding: EdgeInsets.fromLTRB(left, 12, right, 28),
                 sliver: SliverToBoxAdapter(
-                  child: _swipeGroups(details, m, gutter: 20),
+                  child: _swipeGroups(
+                    details,
+                    m,
+                    gutter: 16,
+                    reversed: _reverseEpisodes,
+                  ),
                 ),
               ),
             ],
@@ -677,30 +1195,21 @@ class _DetailPageState extends State<DetailPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           DockedPlaybackBar(store: widget.store),
-          Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              border: Border(
+                top: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.45),
+                  width: 0.5,
+                ),
+              ),
+            ),
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    if (_canDownload)
-                      FocusRing(
-                        radius: m.button / 2,
-                        child: IconButton.filledTonal(
-                          tooltip: tr('下载选集'),
-                          onPressed: _ready ? _download : null,
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(m.button),
-                          ),
-                          icon: const Icon(Icons.download_rounded),
-                        ),
-                      ),
-                    Expanded(child: _playButton(details, m)),
-                  ],
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: _phoneActions(details, m),
               ),
             ),
           ),
@@ -1301,14 +1810,14 @@ class _DetailPageState extends State<DetailPage> {
       tr('{0} 集', [details.episodes.length]),
       if (current != null) tr('当前第 {0} 集', [details.episodes[current].number]),
     ].join(' · ');
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           tr('选集'),
           style: TextStyle(fontSize: m.section, fontWeight: FontWeight.w700),
         ),
-        const SizedBox(width: 8),
         Text(
           summary,
           style: TextStyle(
@@ -1407,19 +1916,25 @@ class _DetailPageState extends State<DetailPage> {
 
   Future<void> _openGroupPicker(
     BuildContext anchor,
-    DramaDetails details,
-  ) async {
+    DramaDetails details, {
+    bool reversed = false,
+  }) async {
+    final dramaId = details.drama.id;
+    final groups = List.generate(
+      details.groupCount,
+      (i) => _groupIndex(details, i, reversed),
+    );
     final picked = await showChoicePanel<int>(
       context: anchor,
       title: tr('选集分段'),
       selected: details.group,
       grid: ChoiceGrid.categories,
       options: [
-        for (var group = 0; group < details.groupCount; group++)
+        for (final group in groups)
           ChoiceOption(group, details.groupLabel(group)),
       ],
     );
-    if (!mounted || picked == null) return;
+    if (!mounted || picked == null || details.drama.id != dramaId) return;
     _swipeTo(details, picked);
   }
 
@@ -1428,26 +1943,37 @@ class _DetailPageState extends State<DetailPage> {
     label: details.groupLabel(group),
     selected: group == details.group,
     metrics: m,
-    onPressed: () => details.selectGroup(group),
+    onPressed: () => _swipeTo(details, group),
   );
 
-  PageController _groupPagerFor(DramaDetails details) {
-    final drama = details.drama.id;
+  PageController _groupPagerFor(DramaDetails details, bool reversed) {
+    final key = (details.drama.id, reversed);
     final pager = _groupPager;
-    if (pager != null && drama == _groupPagerDrama) return pager;
+    if (pager != null && key == _groupPagerKey) return pager;
     if (pager != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => pager.dispose());
     }
-    _groupPagerDrama = drama;
+    _groupPagerKey = key;
     _groupTarget = null;
     _groupDragging = false;
-    return _groupPager = PageController(initialPage: details.group);
+    return _groupPager = PageController(
+      initialPage: _groupIndex(details, details.group, reversed),
+      keepPage: false,
+    );
   }
 
-  Widget _swipeGroups(DramaDetails details, _Metrics m, {double gutter = 0}) {
-    final pager = _groupPagerFor(details);
+  Widget _swipeGroups(
+    DramaDetails details,
+    _Metrics m, {
+    double gutter = 0,
+    bool reversed = false,
+  }) {
+    final pager = _groupPagerFor(details, reversed);
     final group = details.group;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _followGroup(group));
+    final targetPage = _groupIndex(details, group, reversed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_groupPager, pager)) _followGroup(targetPage);
+    });
     final extent = _cellExtent(details, m);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1456,14 +1982,16 @@ class _DetailPageState extends State<DetailPage> {
           m,
           constraints.maxWidth - gutter * 2,
         );
-        double heightOf(int group) {
-          final rows = (details.episodesIn(group).length / columns).ceil();
+        double heightOf(int page) {
+          final resolvedGroup = _groupIndex(details, page, reversed);
+          final rows = (details.episodesIn(resolvedGroup).length / columns)
+              .ceil();
           return rows * extent + math.max(0, rows - 1) * m.cellGap;
         }
 
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) =>
-              _groupScrolled(notification, details),
+              _groupScrolled(notification, details, reversed: reversed),
           child: AnimatedBuilder(
             animation: pager,
             builder: (context, child) {
@@ -1471,8 +1999,8 @@ class _DetailPageState extends State<DetailPage> {
                   pager.hasClients &&
                       pager.positions.length == 1 &&
                       pager.position.hasContentDimensions
-                  ? pager.page ?? group.toDouble()
-                  : group.toDouble();
+                  ? pager.page ?? targetPage.toDouble()
+                  : targetPage.toDouble();
               final last = details.groupCount - 1;
               final low = page.floor().clamp(0, last);
               final high = (low + 1).clamp(0, last);
@@ -1482,17 +2010,27 @@ class _DetailPageState extends State<DetailPage> {
               );
             },
             child: PageView.builder(
-              key: ValueKey(details.drama.id),
+              key: ValueKey((details.drama.id, reversed)),
               controller: pager,
               itemCount: details.groupCount,
-              itemBuilder: (context, group) => OverflowBox(
-                alignment: Alignment.topCenter,
-                maxHeight: double.infinity,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: gutter),
-                  child: _groupRows(details, m, group, columns, extent),
-                ),
-              ),
+              itemBuilder: (context, page) {
+                final resolvedGroup = _groupIndex(details, page, reversed);
+                return OverflowBox(
+                  alignment: Alignment.topCenter,
+                  maxHeight: double.infinity,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: gutter),
+                    child: _groupRows(
+                      details,
+                      m,
+                      resolvedGroup,
+                      columns,
+                      extent,
+                      reversed: reversed,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         );
@@ -1500,7 +2038,11 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  bool _groupScrolled(ScrollNotification notification, DramaDetails details) {
+  bool _groupScrolled(
+    ScrollNotification notification,
+    DramaDetails details, {
+    bool reversed = false,
+  }) {
     if (notification.depth != 0 ||
         notification.metrics.axis != Axis.horizontal) {
       return false;
@@ -1511,8 +2053,18 @@ class _DetailPageState extends State<DetailPage> {
       _groupTarget = null;
     } else if (notification is ScrollEndNotification && _groupDragging) {
       _groupDragging = false;
-      final page = _groupPager?.page?.round();
-      if (page != null && page != details.group) _swipeTo(details, page);
+      final pager = _groupPager;
+      final page = pager != null && pager.hasClients
+          ? pager.page?.round()
+          : null;
+      if (page != null) {
+        final group = _groupIndex(details, page, reversed);
+        if (group >= 0 &&
+            group < details.groupCount &&
+            group != details.group) {
+          _swipeTo(details, group);
+        }
+      }
     }
     return false;
   }
@@ -1525,6 +2077,11 @@ class _DetailPageState extends State<DetailPage> {
     final page = pager.page;
     if (page == null || _groupTarget == group) return;
     if ((page - group).abs() < .01) return;
+    final duration = Motion.of(context, Motion.long);
+    if (duration == Duration.zero) {
+      pager.jumpToPage(group);
+      return;
+    }
     final from = page.round();
     if ((group - from).abs() > 1) {
       pager.jumpToPage(group > from ? group - 1 : group + 1);
@@ -1532,13 +2089,11 @@ class _DetailPageState extends State<DetailPage> {
     _groupTarget = group;
     unawaited(
       pager
-          .animateToPage(
-            group,
-            duration: Motion.of(context, Motion.long),
-            curve: Motion.standard,
-          )
+          .animateToPage(group, duration: duration, curve: Motion.standard)
           .whenComplete(() {
-            if (_groupTarget == group) _groupTarget = null;
+            if (identical(_groupPager, pager) && _groupTarget == group) {
+              _groupTarget = null;
+            }
           }),
     );
   }
@@ -1584,7 +2139,13 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   int _columnsFor(DramaDetails details, _Metrics m, double width) {
-    if (!episodesNamed(details.episodes)) return m.columnsFor(width);
+    if (!episodesNamed(details.episodes)) {
+      if (m.columns == 0) return m.columnsFor(width);
+      return ((width + m.cellGap) / (48 + m.cellGap)).floor().clamp(
+        1,
+        m.columns,
+      );
+    }
     return math.max(1, ((width + m.cellGap) / (280 + m.cellGap)).floor());
   }
 
@@ -1623,13 +2184,17 @@ class _DetailPageState extends State<DetailPage> {
     _Metrics m,
     int group,
     int columns,
-    double extent,
-  ) {
+    double extent, {
+    bool reversed = false,
+  }) {
     final current = details.currentIndex;
     final start = group * episodeGroupSize;
     final episodes = details.episodesIn(group);
     final named = episodesNamed(details.episodes);
-    Widget cell(int offset) {
+    Widget cell(int displayOffset) {
+      final offset = reversed
+          ? episodes.length - 1 - displayOffset
+          : displayOffset;
       final index = start + offset;
       final episode = episodes[offset];
       return _EpisodeCell(
@@ -1665,6 +2230,50 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _InfoPill extends StatelessWidget {
+  const _InfoPill({
+    required this.label,
+    this.icon,
+    this.background,
+    this.foreground,
+  });
+  final String label;
+  final IconData? icon;
+  final Color? background;
+  final Color? foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final fg = foreground ?? colors.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: background ?? colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 3,
+        children: [
+          if (icon case final icon?) Icon(icon, size: 13, color: fg),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+                color: fg,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1763,6 +2372,8 @@ class _EpisodeCell extends StatelessWidget {
       radius: metrics.cellRadius,
       child: Semantics(
         button: true,
+        selected: current,
+        onTap: onPressed,
         label: [
           named ? episode.label : tr('第 {0} 集', [episode.number]),
           if (episode.vip) 'VIP',
@@ -1770,7 +2381,15 @@ class _EpisodeCell extends StatelessWidget {
         excludeSemantics: true,
         child: Material(
           color: current ? colors.primaryContainer : colors.surfaceContainer,
-          borderRadius: radius,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: current
+                ? BorderSide(
+                    color: colors.primary.withValues(alpha: 0.7),
+                    width: 1.5,
+                  )
+                : BorderSide.none,
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
@@ -1787,16 +2406,39 @@ class _EpisodeCell extends StatelessWidget {
                     ),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        episode.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style,
+                      child: Row(
+                        spacing: 6,
+                        children: [
+                          if (current)
+                            Icon(
+                              Icons.play_arrow_rounded,
+                              size: 16,
+                              color: colors.primary,
+                            ),
+                          Expanded(
+                            child: Text(
+                              episode.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: style,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   )
                 else
                   Center(child: Text('${episode.number}', style: style)),
+                if (current && !named)
+                  Positioned(
+                    right: 4,
+                    bottom: 3,
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      size: 13,
+                      color: colors.primary,
+                    ),
+                  ),
                 if (episode.vip)
                   Positioned(
                     right: 5,

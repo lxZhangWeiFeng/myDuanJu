@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../app_scope.dart';
@@ -148,7 +149,12 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                                   selected: option.value == widget.selected,
                                   fontSize: fontSize,
                                   padding: padding,
-                                  onTap: () => widget.onSelected(option.value),
+                                  onTap: () {
+                                    if (option.value != widget.selected) {
+                                      HapticFeedback.selectionClick();
+                                    }
+                                    widget.onSelected(option.value);
+                                  },
                                 ),
                               ),
                           ],
@@ -317,11 +323,12 @@ class _PagerIndicator extends CustomPainter {
     final to = _rect(low + 1) ?? from;
     if (from == null || to == null) return;
     final rect = Rect.lerp(from, to, page - low)!;
+    final width = rect.width * 0.65;
+    final left = rect.left + (rect.width - width) / 2;
     canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTWH(rect.left, size.height - 3, rect.width, 3),
-        topLeft: const Radius.circular(3),
-        topRight: const Radius.circular(3),
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(left, size.height - 4.5, width, 3.5),
+        const Radius.circular(999),
       ),
       Paint()..color = color,
     );

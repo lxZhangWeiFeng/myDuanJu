@@ -9,6 +9,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
+import 'cover_image.dart';
 import 'drama_tile.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
@@ -39,19 +40,37 @@ double dramaTileWidth(BuildContext context, double width) {
   return _tileWidth(width, columns, spacing);
 }
 
+PhoneListLayout phoneLayoutForAspect(PhoneListLayout layout, double aspectRatio) =>
+    layout == PhoneListLayout.threeColumns && aspectRatio > 1.18
+    ? PhoneListLayout.twoColumns
+    : layout;
+
 SliverGridDelegateWithFixedCrossAxisCount _posterGridDelegate(
   BuildContext context,
   double width,
-  PhoneListLayout? layout,
-) {
-  final (defaultColumns, spacing, runSpacing) = _gridLayout(context, width);
-  final columns = layout == PhoneListLayout.twoColumns ? 2 : defaultColumns;
+  PhoneListLayout? layout, {
+  double aspectRatio = 2 / 3,
+}) {
+  final (defaultColumns, defaultSpacing, runSpacing) = _gridLayout(
+    context,
+    width,
+  );
+  final columns =
+      layout != null &&
+          phoneLayoutForAspect(layout, aspectRatio) == PhoneListLayout.twoColumns
+      ? 2
+      : defaultColumns;
+  final spacing = layout != null && columns == 2 ? 12.0 : defaultSpacing;
   final tile = _tileWidth(width, columns, spacing);
   return SliverGridDelegateWithFixedCrossAxisCount(
     crossAxisCount: columns,
     crossAxisSpacing: spacing,
     mainAxisSpacing: runSpacing,
-    mainAxisExtent: DramaTile.extentFor(context, tile),
+    mainAxisExtent: DramaTile.extentFor(
+      context,
+      tile,
+      aspectRatio: aspectRatio,
+    ),
   );
 }
 
@@ -100,58 +119,80 @@ class DramaSliverGrid extends StatelessWidget {
   final bool showScore;
 
   @override
-  Widget build(BuildContext context) {
-    final layout = AppScope.isMobilePhone(context) ? phoneLayout : null;
-    final asCard = layout == PhoneListLayout.cards;
-    final grid = asCard ? null : _posterGridDelegate(context, width, layout);
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: CoverAspectCache.instance.sourceChanges,
+    builder: (context, _) {
+      final layout = AppScope.isMobilePhone(context) ? phoneLayout : null;
+      final asCard = layout == PhoneListLayout.cards;
+      final sourceId = items.isEmpty ? '' : items.first.source;
+      final uniformSource =
+          sourceId.isNotEmpty && items.every((item) => item.source == sourceId);
+      final aspectRatio = layout != null && uniformSource
+          ? CoverAspectCache.instance.aspectForSource(sourceId)
+          : 2 / 3;
+      final grid = asCard
+          ? null
+          : _posterGridDelegate(
+              context,
+              width,
+              layout,
+              aspectRatio: aspectRatio,
+            );
 
-    Widget itemBuilder(BuildContext context, int index) {
-      final drama = items[index];
-      final tile = Focus(
-        key: ValueKey(drama.id),
-        canRequestFocus: false,
-        skipTraversal: true,
-        onKeyEvent: grid == null
-            ? null
-            : (_, event) =>
-                  wrapGridRow(index, grid.crossAxisCount, items.length, event),
-        child: DramaTile(
-          drama: drama,
-          rank: rankOf?.call(drama),
-          watched: watchedOf?.call(drama) ?? false,
-          autofocus: autofocus && index == 0,
-          showScore: showScore,
-          exploreBlur: exploreBlur,
-          asCard: asCard,
-          coverFit: layout == null ? BoxFit.cover : BoxFit.contain,
-          onTap: () => onOpen(drama),
-          onMore: onMore == null ? null : () => onMore!(drama),
-        ),
-      );
-      final played = entered;
-      if (played == null) return tile;
-      return EnterOnce(
-        key: ValueKey(drama.id),
-        id: drama.id,
-        played: played,
-        index: index,
-        child: tile,
-      );
-    }
+      Widget itemBuilder(BuildContext context, int index) {
+        final drama = items[index];
+        final tile = Focus(
+          key: ValueKey(drama.id),
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: grid == null
+              ? null
+              : (_, event) => wrapGridRow(
+                  index,
+                  grid.crossAxisCount,
+                  items.length,
+                  event,
+                ),
+          child: DramaTile(
+            drama: drama,
+            rank: rankOf?.call(drama),
+            watched: watchedOf?.call(drama) ?? false,
+            autofocus: autofocus && index == 0,
+            showScore: showScore,
+            exploreBlur: exploreBlur,
+            asCard: asCard,
+            coverAspectRatio: asCard
+                ? CoverAspectCache.instance.aspectForSource(drama.source)
+                : aspectRatio,
+            onTap: () => onOpen(drama),
+            onMore: onMore == null ? null : () => onMore!(drama),
+          ),
+        );
+        final played = entered;
+        if (played == null) return tile;
+        return EnterOnce(
+          key: ValueKey(drama.id),
+          id: drama.id,
+          played: played,
+          index: index,
+          child: tile,
+        );
+      }
 
-    if (grid == null) {
-      return SliverList.separated(
+      if (grid == null) {
+        return SliverList.separated(
+          itemCount: items.length,
+          itemBuilder: itemBuilder,
+          separatorBuilder: (_, _) => const SizedBox(height: _cardSpacing),
+        );
+      }
+      return SliverGrid.builder(
+        gridDelegate: grid,
         itemCount: items.length,
         itemBuilder: itemBuilder,
-        separatorBuilder: (_, _) => const SizedBox(height: _cardSpacing),
       );
-    }
-    return SliverGrid.builder(
-      gridDelegate: grid,
-      itemCount: items.length,
-      itemBuilder: itemBuilder,
-    );
-  }
+    },
+  );
 }
 
 class AutoLoadMore extends StatefulWidget {
@@ -297,9 +338,11 @@ class DramaGridSkeleton extends StatefulWidget {
     super.key,
     required this.padding,
     required this.phoneLayout,
+    this.sourceId,
   });
   final EdgeInsets padding;
   final PhoneListLayout phoneLayout;
+  final String? sourceId;
 
   @override
   State<DramaGridSkeleton> createState() => _DramaGridSkeletonState();
@@ -345,10 +388,21 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
           final layout = AppScope.isMobilePhone(context)
               ? widget.phoneLayout
               : null;
+          final sourceId = widget.sourceId;
+          final aspectRatio = layout != null && sourceId != null
+              ? CoverAspectCache.instance.aspectForSource(sourceId)
+              : 2 / 3;
           final grid = layout == PhoneListLayout.cards
               ? null
-              : _posterGridDelegate(context, width, layout);
-          final extent = grid?.mainAxisExtent ?? DramaCardLayout.minimumExtent;
+              : _posterGridDelegate(
+                  context,
+                  width,
+                  layout,
+                  aspectRatio: aspectRatio,
+                );
+          final extent =
+              grid?.mainAxisExtent ??
+              DramaCardLayout.minimumExtentFor(aspectRatio);
           final runSpacing = grid?.mainAxisSpacing ?? _cardSpacing;
           final rows = constraints.hasBoundedHeight
               ? ((constraints.maxHeight - padding.vertical) /
@@ -365,8 +419,11 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
                     physics: const NeverScrollableScrollPhysics(),
                     padding: padding,
                     itemCount: rows,
-                    itemBuilder: (context, _) =>
-                        _SkeletonTile(fill: fill, asCard: true),
+                    itemBuilder: (context, _) => _SkeletonTile(
+                      fill: fill,
+                      asCard: true,
+                      aspectRatio: aspectRatio,
+                    ),
                     separatorBuilder: (_, _) =>
                         const SizedBox(height: _cardSpacing),
                   )
@@ -376,7 +433,8 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
                     padding: padding,
                     gridDelegate: grid,
                     itemCount: rows * grid.crossAxisCount,
-                    itemBuilder: (context, _) => _SkeletonTile(fill: fill),
+                    itemBuilder: (context, _) =>
+                        _SkeletonTile(fill: fill, aspectRatio: aspectRatio),
                   ),
           );
         },
@@ -386,9 +444,14 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
 }
 
 class _SkeletonTile extends StatelessWidget {
-  const _SkeletonTile({required this.fill, this.asCard = false});
+  const _SkeletonTile({
+    required this.fill,
+    this.asCard = false,
+    this.aspectRatio = 2 / 3,
+  });
   final Color fill;
   final bool asCard;
+  final double aspectRatio;
 
   @override
   Widget build(BuildContext context) {
@@ -426,6 +489,7 @@ class _SkeletonTile extends StatelessWidget {
           borderRadius: DramaCardLayout.borderRadius,
         ),
         child: DramaCardLayout(
+          coverAspectRatio: aspectRatio,
           cover: cover,
           info: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -438,7 +502,7 @@ class _SkeletonTile extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AspectRatio(aspectRatio: 2 / 3, child: cover),
+        AspectRatio(aspectRatio: aspectRatio, child: cover),
         const SizedBox(height: 9),
         bar(title, .9),
         bar(title, .6),

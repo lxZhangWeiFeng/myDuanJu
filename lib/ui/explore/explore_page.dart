@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../content_translation.dart';
@@ -17,6 +18,7 @@ import '../detail/detail_page.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
+import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -154,6 +156,40 @@ class ExplorePageState extends State<ExplorePage> {
     openSearch(context, widget.store, source, query: query);
   }
 
+  Widget _phoneLayoutButton(String sourceId) => ListenableBuilder(
+    listenable: CoverAspectCache.instance.sourceChanges,
+    builder: (context, _) {
+      final layout = phoneLayoutForAspect(
+        widget.store.phoneListLayout,
+        CoverAspectCache.instance.aspectForSource(sourceId),
+      );
+      final (icon, label) = switch (layout) {
+        PhoneListLayout.threeColumns => (Icons.grid_on_rounded, tr('三列海报')),
+        PhoneListLayout.twoColumns => (Icons.grid_view_rounded, tr('两列海报')),
+        PhoneListLayout.cards => (Icons.view_agenda_outlined, tr('单列卡片')),
+      };
+      return BarButton(
+        icon: icon,
+        tooltip: '${tr('手机列表布局')} · $label',
+        onPressed: () => _cyclePhoneLayout(layout),
+      );
+    },
+  );
+
+  Future<void> _cyclePhoneLayout(PhoneListLayout layout) async {
+    HapticFeedback.selectionClick();
+    final layouts = PhoneListLayout.values;
+    final current = layouts.indexOf(layout);
+    final next = layouts[(current + 1) % layouts.length];
+    try {
+      await widget.store.setPhoneListLayout(next);
+    } catch (failure) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$failure')));
+    }
+  }
+
   void _resetScroll(ExploreFeed explore, {required bool deferred}) {
     final source = '${explore.source?.id}|';
     final shown = '$source${explore.tab.id}';
@@ -264,6 +300,8 @@ class ExplorePageState extends State<ExplorePage> {
                           ),
                     ],
                     actions: [
+                      if (AppScope.isMobilePhone(context))
+                        _phoneLayoutButton(source.id),
                       if (desktop)
                         BarButton(
                           icon: Icons.refresh_rounded,
@@ -445,6 +483,7 @@ class ExplorePageState extends State<ExplorePage> {
         key: const ValueKey('loading'),
         padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
         phoneLayout: widget.store.phoneListLayout,
+        sourceId: _explore?.source?.id,
       );
     }
     if (feed.error.isNotEmpty) {
