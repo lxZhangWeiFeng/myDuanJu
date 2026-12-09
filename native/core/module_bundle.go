@@ -19,7 +19,7 @@ const (
 	moduleBundleBytes         = 64 << 20
 	moduleBundleExpandedBytes = 128 << 20
 	moduleBundleEntries       = 4096
-	moduleBundleItems         = 100
+	moduleBundleItems         = 400
 )
 
 type nativeModuleBundleItem struct {

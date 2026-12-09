@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,42 @@ func TestModuleBundleInstallsOnlySelected(t *testing.T) {
 	}
 	if nativeSourceAvailable(a.Module.ID) || !nativeSourceAvailable(b.Module.ID) {
 		t.Fatal("only the selected source should be available")
+	}
+}
+
+func TestModuleBundleCandidateLimit(t *testing.T) {
+	manifest, code := moduleBundleFixture(t)
+	files := make(map[string]string)
+	for i := range 400 {
+		id := fmt.Sprintf("bundle-limit-%d", i)
+		files[id+"/"+moduleManifest] = strings.ReplaceAll(manifest, "jsexample", id)
+		files[id+"/"+moduleEntry] = code
+	}
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}}, cacheDirectory: t.TempDir()}
+	ctx := context.Background()
+	items, err := engine.prepareModuleBundle(ctx, testModulePackage(t, "", files))
+	if err != nil || len(items) != 400 {
+		t.Fatalf("400 candidates: got %d items, %v", len(items), err)
+	}
+	tokens := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Module == nil || item.Module.Token == "" || item.Error != "" {
+			t.Fatalf("invalid candidate: %+v", item)
+		}
+		tokens = append(tokens, item.Module.Token)
+	}
+	if err := engine.discardModulePackages(tokens); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := os.ReadDir(filepath.Join(engine.cacheDirectory, modulePackageFolder))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("discarded stages = %v, %v", staged, err)
+	}
+
+	files["overflow/"+moduleManifest] = manifest
+	files["overflow/"+moduleEntry] = code
+	if _, err := engine.prepareModuleBundle(ctx, testModulePackage(t, "", files)); err == nil || err.Error() != "压缩包内候选站源超过 400 个" {
+		t.Fatalf("401 candidates: %v", err)
 	}
 }
 
