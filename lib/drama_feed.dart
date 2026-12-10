@@ -25,9 +25,10 @@ class DramaFeed extends ChangeNotifier {
   bool get hasMore => _hasMore;
   String get error => _error;
   bool get canLoadMore =>
-      _hasMore && !_loading && !_loadingMore && _error.isEmpty;
+      !_disposed && _hasMore && !_loading && !_loadingMore && _error.isEmpty;
 
   Future<void> reload({bool force = false}) async {
+    if (_disposed) return;
     final generation = ++_generation;
     _loading = true;
     _loadingMore = false;
@@ -52,7 +53,7 @@ class DramaFeed extends ChangeNotifier {
   }
 
   Future<void> loadMore() async {
-    if (_loading || _loadingMore || !_hasMore) return;
+    if (_disposed || _loading || _loadingMore || !_hasMore) return;
     final generation = ++_generation;
     _loadingMore = true;
     _error = '';

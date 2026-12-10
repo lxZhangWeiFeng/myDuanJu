@@ -341,6 +341,7 @@ abstract class AppRepository {
     String category = '',
     String lane = '',
     bool force = false,
+    Duration? timeout,
   });
   Future<CatalogPage> cached(String source, {String category = ''});
   Future<CoverAsset> cover(Drama drama, {bool force = false});
@@ -395,8 +396,9 @@ class NativeRepository extends AppRepository {
 
   Future<Map<String, dynamic>> _read(
     String scope,
-    Map<String, dynamic> input,
-  ) async {
+    Map<String, dynamic> input, {
+    Duration? timeout,
+  }) async {
     final sequence = ++_readSequence;
     _activeReads[scope] = sequence;
     try {
@@ -404,7 +406,7 @@ class NativeRepository extends AppRepository {
         ...input,
         'session': '$_readOwner:$scope',
         'sequence': sequence,
-      });
+      }, timeout: timeout);
     } finally {
       if (_activeReads[scope] == sequence) _activeReads.remove(scope);
     }
@@ -925,7 +927,10 @@ class NativeRepository extends AppRepository {
     return false;
   }
 
-  Future<Map<String, dynamic>> _call(Map<String, dynamic> input) async {
+  Future<Map<String, dynamic>> _call(
+    Map<String, dynamic> input, {
+    Duration? timeout,
+  }) async {
     try {
       final action = input['action'] as String;
       final unrestricted =
@@ -1002,17 +1007,18 @@ class NativeRepository extends AppRepository {
       }
       final body = jsonEncode(input);
       final response = await _NativeWorkers.request(body).timeout(
-        Duration(
-          seconds: action == 'moveDownloads' || action == 'deleteAllData'
-              ? 620
-              : action == 'cacheDownloadDanmaku'
-              ? 130
-              : action == 'danmaku'
-              ? 15
-              : action == 'preload'
-              ? 20
-              : 70,
-        ),
+        timeout ??
+            Duration(
+              seconds: action == 'moveDownloads' || action == 'deleteAllData'
+                  ? 620
+                  : action == 'cacheDownloadDanmaku'
+                  ? 130
+                  : action == 'danmaku'
+                  ? 15
+                  : action == 'preload'
+                  ? 20
+                  : 70,
+            ),
       );
       if (response['ok'] != true) {
         throw AppFailure.fromNative(response);
@@ -1265,6 +1271,7 @@ class NativeRepository extends AppRepository {
     String category = '',
     String lane = '',
     bool force = false,
+    Duration? timeout,
   }) async => CatalogPage.fromJson(
     await _read(
       switch ((query.isEmpty, lane.isEmpty)) {
@@ -1280,6 +1287,7 @@ class NativeRepository extends AppRepository {
         'category': category,
         'force': force,
       },
+      timeout: timeout,
     ),
   );
   @override

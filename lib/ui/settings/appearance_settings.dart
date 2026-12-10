@@ -40,7 +40,7 @@ String _languageLabel(String key) =>
 String _phoneListLayoutLabel(PhoneListLayout layout) => switch (layout) {
   PhoneListLayout.threeColumns => tr('三列海报'),
   PhoneListLayout.twoColumns => tr('两列海报'),
-  PhoneListLayout.cards => tr('单列卡片'),
+  PhoneListLayout.cards => tr('单列大图'),
 };
 
 class AppearanceSettings extends StatelessWidget {

@@ -274,6 +274,7 @@ class FakeRepository extends AppRepository {
     String category = '',
     String lane = '',
     bool force = false,
+    Duration? timeout,
   }) async {
     catalogLanes.add(lane);
     catalogRequests.add('$source|$category|$query|$page${force ? '!' : ''}');

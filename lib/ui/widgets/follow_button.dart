@@ -22,13 +22,20 @@ Future<void> quickFollow(
   Drama drama,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
+  final epoch = store.profileEpoch;
+  bool allowed() =>
+      messenger.mounted &&
+      store.profileEpoch == epoch &&
+      store.allowsSource(drama.source);
+  if (!allowed()) return;
   final followed = store.isFavorite(drama.id);
   try {
     await store.toggleFavorite(drama);
   } catch (failure) {
-    messenger.showSnackBar(SnackBar(content: Text('$failure')));
+    if (allowed()) messenger.showSnackBar(SnackBar(content: Text('$failure')));
     return;
   }
+  if (!allowed()) return;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -41,12 +48,16 @@ Future<void> quickFollow(
         ),
         action: SnackBarAction(
           label: tr('撤销'),
-          onPressed: () => store
-              .toggleFavorite(drama)
-              .catchError(
-                (Object failure) =>
-                    messenger.showSnackBar(SnackBar(content: Text('$failure'))),
-              ),
+          onPressed: () async {
+            if (!allowed() || store.isFavorite(drama.id) == followed) return;
+            try {
+              await store.toggleFavorite(drama);
+            } catch (failure) {
+              if (allowed()) {
+                messenger.showSnackBar(SnackBar(content: Text('$failure')));
+              }
+            }
+          },
         ),
       ),
     );

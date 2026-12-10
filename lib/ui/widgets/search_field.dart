@@ -1,11 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../native_text_input.dart';
+import '../../search_clipboard.dart';
 import '../app_scope.dart';
+import '../theme/motion.dart';
+import 'focus_ring.dart';
 import 'letter_keyboard.dart';
 
-class SearchField extends StatelessWidget {
+class SearchField extends StatefulWidget {
   const SearchField({
     super.key,
     required this.hint,
@@ -14,7 +21,7 @@ class SearchField extends StatelessWidget {
     this.focusNode,
     this.onChanged,
     this.autofocus = false,
-    this.height = 40,
+    this.height,
     this.letterKeyboard = false,
     this.matches,
   });
@@ -24,23 +31,101 @@ class SearchField extends StatelessWidget {
   final FocusNode? focusNode;
   final ValueChanged<String>? onChanged;
   final bool autofocus;
-  final double height;
+  final double? height;
   final bool letterKeyboard;
   final TitleMatches? matches;
 
-  InputDecoration _decoration(ColorScheme colors) {
+  @override
+  State<SearchField> createState() => _SearchFieldState();
+}
+
+class _SearchFieldState extends State<SearchField> {
+  final _ownController = TextEditingController();
+  final _ownFocus = FocusNode();
+  bool _readingClipboard = false;
+
+  TextEditingController get _controller => widget.controller ?? _ownController;
+  FocusNode get _focus => widget.focusNode ?? _ownFocus;
+
+  @override
+  void dispose() {
+    _ownController.dispose();
+    _ownFocus.dispose();
+    super.dispose();
+  }
+
+  void _setText(TextEditingController controller, String text) {
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+    widget.onChanged?.call(text);
+  }
+
+  void _clipboardNotice(String message) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          content: Text(message),
+        ),
+      );
+  }
+
+  Future<void> _paste() async {
+    if (_readingClipboard) return;
+    _readingClipboard = true;
+    final controller = _controller;
+    ClipboardData? data;
+    var failed = false;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      failed = true;
+    } finally {
+      _readingClipboard = false;
+    }
+    if (!mounted ||
+        !identical(controller, _controller) ||
+        controller.text.isNotEmpty ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    final text = normalizeClipboardSearchText(data?.text);
+    if (text.isEmpty) {
+      _clipboardNotice(failed ? tr('无法读取剪贴板') : tr('剪贴板为空'));
+      return;
+    }
+    unawaited(HapticFeedback.selectionClick());
+    _setText(controller, text);
+  }
+
+  InputDecoration _decoration(
+    ColorScheme colors,
+    double height, {
+    Widget? action,
+  }) {
     final radius = BorderRadius.circular(height / 2);
     return InputDecoration(
-      hintText: hint,
+      hintText: widget.hint,
       isDense: true,
       filled: true,
       fillColor: colors.surfaceContainerHigh,
-      contentPadding: EdgeInsets.zero,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
       prefixIcon: Icon(
         Icons.search_rounded,
         size: 20,
         color: colors.onSurfaceVariant,
       ),
+      suffixIconConstraints: BoxConstraints.tightFor(
+        width: height,
+        height: height,
+      ),
+      suffixIcon: action,
       border: OutlineInputBorder(
         borderRadius: radius,
         borderSide: BorderSide.none,
@@ -52,35 +137,76 @@ class SearchField extends StatelessWidget {
     );
   }
 
+  Widget _action(double height) => ListenableBuilder(
+    listenable: _controller,
+    builder: (context, _) {
+      final hasText = _controller.text.isNotEmpty;
+      return FocusRing(
+        radius: height / 2,
+        offset: -3,
+        child: IconButton(
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: Size.square(height),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+          ),
+          tooltip: hasText ? tr('清空') : tr('粘贴'),
+          onPressed: hasText
+              ? () => _setText(_controller, '')
+              : () => unawaited(_paste()),
+          icon: AnimatedSwitcher(
+            duration: Motion.of(context, Motion.short),
+            child: Icon(
+              hasText ? Icons.cancel_rounded : Icons.content_paste_rounded,
+              key: ValueKey(hasText),
+              size: 18,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
-    final decoration = _decoration(Theme.of(context).colorScheme);
+    final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
+    final height =
+        widget.height ?? (desktopPlatform || television ? 40.0 : 48.0);
+    final action = _action(height);
     return SizedBox(
       height: height,
       child:
           television &&
-              (letterKeyboard ||
+              (widget.letterKeyboard ||
                   defaultTargetPlatform == TargetPlatform.android)
           ? _TelevisionSearchField(
-              decoration: decoration,
-              controller: controller,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              onSubmitted: onSubmitted,
-              onChanged: onChanged,
-              letters: letterKeyboard,
-              matches: matches,
+              decoration: _decoration(colors, height),
+              controller: _controller,
+              focusNode: _focus,
+              autofocus: widget.autofocus,
+              onSubmitted: widget.onSubmitted,
+              onChanged: widget.onChanged,
+              letters: widget.letterKeyboard,
+              matches: widget.matches,
+              action: action,
             )
           : TextField(
-              controller: controller,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
+              controller: _controller,
+              focusNode: _focus,
+              autofocus: widget.autofocus,
+              onChanged: widget.onChanged,
+              onSubmitted: widget.onSubmitted,
               textInputAction: TextInputAction.search,
+              textAlignVertical: TextAlignVertical.center,
+              enableInteractiveSelection: true,
+              contextMenuBuilder: (context, state) =>
+                  AdaptiveTextSelectionToolbar.editableText(
+                    editableTextState: state,
+                  ),
               style: const TextStyle(fontSize: 14),
-              decoration: decoration,
+              decoration: _decoration(colors, height, action: action),
             ),
     );
   }
@@ -96,10 +222,12 @@ class _TelevisionSearchField extends StatefulWidget {
     required this.onChanged,
     required this.letters,
     required this.matches,
+    required this.action,
   });
   final InputDecoration decoration;
-  final TextEditingController? controller;
-  final FocusNode? focusNode;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final Widget action;
   final bool autofocus;
   final ValueChanged<String> onSubmitted;
   final ValueChanged<String>? onChanged;
@@ -111,22 +239,19 @@ class _TelevisionSearchField extends StatefulWidget {
 }
 
 class _TelevisionSearchFieldState extends State<_TelevisionSearchField> {
-  final _ownController = TextEditingController();
-  final _ownFocus = FocusNode();
   var _editing = false;
 
-  TextEditingController get _controller => widget.controller ?? _ownController;
-  FocusNode get _focus => widget.focusNode ?? _ownFocus;
+  TextEditingController get _controller => widget.controller;
+  FocusNode get _focus => widget.focusNode;
 
   @override
   void dispose() {
     if (_editing) NativeTextInput.stop();
-    _ownController.dispose();
-    _ownFocus.dispose();
     super.dispose();
   }
 
   Future<void> _open() async {
+    if (_editing) return;
     if (!widget.letters) {
       _edit();
       return;
@@ -160,7 +285,20 @@ class _TelevisionSearchFieldState extends State<_TelevisionSearchField> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: _input()),
+      Visibility(
+        visible: !_editing,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: widget.action,
+      ),
+    ],
+  );
+
+  Widget _input() => ListenableBuilder(
     listenable: Listenable.merge([_controller, _focus]),
     builder: (context, _) => InkWell(
       focusNode: _focus,

@@ -12,6 +12,7 @@ import '../settings/settings_rows.dart';
 import '../shell/app_shell.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
+import '../widgets/filter_pills.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
@@ -22,6 +23,7 @@ typedef _View = ({
   List<Drama> follows,
   List<SourceSite> sources,
   String source,
+  int updateCount,
   List<FollowEntry> shown,
   Set<String>? selection,
 });
@@ -46,6 +48,7 @@ class _FollowPageState extends State<FollowPage> {
   final _editButton = FocusNode();
   final _entered = <Object>{};
   var _source = '';
+  var _status = FollowStatus.all;
   Set<String>? _selection;
 
   @override
@@ -105,9 +108,7 @@ class _FollowPageState extends State<FollowPage> {
         : selected.length == 1
         ? tr('取消追剧该系列（共 {0} 季）？', [ids.length])
         : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
-    final content = hasSeries
-        ? tr('将取消所选系列中全部已追季，观看记录会保留。')
-        : tr('观看记录会保留。');
+    final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
     final colors = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -156,16 +157,17 @@ class _FollowPageState extends State<FollowPage> {
         stateOf: widget.store.following,
         watchOf: widget.store.watched,
       );
-      final shown = [
-        for (final entry in entries)
-          if ((source.isEmpty || entry.source == source) &&
-              matchesFollowEntry(entry, _query.text))
-            entry,
-      ];
+      final matches = matchingFollows(
+        entries,
+        source: source,
+        query: _query.text,
+      ).toList();
+      final shown = matches.where(_status.matches).toList();
       final view = (
         follows: follows,
         sources: sources,
         source: source,
+        updateCount: matches.where(FollowStatus.updated.matches).length,
         shown: shown,
         selection: _selection?.intersection({
           for (final entry in shown) entry.key,
@@ -236,10 +238,12 @@ class _FollowPageState extends State<FollowPage> {
 
   Widget _selectAll(_View view) {
     final all = _ids(view);
-    final everything = view.selection!.length == all.length;
+    final everything = all.isNotEmpty && view.selection!.length == all.length;
     return _textButton(
       everything ? tr('取消全选') : tr('全选'),
-      () => setState(() => _selection = everything ? {} : all),
+      all.isEmpty
+          ? null
+          : () => setState(() => _selection = everything ? {} : all),
     );
   }
 
@@ -309,6 +313,20 @@ class _FollowPageState extends State<FollowPage> {
       child: Wrap(spacing: 8, runSpacing: 8, children: chips),
     );
   }
+
+  Widget _statusBar(_View view, double inset) => FilterPills<FollowStatus>(
+    groupLabel: tr('追剧状态'),
+    values: FollowStatus.values,
+    selected: _status,
+    padding: EdgeInsets.fromLTRB(inset, 0, inset, 4),
+    labelOf: (status) => switch (status) {
+      FollowStatus.all => tr('全部'),
+      FollowStatus.updated => tr('有更新 ({0})', [view.updateCount]),
+      FollowStatus.unfinished => tr('未看完'),
+      FollowStatus.finished => tr('已看完'),
+    },
+    onSelect: (status) => setState(() => _status = status),
+  );
 
   Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
@@ -529,7 +547,12 @@ class _FollowPageState extends State<FollowPage> {
         slivers: [
           SliverPadding(
             padding: EdgeInsets.only(top: top),
-            sliver: SliverList.list(children: header),
+            sliver: SliverList.list(
+              children: [
+                ...header,
+                if (view.follows.isNotEmpty) _statusBar(view, inset),
+              ],
+            ),
           ),
           if (view.shown.isEmpty)
             SliverFillRemaining(
@@ -604,13 +627,13 @@ class _FollowPageState extends State<FollowPage> {
                   itemBuilder: (context, index) {
                     final entry = dramas[index];
                     return Focus(
-                      key: ValueKey(entry.key),
+                      key: ValueKey((entry.key, _status)),
                       canRequestFocus: false,
                       skipTraversal: true,
                       onKeyEvent: (_, event) =>
                           wrapGridRow(index, columns, dramas.length, event),
                       child: EnterOnce(
-                        id: entry.key,
+                        id: (entry.key, _status),
                         played: _entered,
                         index: index,
                         child: _poster(
@@ -650,7 +673,7 @@ class _FollowPageState extends State<FollowPage> {
     final String caption;
     if (watch == null) {
       caption = total > 0 ? tr('未观看 · 共 {0} 集', [total]) : tr('未观看');
-    } else if (total > 0 && watch.episode >= total && watch.finished) {
+    } else if (entry.finished) {
       caption = tr('已看完');
     } else {
       final long = tr('看到第 {0} 集 / 共 {1} 集', [watch.episode, total]);
@@ -677,9 +700,7 @@ class _FollowPageState extends State<FollowPage> {
       badge: entry.updateBadge,
       cornerBadge: cornerBadge,
       selected: selection?.contains(entry.key),
-      onTap: selection == null
-          ? () => _open(entry)
-          : () => _toggle(entry.key),
+      onTap: selection == null ? () => _open(entry) : () => _toggle(entry.key),
       onMore: selection == null
           ? () => setState(() => _selection = {entry.key})
           : null,

@@ -170,11 +170,10 @@ class _HistoryPageState extends State<HistoryPage> {
     for (final entry in view.shown) entry.drama.id,
   };
 
-  Widget _search({double height = 40, FocusNode? focusNode}) => SearchField(
+  Widget _search({FocusNode? focusNode}) => SearchField(
     hint: tr('搜索观看记录'),
     controller: _query,
     focusNode: focusNode,
-    height: height,
     onSubmitted: (_) {},
     letterKeyboard: widget.store.televisionKeyboard,
     matches: (query) async => {
@@ -508,14 +507,18 @@ class _HistoryPageState extends State<HistoryPage> {
       final width = constraints.maxWidth - inset * 2;
       final (columns, gap, runGap) = _grid(context, width);
       final tile = (width - gap * (columns - 1)) / columns;
-      final now = DateTime.now();
-      final periods = <WatchPeriod, List<WatchEntry>>{};
-      for (final entry in view.shown) {
-        periods
-            .putIfAbsent(WatchPeriod.of(entry.updatedAt, now), () => [])
-            .add(entry);
-      }
-      final first = view.shown.firstOrNull;
+      final television = AppScope.of(context).television;
+      final sections = <(WatchPeriod?, List<WatchEntry>)>[
+        if (television)
+          (null, view.shown)
+        else
+          for (final section in groupWatchHistory(
+            view.shown,
+            now: DateTime.now(),
+          ).entries)
+            (section.key, section.value),
+      ];
+      final first = sections.firstOrNull?.$2.firstOrNull;
       return CustomScrollView(
         slivers: [
           SliverPadding(
@@ -543,25 +546,30 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             )
           else ...[
-            for (final MapEntry(key: period, value: entries)
-                in periods.entries) ...[
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 10),
-                sliver: SliverToBoxAdapter(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      period.label,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+            for (final (period, entries) in sections) ...[
+              if (period != null)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        period.label,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: inset),
+                padding: EdgeInsets.fromLTRB(
+                  inset,
+                  period == null ? 12 : 0,
+                  inset,
+                  0,
+                ),
                 sliver: SliverGrid.builder(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
@@ -596,9 +604,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             ],
             SliverPadding(
-              padding: EdgeInsets.only(
-                bottom: AppScope.of(context).television ? 27 : 32,
-              ),
+              padding: EdgeInsets.only(bottom: television ? 27 : 32),
             ),
           ],
         ],

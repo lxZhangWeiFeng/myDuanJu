@@ -38,6 +38,36 @@ void main() {
     expect(details.groupEpisodes.map((episode) => episode.number).last, 80);
   });
 
+  test('reverse order maps groups and preserves episode indices', () async {
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(first, count: 263);
+    final store = await openStore();
+    await store.saveWatch(watching(first, episode: 245));
+    final details = _open(repository, store, first);
+    await pumpEventQueue();
+
+    expect(details.groupCount, 9);
+    expect(details.groupAt(0, reversed: false), 0);
+    expect(details.groupAt(0, reversed: true), 8);
+    for (final reversed in [false, true]) {
+      for (var group = 0; group < details.groupCount; group++) {
+        final page = details.pageOf(group, reversed: reversed);
+        expect(details.groupAt(page, reversed: reversed), group);
+      }
+    }
+    expect(details.episodeIndicesIn(0), List.generate(30, (i) => i));
+    final last = details.groupAt(0, reversed: true);
+    final indices = details.episodeIndicesIn(last, reversed: true);
+    expect(indices, List.generate(23, (i) => 262 - i));
+    expect(details.episodes[indices.first].number, 263);
+    expect(details.episodes[indices.last].number, 241);
+    expect(details.episodeIndicesIn(last), indices.reversed);
+    expect(details.currentIndex, 244);
+    expect(indices, contains(details.currentIndex));
+    expect(details.episodeIndicesIn(-1), isEmpty);
+    expect(details.episodeIndicesIn(details.groupCount), isEmpty);
+  });
+
   test('a finished episode resumes from the next one', () async {
     final repository = FakeRepository()
       ..details[first.id] = dramaDetail(first, count: 10);
@@ -78,34 +108,33 @@ void main() {
     expect(repository.detailRequests, 0);
   });
 
-  test('loading newly added seasons in details updates catalog without creating unread notices', () async {
-    final s1 = drama('s1', title: '长歌 第一季', episodes: 60);
-    final s2 = drama('s2', title: '长歌 第二季', episodes: 50);
-    final s3 = drama('s3', title: '长歌 第三季', episodes: 40);
-    final store = await openStore();
-    await store.toggleFavorite(s1);
-    await store.observeFollowSeasons(
-      s1.id,
-      [
+  test(
+    'loading newly added seasons in details updates catalog without creating unread notices',
+    () async {
+      final s1 = drama('s1', title: '长歌 第一季', episodes: 60);
+      final s2 = drama('s2', title: '长歌 第二季', episodes: 50);
+      final s3 = drama('s3', title: '长歌 第三季', episodes: 40);
+      final store = await openStore();
+      await store.toggleFavorite(s1);
+      await store.observeFollowSeasons(s1.id, [
         DramaSeason(number: 1, drama: s1),
         DramaSeason(number: 2, drama: s2),
-      ],
-      baseline: true,
-    );
+      ], baseline: true);
 
-    final repository = FakeRepository()
-      ..details[s1.id] = dramaDetail(s1, count: 60)
-      ..seasonLists[s1.id] = [
-        DramaSeason(number: 1, drama: s1),
-        DramaSeason(number: 2, drama: s2),
-        DramaSeason(number: 3, drama: s3),
-      ];
-    _open(repository, store, s1);
-    await pumpEventQueue();
+      final repository = FakeRepository()
+        ..details[s1.id] = dramaDetail(s1, count: 60)
+        ..seasonLists[s1.id] = [
+          DramaSeason(number: 1, drama: s1),
+          DramaSeason(number: 2, drama: s2),
+          DramaSeason(number: 3, drama: s3),
+        ];
+      _open(repository, store, s1);
+      await pumpEventQueue();
 
-    final state = store.following(s1.id)!;
-    expect(state.seriesCatalog.length, 3);
-    expect(state.hasUpdates, isFalse);
-    expect(state.seriesSeasons[s3.id]?.read, isTrue);
-  });
+      final state = store.following(s1.id)!;
+      expect(state.seriesCatalog.length, 3);
+      expect(state.hasUpdates, isFalse);
+      expect(state.seriesSeasons[s3.id]?.read, isTrue);
+    },
+  );
 }

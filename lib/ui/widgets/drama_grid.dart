@@ -14,7 +14,7 @@ import 'drama_tile.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
 
-const _cardSpacing = 10.0;
+const _cardSpacing = 12.0;
 
 (int, double, double) _gridLayout(BuildContext context, double width) =>
     switch (AppScope.formFactorOf(context)) {
@@ -40,8 +40,10 @@ double dramaTileWidth(BuildContext context, double width) {
   return _tileWidth(width, columns, spacing);
 }
 
-PhoneListLayout phoneLayoutForAspect(PhoneListLayout layout, double aspectRatio) =>
-    layout == PhoneListLayout.threeColumns && aspectRatio > 1.18
+PhoneListLayout phoneLayoutForAspect(
+  PhoneListLayout layout,
+  double aspectRatio,
+) => layout == PhoneListLayout.threeColumns && aspectRatio > 1.18
     ? PhoneListLayout.twoColumns
     : layout;
 
@@ -57,10 +59,13 @@ SliverGridDelegateWithFixedCrossAxisCount _posterGridDelegate(
   );
   final columns =
       layout != null &&
-          phoneLayoutForAspect(layout, aspectRatio) == PhoneListLayout.twoColumns
+          phoneLayoutForAspect(layout, aspectRatio) ==
+              PhoneListLayout.twoColumns
       ? 2
       : defaultColumns;
-  final spacing = layout != null && columns == 2 ? 12.0 : defaultSpacing;
+  final spacing = layout != null && columns == 2
+      ? phoneTwoColumnSpacing
+      : defaultSpacing;
   final tile = _tileWidth(width, columns, spacing);
   return SliverGridDelegateWithFixedCrossAxisCount(
     crossAxisCount: columns,
@@ -99,6 +104,7 @@ class DramaSliverGrid extends StatelessWidget {
     required this.items,
     required this.onOpen,
     this.onMore,
+    this.sourceTagOf,
     this.rankOf,
     this.watchedOf,
     this.autofocus = false,
@@ -112,6 +118,7 @@ class DramaSliverGrid extends StatelessWidget {
   final List<Drama> items;
   final ValueChanged<Drama> onOpen;
   final ValueChanged<Drama>? onMore;
+  final String? Function(Drama drama)? sourceTagOf;
   final int? Function(Drama drama)? rankOf;
   final bool Function(Drama drama)? watchedOf;
   final bool autofocus;
@@ -126,7 +133,14 @@ class DramaSliverGrid extends StatelessWidget {
       final asCard = layout == PhoneListLayout.cards;
       final sourceId = items.isEmpty ? '' : items.first.source;
       final uniformSource =
-          sourceId.isNotEmpty && items.every((item) => item.source == sourceId);
+          sourceTagOf == null &&
+          sourceId.isNotEmpty &&
+          items.every((item) => item.source == sourceId);
+      final indexById = {
+        for (final (index, drama) in items.indexed) drama.id: index,
+      };
+      int? findItem(Key key) =>
+          key is ValueKey<String> ? indexById[key.value] : null;
       final aspectRatio = layout != null && uniformSource
           ? CoverAspectCache.instance.aspectForSource(sourceId)
           : 2 / 3;
@@ -155,6 +169,7 @@ class DramaSliverGrid extends StatelessWidget {
                 ),
           child: DramaTile(
             drama: drama,
+            sourceTag: sourceTagOf?.call(drama),
             rank: rankOf?.call(drama),
             watched: watchedOf?.call(drama) ?? false,
             autofocus: autofocus && index == 0,
@@ -183,12 +198,14 @@ class DramaSliverGrid extends StatelessWidget {
         return SliverList.separated(
           itemCount: items.length,
           itemBuilder: itemBuilder,
+          findItemIndexCallback: findItem,
           separatorBuilder: (_, _) => const SizedBox(height: _cardSpacing),
         );
       }
       return SliverGrid.builder(
         gridDelegate: grid,
         itemCount: items.length,
+        findChildIndexCallback: findItem,
         itemBuilder: itemBuilder,
       );
     },
@@ -402,7 +419,11 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
                 );
           final extent =
               grid?.mainAxisExtent ??
-              DramaCardLayout.minimumExtentFor(aspectRatio);
+              DramaCardLayout.minimumExtentFor(
+                aspectRatio,
+                width,
+                MediaQuery.textScalerOf(context),
+              );
           final runSpacing = grid?.mainAxisSpacing ?? _cardSpacing;
           final rows = constraints.hasBoundedHeight
               ? ((constraints.maxHeight - padding.vertical) /
@@ -483,18 +504,31 @@ class _SkeletonTile extends StatelessWidget {
       ),
     );
     if (asCard) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          borderRadius: DramaCardLayout.borderRadius,
-        ),
+      final portrait = aspectRatio < .85;
+      final title =
+          scaler.scale(DramaCardLayout.titleSize) * DramaCardLayout.titleHeight;
+      final body =
+          scaler.scale(DramaCardLayout.bodySize) * DramaCardLayout.bodyHeight;
+      return Material(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: DramaCardLayout.borderRadius,
+        clipBehavior: Clip.antiAlias,
         child: DramaCardLayout(
           coverAspectRatio: aspectRatio,
-          cover: cover,
+          cover: portrait ? cover : ColoredBox(color: fill),
           info: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 4,
-            children: [bar(title, .9), bar(subtitle, .55)],
+            spacing: DramaCardLayout.infoSpacing,
+            children: [
+              Column(children: [bar(title, .9), bar(title, .6)]),
+              bar(body, .55),
+              Column(
+                children: [
+                  bar(body, .9),
+                  if (portrait) ...[bar(body, .9), bar(body, .75)],
+                ],
+              ),
+            ],
           ),
         ),
       );

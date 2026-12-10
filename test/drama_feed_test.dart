@@ -7,6 +7,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
 void main() {
+  test(
+    'a disposed feed does not request a page from an old scroll callback',
+    () async {
+      final requests = <int>[];
+      final feed = DramaFeed(
+        load: (page, _) async {
+          requests.add(page);
+          return CatalogPage(const [], hasMore: true, page: page);
+        },
+      );
+      await feed.reload();
+      expect(feed.canLoadMore, isTrue);
+      feed.dispose();
+      expect(feed.canLoadMore, isFalse);
+      await feed.loadMore();
+      await feed.reload();
+      expect(requests, [1]);
+    },
+  );
+
   final a = drama('a'), b = drama('b'), c = drama('c');
 
   DramaFeed feedOf(DramaFeed feed) {

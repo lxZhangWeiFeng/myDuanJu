@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_language.dart';
@@ -17,6 +18,13 @@ import 'theme_color.dart';
 import 'webdav_sync_data.dart';
 
 enum PhoneListLayout { threeColumns, twoColumns, cards }
+
+const sourceGroupNameLimit = 24;
+
+String _sourceGroupName(Object? value) {
+  final name = value is String ? value.trim() : '';
+  return name.characters.length <= sourceGroupNameLimit ? name : '';
+}
 
 final _phoneListLayouts = PhoneListLayout.values.asNameMap();
 const _usersFile = LocalFiles.marker;
@@ -234,6 +242,8 @@ class LocalStore extends ChangeNotifier {
         'displayMode': ?text('displayMode'),
         'themeMode': ?text('themeMode'),
         'sourceSwitches': decoded<Map>(text('sourceSwitches'), {}),
+        'pinnedSources': decoded<List>(text('pinnedSources'), []),
+        'sourceGroups': decoded<Map>(text('sourceGroups'), {}),
         'exportAfterDownload': ?snapshot.getBool('autoExport'),
         for (final entry in _movedFlags.entries)
           if (preferences.get(entry.key) case final bool value)
@@ -503,18 +513,72 @@ class LocalStore extends ChangeNotifier {
     _ => true,
   };
 
-  Future<void> setSourceEnabled(String source, bool enabled) {
-    if (!SourceSite.isAvailable(source)) {
-      return Future.error(StateError(tr('站源无效')));
-    }
-    final epoch = _epoch;
-    return _queue(() async {
-      _requireAdmin();
-      if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final switches = {..._map(_settings['sourceSwitches']), source: enabled};
+  Future<void> setSourceEnabled(String source, bool enabled) =>
+      setSourcesEnabledBatch([source], enabled);
+
+  Future<void> setSourcesEnabledBatch(Iterable<String> sources, bool enabled) {
+    final ids = sources.toSet();
+    return _editSourceSettings(() async {
+      if (ids.any((id) => !SourceSite.isAvailable(id))) {
+        throw StateError(tr('站源无效'));
+      }
+      final switches = _map(_settings['sourceSwitches']);
+      if (ids.every((id) => switches[id] == enabled)) return;
+      for (final id in ids) {
+        switches[id] = enabled;
+      }
       await _saveSettings({..._settings, 'sourceSwitches': switches});
     });
   }
+
+  Set<String> get pinnedSources => _list(
+    _settings['pinnedSources'],
+  ).whereType<String>().where(validSourceId).toSet();
+
+  bool isSourcePinned(String source) => pinnedSources.contains(source);
+
+  Future<void> setSourcePinned(String source, bool pinned) =>
+      _editSourceSettings(() async {
+        if (!validSourceId(source)) throw StateError(tr('站源无效'));
+        final ids = pinnedSources;
+        final changed = pinned ? ids.add(source) : ids.remove(source);
+        if (!changed) return;
+        await _saveSettings({..._settings, 'pinnedSources': ids.toList()});
+      });
+
+  Map<String, String> get _sourceGroups => {
+    for (final entry in _map(_settings['sourceGroups']).entries)
+      if (validSourceId(entry.key))
+        if (_sourceGroupName(entry.value) case final name when name.isNotEmpty)
+          entry.key: name,
+  };
+
+  String sourceGroupOf(String source) => switch (_settings['sourceGroups']) {
+    final Map groups when validSourceId(source) => _sourceGroupName(
+      groups[source],
+    ),
+    _ => '',
+  };
+
+  List<String> get customSourceGroupNames =>
+      _sourceGroups.values.toSet().toList()..sort();
+
+  Future<void> setSourceGroup(String source, String groupName) =>
+      _editSourceSettings(() async {
+        if (!validSourceId(source)) throw StateError(tr('站源无效'));
+        final name = groupName.trim();
+        if (name.characters.length > sourceGroupNameLimit) {
+          throw StateError(tr('分组名称最多 {0} 个字符', [sourceGroupNameLimit]));
+        }
+        final groups = _sourceGroups;
+        if ((groups[source] ?? '') == name) return;
+        if (name.isEmpty) {
+          groups.remove(source);
+        } else {
+          groups[source] = name;
+        }
+        await _saveSettings({..._settings, 'sourceGroups': groups});
+      });
 
   List<String> get sourceOrder =>
       _list(_settings['sourceOrder']).whereType<String>().toList();
@@ -523,12 +587,18 @@ class LocalStore extends ChangeNotifier {
     if (order.any((id) => !validSourceId(id))) {
       return Future.error(StateError(tr('站源无效')));
     }
+    return _editSourceSettings(() async {
+      final merged = {...order, ...sourceOrder}.take(100).toList();
+      await _saveSettings({..._settings, 'sourceOrder': merged});
+    });
+  }
+
+  Future<void> _editSourceSettings(Future<void> Function() edit) {
     final epoch = _epoch;
     return _queue(() async {
       _requireAdmin();
       if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final merged = {...order, ...sourceOrder}.take(100).toList();
-      await _saveSettings({..._settings, 'sourceOrder': merged});
+      await edit();
     });
   }
 
@@ -984,11 +1054,9 @@ class LocalStore extends ChangeNotifier {
     bool flush = true,
   }) async {
     final rows = entries.toList();
-    await _write(
-      _userFile(_current, 'history'),
-      [for (final entry in rows) entry.toJson()],
-      flush: flush,
-    );
+    await _write(_userFile(_current, 'history'), [
+      for (final entry in rows) entry.toJson(),
+    ], flush: flush);
     _history
       ..clear()
       ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));
@@ -1671,6 +1739,8 @@ class LocalStore extends ChangeNotifier {
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
+      'pinnedSources': pinnedSources.toList(),
+      'sourceGroups': _sourceGroups,
       'modules': modules.where(validSourceId).toSet().toList(),
       'libraries': libraries,
     });
@@ -1738,6 +1808,25 @@ class LocalStore extends ChangeNotifier {
           order.length > 100 ||
           order.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源顺序无效'));
+      }
+    }
+    if (data.containsKey('pinnedSources')) {
+      final pins = data['pinnedSources'];
+      if (pins is! List ||
+          pins.any((id) => id is! String || !validSourceId(id))) {
+        throw FormatException(tr('备份站源设置无效'));
+      }
+    }
+    if (data.containsKey('sourceGroups')) {
+      final groups = data['sourceGroups'];
+      if (groups is! Map ||
+          groups.entries.any(
+            (entry) =>
+                entry.key is! String ||
+                !validSourceId(entry.key as String) ||
+                _sourceGroupName(entry.value).isEmpty,
+          )) {
+        throw FormatException(tr('备份站源设置无效'));
       }
     }
     if (data['modules'] case final Object modules) {
@@ -1815,6 +1904,8 @@ class LocalStore extends ChangeNotifier {
         if (data['sourceSwitches'] case final Map switches)
           'sourceSwitches': switches,
         if (data['sourceOrder'] case final List order) 'sourceOrder': order,
+        if (data['pinnedSources'] case final List pins) 'pinnedSources': pins,
+        if (data['sourceGroups'] case final Map groups) 'sourceGroups': groups,
         if (data['blurCoversLaunch'] case final String mode)
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)

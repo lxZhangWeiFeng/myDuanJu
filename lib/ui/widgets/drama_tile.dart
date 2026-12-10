@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +13,7 @@ import 'motion/motion_widgets.dart';
 import 'translated_text.dart';
 
 const _coverRadius = 12.0;
+const phoneTwoColumnSpacing = 12.0;
 
 class _PosterButton extends StatefulWidget {
   const _PosterButton({
@@ -87,8 +90,9 @@ class _PosterButtonState extends State<_PosterButton> {
                       ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(_coverRadius),
-                        color: Theme.of(context).colorScheme.onSurface
-                            .withValues(alpha: layer),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: layer),
                       ),
                     ),
                   ),
@@ -102,10 +106,13 @@ class _PosterButtonState extends State<_PosterButton> {
     );
     return Semantics(
       label: widget.label,
+      hint: widget.onMore == null ? null : tr('长按或右键查看更多操作'),
       checked: widget.checked,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.contextMenu): ?widget.onMore,
+          const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+              ?widget.onMore,
         },
         child: AnimatedScale(
           scale: scale,
@@ -141,6 +148,7 @@ class DramaTile extends StatelessWidget {
     required this.drama,
     required this.onTap,
     this.subtitle,
+    this.sourceTag,
     this.rank,
     this.onMore,
     this.focusNode,
@@ -161,6 +169,7 @@ class DramaTile extends StatelessWidget {
   final bool exploreBlur;
   final bool watched;
   final String? subtitle;
+  final String? sourceTag;
   final int? rank;
   final VoidCallback? onMore;
   final FocusNode? focusNode;
@@ -196,8 +205,8 @@ class DramaTile extends StatelessWidget {
     radius: _coverRadius,
     fit: coverFit,
     smartFill: AppScope.isMobilePhone(context),
-    details: !asCard,
     rank: rank,
+    sourceTag: sourceTag,
     showScore: showScore,
     exploreBlur: exploreBlur,
   );
@@ -205,13 +214,15 @@ class DramaTile extends StatelessWidget {
   String get _label => [
     if (rank != null) tr('第{0}名', [rank]),
     drama.title,
+    if (sourceTag case final source?) tr('站源：{0}', [source]),
     if (watched) tr('已看过'),
     if (asCard && drama.badge.isNotEmpty)
       drama.badge
     else
       tr('{0}集', [drama.episodes]),
     if (drama.vip) 'VIP',
-    if (showScore && drama.score.isNotEmpty) tr('评分{0}', [drama.score]),
+    if ((asCard || showScore) && drama.score.isNotEmpty)
+      tr('评分{0}', [drama.score]),
   ].join(tr('，'));
 
   @override
@@ -265,104 +276,175 @@ class DramaTile extends StatelessWidget {
     ],
   );
 
-  Widget _card(BuildContext context) {
+  Widget _card(BuildContext context) => ListenableBuilder(
+    listenable: CoverAspectCache.instance,
+    builder: (context, _) {
+      final ratio =
+          CoverAspectCache.instance.ofDrama(drama) ?? coverAspectRatio;
+      final orientation = CoverAspectCache.classify(ratio);
+      final portrait = orientation == CoverOrientation.portrait;
+      final square = orientation == CoverOrientation.square;
+      return Semantics(
+        label: _label,
+        hint: onMore == null ? null : tr('长按或右键查看更多操作'),
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu): ?onMore,
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true): ?onMore,
+          },
+          child: FocusRing(
+            radius: DramaCardLayout.radius,
+            child: Material(
+              color: Theme.of(context).colorScheme.surfaceContainer,
+              borderRadius: DramaCardLayout.borderRadius,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                focusNode: focusNode,
+                autofocus: autofocus,
+                onTap: onTap,
+                onLongPress: onMore == null
+                    ? null
+                    : () {
+                        HapticFeedback.mediumImpact();
+                        onMore!();
+                      },
+                onSecondaryTap: onMore,
+                child: DramaCardLayout(
+                  coverAspectRatio: ratio,
+                  cover: DramaCover(
+                    drama: drama,
+                    radius: portrait ? _coverRadius : 0,
+                    fit: square ? BoxFit.contain : coverFit,
+                    smartFill: square || AppScope.isMobilePhone(context),
+                    details: false,
+                    rank: rank,
+                    sourceTag: sourceTag,
+                    exploreBlur: exploreBlur,
+                  ),
+                  info: _cardInfo(context, portrait: portrait),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _cardInfo(BuildContext context, {required bool portrait}) {
     final colors = Theme.of(context).colorScheme;
-    final supportingStyle = subtitleStyle(context);
+    final body = TextStyle(
+      fontSize: DramaCardLayout.bodySize,
+      height: DramaCardLayout.bodyHeight,
+      color: colors.onSurfaceVariant,
+    );
     final category = subtitle ?? drama.category;
     final metadata = [
       if (category.isNotEmpty) category,
       if (drama.badge.isNotEmpty)
         drama.badge
-      else if (drama.episodes > 0)
-        tr('共 {0} 集', [drama.episodes]),
+      else ...[
+        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+        if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
+          drama.releaseLabel,
+      ],
     ].join(' · ');
-    final score = showScore && drama.score.isNotEmpty
-        ? tr('评分{0}', [drama.score])
-        : null;
-    Widget title(int lines) => Text(
-      drama.title,
-      maxLines: lines,
-      overflow: TextOverflow.ellipsis,
-      style: titleStyle(context, watched: watched),
-    );
-    return Semantics(
-      label: _label,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.contextMenu): ?onMore,
-        },
-        child: Material(
-          color: colors.surfaceContainer,
-          borderRadius: DramaCardLayout.borderRadius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            focusNode: focusNode,
-            autofocus: autofocus,
-            onTap: onTap,
-            onLongPress: onMore == null
-                ? null
-                : () {
-                    HapticFeedback.mediumImpact();
-                    onMore!();
-                  },
-            onSecondaryTap: onMore,
-            child: DramaCardLayout(
-              coverAspectRatio: coverAspectRatio,
-              cover: _cover(context),
-              info: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 4,
-                children: [
-                  TranslatedText(
-                    drama.title,
-                    placeholder: title(2),
-                    builder: (translation) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 4,
-                      children: [
-                        title(1),
-                        Text(
-                          translation,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: supportingStyle,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (metadata.isNotEmpty)
-                    Text(
-                      metadata,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: supportingStyle,
-                    ),
-                  if (drama.vip || score != null)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (drama.vip) const VipBadge(),
-                        if (score != null)
-                          Text(
-                            score,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: supportingStyle.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                      ],
-                    ),
-                ],
+    final description = drama.description.trim();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: DramaCardLayout.infoSpacing,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              drama.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: DramaCardLayout.titleSize,
+                height: DramaCardLayout.titleHeight,
+                fontWeight: watched ? FontWeight.w500 : FontWeight.w700,
+                color: watched ? colors.onSurfaceVariant : colors.onSurface,
               ),
             ),
-          ),
+            TranslatedText(
+              drama.title,
+              builder: (translation) => Padding(
+                padding: const EdgeInsets.only(
+                  top: DramaCardLayout.infoSpacing,
+                ),
+                child: Text(
+                  translation,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: body,
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
+        if (metadata.isNotEmpty || drama.vip || drama.score.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (metadata.isNotEmpty)
+                Text(
+                  metadata,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: body,
+                ),
+              if (drama.vip) const VipBadge(),
+              if (drama.score.isNotEmpty)
+                Text(
+                  tr('评分{0}', [drama.score]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: body.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+        if (description.isNotEmpty)
+          Text(
+            description,
+            maxLines: portrait ? 4 : 2,
+            overflow: TextOverflow.ellipsis,
+            style: body,
+          )
+        else if (portrait && drama.tags.isNotEmpty)
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final tag in drama.tags.take(3))
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      tag,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: body,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -378,33 +460,90 @@ class DramaCardLayout extends StatelessWidget {
   final Widget info;
   final double coverAspectRatio;
 
-  static const _inset = 10.0;
-  static const borderRadius = BorderRadius.all(Radius.circular(14));
+  static const radius = 16.0;
+  static const borderRadius = BorderRadius.all(Radius.circular(radius));
+  static const titleSize = 16.0;
+  static const titleHeight = 1.3;
+  static const bodySize = 13.0;
+  static const bodyHeight = 1.45;
+  static const infoSpacing = 4.0;
+  static const _inset = 12.0;
+  static const _gap = 14.0;
+  static const _stackedPadding = EdgeInsets.fromLTRB(14, 12, 14, 14);
+  static const _portraitRatio = 2 / 3;
 
-  static Size coverSizeFor(double aspectRatio) {
-    if (aspectRatio > 1.18) return const Size(144, 90);
-    if (aspectRatio >= 0.85) return const Size(104, 104);
-    return const Size(92, 138);
+  static double _stackedAspect(double aspectRatio) =>
+      aspectRatio > 1.18 ? aspectRatio.clamp(1.45, 1.9) : 4 / 3;
+
+  static double _portraitWidth(double cardWidth) {
+    final available = math.max(0.0, cardWidth - 2 * _inset - _gap);
+    final preferred = (available * .54).clamp(168.0, 220.0);
+    final twoColumnWidth = (cardWidth - phoneTwoColumnSpacing) / 2;
+    return math.min(available * .68, math.max(preferred, twoColumnWidth + 12));
   }
 
-  static double minimumExtentFor(double aspectRatio) =>
-      _inset * 2 + coverSizeFor(aspectRatio).height;
+  static double _stackedInfoExtent(TextScaler scaler) =>
+      2 *
+      (scaler.scale(titleSize) * titleHeight +
+          scaler.scale(bodySize) * bodyHeight +
+          infoSpacing);
+
+  static double minimumExtentFor(
+    double aspectRatio, [
+    double? width,
+    TextScaler scaler = TextScaler.noScaling,
+  ]) {
+    final cardWidth = width ?? 358.0;
+    return aspectRatio < .85
+        ? _portraitWidth(cardWidth) / _portraitRatio + 2 * _inset
+        : cardWidth / _stackedAspect(aspectRatio) +
+              _stackedPadding.vertical +
+              _stackedInfoExtent(scaler);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final size = coverSizeFor(coverAspectRatio);
-    return Padding(
-      padding: const EdgeInsets.all(_inset),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        spacing: 12,
-        children: [
-          SizedBox(width: size.width, height: size.height, child: cover),
-          Expanded(child: info),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (coverAspectRatio >= .85) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: _stackedAspect(coverAspectRatio),
+              child: cover,
+            ),
+            Padding(
+              padding: _stackedPadding,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: _stackedInfoExtent(
+                    MediaQuery.textScalerOf(context),
+                  ),
+                ),
+                child: info,
+              ),
+            ),
+          ],
+        );
+      }
+      final width = _portraitWidth(constraints.maxWidth);
+      return Padding(
+        padding: const EdgeInsets.all(_inset),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: _gap,
+          children: [
+            SizedBox(
+              width: width,
+              height: width / _portraitRatio,
+              child: cover,
+            ),
+            Expanded(child: info),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class ProgressPoster extends StatelessWidget {

@@ -3,15 +3,30 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../source_organization.dart';
 import '../app_scope.dart';
+import '../theme/motion.dart';
 import 'focus_ring.dart';
+import 'search_field.dart';
 import 'translated_text.dart';
 
 class ChoiceOption<T> {
-  const ChoiceOption(this.value, this.label, {this.translate});
+  const ChoiceOption(
+    this.value,
+    this.label, {
+    this.translate,
+    this.group,
+    this.groupKey,
+    this.pinned = false,
+    this.searchKeywords,
+  });
   final T value;
   final String label;
   final String? translate;
+  final String? group;
+  final Object? groupKey;
+  final bool pinned;
+  final String? searchKeywords;
 }
 
 class ChoiceGrid {
@@ -53,6 +68,7 @@ Future<T?> showChoicePanel<T>({
   required T? selected,
   required ChoiceGrid grid,
   ChoiceAction? action,
+  bool searchable = false,
 }) {
   final form = AppScope.formFactorOf(context);
   final twoLine = options.any((option) => option.translate != null);
@@ -69,6 +85,7 @@ Future<T?> showChoicePanel<T>({
     twoLine: twoLine,
     columns: twoLine ? math.max(2, columns - 1) : columns,
     action: action,
+    searchable: searchable,
   );
   switch (form) {
     case FormFactor.phone:
@@ -76,6 +93,9 @@ Future<T?> showChoicePanel<T>({
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
+        sheetAnimationStyle: Motion.reduced(context)
+            ? AnimationStyle.noAnimation
+            : null,
         useSafeArea: true,
         constraints: const BoxConstraints(maxHeight: 640),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -95,7 +115,10 @@ Future<T?> showChoicePanel<T>({
           context,
         ).modalBarrierDismissLabel,
         barrierColor: Colors.black54,
-        transitionDuration: const Duration(milliseconds: 220),
+        transitionDuration: Motion.of(
+          context,
+          const Duration(milliseconds: 220),
+        ),
         pageBuilder: (context, _, _) => Align(
           alignment: Alignment.centerRight,
           child: Material(
@@ -139,7 +162,7 @@ Future<T?> showAnchoredPanel<T>({
   );
 }
 
-class _ChoicePanel<T> extends StatelessWidget {
+class _ChoicePanel<T> extends StatefulWidget {
   const _ChoicePanel({
     required this.form,
     required this.title,
@@ -148,6 +171,7 @@ class _ChoicePanel<T> extends StatelessWidget {
     required this.twoLine,
     required this.columns,
     required this.action,
+    required this.searchable,
   });
   final FormFactor form;
   final String title;
@@ -156,13 +180,120 @@ class _ChoicePanel<T> extends StatelessWidget {
   final bool twoLine;
   final int columns;
   final ChoiceAction? action;
+  final bool searchable;
+
+  @override
+  State<_ChoicePanel<T>> createState() => _ChoicePanelState<T>();
+}
+
+class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  List<Widget> _grids(List<ChoiceOption<T>> options) {
+    final form = widget.form;
+    final television = form == FormFactor.television;
+    final spacing = television ? 12.0 : 8.0;
+    final delegate = SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: widget.columns,
+      mainAxisSpacing: spacing,
+      crossAxisSpacing: spacing,
+      mainAxisExtent: switch ((form, widget.twoLine)) {
+        (FormFactor.phone, false) => 48,
+        (FormFactor.phone, true) => 58,
+        (FormFactor.pad || FormFactor.window, false) => 36,
+        (FormFactor.pad || FormFactor.window, true) => 50,
+        (FormFactor.television, false) => 48,
+        (FormFactor.television, true) => 64,
+      },
+    );
+    final pinned = <ChoiceOption<T>>[];
+    final groups =
+        <Object?, ({String? title, List<ChoiceOption<T>> options})>{};
+    for (final option in options) {
+      if (option.pinned) {
+        pinned.add(option);
+      } else {
+        final group = groups.putIfAbsent(
+          option.groupKey ?? option.group,
+          () => (title: option.group, options: <ChoiceOption<T>>[]),
+        );
+        group.options.add(option);
+      }
+    }
+    final theme = Theme.of(context);
+    final padding = EdgeInsets.all(television ? 12 : 6);
+    return [
+      for (final group in [
+        if (pinned.isNotEmpty) (title: tr('常用置顶'), options: pinned),
+        ...groups.values,
+      ]) ...[
+        if (group.title case final title?)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: padding.copyWith(bottom: 2),
+              child: Semantics(
+                header: true,
+                child: Text(title, style: theme.textTheme.labelLarge),
+              ),
+            ),
+          ),
+        SliverPadding(
+          padding: padding,
+          sliver: SliverGrid.builder(
+            gridDelegate: delegate,
+            itemCount: group.options.length,
+            itemBuilder: (_, index) {
+              final option = group.options[index];
+              return _ChoiceCell<T>(
+                key: ValueKey(option.value),
+                option: option,
+                selected: option.value == widget.selected,
+                form: form,
+              );
+            },
+          ),
+        ),
+      ],
+      if (options.isEmpty && _query.text.trim().isNotEmpty)
+        SliverToBoxAdapter(
+          child: Padding(padding: padding, child: Text(tr('没有匹配的站源'))),
+        ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final colors = Theme.of(context).colorScheme;
+    final form = widget.form;
+    final search = widget.searchable;
+    final action = widget.action;
+    final theme = Theme.of(context);
     final television = form == FormFactor.television;
-    final spacing = television ? 12.0 : 8.0;
+    final phone = form == FormFactor.phone;
+    final viewInsets = search && phone
+        ? MediaQuery.viewInsetsOf(context).bottom
+        : 0.0;
+    final query = _query.text.trim();
+    final options = query.isEmpty
+        ? widget.options
+        : [
+            for (final option in widget.options)
+              if (matchesSourceKeywords(
+                [option.label, ?option.searchKeywords].join('\n'),
+                query,
+              ))
+                option,
+          ];
+    void runAction() {
+      Navigator.pop(context);
+      action?.onPressed();
+    }
+
     final header = Row(
       children: [
         Expanded(
@@ -170,97 +301,115 @@ class _ChoicePanel<T> extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                title,
-                style: (television ? text.headlineSmall : text.titleLarge)
-                    ?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontSize: television || form == FormFactor.phone
-                          ? null
-                          : 17,
-                    ),
+                widget.title,
+                style:
+                    (television
+                            ? theme.textTheme.headlineSmall
+                            : theme.textTheme.titleLarge)
+                        ?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: television || phone ? null : 17,
+                        ),
               ),
               Text(
                 tr('{0} 个', [options.length]),
-                style: (television ? text.bodyMedium : text.bodySmall)
-                    ?.copyWith(color: colors.onSurfaceVariant),
+                style:
+                    (television
+                            ? theme.textTheme.bodyMedium
+                            : theme.textTheme.bodySmall)
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
             ],
           ),
         ),
-        if (form == FormFactor.phone)
-          IconButton(
-            tooltip: tr('关闭'),
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded),
+        if (search && action != null)
+          FocusRing(
+            radius: 24,
+            child: IconButton(
+              tooltip: action.label,
+              onPressed: runAction,
+              icon: Icon(action.icon),
+            ),
+          ),
+        if (phone)
+          FocusRing(
+            radius: 24,
+            child: IconButton(
+              tooltip: tr('关闭面板'),
+              style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+            ),
           ),
       ],
     );
+    Widget scroll(List<Widget> slivers) => CustomScrollView(
+      primary: false,
+      shrinkWrap: true,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: slivers,
+    );
+    final grids = _grids(options);
     return Padding(
       padding: switch (form) {
-        FormFactor.phone => const EdgeInsets.fromLTRB(16, 0, 4, 20),
+        FormFactor.phone => EdgeInsets.fromLTRB(16, 0, 4, 20 + viewInsets),
         FormFactor.pad ||
         FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
         FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          header,
-          SizedBox(height: television ? 20 : 12),
-          Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(
-                right: form == FormFactor.phone ? 12 : 0,
-              ),
-              child: GridView.builder(
-                shrinkWrap: true,
-                padding: EdgeInsets.all(television ? 12 : 6),
-                itemCount: options.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisSpacing: spacing,
-                  crossAxisSpacing: spacing,
-                  mainAxisExtent: switch ((form, twoLine)) {
-                    (FormFactor.phone, false) => 44,
-                    (FormFactor.phone, true) => 58,
-                    (FormFactor.pad || FormFactor.window, false) => 36,
-                    (FormFactor.pad || FormFactor.window, true) => 50,
-                    (FormFactor.television, false) => 48,
-                    (FormFactor.television, true) => 64,
-                  },
-                ),
-                itemBuilder: (context, index) => _ChoiceCell<T>(
-                  option: options[index],
-                  selected: options[index].value == selected,
-                  form: form,
+      child: search
+          ? scroll([
+              SliverToBoxAdapter(child: header),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(0, 12, phone ? 12 : 0, 8),
+                sliver: SliverToBoxAdapter(
+                  child: SearchField(
+                    controller: _query,
+                    hint: tr('搜索站源（支持拼音）'),
+                    onSubmitted: (_) {},
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
               ),
+              for (final grid in grids)
+                SliverPadding(
+                  padding: EdgeInsets.only(right: phone ? 12 : 0),
+                  sliver: grid,
+                ),
+            ])
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                header,
+                SizedBox(height: television ? 20 : 12),
+                Flexible(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: phone ? 12 : 0),
+                    child: scroll(grids),
+                  ),
+                ),
+                if (action != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: FocusRing(
+                      radius: 999,
+                      child: TextButton.icon(
+                        onPressed: runAction,
+                        icon: Icon(action.icon),
+                        label: Text(action.label),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          ),
-          if (action case final action?)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: FocusRing(
-                radius: 999,
-                child: TextButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    action.onPressed();
-                  },
-                  icon: Icon(action.icon),
-                  label: Text(action.label),
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
 
 class _ChoiceCell<T> extends StatelessWidget {
   const _ChoiceCell({
+    super.key,
     required this.option,
     required this.selected,
     required this.form,

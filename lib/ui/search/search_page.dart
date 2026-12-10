@@ -1,24 +1,57 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../aggregate_search.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../drama_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../search_clipboard.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
-import '../widgets/follow_button.dart';
+import '../widgets/drama_quick_sheet.dart';
+import '../widgets/filter_pills.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+
+Future<void> showSearchDramaActions(
+  BuildContext context,
+  LocalStore store,
+  Drama drama,
+) => showDramaQuickActions(
+  context,
+  store,
+  drama,
+  onAggregateSearch: () => openPage<void>(
+    context,
+    (_) => SearchPage(
+      store: store,
+      source: SourceSite.byId(drama.source),
+      query: drama.title,
+      initialAggregate: true,
+    ),
+  ),
+);
+
+enum _SearchScope { current, all, pinned }
+
+typedef _SourceAccess = ({
+  int epoch,
+  List<SourceSite> allowed,
+  SourceSite? current,
+  List<SourceSite> all,
+  List<SourceSite> pinned,
+});
 
 class SearchPage extends StatefulWidget {
   const SearchPage({
@@ -26,10 +59,12 @@ class SearchPage extends StatefulWidget {
     required this.store,
     required this.source,
     this.query = '',
+    this.initialAggregate = false,
   });
   final LocalStore store;
   final SourceSite source;
   final String query;
+  final bool initialAggregate;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -39,14 +74,65 @@ class _SearchPageState extends State<SearchPage> {
   late final _controller = TextEditingController(text: widget.query);
   final _focus = FocusNode();
   late AppRepository _repository;
-  late SourceCatalog _catalog;
+  late _SourceAccess _access;
+  var _scope = _SearchScope.current;
+  int _accessRevision = 0;
+  late final _aggregate = AggregateSearch(
+    load: (site, query, timeout) =>
+        SourceCatalog(_repository, site).search(query, timeout: timeout),
+  );
+  AggregateSearchProgress? _aggregateProgress;
+  String _resultSource = '';
   DramaFeed? _results;
   String _submitted = '';
   List<String> _suggestions = const [];
   Timer? _debounce;
   int _suggestion = 0;
   final _shownSuggestions = <Object>{};
+  late final AppLifecycleListener _lifecycle;
+  String? _clipboardQuery;
+  bool _readingClipboard = false;
   bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _access = _readAccess();
+    if (widget.initialAggregate && _scopeOptions.contains(_SearchScope.all)) {
+      _scope = _SearchScope.all;
+    }
+    widget.store.addListener(_refreshAccess);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (ModalRoute.isCurrentOf(context) == true) {
+          unawaited(_refreshClipboard());
+        }
+      },
+    );
+    unawaited(_refreshClipboard());
+  }
+
+  Future<void> _refreshClipboard() async {
+    if (_readingClipboard || !widget.store.canBrowse) return;
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    _readingClipboard = true;
+    String? query;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      query = clipboardSearchQuery(data?.text);
+    } catch (_) {
+    } finally {
+      _readingClipboard = false;
+    }
+    if (mounted &&
+        identical(widget.store, store) &&
+        store.canBrowse &&
+        store.profileEpoch == epoch &&
+        query != _clipboardQuery) {
+      setState(() => _clipboardQuery = query);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -54,12 +140,14 @@ class _SearchPageState extends State<SearchPage> {
     if (_ready) return;
     _ready = true;
     _repository = AppScope.of(context).repository;
-    _catalog = SourceCatalog(_repository, widget.source);
     if (widget.query.trim().isNotEmpty) _submit(widget.query);
   }
 
   @override
   void dispose() {
+    widget.store.removeListener(_refreshAccess);
+    _lifecycle.dispose();
+    _aggregate.cancel();
     _debounce?.cancel();
     _suggestion++;
     unawaited(_repository.cancelSuggestions());
@@ -74,40 +162,150 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(widget.store.forgetSearch(query).catchError((Object _) {}));
   }
 
+  @override
+  void didUpdateWidget(covariant SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_refreshAccess);
+      widget.store.addListener(_refreshAccess);
+    }
+    if (oldWidget.store != widget.store ||
+        oldWidget.source.id != widget.source.id) {
+      _refreshAccess(reset: true);
+    }
+  }
+
+  _SourceAccess _readAccess() {
+    final store = widget.store;
+    final allowed = store.canBrowse ? store.sources : const <SourceSite>[];
+    final currentId = widget.source.id;
+    return (
+      epoch: store.profileEpoch,
+      allowed: allowed,
+      current: allowed.where((site) => site.id == currentId).firstOrNull,
+      all: aggregateSearchSources(allowed, currentId: currentId),
+      pinned: aggregateSearchSources(
+        allowed,
+        currentId: currentId,
+        onlyPinned: store.pinnedSources,
+      ),
+    );
+  }
+
+  List<_SearchScope> get _scopeOptions => [
+    _SearchScope.current,
+    if (_access.allowed.length > 1 && _access.all.isNotEmpty) _SearchScope.all,
+    if (_access.pinned.length >= 2) _SearchScope.pinned,
+  ];
+
+  List<SourceSite> get _targets => switch (_scope) {
+    _SearchScope.current => [?_access.current],
+    _SearchScope.all => _access.all,
+    _SearchScope.pinned => _access.pinned,
+  };
+
+  bool get _protectsAdult =>
+      _access.current?.adult != true &&
+      _access.allowed.any((site) => site.adult);
+
+  void _refreshAccess({bool reset = false}) {
+    final previous = _access;
+    final previousScope = _scope;
+    final targets = _targets;
+    _access = _readAccess();
+    if (!_ready) return;
+    if (reset || previous.epoch != _access.epoch) {
+      _scope = _SearchScope.current;
+      _accessRevision++;
+      _clipboardQuery = null;
+      _controller.clear();
+      _focus.unfocus();
+      _startSearch('');
+      return;
+    }
+    if (!_scopeOptions.contains(_scope)) _scope = _SearchScope.current;
+    if (previousScope != _scope || !listEquals(targets, _targets)) {
+      _accessRevision++;
+      _startSearch(_submitted);
+    } else if (!listEquals(previous.allowed, _access.allowed) ||
+        !listEquals(previous.pinned, _access.pinned)) {
+      setState(() {});
+    }
+  }
+
+  void _selectScope(_SearchScope scope) {
+    if (_scope == scope || !_scopeOptions.contains(scope)) return;
+    _scope = scope;
+    _startSearch(_submitted);
+  }
+
   void _submit(String text) {
     final query = text.trim();
-    if (query.isEmpty) return;
-    _controller.text = query;
+    if (query.isEmpty || _targets.isEmpty) return;
+    _controller.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
     _focus.unfocus();
-    _debounce?.cancel();
-    _suggestion++;
     unawaited(
       widget.store
           .rememberSearch(query, source: widget.source.id)
           .catchError((Object _) {}),
     );
+    _startSearch(query);
+  }
+
+  void _startSearch(String query) {
+    _debounce?.cancel();
+    _suggestion++;
+    _aggregate.cancel();
     _results?.dispose();
-    final results = _results = DramaFeed(
-      load: (page, _) => _catalog.search(query, page: page),
-    )..addListener(() => setState(() {}));
-    unawaited(results.reload());
+    final targets = _targets;
     setState(() {
       _submitted = query;
       _suggestions = const [];
+      _results = null;
+      _aggregateProgress = null;
+      _resultSource = '';
     });
+    if (query.isEmpty || targets.isEmpty) return;
+    if (_scope != _SearchScope.current) {
+      unawaited(
+        _aggregate.start(
+          query,
+          targets,
+          onProgress: (progress) {
+            if (mounted) setState(() => _aggregateProgress = progress);
+          },
+        ),
+      );
+    } else {
+      final catalog = SourceCatalog(_repository, targets.single);
+      final results = _results = DramaFeed(
+        load: (page, _) => catalog.search(query, page: page),
+      )..addListener(() => setState(() {}));
+      unawaited(results.reload());
+    }
   }
+
+  SourceSite? get _suggestionSource =>
+      _scope == _SearchScope.current &&
+          _access.current?.searchSuggestions == true
+      ? _access.current
+      : null;
 
   void _changed(String text) {
     _debounce?.cancel();
     final query = text.trim();
     final generation = ++_suggestion;
-    if (!widget.source.searchSuggestions || query.isEmpty) {
+    final source = _suggestionSource;
+    if (source == null || query.isEmpty) {
       setState(() => _suggestions = const []);
       return;
     }
     _debounce = Timer(const Duration(milliseconds: 250), () async {
       try {
-        final items = await _repository.suggestions(widget.source.id, query);
+        final items = await _repository.suggestions(source.id, query);
         if (mounted && generation == _suggestion) {
           setState(() => _suggestions = items);
         }
@@ -115,58 +313,120 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  void _open(Drama drama) => openPage<void>(
-    context,
-    (_) => DetailPage(store: widget.store, drama: drama),
+  void _open(Drama drama) {
+    if (!widget.store.canBrowse || !widget.store.allowsSource(drama.source)) {
+      return;
+    }
+    openPage<void>(
+      context,
+      (_) => DetailPage(store: widget.store, drama: drama),
+    );
+  }
+
+  String get _hint => _scope == _SearchScope.current
+      ? tr('在 {0} 中搜索', [_access.current?.name ?? widget.source.name])
+      : tr('聚合搜索剧名或关键词');
+
+  double _resultInset(BuildContext context) =>
+      switch (AppScope.formFactorOf(context)) {
+        FormFactor.television => televisionInset,
+        FormFactor.phone => 16,
+        _ => 24,
+      };
+
+  Widget _scopeBar(BuildContext context) => FilterPills<_SearchScope>(
+    groupLabel: tr('搜索范围'),
+    padding: EdgeInsets.symmetric(horizontal: _resultInset(context)),
+    values: _scopeOptions,
+    selected: _scope,
+    labelOf: (scope) => switch (scope) {
+      _SearchScope.current => tr('当前：{0}', [
+        _access.current?.name ?? widget.source.name,
+      ]),
+      _SearchScope.all => tr('全部站源 ({0})', [_access.all.length]),
+      _SearchScope.pinned => tr('常用置顶 ({0})', [_access.pinned.length]),
+    },
+    tooltipOf: (scope) => _protectsAdult && scope != _SearchScope.current
+        ? tr('当前仅搜索非限制级站源')
+        : null,
+    onSelect: _selectScope,
   );
 
   @override
   Widget build(BuildContext context) {
-    final field = SearchField(
-      hint: tr('在 {0} 中搜索', [widget.source.name]),
-      controller: _controller,
-      focusNode: _focus,
-      autofocus: widget.query.isEmpty,
-      onChanged: _changed,
-      onSubmitted: _submit,
-      letterKeyboard: widget.store.televisionKeyboard,
-      matches: widget.source.searchSuggestions
-          ? (query) => _repository.suggestions(widget.source.id, query)
-          : null,
-    );
-    if (AppScope.of(context).television) {
-      return Scaffold(
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                televisionInset,
-                27,
-                televisionInset,
-                0,
-              ),
-              child: field,
-            ),
-            Expanded(child: FadeSwitcher(child: _body(context))),
-          ],
-        ),
-      );
-    }
+    final field = _targets.isEmpty
+        ? Text(tr('搜索'))
+        : SearchField(
+            hint: _hint,
+            controller: _controller,
+            focusNode: _focus,
+            autofocus: widget.query.isEmpty,
+            onChanged: _changed,
+            onSubmitted: _submit,
+            letterKeyboard: widget.store.televisionKeyboard,
+            matches: _suggestionSource == null
+                ? null
+                : (query) async {
+                    final source = _suggestionSource;
+                    if (source == null) return const [];
+                    return _repository.suggestions(source.id, query);
+                  },
+          );
+    final television = AppScope.of(context).television;
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Padding(padding: const EdgeInsets.only(right: 16), child: field),
-      ),
+      appBar: television
+          ? null
+          : AppBar(
+              toolbarHeight: AppScope.isMobilePhone(context)
+                  ? 64
+                  : kToolbarHeight,
+              titleSpacing: 0,
+              title: Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: field,
+              ),
+            ),
       body: SafeArea(
         top: false,
         bottom: false,
-        child: FadeSwitcher(child: _body(context)),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            children: [
+              if (television)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    televisionInset,
+                    24,
+                    televisionInset,
+                    0,
+                  ),
+                  child: field,
+                ),
+              if (_scopeOptions.length > 1 &&
+                  (television || constraints.maxHeight >= 52))
+                _scopeBar(context),
+              Expanded(
+                child: FadeSwitcher(
+                  key: ValueKey(_accessRevision),
+                  child: _body(context),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
   Widget _body(BuildContext context) {
     final television = AppScope.of(context).television;
+    if (_targets.isEmpty) {
+      return StatusView(
+        key: const ValueKey('unavailable'),
+        title: widget.store.canBrowse ? tr('当前用户没有此站源权限') : tr('当前用户没有此操作权限'),
+        icon: Icons.search_off_rounded,
+      );
+    }
     if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
       return ListView(
         key: const ValueKey('suggest'),
@@ -191,6 +451,9 @@ class _SearchPageState extends State<SearchPage> {
             ),
         ],
       );
+    }
+    if (_aggregateProgress case final progress?) {
+      return _aggregateBody(context, progress);
     }
     final results = _results;
     if (results == null) {
@@ -220,11 +483,7 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    final inset = television
-        ? televisionInset
-        : AppScope.formFactorOf(context) == FormFactor.phone
-        ? 16.0
-        : 24.0;
+    final inset = _resultInset(context);
     return ListenableBuilder(
       key: ValueKey(('results', _submitted)),
       listenable: widget.store,
@@ -247,7 +506,8 @@ class _SearchPageState extends State<SearchPage> {
                   watchedOf: (drama) => widget.store.watched(drama.id) != null,
                   autofocus: television,
                   onOpen: _open,
-                  onMore: (drama) => quickFollow(context, widget.store, drama),
+                  onMore: (drama) =>
+                      showSearchDramaActions(context, widget.store, drama),
                 ),
               ),
               SliverPadding(
@@ -266,8 +526,113 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _aggregateBody(
+    BuildContext context,
+    AggregateSearchProgress progress,
+  ) {
+    final inset = _resultInset(context);
+    final television = AppScope.of(context).television;
+    final items = progress.resultsFor(_resultSource);
+    final sources = progress.matches.keys.toList();
+    final caption = progress.complete
+        ? tr('在 {0} 个站源中找到 {1} 个结果', [sources.length, progress.totalResults])
+        : tr('正在搜索 {0}/{1} 个站源…', [
+            progress.searchedSources,
+            progress.totalSources,
+          ]);
+    final failed = progress.failedSources;
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      key: ValueKey(('aggregate', _submitted)),
+      listenable: widget.store,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, constraints) => CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
+              sliver: SliverToBoxAdapter(
+                child: Semantics(
+                  liveRegion: progress.complete,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(caption, style: theme.textTheme.titleSmall),
+                      if (!progress.complete)
+                        LinearProgressIndicator(
+                          value:
+                              progress.searchedSources / progress.totalSources,
+                        ),
+                      if (failed > 0 || _protectsAdult)
+                        DefaultTextStyle.merge(
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (failed > 0)
+                                Text(tr('{0} 个站源未能完成搜索', [failed])),
+                              if (_protectsAdult) Text(tr('当前仅搜索非限制级站源')),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (sources.length > 1)
+              SliverToBoxAdapter(
+                child: FilterPills<String>(
+                  groupLabel: tr('按结果站源筛选'),
+                  padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                  values: ['', ...sources],
+                  selected: _resultSource,
+                  labelOf: (id) =>
+                      id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
+                  onSelect: (id) => setState(() => _resultSource = id),
+                ),
+              ),
+            if (items.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
+                sliver: DramaSliverGrid(
+                  width: constraints.maxWidth - inset * 2,
+                  phoneLayout: widget.store.phoneListLayout,
+                  items: items,
+                  sourceTagOf: (drama) => SourceSite.byId(drama.source).name,
+                  watchedOf: (drama) => widget.store.watched(drama.id) != null,
+                  exploreBlur: true,
+                  autofocus: television,
+                  onOpen: _open,
+                  onMore: (drama) =>
+                      showSearchDramaActions(context, widget.store, drama),
+                ),
+              )
+            else if (progress.complete)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: StatusView(
+                  title: failed == progress.totalSources
+                      ? tr('搜索失败')
+                      : tr('没有找到「{0}」', [_submitted]),
+                  message: failed == 0 ? tr('换个关键词试试') : null,
+                  icon: failed == progress.totalSources
+                      ? Icons.cloud_off_rounded
+                      : Icons.search_off_rounded,
+                  action: failed == 0 ? null : tr('重试'),
+                  onAction: failed == 0 ? null : () => _startSearch(_submitted),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _recent(BuildContext context) => ListenableBuilder(
-    listenable: widget.store,
+    listenable: Listenable.merge([widget.store, _controller]),
     builder: (context, _) {
       final recent = widget.store.recentSearches;
       return FadeSwitcher(child: _recentContent(context, recent));
@@ -275,10 +640,15 @@ class _SearchPageState extends State<SearchPage> {
   );
 
   Widget _recentContent(BuildContext context, List<String> recent) {
-    if (recent.isEmpty) {
+    final clipboard = clipboardSearchQuery(
+      _clipboardQuery,
+      current: _controller.text,
+      submitted: _submitted,
+    );
+    if (recent.isEmpty && clipboard == null) {
       return StatusView(
         key: const ValueKey('empty'),
-        title: tr('在 {0} 中搜索', [widget.source.name]),
+        title: _hint,
         message: tr('输入剧名或关键词'),
         icon: Icons.search_rounded,
       );
@@ -290,53 +660,83 @@ class _SearchPageState extends State<SearchPage> {
           ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
           : const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                tr('最近搜索'),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            FocusRing(
-              radius: 999,
-              child: TextButton(
-                onPressed: () => widget.store.clearRecentSearches().catchError(
-                  (Object _) {},
-                ),
-                child: Text(tr('清空')),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        AnimatedSize(
-          duration: Motion.of(context, Motion.medium),
-          curve: Motion.enter,
-          alignment: Alignment.topLeft,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        if (clipboard != null) ...[
+          _clipboardChip(clipboard),
+          if (recent.isNotEmpty) const SizedBox(height: 8),
+        ],
+        if (recent.isNotEmpty) ...[
+          Row(
             children: [
-              for (final query in recent)
-                FocusRing(
-                  radius: 8,
-                  child: GestureDetector(
-                    onLongPress: () => _forget(query),
-                    onSecondaryTap: () => _forget(query),
-                    child: ActionChip(
-                      avatar: const Icon(Icons.history_rounded, size: 16),
-                      label: Text(query),
-                      onPressed: () => _submit(query),
-                    ),
+              Expanded(
+                child: Text(
+                  tr('最近搜索'),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
+              ),
+              FocusRing(
+                radius: 999,
+                child: TextButton(
+                  onPressed: () => widget.store
+                      .clearRecentSearches()
+                      .catchError((Object _) {}),
+                  child: Text(tr('清空')),
+                ),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 8),
+          AnimatedSize(
+            duration: Motion.of(context, Motion.medium),
+            curve: Motion.enter,
+            alignment: Alignment.topLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final query in recent)
+                  FocusRing(
+                    radius: 8,
+                    child: GestureDetector(
+                      onLongPress: () => _forget(query),
+                      onSecondaryTap: () => _forget(query),
+                      child: ActionChip(
+                        avatar: const Icon(Icons.history_rounded, size: 16),
+                        label: Text(query),
+                        onPressed: () => _submit(query),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _clipboardChip(String query) {
+    final colors = Theme.of(context).colorScheme;
+    final label = tr('粘贴并搜索：「{0}」', [query]);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: FocusRing(
+        radius: 8,
+        child: ActionChip(
+          tooltip: label,
+          avatar: Icon(
+            Icons.content_paste_go_rounded,
+            size: 16,
+            color: colors.onSecondaryContainer,
+          ),
+          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          labelStyle: TextStyle(color: colors.onSecondaryContainer),
+          backgroundColor: colors.secondaryContainer,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          onPressed: () => _submit(query),
+        ),
+      ),
     );
   }
 }

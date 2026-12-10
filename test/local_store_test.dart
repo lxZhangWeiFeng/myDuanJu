@@ -493,7 +493,7 @@ void main() {
         expect(
           [for (final site in SourceSite.values) site.id],
           [
-            'guipian',
+            if (allSourcesEnabled) 'guipian',
             'hongguo',
             ...original.where((id) => id != 'guipian' && id != 'hongguo'),
           ],
@@ -510,7 +510,7 @@ void main() {
         expect(restarted.sourceOrder, ['hongguo', 'guipian']);
         expect(SourceSite.values.take(2).map((site) => site.id), [
           'hongguo',
-          'guipian',
+          if (allSourcesEnabled) 'guipian',
         ]);
       },
     );

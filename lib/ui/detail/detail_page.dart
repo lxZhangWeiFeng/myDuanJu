@@ -15,10 +15,13 @@ import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../search/search_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
+import '../widgets/copy_feedback.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/cover_viewer.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
 import '../theme/motion.dart';
@@ -190,7 +193,6 @@ class _DetailPageState extends State<DetailPage> {
   (String, bool)? _groupPagerKey;
   int? _groupTarget;
   bool _groupDragging = false;
-  final _groupScroll = ScrollController();
   final _phoneScroll = ScrollController();
   final _phoneBarTitle = ValueNotifier(false);
   bool _reverseEpisodes = false;
@@ -230,7 +232,6 @@ class _DetailPageState extends State<DetailPage> {
     _handle?.dispose();
     _details?.dispose();
     _groupPager?.dispose();
-    _groupScroll.dispose();
     _phoneScroll
       ..removeListener(_onPhoneScroll)
       ..dispose();
@@ -248,8 +249,9 @@ class _DetailPageState extends State<DetailPage> {
     final details = _details!;
     await details.load();
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(details.error!)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(details.error!)));
   }
 
   double _startAt(int index, {required bool resume}) {
@@ -468,14 +470,11 @@ class _DetailPageState extends State<DetailPage> {
     builder: (_) => _OtherFollowsDialog(store: widget.store, drama: drama),
   );
 
-  int _groupIndex(DramaDetails details, int index, bool reversed) =>
-      reversed ? details.groupCount - 1 - index : index;
-
   void _toggleReverseEpisodes(DramaDetails details) {
     HapticFeedback.selectionClick();
     final next = !_reverseEpisodes;
     setState(() => _reverseEpisodes = next);
-    final group = _groupIndex(details, 0, next);
+    final group = details.groupAt(0, reversed: next);
     details.selectGroup(group);
     _revealGroupChip(group);
   }
@@ -489,7 +488,7 @@ class _DetailPageState extends State<DetailPage> {
     if (pager != null && pager.hasClients) {
       _groupTarget = null;
       pager.jumpToPage(
-        _groupIndex(details, group, _groupPagerKey?.$2 ?? false),
+        details.pageOf(group, reversed: _groupPagerKey?.$2 ?? false),
       );
     }
     _revealGroupChip(group);
@@ -631,51 +630,16 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  void _previewCover(Drama drama) {
-    showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.9),
-      builder: (context) => GestureDetector(
-        onTap: () => Navigator.pop(context),
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: SafeArea(
-            child: Stack(
-              children: [
-                Center(
-                  child: InteractiveViewer(
-                    minScale: 1,
-                    maxScale: 4,
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: AspectRatio(
-                        aspectRatio:
-                            CoverAspectCache.instance.ofDrama(drama) ??
-                            CoverAspectCache.instance.aspectForSource(
-                              drama.source,
-                            ),
-                        child: DramaCover(
-                          drama: drama,
-                          radius: 16,
-                          fit: BoxFit.contain,
-                          details: false,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 12,
-                  top: 8,
-                  child: IconButton.filledTonal(
-                    tooltip: tr('关闭'),
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  Widget _coverPreview(Drama drama, double radius, Widget cover) {
+    final tag = 'detail-cover:${identityHashCode(this)}:${drama.id}';
+    return FocusRing(
+      radius: radius,
+      child: Tooltip(
+        message: tr('查看封面'),
+        child: InkWell(
+          onTap: () => unawaited(showCoverViewer(context, drama, heroTag: tag)),
+          borderRadius: BorderRadius.circular(radius),
+          child: Hero(tag: tag, child: cover),
         ),
       ),
     );
@@ -731,11 +695,9 @@ class _DetailPageState extends State<DetailPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 6,
           children: [
-            Text(
+            _copyableTitle(
               drama.title,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              TextStyle(
                 fontSize: m.title,
                 fontWeight: FontWeight.w800,
                 height: 1.25,
@@ -744,11 +706,14 @@ class _DetailPageState extends State<DetailPage> {
             ),
             TranslatedText(
               drama.title,
-              maxLines: 2,
-              style: TextStyle(
-                fontSize: m.meta,
-                height: 1.4,
-                color: colors.onSurfaceVariant,
+              builder: (translation) => _copyableTitle(
+                translation,
+                TextStyle(
+                  fontSize: m.meta,
+                  height: 1.4,
+                  color: colors.onSurfaceVariant,
+                ),
+                maxLines: 2,
               ),
             ),
             Padding(
@@ -771,17 +736,7 @@ class _DetailPageState extends State<DetailPage> {
               ),
             ],
           ),
-          child: FocusRing(
-            radius: 14,
-            child: Tooltip(
-              message: tr('查看封面'),
-              child: InkWell(
-                onTap: () => _previewCover(drama),
-                borderRadius: BorderRadius.circular(14),
-                child: child,
-              ),
-            ),
-          ),
+          child: _coverPreview(drama, 14, child),
         );
 
         if (orientation == CoverOrientation.landscape) {
@@ -930,40 +885,46 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _phoneEpisodeHeader(DramaDetails details, _Metrics m) {
+  Widget _episodeHeader(DramaDetails details, _Metrics m) {
     final colors = Theme.of(context).colorScheme;
+    Widget action(
+      String label,
+      IconData icon,
+      VoidCallback onPressed, {
+      Color? color,
+    }) => FocusRing(
+      radius: 22,
+      child: TextButton.icon(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(48, 48),
+          foregroundColor: color,
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+      ),
+    );
     return Wrap(
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         _episodeTitle(details, m),
         if (details.episodes.length > 1)
-          TextButton.icon(
-            onPressed: () => _toggleReverseEpisodes(details),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              foregroundColor: _reverseEpisodes
+          Semantics(
+            toggled: _reverseEpisodes,
+            child: action(
+              _reverseEpisodes ? tr('倒序') : tr('正序'),
+              Icons.swap_vert_rounded,
+              () => _toggleReverseEpisodes(details),
+              color: _reverseEpisodes
                   ? colors.primary
                   : colors.onSurfaceVariant,
             ),
-            icon: const Icon(Icons.swap_vert_rounded, size: 18),
-            label: Text(
-              _reverseEpisodes ? tr('倒序') : tr('正序'),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
           ),
         if (details.currentIndex case final current?)
-          TextButton.icon(
-            onPressed: () => _locate(current),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-            icon: const Icon(Icons.my_location_rounded, size: 16),
-            label: Text(
-              tr('定位当前'),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-          ),
+          action(tr('定位当前'), Icons.my_location_rounded, () => _locate(current)),
       ],
     );
   }
@@ -1036,7 +997,13 @@ class _DetailPageState extends State<DetailPage> {
             ],
           );
         }
-        return Row(spacing: gap, children: [...actions, Expanded(child: play)]);
+        return Row(
+          spacing: gap,
+          children: [
+            ...actions,
+            Expanded(child: play),
+          ],
+        );
       },
     );
   }
@@ -1085,20 +1052,10 @@ class _DetailPageState extends State<DetailPage> {
                           padding: const EdgeInsets.only(top: 12),
                           child: _enter(2, tags),
                         ),
-                      if (drama.description.isNotEmpty)
+                      if (drama.description.trim().isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: _enter(
-                            3,
-                            Material(
-                              color: colors.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(14),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: _description(drama, m),
-                              ),
-                            ),
-                          ),
+                          child: _enter(3, _description(drama, m)),
                         ),
                       if (details.warning.isNotEmpty)
                         Padding(
@@ -1126,7 +1083,7 @@ class _DetailPageState extends State<DetailPage> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16 + left, 14, 8 + right, 2),
-                  child: _phoneEpisodeHeader(details, m),
+                  child: _episodeHeader(details, m),
                 ),
               ),
               if (details.groupCount > 1)
@@ -1145,14 +1102,11 @@ class _DetailPageState extends State<DetailPage> {
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             child: Row(
                               spacing: 8,
-                              children: [
-                                for (var i = 0; i < details.groupCount; i++)
-                                  _groupChip(
-                                    details,
-                                    m,
-                                    _groupIndex(details, i, _reverseEpisodes),
-                                  ),
-                              ],
+                              children: _groupChips(
+                                details,
+                                m,
+                                reversed: _reverseEpisodes,
+                              ),
                             ),
                           ),
                         ),
@@ -1236,7 +1190,7 @@ class _DetailPageState extends State<DetailPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: desktop ? 20 : 18,
           children: [
-            _cover(drama, m),
+            _cover(drama, m, preview: true),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1265,7 +1219,7 @@ class _DetailPageState extends State<DetailPage> {
             ],
           ),
         ),
-        if (drama.description.isNotEmpty)
+        if (drama.description.trim().isNotEmpty)
           Padding(
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
             child: _enter(3, _description(drama, m)),
@@ -1287,18 +1241,17 @@ class _DetailPageState extends State<DetailPage> {
             key: const ValueKey('episodes'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: desktop ? 44 : 48,
-                child: _episodeHeader(details, m),
-              ),
+              _episodeHeader(details, m),
               if (details.groupCount > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: _wideGroupBar(details, m),
+                  child: _wideGroupBar(details, m, reversed: _reverseEpisodes),
                 ),
               Padding(
                 padding: const EdgeInsets.only(top: 14),
-                child: desktop ? _grid(details, m) : _swipeGroups(details, m),
+                child: desktop
+                    ? _grid(details, m, reversed: _reverseEpisodes)
+                    : _swipeGroups(details, m, reversed: _reverseEpisodes),
               ),
             ],
           );
@@ -1460,22 +1413,25 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _cover(Drama drama, _Metrics m) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(m.coverRadius),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x4D000000),
-          blurRadius: 26,
-          offset: Offset(0, 10),
-        ),
-      ],
-    ),
-    child: SizedBox.fromSize(
+  Widget _cover(Drama drama, _Metrics m, {bool preview = false}) {
+    final cover = SizedBox.fromSize(
       size: m.cover,
       child: DramaCover(drama: drama, radius: m.coverRadius),
-    ),
-  );
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(m.coverRadius),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x4D000000),
+            blurRadius: 26,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: preview ? _coverPreview(drama, m.coverRadius, cover) : cover,
+    );
+  }
 
   Widget _headline(
     DramaDetails details,
@@ -1499,17 +1455,18 @@ class _DetailPageState extends State<DetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: spacing,
       children: [
-        Text(
+        _copyableTitle(
           drama.title,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
+          TextStyle(
             fontSize: m.title,
             fontWeight: FontWeight.w800,
             height: 1.3,
           ),
         ),
-        TranslatedText(drama.title, maxLines: 3, style: sub(m.meta)),
+        TranslatedText(
+          drama.title,
+          builder: (translation) => _copyableTitle(translation, sub(m.meta)),
+        ),
         Text(meta.join(' · '), style: sub(m.meta)),
         if (drama.score.isNotEmpty)
           Text(tr('评分 {0}', [drama.score]), style: sub(m.meta)),
@@ -1589,32 +1546,115 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  Future<void> _copyText(String text, String toastLabel) =>
+      copyWithFeedback(context, text, toastLabel);
+
+  Widget _copyableTitle(String title, TextStyle style, {int maxLines = 3}) {
+    final hint = tr('长按或右键复制剧名');
+    void copy() => unawaited(_copyText(title, tr('已复制剧名')));
+    final text = Tooltip(
+      message: hint,
+      excludeFromSemantics: true,
+      triggerMode: TooltipTriggerMode.manual,
+      child: Semantics(
+        hint: hint,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: copy,
+          onSecondaryTap: copy,
+          child: Text(
+            title,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+        ),
+      ),
+    );
+    return desktopPlatform ? SelectionArea(child: text) : text;
+  }
+
+  bool _canSearchTag(SourceSite source) =>
+      widget.store.canBrowse &&
+      source.available &&
+      widget.store.allowsSource(source.id);
+
+  void _searchTag(Drama drama, String tag) {
+    final source = SourceSite.byId(drama.source);
+    if (!_details!.allowed || !_canSearchTag(source)) return;
+    unawaited(
+      openPage<void>(
+        context,
+        (_) => SearchPage(store: widget.store, source: source, query: tag),
+      ),
+    );
+  }
+
   Widget? _tags(Drama drama, _Metrics m) {
     if (drama.tags.isEmpty) return null;
     final colors = Theme.of(context).colorScheme;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final tag in drama.tags.take(12))
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              child: TranslatedText(
-                tag,
-                builder: (translation) => Text(
-                  '$tag · $translation',
-                  style: TextStyle(fontSize: m.tag),
+    final canSearch = _canSearchTag(SourceSite.byId(drama.source));
+    final hint = canSearch ? tr('点按搜索标签，长按或右键复制') : tr('长按或右键复制标签');
+    final style = TextStyle(fontSize: m.tag, color: colors.onSurfaceVariant);
+    const radius = BorderRadius.all(Radius.circular(8));
+    Widget chip(String tag) {
+      void copy() => unawaited(_copyText(tag, tr('已复制「{0}」', [tag])));
+      return FocusRing(
+        radius: 8,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu): copy,
+          },
+          child: Tooltip(
+            message: hint,
+            triggerMode: TooltipTriggerMode.manual,
+            excludeFromSemantics: true,
+            child: Semantics(
+              hint: hint,
+              child: Material(
+                color: colors.surfaceContainerHighest,
+                borderRadius: radius,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: canSearch ? () => _searchTag(drama, tag) : null,
+                  onLongPress: copy,
+                  onSecondaryTap: copy,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: desktopPlatform ? 32 : 48,
+                      minHeight: desktopPlatform ? 32 : 48,
+                    ),
+                    child: Align(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: TranslatedText(
+                          tag,
+                          builder: (translation) => Text(
+                            [tag, translation].join(' · '),
+                            style: style,
+                          ),
+                          placeholder: Text(tag, style: style),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                placeholder: Text(tag, style: TextStyle(fontSize: m.tag)),
               ),
             ),
           ),
-      ],
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [for (final tag in drama.tags.take(12)) chip(tag)],
     );
   }
 
@@ -1625,84 +1665,112 @@ class _DetailPageState extends State<DetailPage> {
       height: m.bodyHeight,
       color: colors.onSurfaceVariant,
     );
-    final translationStyle = style.copyWith(fontStyle: FontStyle.italic);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        Widget build(String? translation) {
-          final overflows =
-              _exceeds(drama.description, style, 3, constraints.maxWidth) ||
-              (translation != null &&
-                  _exceeds(
-                    translation,
-                    translationStyle,
-                    3,
-                    constraints.maxWidth,
-                  ));
-          final label = Text(_expanded ? tr('收起简介') : tr('展开简介'));
-          void toggle() => setState(() => _expanded = !_expanded);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedSize(
-                duration: Motion.of(context, Motion.long),
-                curve: Motion.standard,
-                alignment: Alignment.topCenter,
+    const radius = BorderRadius.all(Radius.circular(12));
+    void copy() => unawaited(_copyText(drama.description, tr('已复制简介')));
+    void toggle() => setState(() => _expanded = !_expanded);
+    Widget body(String? translation) {
+      Widget paragraph(String text, TextStyle style) => Text(
+        text,
+        style: style,
+        maxLines: _expanded ? null : 3,
+        overflow: _expanded ? null : TextOverflow.ellipsis,
+      );
+      final text = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 4,
+        children: [
+          paragraph(drama.description, style),
+          if (translation != null)
+            paragraph(translation, style.copyWith(fontStyle: FontStyle.italic)),
+        ],
+      );
+      if (!_expanded) {
+        return FocusRing(
+          radius: 12,
+          offset: -3,
+          child: Semantics(
+            hint: tr('点按展开，长按复制简介'),
+            child: InkWell(
+              borderRadius: radius,
+              onTap: toggle,
+              onLongPress: copy,
+              onSecondaryTap: copy,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    text,
                     Text(
-                      drama.description,
-                      maxLines: _expanded ? null : 3,
-                      overflow: _expanded ? null : TextOverflow.ellipsis,
-                      style: style,
-                    ),
-                    if (translation != null)
-                      Text(
-                        translation,
-                        maxLines: _expanded ? null : 3,
-                        overflow: _expanded ? null : TextOverflow.ellipsis,
-                        style: translationStyle,
+                      tr('展开简介'),
+                      style: TextStyle(
+                        fontSize: m.note,
+                        color: colors.primary,
+                        fontWeight: FontWeight.w600,
                       ),
+                    ),
                   ],
                 ),
               ),
-              if (overflows)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: toggle,
-                    child: FadeSwitcher(
-                      duration: Motion.short,
-                      child: KeyedSubtree(
-                        key: ValueKey(_expanded),
-                        child: label,
-                      ),
+            ),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Column(
+          spacing: 4,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            SelectionArea(child: text),
+            Wrap(
+              spacing: 8,
+              alignment: WrapAlignment.end,
+              children: [
+                FocusRing(
+                  radius: 20,
+                  child: TextButton.icon(
+                    onPressed: copy,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
                     ),
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: Text(tr('复制简介')),
                   ),
                 ),
-            ],
-          );
-        }
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    onPressed: toggle,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    child: Text(tr('收起简介')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
-        return TranslatedText(
+    return Material(
+      color: colors.surfaceContainerLow,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedSize(
+        duration: Motion.of(context, Motion.long),
+        curve: Motion.standard,
+        alignment: Alignment.topCenter,
+        child: TranslatedText(
           drama.description,
-          builder: build,
-          placeholder: build(null),
-        );
-      },
+          builder: body,
+          placeholder: body(null),
+        ),
+      ),
     );
-  }
-
-  bool _exceeds(String text, TextStyle style, int maxLines, double width) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      maxLines: maxLines,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: width);
-    final exceeds = painter.didExceedMaxLines;
-    painter.dispose();
-    return exceeds;
   }
 
   Widget _warning(String text, _Metrics m) {
@@ -1829,19 +1897,6 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _episodeHeader(DramaDetails details, _Metrics m) => Row(
-    children: [
-      Expanded(
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: _episodeTitle(details, m),
-        ),
-      ),
-      if (details.currentIndex case final current?)
-        TextButton(onPressed: () => _locate(current), child: Text(tr('定位当前'))),
-    ],
-  );
-
   Widget _seasonRow(DramaDetails details, _Metrics m) => SeasonStrip(
     seasons: details.seasons,
     current: details.drama.id,
@@ -1862,37 +1917,40 @@ class _DetailPageState extends State<DetailPage> {
     await details.selectSeason(season);
   }
 
-  Widget _wideGroupBar(DramaDetails details, _Metrics m) {
+  List<Widget> _groupChips(
+    DramaDetails details,
+    _Metrics m, {
+    required bool reversed,
+  }) => [
+    for (var page = 0; page < details.groupCount; page++)
+      _groupChip(details, m, details.groupAt(page, reversed: reversed)),
+  ];
+
+  Widget _wideGroupBar(
+    DramaDetails details,
+    _Metrics m, {
+    required bool reversed,
+  }) {
+    final chips = _groupChips(details, m, reversed: reversed);
     if (details.groupCount <= 8) {
-      return Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (var group = 0; group < details.groupCount; group++)
-            _groupChip(details, m, group),
-        ],
-      );
+      return Wrap(spacing: 8, runSpacing: 8, children: chips);
     }
     return Row(
       spacing: 8,
       children: [
         Expanded(
-          child: SizedBox(
-            height: m.chip + 2,
-            child: ListView.separated(
-              controller: _groupScroll,
-              scrollDirection: Axis.horizontal,
-              itemCount: details.groupCount,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, group) => _groupChip(details, m, group),
-            ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(spacing: 8, children: chips),
           ),
         ),
         Builder(
           builder: (anchor) => FocusRing(
             radius: m.chipRadius,
             child: OutlinedButton.icon(
-              onPressed: () => unawaited(_openGroupPicker(anchor, details)),
+              onPressed: () => unawaited(
+                _openGroupPicker(anchor, details, reversed: reversed),
+              ),
               style: OutlinedButton.styleFrom(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(m.chipRadius),
@@ -1917,12 +1975,12 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _openGroupPicker(
     BuildContext anchor,
     DramaDetails details, {
-    bool reversed = false,
+    required bool reversed,
   }) async {
     final dramaId = details.drama.id;
     final groups = List.generate(
       details.groupCount,
-      (i) => _groupIndex(details, i, reversed),
+      (page) => details.groupAt(page, reversed: reversed),
     );
     final picked = await showChoicePanel<int>(
       context: anchor,
@@ -1957,7 +2015,7 @@ class _DetailPageState extends State<DetailPage> {
     _groupTarget = null;
     _groupDragging = false;
     return _groupPager = PageController(
-      initialPage: _groupIndex(details, details.group, reversed),
+      initialPage: details.pageOf(details.group, reversed: reversed),
       keepPage: false,
     );
   }
@@ -1966,11 +2024,10 @@ class _DetailPageState extends State<DetailPage> {
     DramaDetails details,
     _Metrics m, {
     double gutter = 0,
-    bool reversed = false,
+    required bool reversed,
   }) {
     final pager = _groupPagerFor(details, reversed);
-    final group = details.group;
-    final targetPage = _groupIndex(details, group, reversed);
+    final targetPage = details.pageOf(details.group, reversed: reversed);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (identical(_groupPager, pager)) _followGroup(targetPage);
     });
@@ -1983,7 +2040,7 @@ class _DetailPageState extends State<DetailPage> {
           constraints.maxWidth - gutter * 2,
         );
         double heightOf(int page) {
-          final resolvedGroup = _groupIndex(details, page, reversed);
+          final resolvedGroup = details.groupAt(page, reversed: reversed);
           final rows = (details.episodesIn(resolvedGroup).length / columns)
               .ceil();
           return rows * extent + math.max(0, rows - 1) * m.cellGap;
@@ -2014,7 +2071,7 @@ class _DetailPageState extends State<DetailPage> {
               controller: pager,
               itemCount: details.groupCount,
               itemBuilder: (context, page) {
-                final resolvedGroup = _groupIndex(details, page, reversed);
+                final resolvedGroup = details.groupAt(page, reversed: reversed);
                 return OverflowBox(
                   alignment: Alignment.topCenter,
                   maxHeight: double.infinity,
@@ -2041,7 +2098,7 @@ class _DetailPageState extends State<DetailPage> {
   bool _groupScrolled(
     ScrollNotification notification,
     DramaDetails details, {
-    bool reversed = false,
+    required bool reversed,
   }) {
     if (notification.depth != 0 ||
         notification.metrics.axis != Axis.horizontal) {
@@ -2058,7 +2115,7 @@ class _DetailPageState extends State<DetailPage> {
           ? pager.page?.round()
           : null;
       if (page != null) {
-        final group = _groupIndex(details, page, reversed);
+        final group = details.groupAt(page, reversed: reversed);
         if (group >= 0 &&
             group < details.groupCount &&
             group != details.group) {
@@ -2156,7 +2213,7 @@ class _DetailPageState extends State<DetailPage> {
     return math.max(base, MediaQuery.textScalerOf(context).scale(text) + 24);
   }
 
-  Widget _grid(DramaDetails details, _Metrics m) {
+  Widget _grid(DramaDetails details, _Metrics m, {required bool reversed}) {
     final extent = _cellExtent(details, m);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2173,6 +2230,7 @@ class _DetailPageState extends State<DetailPage> {
             details.group,
             _columnsFor(details, m, constraints.maxWidth),
             extent,
+            reversed: reversed,
           ),
         );
       },
@@ -2185,18 +2243,13 @@ class _DetailPageState extends State<DetailPage> {
     int group,
     int columns,
     double extent, {
-    bool reversed = false,
+    required bool reversed,
   }) {
     final current = details.currentIndex;
-    final start = group * episodeGroupSize;
-    final episodes = details.episodesIn(group);
+    final indices = details.episodeIndicesIn(group, reversed: reversed);
     final named = episodesNamed(details.episodes);
-    Widget cell(int displayOffset) {
-      final offset = reversed
-          ? episodes.length - 1 - displayOffset
-          : displayOffset;
-      final index = start + offset;
-      final episode = episodes[offset];
+    Widget cell(int index) {
+      final episode = details.episodes[index];
       return _EpisodeCell(
         key: index == current
             ? _currentEpisode
@@ -2213,7 +2266,7 @@ class _DetailPageState extends State<DetailPage> {
     return Column(
       spacing: m.cellGap,
       children: [
-        for (var row = 0; row < episodes.length; row += columns)
+        for (var row = 0; row < indices.length; row += columns)
           SizedBox(
             height: extent,
             child: Row(
@@ -2222,8 +2275,8 @@ class _DetailPageState extends State<DetailPage> {
               children: [
                 for (var offset = row; offset < row + columns; offset++)
                   Expanded(
-                    child: offset < episodes.length
-                        ? cell(offset)
+                    child: offset < indices.length
+                        ? cell(indices[offset])
                         : const SizedBox.shrink(),
                   ),
               ],

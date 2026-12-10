@@ -51,8 +51,26 @@ class DramaDetails extends ChangeNotifier {
   int get group => _group;
   List<Episode> get groupEpisodes => episodesIn(_group);
 
-  List<Episode> episodesIn(int group) =>
-      _episodes.skip(group * episodeGroupSize).take(episodeGroupSize).toList();
+  int groupAt(int page, {required bool reversed}) =>
+      reversed ? groupCount - 1 - page : page;
+
+  int pageOf(int group, {required bool reversed}) =>
+      groupAt(group, reversed: reversed);
+
+  List<int> episodeIndicesIn(int group, {bool reversed = false}) {
+    if (group < 0 || group >= groupCount) return const [];
+    final start = group * episodeGroupSize;
+    final count = (_episodes.length - start).clamp(0, episodeGroupSize);
+    return List.generate(
+      count,
+      (offset) => start + (reversed ? count - 1 - offset : offset),
+      growable: false,
+    );
+  }
+
+  List<Episode> episodesIn(int group) => [
+    for (final index in episodeIndicesIn(group)) _episodes[index],
+  ];
 
   String groupLabel(int group) {
     final start = group * episodeGroupSize;

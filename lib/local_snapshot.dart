@@ -31,6 +31,8 @@ class LocalSnapshot {
     'autoExport',
     'exportPosters',
     'sourceSwitches',
+    'pinnedSources',
+    'sourceGroups',
     'forceLogin',
   };
   static const _retiredKeys = {

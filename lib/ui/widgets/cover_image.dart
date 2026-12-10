@@ -126,8 +126,10 @@ class DramaCover extends StatelessWidget {
     this.smartFill = false,
     this.details = true,
     this.rank,
+    this.sourceTag,
     this.showScore = false,
     this.exploreBlur = false,
+    this.fullResolution = false,
   });
   final Drama drama;
   final double radius;
@@ -136,7 +138,9 @@ class DramaCover extends StatelessWidget {
   final bool details;
   final bool exploreBlur;
   final bool showScore;
+  final bool fullResolution;
   final int? rank;
+  final String? sourceTag;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
   @override
@@ -177,6 +181,7 @@ class DramaCover extends StatelessWidget {
               placeholder: placeholder,
               fit: fit,
               smartFill: smartFill,
+              fullResolution: fullResolution,
             ),
         ],
       ),
@@ -252,7 +257,55 @@ class DramaCover extends StatelessWidget {
                 ),
               ),
             ),
-          if (details && drama.vip)
+          if (sourceTag case final source
+              when source != null && source.isNotEmpty)
+            Positioned(
+              left: 8,
+              right: 8,
+              top: rank == null ? 8 : 32,
+              child: ExcludeSemantics(
+                child: IgnorePointer(
+                  child: Row(
+                    spacing: 4,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.secondaryContainer,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                source,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: colors.onSecondaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (details && drama.vip && rank == null)
+                        const VipBadge(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (details &&
+              drama.vip &&
+              (sourceTag?.isNotEmpty != true || rank != null))
             Positioned(
               left: rank == null ? 8 : null,
               right: rank == null ? null : 8,
@@ -310,6 +363,7 @@ class CoverImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.retryable = true,
     this.smartFill = false,
+    this.fullResolution = false,
   });
   final Drama drama;
   final AppRepository repository;
@@ -317,6 +371,7 @@ class CoverImage extends StatefulWidget {
   final BoxFit fit;
   final bool retryable;
   final bool smartFill;
+  final bool fullResolution;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -348,7 +403,10 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.smartFill != widget.smartFill) _clearMeasure();
+    if (oldWidget.smartFill != widget.smartFill ||
+        oldWidget.fullResolution != widget.fullResolution) {
+      _clearMeasure();
+    }
     if (oldWidget.repository != widget.repository) {
       oldWidget.repository.catalogUpdates.removeListener(_metadataChanged);
       widget.repository.catalogUpdates.addListener(_metadataChanged);
@@ -455,19 +513,7 @@ class _CoverImageState extends State<CoverImage> {
   }
 
   Future<void> _retry(CoverAsset? asset) async {
-    if (asset?.path case final filePath?) {
-      await ResizeImage.resizeIfNeeded(
-        _decodeWidth,
-        null,
-        FileImage(File(filePath)),
-      ).evict();
-    } else if (asset?.bytes case final bytes?) {
-      await ResizeImage.resizeIfNeeded(
-        _decodeWidth,
-        null,
-        MemoryImage(bytes),
-      ).evict();
-    }
+    if (asset != null) await _imageProvider(asset).evict();
     if (!mounted) return;
     _clearMeasure();
     _request?.cancel();
@@ -513,15 +559,19 @@ class _CoverImageState extends State<CoverImage> {
     },
   );
 
+  ImageProvider _imageProvider(CoverAsset asset) {
+    final ImageProvider<Object> provider = switch (asset.bytes) {
+      final bytes? => MemoryImage(bytes),
+      null => FileImage(File(asset.path!)),
+    };
+    return widget.fullResolution
+        ? provider
+        : ResizeImage.resizeIfNeeded(_decodeWidth, null, provider);
+  }
+
   Widget _image(CoverAsset asset) {
-    final provider = ResizeImage.resizeIfNeeded(
-      _decodeWidth,
-      null,
-      switch (asset.bytes) {
-        final bytes? => MemoryImage(bytes),
-        null => FileImage(File(asset.path!)),
-      },
-    );
+    final provider = _imageProvider(asset);
+    if (widget.smartFill || widget.fullResolution) _measureProvider(provider);
     Widget foreground(BoxFit fit) => Image(
       image: provider,
       fit: fit,
@@ -531,7 +581,6 @@ class _CoverImageState extends State<CoverImage> {
     );
     if (!widget.smartFill) return foreground(widget.fit);
 
-    _measureProvider(provider);
     return LayoutBuilder(
       builder: (context, constraints) {
         final ratio = _imageRatio;
@@ -541,7 +590,11 @@ class _CoverImageState extends State<CoverImage> {
         }
 
         final scale = ratio / size.aspectRatio;
-        if (scale >= 0.78 && scale <= 1.28) return foreground(widget.fit);
+        if (widget.fit == BoxFit.contain
+            ? (scale - 1).abs() < .02
+            : scale >= .78 && scale <= 1.28) {
+          return foreground(widget.fit);
+        }
 
         return Stack(
           fit: StackFit.expand,

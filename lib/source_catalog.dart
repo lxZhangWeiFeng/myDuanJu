@@ -110,11 +110,16 @@ class SourceCatalog {
     force: force,
   );
 
-  Future<CatalogPage> search(String query, {int page = 1}) async {
+  Future<CatalogPage> search(
+    String query, {
+    int page = 1,
+    Duration? timeout,
+  }) async {
     final result = await repository.catalog(
       source.id,
       query: query,
       page: page,
+      timeout: timeout,
     );
     return CatalogPage(
       result.items,

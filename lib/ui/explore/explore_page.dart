@@ -12,6 +12,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
+import '../search/search_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
@@ -20,7 +21,6 @@ import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
-import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
@@ -166,7 +166,7 @@ class ExplorePageState extends State<ExplorePage> {
       final (icon, label) = switch (layout) {
         PhoneListLayout.threeColumns => (Icons.grid_on_rounded, tr('三列海报')),
         PhoneListLayout.twoColumns => (Icons.grid_view_rounded, tr('两列海报')),
-        PhoneListLayout.cards => (Icons.view_agenda_outlined, tr('单列卡片')),
+        PhoneListLayout.cards => (Icons.view_agenda_outlined, tr('单列大图')),
       };
       return BarButton(
         icon: icon,
@@ -185,8 +185,9 @@ class ExplorePageState extends State<ExplorePage> {
       await widget.store.setPhoneListLayout(next);
     } catch (failure) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$failure')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$failure')));
     }
   }
 
@@ -566,7 +567,8 @@ class ExplorePageState extends State<ExplorePage> {
                 showScore: tab.id != recommendTab.id,
                 exploreBlur: true,
                 onOpen: _open,
-                onMore: (drama) => quickFollow(context, widget.store, drama),
+                onMore: (drama) =>
+                    showSearchDramaActions(context, widget.store, drama),
               ),
             ),
             SliverPadding(

@@ -51,6 +51,24 @@ void main() {
     expect(episode.label, 'Episode 3');
   });
 
+  test(
+    'aggregate status preserves both progress counts and translates filters',
+    () {
+      applyLanguage('en');
+      expect(
+        tr('正在搜索 {0}/{1} 个站源…', [3, 5]),
+        'Searching sources: 3 of 5 complete…',
+      );
+      expect(
+        tr('在 {0} 个站源中找到 {1} 个结果', [2, 12]),
+        'Found 12 results across 2 sources',
+      );
+      expect(tr('全部站源 ({0})', [5]), 'All sources (5)');
+      expect(tr('近 7 天'), 'Last 7 days');
+      expect(tr('未看完'), 'Not finished');
+    },
+  );
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

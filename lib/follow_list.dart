@@ -1,6 +1,22 @@
+import 'dart:math' as math;
+
 import 'catalog_sort.dart';
 import 'follow_state.dart';
 import 'models.dart';
+
+enum FollowStatus {
+  all,
+  updated,
+  unfinished,
+  finished;
+
+  bool matches(FollowEntry entry) => switch (this) {
+    all => true,
+    updated => entry.hasUpdates,
+    unfinished => !entry.finished,
+    finished => entry.finished,
+  };
+}
 
 class FollowEntry {
   const FollowEntry({
@@ -10,6 +26,7 @@ class FollowEntry {
     required this.seasonCount,
     required this.watchingSeason,
     required this.hasUpdates,
+    required this.finished,
     required this.updateBadge,
     required this.searchableTitles,
   });
@@ -20,6 +37,7 @@ class FollowEntry {
   final int seasonCount;
   final int? watchingSeason;
   final bool hasUpdates;
+  final bool finished;
   final String? updateBadge;
   final List<String> searchableTitles;
 
@@ -39,6 +57,25 @@ bool matchesFollowTitle(Drama drama, String query) =>
 bool matchesFollowEntry(FollowEntry entry, String query) =>
     query.trim().isEmpty ||
     entry.searchableTitles.any((title) => matchesTitle(title, query));
+
+Iterable<FollowEntry> matchingFollows(
+  Iterable<FollowEntry> entries, {
+  String source = '',
+  String query = '',
+}) => entries.where(
+  (entry) =>
+      (source.isEmpty || entry.source == source) &&
+      matchesFollowEntry(entry, query),
+);
+
+bool _finishedWatching(Drama drama, WatchEntry? watch, int knownEpisodes) {
+  if (watch == null || !watch.finished) return false;
+  final latest = math.max(
+    knownEpisodes,
+    math.max(drama.episodes, watch.drama.episodes),
+  );
+  return latest > 0 && watch.episode >= latest;
+}
 
 String? _sourceOf(String id) {
   final colon = id.indexOf(':');
@@ -77,7 +114,8 @@ List<FollowEntry> groupFollowedDramas(
       for (final item in raw)
         if (_sourceOf(item.id) == drama.source) item,
     ];
-    if (sameSource.length < 2 || !sameSource.any((item) => item.id == drama.id)) {
+    if (sameSource.length < 2 ||
+        !sameSource.any((item) => item.id == drama.id)) {
       continue;
     }
     validCatalogs[drama.id] = sameSource;
@@ -109,6 +147,11 @@ List<FollowEntry> groupFollowedDramas(
           seasonCount: 0,
           watchingSeason: null,
           hasUpdates: state?.hasUpdates ?? false,
+          finished: _finishedWatching(
+            drama,
+            watchOf(drama.id),
+            state?.knownEpisodes ?? 0,
+          ),
           updateBadge: state?.updateBadge,
           searchableTitles: [if (drama.title.trim().isNotEmpty) drama.title],
         ),
@@ -198,6 +241,11 @@ List<FollowEntry> groupFollowedDramas(
         seasonCount: mergedCatalog.length,
         watchingSeason: watchingSeason,
         hasUpdates: hasUpdates,
+        finished: _finishedWatching(
+          displayDrama,
+          latestWatch,
+          stateOf(displayDrama.id)?.knownEpisodes ?? 0,
+        ),
         updateBadge: updateBadge,
         searchableTitles: List.unmodifiable(titles),
       ),

@@ -58,13 +58,15 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
   for (final entry in entries) {
     if (canContinue != null && !canContinue()) break;
     try {
+      final module = await repository.prepareModule(
+        indexed: entry.id,
+        bundled: entry.bundled,
+      );
+      if (canContinue != null && !canContinue()) break;
       final warning = await applyModuleInstall(
         repository,
         store,
-        await repository.prepareModule(
-          indexed: entry.id,
-          bundled: entry.bundled,
-        ),
+        module,
         enable: enable,
       );
       succeeded++;
@@ -169,10 +171,12 @@ class BatchInstallDialog extends StatelessWidget {
     required this.entries,
     required this.title,
     required this.message,
+    this.update = false,
   });
   final List<ModuleIndexEntry> entries;
   final String title;
   final String message;
+  final bool update;
 
   @override
   Widget build(BuildContext context) {
@@ -187,7 +191,11 @@ class BatchInstallDialog extends StatelessWidget {
           spacing: 8,
           children: [
             Text(message),
-            Text(tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。')),
+            Text(
+              update
+                  ? tr('各站源可访问的域名和功能，更新后可在「已安装」里查看。')
+                  : tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。'),
+            ),
             for (final entry in entries)
               Row(
                 spacing: 8,
@@ -202,7 +210,7 @@ class BatchInstallDialog extends StatelessWidget {
                 tr('包含 {0} 个限制级站源。', [adult]),
                 style: TextStyle(color: colors.error),
               ),
-            Text(tr('安装失败的会跳过，完成后提示结果。')),
+            Text(update ? tr('更新失败的会跳过，完成后提示结果。') : tr('安装失败的会跳过，完成后提示结果。')),
           ],
         ),
       ),
@@ -219,7 +227,7 @@ class BatchInstallDialog extends StatelessWidget {
           radius: 20,
           child: FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('全部安装')),
+            child: Text(update ? tr('全部更新') : tr('全部安装')),
           ),
         ),
       ],
