@@ -188,6 +188,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _refresh() {
+    if (_session.exiting) return;
     if (mounted) setState(() {});
   }
 

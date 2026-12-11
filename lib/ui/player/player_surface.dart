@@ -159,6 +159,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _refresh() {
+    if (_session.exiting) return;
     if (mounted) setState(() {});
   }
 

@@ -164,7 +164,10 @@ class PlaybackSession extends ChangeNotifier {
         _completed(completed);
       }),
       stream.position.listen((position) {
-        if (!_closed && _openedIndex == _index && position > Duration.zero) {
+        if (!_closed &&
+            !_exiting &&
+            _openedIndex == _index &&
+            position > Duration.zero) {
           if (!_isUnexpectedPositionDrop(position)) {
             _resumePosition = position.inMilliseconds / 1000;
           }
@@ -179,6 +182,7 @@ class PlaybackSession extends ChangeNotifier {
         _sync();
       }),
       stream.playing.listen((playing) {
+        if (_exiting) return;
         if (!playing) {
           endBoost();
           _networkSpeed = 0;
@@ -186,6 +190,7 @@ class PlaybackSession extends ChangeNotifier {
         _sync();
       }),
       stream.buffering.listen((buffering) {
+        if (_exiting) return;
         _buffering(buffering);
         _sync();
         if (!buffering &&
@@ -198,6 +203,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.buffer.listen((_) => _syncPreload()),
       stream.duration.listen((duration) {
+        if (_exiting) return;
         _sync();
         if (paused &&
             !player.state.buffering &&
@@ -209,6 +215,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.rate.listen((_) => _sync()),
       stream.tracks.listen((tracks) {
+        if (_exiting) return;
         final next = _hasVideoTrack(tracks)
             ? false
             : audioOnly(tracks)
@@ -220,7 +227,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.videoParams.listen((parameters) {
         final size = videoDisplaySize(parameters);
-        if (size == null || _closed) return;
+        if (size == null || _closed || _exiting) return;
         _videoSize = size;
         _audioDetected = false;
         _notify();
@@ -230,7 +237,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _onVideoFrameChanged() {
-    if (_closed) return;
+    if (_closed || _exiting) return;
     _notify();
   }
 
@@ -383,6 +390,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _localFailure = false;
   bool _loginRequired = false;
   bool _closed = false;
+  bool _exiting = false;
   bool _acceptErrors = false;
   bool _foreground = true;
   bool _visible = true;
@@ -447,6 +455,7 @@ class PlaybackSession extends ChangeNotifier {
   bool get loginRequired => _loginRequired;
   String? get saveWarning => _saveWarning;
   bool get ready => !_loading && _error == null;
+  bool get exiting => _exiting;
   bool get awaitingFirstFrame {
     if (_closed || _loading || _error != null || audio) return false;
     final platform = player.platform;
@@ -539,7 +548,7 @@ class PlaybackSession extends ChangeNotifier {
       : _resumePosition;
 
   bool get _usable => !_closed && store.profileEpoch == _epoch;
-  bool _current(int ticket) => _usable && ticket == _generation;
+  bool _current(int ticket) => _usable && !_exiting && ticket == _generation;
 
   PlaybackPreferences get _preferences => store.playbackPreferences.copyWith(
     speed: _speed,
@@ -554,9 +563,10 @@ class PlaybackSession extends ChangeNotifier {
 
   void _buffering(bool buffering) {
     _stallTimer?.cancel();
+    if (_exiting) return;
     if (buffering) {
       _stallTimer = Timer(const Duration(milliseconds: 500), () {
-        if (_closed || !player.state.buffering) return;
+        if (_closed || _exiting || !player.state.buffering) return;
         _stalled = true;
         _notify();
       });
@@ -568,6 +578,7 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get _shouldMonitorHealth =>
       !_closed &&
+      !_exiting &&
       _acceptErrors &&
       _playIntent &&
       _foreground &&
@@ -643,6 +654,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _sync() {
+    if (_exiting) return;
     _syncDanmaku();
     _syncPreload();
     _syncMedia();
@@ -835,7 +847,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _playerError(String error) {
-    if (_closed || !_acceptErrors || error.trim().isEmpty) return;
+    if (_closed || _exiting || !_acceptErrors || error.trim().isEmpty) return;
     final target = _diagnosticAddress.firstMatch(error)?.group(0);
     final plan = _plan;
     final planned = plan?.local == true
@@ -853,7 +865,12 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _completed(bool completed) {
-    if (!completed || _loading || _closed || !_acceptErrors || _error != null) {
+    if (!completed ||
+        _loading ||
+        _closed ||
+        _exiting ||
+        !_acceptErrors ||
+        _error != null) {
       return;
     }
     final platform = player.platform;
@@ -987,7 +1004,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _queueRecovery(String reason) {
-    if (_closed || !_acceptErrors || _error != null) return;
+    if (_closed || _exiting || !_acceptErrors || _error != null) return;
     _pendingError = true;
     if (!_foreground || (_errorTimer?.isActive ?? false)) return;
     final ticket = _generation;
@@ -1009,6 +1026,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _recover(String reason) async {
     final current = _plan;
     if (_closed ||
+        _exiting ||
         !_acceptErrors ||
         !_foreground ||
         current == null ||
@@ -1384,7 +1402,7 @@ class PlaybackSession extends ChangeNotifier {
 
   void _prime() {
     final next = _index + 1;
-    if (_closed || !_preloader.ready || next >= detail.episodes.length) {
+    if (_closed || _exiting || !_preloader.ready || next >= detail.episodes.length) {
       return;
     }
     final queue = _queuePlayer;
@@ -1459,7 +1477,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _handleQueueTransition(({String tag, bool auto}) event) {
-    if (_closed || _queuedPlan == null || event.tag != _queuedTag) return;
+    if (_closed || _exiting || _queuedPlan == null || event.tag != _queuedTag) {
+      return;
+    }
     if (player.platform is IOSMpvQueuePlayer) {
       _diary('[Play] mpv 队列切集 index=$_queuedIndex auto=${event.auto}');
       unawaited(
@@ -2260,6 +2280,37 @@ class PlaybackSession extends ChangeNotifier {
         _saveWarning = tr('观看进度尚未保存，请检查存储空间后重试。');
         _notify();
       }
+    }
+  }
+
+  void prepareForExit() {
+    if (_closed || _exiting) return;
+    _exiting = true;
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _health.reset();
+    _errorTimer?.cancel();
+    _stallTimer?.cancel();
+    _boostTimer?.cancel();
+    _boostTimer = null;
+    _seekWatchdog?.cancel();
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _standbyIdleTimer?.cancel();
+    _standbyIdleTimer = null;
+    _preloader.clear();
+    final state = player.state;
+    danmaku.update(
+      position: state.position,
+      duration: state.duration,
+      speed: state.rate,
+      playing: false,
+      buffering: false,
+      foreground: false,
+      available: false,
+    );
+    if (state.playing || _playIntent) {
+      unawaited(player.pause().catchError((Object _) {}));
     }
   }
 

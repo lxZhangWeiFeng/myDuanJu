@@ -120,7 +120,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _bound = player;
       unawaited(_playing?.cancel());
       _playing = player.stream.playing.listen((playing) {
-        if (!mounted) return;
+        if (!mounted || _session.exiting) return;
         if (playing) {
           _scheduleHide();
         } else if (_session.paused || !_session.hasNext) {

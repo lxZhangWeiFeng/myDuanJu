@@ -206,14 +206,17 @@ class _BackGestureTransition extends AnimatedWidget {
   @override
   Widget build(BuildContext context) {
     final progress = (listenable as Animation<double>).value;
-    final width = MediaQuery.sizeOf(context).width;
-    final shift = (width / 20 - 8) * progress;
+    final shift = progress > 0
+        ? (MediaQuery.sizeOf(context).width / 20 - 8) * progress
+        : 0.0;
     return Transform.translate(
       offset: Offset(edge == SwipeEdge.left ? shift : -shift, 0),
       child: Transform.scale(
         scale: 1 - 0.1 * progress,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(32 * progress),
+          borderRadius: progress > 0
+              ? BorderRadius.circular(32 * progress)
+              : BorderRadius.zero,
           clipBehavior: progress > 0 ? Clip.antiAlias : Clip.none,
           child: child,
         ),

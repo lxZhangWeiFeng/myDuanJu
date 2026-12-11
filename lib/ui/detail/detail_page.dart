@@ -183,6 +183,7 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> {
   DramaDetails? _details;
   PlaybackHandle? _handle;
+  String? _preopenedDrama;
   bool _watching = false;
   bool _confirmingVip = false;
   var _currentEpisode = GlobalKey();
@@ -354,6 +355,7 @@ class _DetailPageState extends State<DetailPage> {
         !mounted ||
         !_ready ||
         !details.allowed ||
+        _preopenedDrama == details.drama.id ||
         (AppScope.of(context).backgroundPlayback?.matchesDrama(
               details.drama.id,
               episodeCount: details.episodes.length,
@@ -361,6 +363,7 @@ class _DetailPageState extends State<DetailPage> {
             false)) {
       return;
     }
+    _preopenedDrama = details.drama.id;
     final index = details.resumeIndex;
     _handle = _open(
       index,
@@ -431,6 +434,7 @@ class _DetailPageState extends State<DetailPage> {
       handle.session.syncSeasons(details.seasons);
       handle.session.start(index, position: position);
     }
+    _preopenedDrama = details.drama.id;
     _watching = true;
     _watched = handle;
     final route = MaterialPageRoute<void>(
@@ -461,6 +465,7 @@ class _DetailPageState extends State<DetailPage> {
     if (_curtain) return true;
     final played = handle.session.detail.drama.id;
     if (played != details.drama.id) {
+      _preopenedDrama = played;
       final season = details.seasons
           .where((season) => season.drama.id == played)
           .firstOrNull;

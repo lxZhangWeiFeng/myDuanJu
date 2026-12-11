@@ -1345,4 +1345,62 @@ void main() {
       expect(danmakuNotifications, 0);
     },
   );
+
+  test(
+    'prepareForExit pauses quietly during exit transition and still saves progress on dispose',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+
+      player.progress(_seconds(42), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(session.healthTimerActive, isTrue);
+      expect(store.watched(_show.id), isNull);
+
+      var notifications = 0;
+      session.addListener(() => notifications++);
+
+      session.prepareForExit();
+      await pumpEventQueue();
+
+      expect(session.exiting, isTrue);
+      expect(session.paused, isFalse);
+      expect(player.state.playing, isFalse);
+      expect(session.healthTimerActive, isFalse);
+      expect(notifications, 0);
+      expect(store.watched(_show.id), isNull);
+
+      player.fail('transient exit error');
+      await pumpEventQueue();
+
+      expect(session.index, 0);
+      expect(session.error, isNull);
+      expect(notifications, 0);
+
+      _close(session);
+      await pumpEventQueue();
+
+      expect(store.watched(_show.id)?.position, 42);
+    },
+  );
+
+  test(
+    'prepareForExit ignores late completion events during exit transition',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+
+      player.progress(_seconds(99), duration: _seconds(100));
+      await pumpEventQueue();
+
+      session.prepareForExit();
+      player.finish();
+      await pumpEventQueue();
+
+      expect(session.index, 0);
+      expect(player.opened, hasLength(1));
+    },
+  );
 }

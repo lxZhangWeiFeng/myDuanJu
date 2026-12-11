@@ -42,7 +42,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _shown = false;
   bool _locked = false;
   bool _forceDispose = false;
+  bool _exiting = false;
   bool _televisionCached = false;
+  ModalRoute<dynamic>? _route;
   BackgroundPlaybackController? _backgroundPlayback;
   Player? _bound;
   final _playbackStreams = <StreamSubscription<Object>>[];
@@ -54,6 +56,16 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   bool get _television =>
       AppScope.formFactorOf(context) == FormFactor.television;
+
+  bool get _canDockOnExit =>
+      !_forceDispose &&
+      !_televisionCached &&
+      widget.store.playbackPreferences.keepPlayingOnExit &&
+      _session.usable &&
+      !widget.store.locked &&
+      !_session.paused &&
+      _session.error == null &&
+      _backgroundPlayback != null;
 
   @override
   void initState() {
@@ -78,6 +90,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.didChangeDependencies();
     _backgroundPlayback = AppScope.of(context).backgroundPlayback;
     _televisionCached = _television;
+    final route = ModalRoute.of(context);
+    if (route != null && !identical(route, _route)) {
+      _route = route;
+      unawaited(route.popped.then((_) => _onRoutePopped(route)));
+    }
+  }
+
+  void _onRoutePopped(ModalRoute<dynamic> route) {
+    if (!mounted || !identical(route, _route) || _exiting) return;
+    if (_canDockOnExit) return;
+    _exiting = true;
+    _pip.clear();
+    _session.prepareForExit();
   }
 
   @override
@@ -105,16 +130,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
     unawaited(AppDevice.resetBrightness());
-    final canDock =
-        !_forceDispose &&
-        !_televisionCached &&
-        widget.store.playbackPreferences.keepPlayingOnExit &&
-        _session.usable &&
-        !widget.store.locked &&
-        !_session.paused &&
-        _session.error == null &&
-        _backgroundPlayback != null;
-    if (canDock) {
+    if (!_exiting && _canDockOnExit) {
       _backgroundPlayback!.dock(widget.handle, deferNotify: true);
     } else {
       widget.handle.dispose();
@@ -178,7 +194,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   }
 
   void _sync() {
-    if (!mounted) return;
+    if (!mounted || _exiting) return;
     final session = _session;
     final state = session.player.state;
     final playing = !session.paused && session.error == null;

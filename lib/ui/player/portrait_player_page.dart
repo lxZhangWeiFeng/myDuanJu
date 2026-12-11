@@ -231,6 +231,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   void _refresh() {
+    if (_session.exiting) return;
     final switched = _session.index != _lastIndex;
     if (_session.paused != _lastPaused || switched) {
       final quiet = switched && _idle && !_session.paused;
