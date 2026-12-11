@@ -184,6 +184,7 @@ class _DetailPageState extends State<DetailPage> {
   DramaDetails? _details;
   PlaybackHandle? _handle;
   bool _watching = false;
+  bool _confirmingVip = false;
   var _currentEpisode = GlobalKey();
   String _keyedDrama = '';
   bool _expanded = false;
@@ -340,17 +341,10 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
-  void _liftCurtainAfter(Animation<double> entering) {
-    void lift(AnimationStatus status) {
-      if (status != AnimationStatus.completed) return;
-      entering.removeStatusListener(lift);
-      if (!mounted || !_curtain) return;
-      _entered = true;
-      setState(() => _curtain = false);
-    }
-
-    entering.addStatusListener(lift);
-    lift(entering.status);
+  void _revealDetails() {
+    if (!mounted || !_curtain || _direct) return;
+    _entered = true;
+    setState(() => _curtain = false);
   }
 
   void _preopen() {
@@ -375,29 +369,39 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  Future<bool> _confirmVip() async {
+    _confirmingVip = true;
+    try {
+      return await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(tr('这是一集 VIP 内容')),
+              content: Text(tr('站源可能只提供试看或限制播放。')),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(tr('取消')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(tr('尝试播放')),
+                ),
+              ],
+            ),
+          ) ==
+          true;
+    } finally {
+      _confirmingVip = false;
+    }
+  }
+
   Future<bool> _play(int index, {bool resume = false}) async {
+    if (_watching || _confirmingVip) return false;
     final details = _details!;
     final episode = details.episodes[index];
     if (episode.vip &&
         SourceSite.byId(details.drama.source).vipPrompt &&
-        await showDialog<bool>(
-              context: context,
-              builder: (context) => AlertDialog(
-                title: Text(tr('这是一集 VIP 内容')),
-                content: Text(tr('站源可能只提供试看或限制播放。')),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(tr('尝试播放')),
-                  ),
-                ],
-              ),
-            ) !=
-            true) {
+        !await _confirmVip()) {
       return false;
     }
     if (!mounted || !details.allowed) return false;
@@ -432,14 +436,29 @@ class _DetailPageState extends State<DetailPage> {
     final route = MaterialPageRoute<void>(
       builder: (_) => PlaybackPage(store: widget.store, handle: handle),
     );
-    final closed = Navigator.of(context, rootNavigator: true).push(route);
-    if (_curtain && !_direct) _liftCurtainAfter(route.animation!);
-    await closed;
-    _watching = false;
-    _watched = null;
-    if (!mounted || _curtain || ModalRoute.of(context)?.isCurrent != true) {
-      return true;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final revealOnBack = _curtain && !_direct;
+    void revealDuringGesture() {
+      if (navigator.userGestureInProgress && route.isCurrent) _revealDetails();
     }
+
+    if (revealOnBack) {
+      navigator.userGestureInProgressNotifier.addListener(revealDuringGesture);
+    }
+    try {
+      await navigator.push(route);
+    } finally {
+      if (revealOnBack) {
+        navigator.userGestureInProgressNotifier.removeListener(
+          revealDuringGesture,
+        );
+      }
+      _watching = false;
+      _watched = null;
+    }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return true;
+    _revealDetails();
+    if (_curtain) return true;
     final played = handle.session.detail.drama.id;
     if (played != details.drama.id) {
       final season = details.seasons
@@ -568,15 +587,17 @@ class _DetailPageState extends State<DetailPage> {
           right: 0,
           top: 0,
           height: height,
-          child: CoverBackdrop(
-            drama: drama,
-            sigma: 36,
-            opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-            overlay: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: const [0, 0.92],
-              colors: [surface.withValues(alpha: 0), surface],
+          child: RepaintBoundary(
+            child: CoverBackdrop(
+              drama: drama,
+              sigma: 36,
+              opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
+              overlay: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0, 0.92],
+                colors: [surface.withValues(alpha: 0), surface],
+              ),
             ),
           ),
         ),
