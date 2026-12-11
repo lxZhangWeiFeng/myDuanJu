@@ -52,16 +52,16 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	normalDrama := LibraryDrama{ID: "normal1:n1", Source: "normal1", Title: "Public", Cover: server.URL + "/n.png"}
 
 	adultCatalog := nativeCatalogResult{Items: []LibraryDrama{adultDrama}, Page: 1}
-	if err := engine.saveCatalogCache("adult1", &adultCatalog); err != nil {
+	if err := engine.saveCatalogCache(t.Context(), "adult1", &adultCatalog); err != nil {
 		t.Fatalf("save adult catalog: %v", err)
 	}
-	engine.rememberCategories("adult1", "1", []Category{{Name: "全部"}, {ID: "c1", Name: "C1"}})
+	engine.rememberCategories(t.Context(), "adult1", "1", []Category{{Name: "全部"}, {ID: "c1", Name: "C1"}})
 	if _, err := os.Stat(filepath.Join(cache, "catalogs.json")); !os.IsNotExist(err) {
 		t.Fatalf("adult catalog wrote catalogs.json: %v", err)
 	}
 
 	normalCatalog := nativeCatalogResult{Items: []LibraryDrama{normalDrama}, Page: 1}
-	if err := engine.saveCatalogCache("normal1", &normalCatalog); err != nil {
+	if err := engine.saveCatalogCache(t.Context(), "normal1", &normalCatalog); err != nil {
 		t.Fatalf("save normal catalog: %v", err)
 	}
 	body, err := os.ReadFile(filepath.Join(cache, "catalogs.json"))
@@ -128,5 +128,85 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	downloader.recordDiagnostic(diagnosticEvent{Event: "stream.err", Source: "normal1", Message: "after-off"})
 	if _, err := os.Stat(filepath.Join(directory, "logs", "app.log")); err != nil {
 		t.Fatalf("expected diagnostics to resume after leaving incognito: %v", err)
+	}
+
+	private := context.WithValue(t.Context(), nativeIncognitoKey{}, "all")
+	normalDrama.Cover = server.URL + "/late.png"
+	lateCover, err := engine.loadCover(private, normalDrama, false)
+	if err != nil || lateCover["path"] != nil || lateCover["bytes"] == nil {
+		t.Fatalf("an in-flight incognito cover used the disk after the mode changed: %v, %v", lateCover, err)
+	}
+}
+
+type delayedCategoriesProvider struct {
+	Provider
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (p *delayedCategoriesProvider) Categories(ctx context.Context, force bool) ([]Category, error) {
+	if !force {
+		return []Category{{ID: "public", Name: "Public"}}, nil
+	}
+	close(p.started)
+	select {
+	case <-p.finish:
+		return []Category{{ID: "private", Name: "Private"}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestNativeIncognitoDropsCategoriesCompletedAfterLeaving(t *testing.T) {
+	const source = "testprivatecatalog"
+	provider := &delayedCategoriesProvider{started: make(chan struct{}), finish: make(chan struct{})}
+	Register(SourceDescriptor{ID: source}, func(Host) Provider { return provider })
+	t.Cleanup(func() { Unregister(source) })
+	engine := &nativeEngine{downloader: &Downloader{}, cacheDirectory: t.TempDir()}
+	nativeState.Lock()
+	previous := nativeState.engine
+	nativeState.engine = engine
+	nativeState.Unlock()
+	t.Cleanup(func() {
+		nativeState.Lock()
+		nativeState.engine = previous
+		nativeState.Unlock()
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := nativeDispatch(nativeInput{Action: "categories", Source: source, Force: true, Incognito: "all"})
+		done <- err
+	}()
+	select {
+	case <-provider.started:
+	case err := <-done:
+		t.Fatalf("private request ended before the mode change: %v", err)
+	}
+	_, err := nativeDispatch(nativeInput{Action: "setIncognito", Incognito: "off", Clear: true})
+	close(provider.finish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	engine.mu.Lock()
+	late := engine.categoryOptions[source]
+	engine.mu.Unlock()
+	if len(late) != 0 {
+		t.Errorf("late private categories entered the public cache: %v", late)
+	}
+	if _, err := nativeDispatch(nativeInput{Action: "categories", Source: source, Incognito: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	engine.mu.Lock()
+	err = engine.writeCatalogDiskLocked()
+	engine.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(engine.cacheDirectory, "catalogs.json"))
+	if err != nil || strings.Contains(string(body), "Private") || !strings.Contains(string(body), "Public") {
+		t.Fatalf("expected only public categories on disk: %s (%v)", body, err)
 	}
 }

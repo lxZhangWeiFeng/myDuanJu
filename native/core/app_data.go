@@ -60,6 +60,9 @@ func (engine *nativeEngine) clearCache() error {
 	if nativePathInside(engine.cacheDirectory, engine.directory) || nativePathInside(engine.cacheDirectory, root) {
 		return errors.New("缓存目录包含应用数据，无法清理")
 	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	engine.cancelCatalogFlushLocked()
 	engine.covers.clear()
 	if leftover := nativeClearDirectory(engine.cacheDirectory); len(leftover) > 0 {
 		return errors.New("部分缓存正在使用，未能全部清理")
@@ -80,6 +83,8 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 		manager.mu.Unlock()
 		return nil, errors.New("请等待下载的分集处理完成后再删除")
 	}
+	engine.cancelCatalogFlushLocked()
+	engine.catalogClosed = true
 	manager.moving = true
 	for _, cancel := range manager.active {
 		cancel()

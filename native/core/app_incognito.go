@@ -1,6 +1,19 @@
 package core
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
+
+type nativeIncognitoKey struct{}
+
+type nativeCacheScope uint8
+
+const (
+	nativeCacheDisk nativeCacheScope = iota
+	nativeCacheMemory
+	nativeCacheSkip
+)
 
 func validIncognitoMode(mode string) bool {
 	return mode == "off" || mode == "adult" || mode == "all"
@@ -32,27 +45,17 @@ func (d *Downloader) incognitoMode() string {
 	return "off"
 }
 
-func (d *Downloader) setIncognitoMode(mode string) string {
-	if d == nil || !validIncognitoMode(mode) {
-		return "off"
-	}
-	previous := d.incognitoMode()
-	if previous != mode {
-		d.incognito.Store(mode)
-	}
-	return previous
+func (d *Downloader) isIncognito(source string) bool {
+	return d.isIncognitoInMode(d.incognitoMode(), source)
 }
 
-func (d *Downloader) isIncognito(source string) bool {
-	if d == nil {
-		return false
-	}
-	switch d.incognitoMode() {
+func (d *Downloader) isIncognitoInMode(mode, source string) bool {
+	switch mode {
 	case "all":
 		return true
 	case "adult":
 		base := nativeBaseSource(source)
-		if base == "" {
+		if d == nil || base == "" {
 			return false
 		}
 		if p, ok := d.provider(base); ok {
@@ -62,6 +65,17 @@ func (d *Downloader) isIncognito(source string) bool {
 	default:
 		return false
 	}
+}
+
+func (d *Downloader) cacheScope(ctx context.Context, source string) nativeCacheScope {
+	mode := d.incognitoMode()
+	if d.isIncognitoInMode(mode, source) {
+		return nativeCacheMemory
+	}
+	if requested, _ := ctx.Value(nativeIncognitoKey{}).(string); requested != mode && d.isIncognitoInMode(requested, source) {
+		return nativeCacheSkip
+	}
+	return nativeCacheDisk
 }
 
 func (engine *nativeEngine) markIncognitoSourceLocked(source string) {
@@ -81,17 +95,28 @@ func (engine *nativeEngine) skipDiskSourceLocked(source string) bool {
 }
 
 func (engine *nativeEngine) syncIncognito(mode string, clear bool) {
-	if !validIncognitoMode(mode) {
+	if !validIncognitoMode(mode) || engine.downloader == nil {
 		return
 	}
-	previous := engine.downloader.setIncognitoMode(mode)
-	if clear || (previous != "off" && previous != mode) {
-		engine.clearIncognitoMemory()
+	engine.incognitoMu.Lock()
+	defer engine.incognitoMu.Unlock()
+	previous := engine.downloader.incognitoMode()
+	changed := previous != mode
+	if !changed && !clear {
+		return
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if changed {
+		engine.cancelCatalogFlushLocked()
+		engine.downloader.incognito.Store(mode)
+	}
+	if clear || (changed && previous != "off") {
+		engine.clearIncognitoMemoryLocked()
 	}
 }
 
-func (engine *nativeEngine) clearIncognitoMemory() {
-	engine.mu.Lock()
+func (engine *nativeEngine) clearIncognitoMemoryLocked() {
 	if len(engine.incognitoSources) > 0 {
 		for key := range engine.catalogs {
 			if engine.incognitoSources[nativeBaseSource(key)] {
@@ -115,7 +140,6 @@ func (engine *nativeEngine) clearIncognitoMemory() {
 		}
 		clear(engine.incognitoSources)
 	}
-	engine.mu.Unlock()
 	if engine.covers != nil {
 		engine.covers.clearMemory()
 	}

@@ -27,6 +27,23 @@ void main() {
     },
   );
 
+  test('an abandoned cache failure does not start a catalog request', () async {
+    final cache = Completer<CatalogPage>();
+    final requests = <int>[];
+    final feed = DramaFeed(
+      cached: () => cache.future,
+      load: (page, _) async {
+        requests.add(page);
+        return CatalogPage(const []);
+      },
+    );
+    final reload = feed.reload();
+    feed.dispose();
+    cache.completeError(StateError('cache read failed'));
+    await reload;
+    expect(requests, isEmpty);
+  });
+
   final a = drama('a'), b = drama('b'), c = drama('c');
 
   DramaFeed feedOf(DramaFeed feed) {

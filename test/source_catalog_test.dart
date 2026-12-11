@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/ranking_models.dart';
 import 'package:duanju_app/source_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +17,57 @@ class _TopicRepository extends FakeRepository {
       );
 }
 
+class _LoadingCatalogRepository extends FakeRepository {
+  final library = Completer<CatalogPage>();
+  final boards = Completer<List<RankingBoard>>();
+  int cacheReads = 0;
+  bool requestedCategories = false;
+
+  @override
+  Future<CatalogPage> cached(String source, {String category = ''}) {
+    cacheReads++;
+    return library.future;
+  }
+
+  @override
+  Future<List<RankingBoard>> rankingBoards() => boards.future;
+
+  @override
+  Future<List<CatalogCategory>> categories(
+    String source, {
+    bool force = false,
+  }) {
+    requestedCategories = true;
+    return super.categories(source, force: force);
+  }
+}
+
 void main() {
+  test(
+    'the first feed and categories share the pending library read',
+    () async {
+      final repository = _LoadingCatalogRepository();
+      final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+      final firstPage = catalog.cached(CatalogCategory.all);
+      final categories = catalog.loadCategories();
+
+      expect(repository.cacheReads, 1);
+      expect(repository.requestedCategories, isTrue);
+      final item = drama('1', category: '都市');
+      repository.library.complete(CatalogPage([item], fresh: true));
+      expect((await firstPage).items, [item]);
+
+      repository.boards.complete(const []);
+      await categories;
+      expect(
+        catalog.categories.map((category) => category.id),
+        contains('local:都市'),
+      );
+      await catalog.cached(CatalogCategory.all);
+      expect(repository.cacheReads, 2);
+    },
+  );
+
   test('categories normalize remote names and add cached topics', () async {
     final repository = FakeRepository()
       ..categoryList = const [
@@ -36,6 +89,17 @@ void main() {
       ['', 'short_play', 'comic', 'local:成长', 'local:都市'],
     );
     expect(catalog.categories[2].name, 'AI 漫剧');
+  });
+
+  test('cached categories update when a drama changes category', () {
+    final catalog = SourceCatalog(FakeRepository(), SourceSite.byId('hongguo'));
+    catalog.remember([drama('1', category: '都市')]);
+    final categories = catalog.categories;
+    catalog.remember([drama('1', category: '都市')]);
+    expect(catalog.categories, same(categories));
+
+    catalog.remember([drama('1', category: '成长')]);
+    expect(catalog.categories.map((category) => category.id), ['', 'local:成长']);
   });
 
   test('server topics replace the cached topics', () async {

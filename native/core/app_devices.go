@@ -20,16 +20,15 @@ func (engine *nativeEngine) sourceDevices(ctx context.Context, source string, re
 	}
 	if register {
 		engine.mu.Lock()
-		engine.commitProviderStateLocked(source)
-		var err error
-		if engine.downloader.isIncognito(source) {
-			engine.markIncognitoSourceLocked(source)
-		} else {
-			err = engine.writeCatalogDiskLocked()
-		}
-		engine.mu.Unlock()
-		if err != nil {
-			return nil, err
+		defer engine.mu.Unlock()
+		scope := engine.downloader.cacheScope(ctx, source)
+		if scope != nativeCacheSkip {
+			engine.commitProviderStateLocked(source)
+			if scope == nativeCacheMemory {
+				engine.markIncognitoSourceLocked(source)
+			} else if err := engine.writeCatalogDiskLocked(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return map[string]any{"ready": ready}, nil

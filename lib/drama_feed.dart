@@ -49,6 +49,7 @@ class DramaFeed extends ChangeNotifier {
         }
       } catch (_) {}
     }
+    if (generation != _generation) return;
     await _fetch(generation, page: 1, force: force, more: false);
   }
 

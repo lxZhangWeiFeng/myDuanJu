@@ -28,6 +28,8 @@ class ExploreFeed extends ChangeNotifier {
   final _feeds = <String, DramaFeed>{};
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
+  (List<CatalogCategory>, List<RankingBoard>)? _tabInputs;
+  List<CatalogCategory> _tabs = const [];
 
   SourceSite? get source => _catalog?.source;
   DramaFeed? get feed => _feed;
@@ -37,13 +39,16 @@ class ExploreFeed extends ChangeNotifier {
   List<CatalogCategory> get tabs {
     final catalog = _catalog;
     if (catalog == null) return const [];
-    final [all, ...genres] = catalog.categories;
-    return [
+    final inputs = (catalog.categories, catalog.boards);
+    if (_tabInputs == inputs) return _tabs;
+    _tabInputs = inputs;
+    final [all, ...genres] = inputs.$1;
+    return _tabs = List.unmodifiable([
       if (catalog.recommends) recommendTab,
       all,
-      for (final board in catalog.boards) rankingTab(board),
+      for (final board in inputs.$2) rankingTab(board),
       ...genres,
-    ];
+    ]);
   }
 
   int? rankOf(Drama drama) => rankIn(_tab, drama);
@@ -95,6 +100,8 @@ class ExploreFeed extends ChangeNotifier {
     unawaited(repository.cancelCatalog());
     unawaited(repository.cancelRecommendations());
     _dropFeeds();
+    _tabInputs = null;
+    _tabs = const [];
     if (id.isEmpty) {
       _catalog = null;
       return;

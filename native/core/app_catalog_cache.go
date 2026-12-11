@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 )
 
 const nativeCatalogTTL = 15 * time.Minute
+const nativeCatalogFlushDelay = 400 * time.Millisecond
 
 const nativeProviderStatesFile = "provider-states.json"
 
@@ -169,21 +171,22 @@ func migrateNativeDrama(drama LibraryDrama) LibraryDrama {
 func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 	source = canonicalProviderSource(source)
 	engine.mu.Lock()
-	defer engine.mu.Unlock()
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
+	state, found := engine.catalogStates[source]
+	saveErr := engine.catalogSaveError
+	engine.mu.Unlock()
 	for index := range items {
 		items[index].Cover = engine.downloader.repairCover(items[index])
 	}
-	state, found := engine.catalogStates[source]
 	age := time.Since(state.UpdatedAt)
 	result := nativeCatalogResult{
 		Items: items, Page: max(1, state.Page), HasMore: !found || state.HasMore,
 		Fresh:   len(items) > 0 && state.Warning == "" && !state.UpdatedAt.IsZero() && age >= 0 && age < nativeCatalogTTL,
 		Warning: state.Warning,
 	}
-	if engine.catalogSaveError != nil {
-		result.Warning = joinNativeWarnings(result.Warning, engine.catalogSaveError.Error())
-		result.saveError = engine.catalogSaveError
+	if saveErr != nil {
+		result.Warning = joinNativeWarnings(result.Warning, saveErr.Error())
+		result.saveError = saveErr
 		result.Fresh, result.HasMore = false, true
 	}
 	return result
@@ -267,9 +270,13 @@ func nativeGenericCategory(category string) bool {
 	return false
 }
 
-func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalogResult) error {
+func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string, result *nativeCatalogResult) error {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
+	scope := engine.downloader.cacheScope(ctx, source)
+	if scope == nativeCacheSkip {
+		return nil
+	}
 	previous := engine.catalogs[source]
 	state := engine.catalogStates[source]
 	var items []LibraryDrama
@@ -321,7 +328,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	if base, _, categorized := strings.Cut(source, "|"); categorized {
 		engine.catalogs[base] = mergeNativeCatalog(engine.catalogs[base], items)
 	}
-	if engine.downloader.isIncognito(source) {
+	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)
 		return nil
 	}
@@ -334,7 +341,33 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	return err
 }
 
+func (engine *nativeEngine) scheduleCatalogFlushLocked() {
+	if engine.catalogFlush != nil || engine.catalogClosed {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(nativeCatalogFlushDelay, func() {
+		engine.mu.Lock()
+		defer engine.mu.Unlock()
+		if engine.catalogFlush == timer {
+			_ = engine.writeCatalogDiskLocked()
+		}
+	})
+	engine.catalogFlush = timer
+}
+
+func (engine *nativeEngine) cancelCatalogFlushLocked() {
+	if engine.catalogFlush != nil {
+		engine.catalogFlush.Stop()
+		engine.catalogFlush = nil
+	}
+}
+
 func (engine *nativeEngine) writeCatalogDiskLocked() error {
+	engine.cancelCatalogFlushLocked()
+	if engine.catalogClosed {
+		return nil
+	}
 	trimNativeCatalogs(engine.catalogs)
 	catalogs := make(map[string][]LibraryDrama, len(engine.catalogs))
 	for key, items := range engine.catalogs {
@@ -416,9 +449,13 @@ func writeNativeCacheFile(path string, data []byte) error {
 	return os.Rename(temporary.Name(), path)
 }
 
-func (engine *nativeEngine) saveDetailMetadata(drama LibraryDrama) error {
+func (engine *nativeEngine) saveDetailMetadata(ctx context.Context, drama LibraryDrama) error {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
+	scope := engine.downloader.cacheScope(ctx, drama.Source)
+	if scope == nativeCacheSkip {
+		return nil
+	}
 	changed := false
 	for _, items := range engine.catalogs {
 		for index := range items {
@@ -429,7 +466,7 @@ func (engine *nativeEngine) saveDetailMetadata(drama LibraryDrama) error {
 		}
 	}
 	if changed {
-		if engine.downloader.isIncognito(drama.Source) {
+		if scope == nativeCacheMemory {
 			engine.markIncognitoSourceLocked(drama.Source)
 			return nil
 		}

@@ -118,7 +118,7 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 		}
 	}
 	engine.mu.Unlock()
-	if engine.downloader.isIncognito(source) {
+	if engine.downloader.cacheScope(ctx, source) != nativeCacheDisk {
 		data, err := engine.covers.loadMemory(ctx, drama, force)
 		if err != nil {
 			return nil, err
@@ -139,7 +139,7 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 	}
 	engine.covers.mu.Unlock()
 	if address != "" && address != drama.Cover {
-		engine.saveCoverAddress(drama.ID, address)
+		engine.saveCoverAddress(ctx, drama.ID, address)
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -154,12 +154,12 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 	return map[string]any{"path": path, "heic": isHEICImage(header[:count])}, nil
 }
 
-func (engine *nativeEngine) saveCoverAddress(id, address string) {
-	if engine.downloader.isIncognito(nativeDramaSource(id)) {
-		return
-	}
+func (engine *nativeEngine) saveCoverAddress(ctx context.Context, id, address string) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
+	if engine.downloader.cacheScope(ctx, nativeDramaSource(id)) != nativeCacheDisk {
+		return
+	}
 	changed := false
 	for _, items := range engine.catalogs {
 		for index := range items {
@@ -170,7 +170,7 @@ func (engine *nativeEngine) saveCoverAddress(id, address string) {
 		}
 	}
 	if changed {
-		engine.writeCatalogDiskLocked()
+		engine.scheduleCatalogFlushLocked()
 	}
 }
 
@@ -179,7 +179,7 @@ func (engine *nativeEngine) prepareCover(ctx context.Context, drama LibraryDrama
 	if source == "" {
 		source = SourceFromDramaID(drama.ID)
 	}
-	if engine.downloader.isIncognito(source) {
+	if engine.downloader.cacheScope(ctx, source) != nativeCacheDisk {
 		data, err := engine.covers.loadMemory(ctx, drama, false)
 		if err != nil {
 			return nil, err

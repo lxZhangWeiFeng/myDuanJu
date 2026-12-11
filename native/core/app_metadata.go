@@ -60,7 +60,7 @@ func (engine *nativeEngine) nativeMetadata(ctx context.Context, drama LibraryDra
 		return nil, err
 	}
 	warning := ""
-	if err := engine.saveDetailMetadata(fresh); err != nil {
+	if err := engine.saveDetailMetadata(ctx, fresh); err != nil {
 		warning = err.Error()
 	}
 	return map[string]any{"drama": fresh, "warning": warning}, nil

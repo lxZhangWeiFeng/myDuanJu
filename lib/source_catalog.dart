@@ -2,8 +2,11 @@ import 'core_bridge.dart';
 import 'models.dart';
 import 'ranking_models.dart';
 
+final _categorySpaces = RegExp(r'\s+');
+
 String categoryName(String name) {
-  final compact = name.trim().replaceAll(RegExp(r'\s+'), '');
+  final trimmed = name.trim();
+  final compact = trimmed.replaceAll(_categorySpaces, '');
   return switch (compact) {
     'AI成人短剧' || 'AI短剧' => 'AI 短剧',
     'AI成人漫剧' || 'AI漫剧' => 'AI 漫剧',
@@ -11,7 +14,7 @@ String categoryName(String name) {
     'AI魔改' => 'AI 魔改',
     'AI剧' => 'AI 剧',
     '' => '未分类',
-    _ => name.trim(),
+    _ => trimmed,
   };
 }
 
@@ -21,7 +24,9 @@ class SourceCatalog {
   final SourceSite source;
   List<CatalogCategory> _remote = const [];
   List<RankingBoard> _boards = const [];
+  List<CatalogCategory>? _categories;
   final _library = <String, Drama>{};
+  Future<CatalogPage>? _libraryRead;
 
   static const recommendGenre = 'find_drama';
   static const topicPrefix = 'tag:';
@@ -30,13 +35,16 @@ class SourceCatalog {
 
   List<RankingBoard> get boards => _boards;
 
-  List<CatalogCategory> get categories {
+  List<CatalogCategory> get categories => _categories ??= _buildCategories();
+
+  List<CatalogCategory> _buildCategories() {
     final names = <String>{};
-    final remote = [
-      for (final category in _remote)
-        if (category.id.isNotEmpty && names.add(categoryName(category.name)))
-          CatalogCategory(category.id, categoryName(category.name)),
-    ];
+    final remote = <CatalogCategory>[];
+    for (final category in _remote) {
+      if (category.id.isEmpty) continue;
+      final name = categoryName(category.name);
+      if (names.add(name)) remote.add(CatalogCategory(category.id, name));
+    }
     final topics = remote.any(
       (category) => category.id.startsWith(topicPrefix),
     );
@@ -45,25 +53,40 @@ class SourceCatalog {
         : ({
             for (final drama in _library.values) categoryName(drama.category),
           }.where(names.add).toList()..sort());
-    return [
+    return List.unmodifiable([
       CatalogCategory.all,
       ...remote,
       for (final name in local)
         CatalogCategory('local:$name', name, local: true),
-    ];
+    ]);
   }
 
   Future<void> loadCategories({bool force = false}) async {
+    await Future.wait([
+      _loadLibrary(),
+      _loadBoards(),
+      _loadRemoteCategories(force: force),
+    ]);
+  }
+
+  Future<void> _loadLibrary() async {
     try {
-      remember((await repository.cached(source.id)).items);
+      await _cached('');
     } catch (_) {}
+  }
+
+  Future<void> _loadBoards() async {
     try {
       _boards = [
         for (final board in await repository.rankingBoards())
           if (board.source == source.id) board,
       ];
     } catch (_) {}
+  }
+
+  Future<void> _loadRemoteCategories({required bool force}) async {
     _remote = await repository.categories(source.id, force: force);
+    _categories = null;
   }
 
   Future<RankingPage> ranking(
@@ -75,14 +98,27 @@ class SourceCatalog {
   void remember(Iterable<Drama> items) {
     for (final drama in items) {
       if (drama.source != source.id) continue;
-      _library[drama.id] = _library[drama.id]?.merge(drama) ?? drama;
+      final previous = _library[drama.id];
+      final updated = previous?.merge(drama) ?? drama;
+      _library[drama.id] = updated;
+      if (previous?.category != updated.category) _categories = null;
     }
   }
 
-  Future<CatalogPage> cached(CatalogCategory category) async => _within(
-    category,
-    await repository.cached(source.id, category: _request(category)),
-  );
+  Future<CatalogPage> _readCache(String category) async {
+    final page = await repository.cached(source.id, category: category);
+    remember(page.items);
+    return page;
+  }
+
+  Future<CatalogPage> _cached(String category) => category.isNotEmpty
+      ? _readCache(category)
+      : _libraryRead ??= _readCache(category).whenComplete(() {
+          _libraryRead = null;
+        });
+
+  Future<CatalogPage> cached(CatalogCategory category) async =>
+      _within(category, await _cached(_request(category)));
 
   Future<CatalogPage> fetch(
     CatalogCategory category, {
@@ -97,6 +133,7 @@ class SourceCatalog {
       lane: lane,
       force: force,
     );
+    remember(result.items);
     return _within(category, result);
   }
 
@@ -134,7 +171,6 @@ class SourceCatalog {
       category.local ? '' : category.id;
 
   CatalogPage _within(CatalogCategory category, CatalogPage page) {
-    remember(page.items);
     if (!category.local) return page;
     return CatalogPage(
       [

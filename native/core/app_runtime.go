@@ -151,6 +151,7 @@ type nativeEngine struct {
 	defaultDownloads    string
 	mu                  sync.Mutex
 	installIDMu         sync.Mutex
+	incognitoMu         sync.Mutex
 	catalogs            map[string][]LibraryDrama
 	catalogStates       map[string]nativeCatalogState
 	categoryOptions     map[string][]Category
@@ -160,6 +161,8 @@ type nativeEngine struct {
 	recommendations     map[string]nativeRecommendationState
 	incognitoSources    map[string]bool
 	catalogSaveError    error
+	catalogFlush        *time.Timer
+	catalogClosed       bool
 	covers              *nativeCoverCache
 	stream              *nativeStreamServer
 	cast                nativeCast
@@ -356,13 +359,15 @@ func nativeDispatch(input nativeInput) (any, error) {
 	if engine == nil {
 		return nil, errors.New("应用核心尚未就绪，请重新打开应用")
 	}
-	if validIncognitoMode(input.Incognito) {
-		engine.syncIncognito(input.Incognito, input.Action == "setIncognito" && input.Clear)
+	mode := input.Incognito
+	if validIncognitoMode(mode) {
+		engine.syncIncognito(mode, input.Action == "setIncognito" && input.Clear)
+	} else if input.Action == "setIncognito" {
+		return nil, errors.New("无痕模式无效")
+	} else {
+		mode = engine.downloader.incognitoMode()
 	}
 	if input.Action == "setIncognito" {
-		if !validIncognitoMode(input.Incognito) {
-			return nil, errors.New("无痕模式无效")
-		}
 		return true, nil
 	}
 	duration := 60 * time.Second
@@ -375,7 +380,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	} else if input.Action == "preload" {
 		duration = 15 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), duration)
+	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), nativeIncognitoKey{}, mode), duration)
 	defer cancel()
 	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata") {
 		work, finish, err := engine.beginRead(ctx, input)
@@ -388,8 +393,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	switch input.Action {
 	case "recordVideoDiagnostic":
 		if engine.downloader == nil || engine.downloader.diagnostics == nil ||
-			engine.downloader.incognitoMode() == "all" ||
-			(input.Source != "" && engine.downloader.isIncognito(input.Source)) {
+			engine.downloader.cacheScope(ctx, input.Source) != nativeCacheDisk {
 			return true, nil
 		}
 		message := Truncate(redactErrorString(input.Message), 4096)
@@ -567,8 +571,8 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	}
 	page := max(1, input.Page)
 	query := strings.TrimSpace(input.Query)
-	if query == "" && !engine.downloader.isIncognito(source) {
-		if retried, err := engine.retryCatalogSave(); retried {
+	if query == "" {
+		if retried, err := engine.retryCatalogSave(ctx, source); retried {
 			cached := engine.nativeCached(cacheKey)
 			if err != nil || len(cached.Items) > 0 {
 				return cached, nil
@@ -667,7 +671,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		seen[drama.ID] = true
 		result.Items = append(result.Items, NativeNormalize(drama))
 	}
-	engine.saveCatalogCache(cacheKey, &result)
+	engine.saveCatalogCache(ctx, cacheKey, &result)
 	return result, nil
 }
 
@@ -695,7 +699,7 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 		drama.Episodes = max(drama.Episodes, NativeNormalize(raw).Episodes)
 	}
 	warning := ""
-	if err := engine.saveDetailMetadata(drama); err != nil {
+	if err := engine.saveDetailMetadata(ctx, drama); err != nil {
 		warning = err.Error()
 	}
 	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestMoveLegacyNativeCache(t *testing.T) {
@@ -47,6 +49,65 @@ func TestMoveLegacyNativeCache(t *testing.T) {
 	if body, _ := os.ReadFile(filepath.Join(cache, "catalogs.json")); string(body) != "kept" {
 		t.Fatal("数据目录与缓存目录相同时不应删除缓存")
 	}
+}
+
+func TestCatalogFlushCoalescesAndRespectsModeAndClear(t *testing.T) {
+	directory, cache := t.TempDir(), t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		engine := &nativeEngine{
+			directory: directory, cacheDirectory: cache, downloader: &Downloader{},
+			downloads: &nativeDownloads{root: filepath.Join(directory, "downloads")},
+			covers:    &nativeCoverCache{directory: filepath.Join(cache, "covers-v1")},
+		}
+		path := filepath.Join(cache, "catalogs.json")
+		remember := func(name string) {
+			engine.rememberCategories(t.Context(), "hongguo", "1", []Category{{Name: name}})
+		}
+		readDisk := func() string {
+			t.Helper()
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(body)
+		}
+		advance := func() {
+			time.Sleep(nativeCatalogFlushDelay)
+			synctest.Wait()
+		}
+		pendingFlush := func() *time.Timer {
+			engine.mu.Lock()
+			defer engine.mu.Unlock()
+			return engine.catalogFlush
+		}
+		remember("first")
+		timer := pendingFlush()
+		remember("latest")
+		if timer == nil || pendingFlush() != timer {
+			t.Fatal("category updates did not share the flush")
+		}
+		advance()
+		public := readDisk()
+		if !strings.Contains(public, "latest") || strings.Contains(public, "first") {
+			t.Fatalf("unexpected saved categories: %s", public)
+		}
+		remember("pending")
+		engine.syncIncognito("all", false)
+		remember("private")
+		advance()
+		if body := readDisk(); body != public {
+			t.Fatalf("incognito changed the saved catalog: %s", body)
+		}
+		engine.syncIncognito("off", true)
+		remember("clear")
+		if err := engine.clearCache(); err != nil {
+			t.Fatal(err)
+		}
+		advance()
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("catalog was recreated after clearing: %v", err)
+		}
+	})
 }
 
 type statefulTestProvider struct {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"strings"
 )
@@ -44,10 +45,10 @@ func joinNativeWarnings(warnings ...string) string {
 	return strings.Join(values, "；")
 }
 
-func (engine *nativeEngine) retryCatalogSave() (bool, error) {
+func (engine *nativeEngine) retryCatalogSave(ctx context.Context, source string) (bool, error) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
-	if engine.catalogSaveError == nil {
+	if engine.catalogSaveError == nil || engine.downloader.cacheScope(ctx, source) != nativeCacheDisk {
 		return false, nil
 	}
 	return true, engine.writeCatalogDiskLocked()

@@ -58,13 +58,17 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	if len(all) == 1 {
 		return nil, errors.New("站源暂未返回内容分类，请稍后重试")
 	}
-	engine.rememberCategories(source, version, all)
+	engine.rememberCategories(ctx, source, version, all)
 	return all, nil
 }
 
-func (engine *nativeEngine) rememberCategories(source, version string, all []Category) {
+func (engine *nativeEngine) rememberCategories(ctx context.Context, source, version string, all []Category) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
+	scope := engine.downloader.cacheScope(ctx, source)
+	if scope == nativeCacheSkip {
+		return
+	}
 	if engine.categoryOptions == nil {
 		engine.categoryOptions = map[string][]Category{}
 	}
@@ -73,11 +77,11 @@ func (engine *nativeEngine) rememberCategories(source, version string, all []Cat
 	}
 	engine.categoryOptions[source] = all
 	engine.categoryVersions[source] = version
-	if engine.downloader.isIncognito(source) {
+	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)
 		return
 	}
-	engine.writeCatalogDiskLocked()
+	engine.scheduleCatalogFlushLocked()
 }
 
 func providerModuleVersion(p Provider) string {

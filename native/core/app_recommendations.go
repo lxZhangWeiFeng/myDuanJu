@@ -64,7 +64,7 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		return nativeCatalogResult{}, err
 	}
 	defer unlock()
-	if retried, err := engine.retryCatalogSave(); retried {
+	if retried, err := engine.retryCatalogSave(ctx, source); retried {
 		cached, _ := engine.cachedRecommendations(source, genre)
 		if err != nil || len(cached.Items) > 0 {
 			return cached, nil
@@ -134,13 +134,17 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 	state.Query, state.Seen = page.Cursor, identifiers
 	state.Page++
 	state.HasMore = page.HasMore
+	result := nativeCatalogResult{Items: append([]LibraryDrama{}, items...), Page: state.Page, HasMore: state.HasMore, Fresh: true}
+	scope := engine.downloader.cacheScope(ctx, source)
+	if scope == nativeCacheSkip {
+		return result, nil
+	}
 	engine.recommendations[key] = state
 	engine.catalogs[key] = items
 	engine.catalogs[source] = mergeNativeCatalog(engine.catalogs[source], fresh)
 	engine.commitProviderStateLocked(source)
 	engine.catalogStates[key] = nativeCatalogState{UpdatedAt: time.Now(), Page: state.Page, HasMore: state.HasMore}
-	result := nativeCatalogResult{Items: append([]LibraryDrama{}, items...), Page: state.Page, HasMore: state.HasMore, Fresh: true}
-	if engine.downloader.isIncognito(source) {
+	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)
 		return result, nil
 	}

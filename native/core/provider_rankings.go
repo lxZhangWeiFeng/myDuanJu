@@ -107,6 +107,9 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 	defer cache.mu.Unlock()
 	if err == nil {
 		result.BoardID, result.Page, result.FetchedAt = board.ID, page, time.Now()
+	}
+	scope := d.cacheScope(ctx, board.Source)
+	if err == nil && scope != nativeCacheSkip {
 		if refresh && page == 1 {
 			for cachedKey, old := range cache.pages {
 				if old.BoardID == board.ID {
@@ -124,7 +127,7 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 			delete(cache.pages, oldestKey)
 		}
 		cache.pages[key] = cloneRankingPage(result)
-		if d.isIncognito(board.Source) {
+		if scope == nativeCacheMemory {
 			if cache.incognito == nil {
 				cache.incognito = map[string]bool{}
 			}
@@ -133,7 +136,7 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 			delete(cache.incognito, key)
 			d.writeRankingCacheLocked()
 		}
-	} else if exists && ctx.Err() == nil && time.Since(cached.FetchedAt) >= 0 && time.Since(cached.FetchedAt) < 24*time.Hour {
+	} else if err != nil && exists && ctx.Err() == nil && time.Since(cached.FetchedAt) >= 0 && time.Since(cached.FetchedAt) < 24*time.Hour {
 		result = cloneRankingPage(cached)
 		result.Stale = true
 		result.Warning = "榜单刷新失败（" + PublicError(err).Error() + "），显示上次取得的榜单。"
