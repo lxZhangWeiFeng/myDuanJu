@@ -1996,11 +1996,15 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> setSpeed(double value) async {
-    if (value == _speed) return;
+    if (value == _speed && !_boosting && !_boostLocked) return;
     await _savePreferences(_preferences.copyWith(speed: value));
     _speed = value;
+    _boostTimer?.cancel();
+    _boostTimer = null;
+    _boostLocked = false;
+    _boosting = false;
     _notify();
-    if (!_boosting) await _setRate(value);
+    await _setRate(value);
   }
 
   Future<void> setVideoFit(VideoFit value) async {

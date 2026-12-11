@@ -64,6 +64,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     onHint: _say,
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final _lockOverlayKey = GlobalKey<PlayerLockOverlayState>();
   Player? _bound;
   Timer? _hintTimer;
   String _hint = '';
@@ -170,9 +171,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   bool get _chromeShown =>
       !_session.locked &&
+      !_scrolling &&
       (!_session.store.playbackPreferences.autoHideControls ||
           !_idle ||
           _dragging ||
+          _sheets > 0 ||
           _session.paused ||
           _session.error != null ||
           _session.loading && !_quietSwitch);
@@ -205,15 +208,24 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
-  Widget _chrome(Widget child) {
+  Widget _chrome(Widget child, {bool trackInteraction = true}) {
     final shown = _chromeShown;
+    final content = trackInteraction
+        ? Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) {
+              if (!_dragging) _wake();
+            },
+            child: child,
+          )
+        : child;
     return IgnorePointer(
       ignoring: !shown,
       child: AnimatedOpacity(
         opacity: shown ? 1 : 0,
         duration: Motion.of(context, Motion.medium),
         curve: Motion.standard,
-        child: child,
+        child: content,
       ),
     );
   }
@@ -257,10 +269,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     } else if (notification is ScrollUpdateNotification && _scrolling) {
       if (!_edgeHinted && metrics.pixels < metrics.minScrollExtent - 40) {
         _edgeHinted = true;
+        unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
         _say(tr('已经是第一集'));
       } else if (!_edgeHinted &&
           metrics.pixels > metrics.maxScrollExtent + 40) {
         _edgeHinted = true;
+        unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
         _say(tr('已经是最后一集'));
       }
     } else if (notification is ScrollEndNotification) {
@@ -364,19 +378,19 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   void _pressStart(LongPressStartDetails details, double width) {
+    if (!_session.ready) return;
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final leftGuard = math.max(viewPadding.left, 20.0);
+    final rightGuard = math.max(viewPadding.right, 20.0);
     final x = details.localPosition.dx;
-    if (x < width / 5 || x > width * 4 / 5) {
-      if (!_session.boostLocked) _session.holdBoost();
-      unawaited(HapticFeedback.selectionClick());
-      setState(() {
-        _holding = true;
-        _heldIndex = _session.index;
-        _lockArmed = false;
-      });
-    } else {
-      unawaited(HapticFeedback.selectionClick());
-      unawaited(_openSettings());
-    }
+    if (x < leftGuard || x > width - rightGuard) return;
+    if (!_session.boostLocked) _session.holdBoost();
+    unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+    setState(() {
+      _holding = true;
+      _heldIndex = _session.index;
+      _lockArmed = false;
+    });
   }
 
   void _pressMove(LongPressMoveUpdateDetails details) {
@@ -483,7 +497,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           child: PopScope(
             canPop: !_session.locked,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) _say(tr('已锁定，点屏幕显示锁图标'));
+              if (!didPop) {
+                _lockOverlayKey.currentState?.reveal();
+                _say(tr('已锁定，点击锁图标解锁'));
+              }
             },
             child: Scaffold(
               backgroundColor: Colors.black,
@@ -515,6 +532,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     ),
                   ),
                   PlayerLockOverlay(
+                    key: _lockOverlayKey,
                     locked: _session.locked,
                     alignments: const [Alignment.topRight],
                     padding: EdgeInsets.only(
@@ -651,20 +669,22 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       fit: StackFit.expand,
       children: [
         _chrome(
-          const IgnorePointer(
+          IgnorePointer(
             child: Align(
               alignment: Alignment.topCenter,
-              child: _Shade(height: 130, top: true),
+              child: _Shade(height: 130 + padding.top, top: true),
             ),
           ),
+          trackInteraction: false,
         ),
         _chrome(
-          const IgnorePointer(
+          IgnorePointer(
             child: Align(
               alignment: Alignment.bottomCenter,
-              child: _Shade(height: 220, top: false),
+              child: _Shade(height: 220 + bottom, top: false),
             ),
           ),
+          trackInteraction: false,
         ),
         Center(
           child: IgnorePointer(
@@ -732,7 +752,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Positioned(
           left: left,
           right: right,
-          bottom: bottom + 140,
+          bottom: bottom + 148,
           child: FadePresence(
             scaleFrom: .9,
             child: _dragging
@@ -746,10 +766,22 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           key: const ValueKey('progress'),
           left: left + 16,
           right: right + 16,
-          bottom: bottom + 60,
-          height: 32,
+          bottom: bottom + 68,
           child: _chrome(_progress(context)),
         ),
+        if (!_chromeShown &&
+            !_scrolling &&
+            !session.locked &&
+            session.store.playbackPreferences.progressLine)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottom,
+            height: 2,
+            child: RepaintBoundary(
+              child: IgnorePointer(child: _thinProgress(context)),
+            ),
+          ),
         Positioned(
           key: const ValueKey('episodes'),
           left: left + 16,
@@ -788,8 +820,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           right: right,
           top: padding.top + 76,
           child: FadePresence(
-            child: _holding
-                ? IgnorePointer(child: Center(child: _boostBadge()))
+            child: _holding || session.boosting
+                ? Center(
+                    child: _holding
+                        ? IgnorePointer(child: _boostBadge(locked: false))
+                        : _boostBadge(locked: locked),
+                  )
                 : null,
           ),
         ),
@@ -949,6 +985,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           color: Colors.white,
           activeColor: Theme.of(context).colorScheme.primaryFixedDim,
         ),
+        IconButton(
+          onPressed: () {
+            setState(_wake);
+            unawaited(_openSettings());
+          },
+          icon: const Icon(Icons.more_vert_rounded),
+          color: Colors.white,
+          tooltip: tr('播放设置'),
+          style: IconButton.styleFrom(fixedSize: const Size.square(44)),
+        ),
         if (!desktopPlatform) PlayerLockButton(locked: false, onPressed: _lock),
       ],
     );
@@ -999,62 +1045,123 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         .clamp(0.0, max);
     final dragging = _dragging;
     final colors = Theme.of(context).colorScheme;
-    return SliderTheme(
-      data: SliderTheme.of(context).copyWith(
-        trackHeight: dragging ? 6 : 3,
-        padding: EdgeInsets.zero,
-        activeTrackColor: colors.primary,
-        thumbColor: colors.primary,
-        inactiveTrackColor: Colors.white.withValues(alpha: .25),
-        secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
-        thumbShape: RoundSliderThumbShape(
-          enabledThumbRadius: dragging ? 10 : 6,
-        ),
-        overlayShape: SliderComponentShape.noOverlay,
-        trackShape: const RoundedRectSliderTrackShape(),
-      ),
-      child: ContainedSlider(
-        slider: Slider(
-          value: position,
-          max: max,
-          secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
-            0.0,
-            max,
+    final timeStyle = TextStyle(
+      color: Colors.white.withValues(alpha: .82),
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      shadows: const [Shadow(color: Color(0x80000000), blurRadius: 4)],
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.35,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  formatClock(Duration(milliseconds: position.round())),
+                  style: timeStyle,
+                ),
+                Text(
+                  formatClock(duration),
+                  style: timeStyle.copyWith(
+                    color: Colors.white.withValues(alpha: .65),
+                  ),
+                ),
+              ],
+            ),
           ),
-          semanticFormatterCallback: (value) =>
-              formatClock(Duration(milliseconds: value.round())),
-          onChangeStart: seekable
-              ? (value) {
-                  _seekTimer?.cancel();
-                  _seekTarget = null;
-                  setState(() {
-                    _dragging = true;
-                    _seekValue = value;
-                  });
-                }
-              : null,
-          onChanged: seekable
-              ? (value) => setState(() => _seekValue = value)
-              : null,
-          onChangeEnd: (value) {
-            _dragging = false;
-            _wake();
-            if (seekable) {
-              _seekTarget = value;
-              _seekTimer?.cancel();
-              _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
-              });
-              unawaited(session.seekTo(Duration(milliseconds: value.round())));
-              setState(() {});
-            } else {
-              setState(_endSeek);
-            }
-          },
         ),
-      ),
+        SizedBox(
+          height: 30,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: dragging ? 6 : 3,
+              padding: EdgeInsets.zero,
+              activeTrackColor: colors.primary,
+              thumbColor: colors.primary,
+              inactiveTrackColor: Colors.white.withValues(alpha: .25),
+              secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: dragging ? 10 : 6,
+              ),
+              overlayShape: SliderComponentShape.noOverlay,
+              trackShape: const RoundedRectSliderTrackShape(),
+            ),
+            child: ContainedSlider(
+              slider: Slider(
+                value: position,
+                max: max,
+                secondaryTrackValue: state.buffer.inMilliseconds
+                    .toDouble()
+                    .clamp(0.0, max),
+                semanticFormatterCallback: (value) =>
+                    formatClock(Duration(milliseconds: value.round())),
+                onChangeStart: seekable
+                    ? (value) {
+                        _seekTimer?.cancel();
+                        _seekTarget = null;
+                        unawaited(
+                          HapticFeedback.selectionClick().catchError(
+                            (Object _) {},
+                          ),
+                        );
+                        setState(() {
+                          _dragging = true;
+                          _seekValue = value;
+                        });
+                      }
+                    : null,
+                onChanged: seekable
+                    ? (value) => setState(() => _seekValue = value)
+                    : null,
+                onChangeEnd: (value) {
+                  _dragging = false;
+                  _wake();
+                  if (seekable) {
+                    _seekTarget = value;
+                    _seekTimer?.cancel();
+                    _seekTimer = Timer(const Duration(seconds: 2), () {
+                      if (mounted) setState(_endSeek);
+                    });
+                    unawaited(
+                      session.seekTo(Duration(milliseconds: value.round())),
+                    );
+                    setState(() {});
+                  } else {
+                    setState(_endSeek);
+                  }
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
+
+  Widget _thinProgress(BuildContext context) => PlaybackProgressBuilder(
+    player: _session.player,
+    listenBuffer: false,
+    minInterval: const Duration(seconds: 1),
+    builder: (context) {
+      final state = _session.player.state;
+      final duration = state.duration.inMilliseconds;
+      return LinearProgressIndicator(
+        value: duration > 0
+            ? (state.position.inMilliseconds / duration).clamp(0.0, 1.0)
+            : 0,
+        minHeight: 2,
+        color: Theme.of(context).colorScheme.primary,
+        backgroundColor: Colors.white.withValues(alpha: .2),
+      );
+    },
+  );
 
   Widget _episodeStrip() {
     final drama = _session.detail.drama;
@@ -1107,29 +1214,62 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
-  Widget _boostBadge() => Container(
-    height: 32,
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    decoration: BoxDecoration(
-      color: Colors.black.withValues(alpha: .5),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Row(
+  Widget _boostBadge({required bool locked}) {
+    final boost = _session.store.playbackPreferences.boostLabel;
+    final content = Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        const Icon(Icons.fast_forward_rounded, size: 16, color: Colors.white),
+        Icon(
+          locked ? Icons.lock_rounded : Icons.fast_forward_rounded,
+          size: 16,
+          color: Colors.white,
+        ),
         Text(
-          tr('{0}播放中', [_session.store.playbackPreferences.boostLabel]),
+          locked ? tr('{0} 已锁定 · 点击取消', [boost]) : tr('{0}播放中', [boost]),
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 14,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
           ),
         ),
+        if (locked)
+          const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
       ],
-    ),
-  );
+    );
+    if (!locked) {
+      return Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: .52),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: content,
+      );
+    }
+    return Material(
+      color: Colors.black.withValues(alpha: .64),
+      shape: StadiumBorder(
+        side: BorderSide(color: Colors.white.withValues(alpha: .22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+          _session.setBoostLocked(false);
+          _say(tr('已恢复原倍速'));
+        },
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PagePhysics extends BouncingScrollPhysics {
@@ -1158,8 +1298,10 @@ class _Shade extends StatelessWidget {
         gradient: LinearGradient(
           begin: top ? Alignment.topCenter : Alignment.bottomCenter,
           end: top ? Alignment.bottomCenter : Alignment.topCenter,
+          stops: const [0, .45, 1],
           colors: [
-            Color(top ? 0x8C000000 : 0xA6000000),
+            Color(top ? 0x99000000 : 0xB3000000),
+            Color(top ? 0x3D000000 : 0x4D000000),
             const Color(0x00000000),
           ],
         ),

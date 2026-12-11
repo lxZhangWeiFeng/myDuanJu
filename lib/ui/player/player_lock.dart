@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 
 class PlayerLockButton extends StatelessWidget {
@@ -38,7 +39,10 @@ class PlayerLockButton extends StatelessWidget {
         style: IconButton.styleFrom(
           fixedSize: Size.square(size),
           padding: EdgeInsets.zero,
-          shape: const CircleBorder(),
+          backgroundColor: Colors.black.withValues(alpha: .42),
+          shape: CircleBorder(
+            side: BorderSide(color: Colors.white.withValues(alpha: .16)),
+          ),
         ),
       ),
     );
@@ -61,13 +65,19 @@ class PlayerLockOverlay extends StatefulWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  State<PlayerLockOverlay> createState() => _PlayerLockOverlayState();
+  State<PlayerLockOverlay> createState() => PlayerLockOverlayState();
 }
 
-class _PlayerLockOverlayState extends State<PlayerLockOverlay> {
+class PlayerLockOverlayState extends State<PlayerLockOverlay> {
   static const _visibleFor = Duration(seconds: 3);
   Timer? _hideTimer;
   bool _shown = true;
+
+  void reveal() {
+    if (!mounted || !widget.locked) return;
+    if (!_shown) setState(() => _shown = true);
+    _scheduleHide();
+  }
 
   @override
   void initState() {
@@ -130,8 +140,8 @@ class _PlayerLockOverlayState extends State<PlayerLockOverlay> {
                     ignoring: !_shown,
                     child: AnimatedOpacity(
                       opacity: _shown ? 1 : 0,
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOut,
+                      duration: Motion.of(context, Motion.medium),
+                      curve: Motion.standard,
                       child: PlayerLockButton(
                         locked: true,
                         onPressed: widget.onUnlock,

@@ -3,15 +3,15 @@ import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 
-const _cellHeight = 48.0;
+const _baseCellHeight = 48.0;
 const _cellGap = 8.0;
-const _rowExtent = _cellHeight + _cellGap;
 const _listTop = 14.0;
 
 class EpisodeGrid extends StatefulWidget {
@@ -57,8 +57,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   Timer? _autoScroll;
   double _gridWidth = 0;
   double _gridHeight = 0;
+  double _cellHeight = _baseCellHeight;
   int _columns = 5;
   int _revealed = -1;
+  int? _lastMarked;
+
+  double get _rowExtent => _cellHeight + _cellGap;
 
   List<Episode> get _episodes => widget.episodes;
   Set<int> get _selected => widget.selected;
@@ -113,16 +117,22 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       for (var item = first; item <= last; item++)
         if (!_locked(item)) item,
     ];
+    final previousCount = _selected.length;
     _selected
       ..clear()
       ..addAll(_dragBase);
     adds ? _selected.addAll(range) : _selected.removeAll(range);
+    if (_lastMarked != index && _selected.length != previousCount) {
+      _lastMarked = index;
+      unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+    }
     widget.onSelectionChanged();
   }
 
   void _toggle(int index) {
     if (_locked(index)) return;
     if (!_selected.remove(index)) _selected.add(index);
+    unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     widget.onSelectionChanged();
   }
 
@@ -152,6 +162,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   void _dragEnd() {
     _dragAdds = null;
     _dragPoint = null;
+    _lastMarked = null;
     _autoScroll?.cancel();
     _autoScroll = null;
   }
@@ -217,6 +228,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     builder: (context, constraints) {
       _gridWidth = constraints.maxWidth;
       _gridHeight = constraints.maxHeight;
+      final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+      _cellHeight = max(
+        _baseCellHeight,
+        (_baseCellHeight * textScale).ceilToDouble(),
+      );
+      final bottomInset = MediaQuery.paddingOf(context).bottom;
       final named = episodesNamed(_episodes);
       final available = _gridWidth - widget.inset * 2;
       _columns = switch (widget.minCellWidth) {
@@ -293,7 +310,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
               widget.inset,
               _listTop,
               widget.inset,
-              8,
+              16 + bottomInset,
             ),
             sliver: rows,
           ),
@@ -379,10 +396,10 @@ class _EpisodeCell extends StatelessWidget {
           color: current
               ? colors.primaryContainer
               : marker != null
-              ? colors.surfaceContainer
+              ? colors.surfaceContainerHigh
               : theme.brightness == Brightness.dark
               ? colors.surfaceContainerHigh
-              : colors.surfaceContainerLowest,
+              : colors.surfaceContainer,
           shape: RoundedRectangleBorder(borderRadius: radius),
         ),
         foregroundDecoration: ShapeDecoration(

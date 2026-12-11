@@ -57,7 +57,10 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Player? _bound;
+  bool _dragging = false;
   double? _seekValue;
+  double? _seekTarget;
+  Timer? _seekTimer;
   bool _showPlaylist = true;
 
   PlaybackSession get _session => widget.handle.session;
@@ -83,6 +86,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
+    _seekTimer?.cancel();
     super.dispose();
   }
 
@@ -99,6 +103,15 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     }
     _subscriptions.clear();
     final stream = player.stream;
+    _subscriptions.add(
+      stream.position.listen((position) {
+        final target = _seekTarget;
+        if (target != null && (position.inMilliseconds - target).abs() < 1000) {
+          _endSeek();
+          _refresh();
+        }
+      }),
+    );
     for (final changes in [
       stream.duration,
       stream.buffering,
@@ -107,6 +120,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     ]) {
       _subscriptions.add(changes.listen((_) => _refresh()));
     }
+  }
+
+  void _endSeek() {
+    _seekTimer?.cancel();
+    _seekTarget = null;
+    _seekValue = null;
   }
 
   void _changed() {
@@ -308,7 +327,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           ],
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(16, 4, 16, compact ? 16 : 24),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            4,
+            16,
+            compact ? 16 : 24 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -861,7 +885,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
-    final dragging = _seekValue != null;
+    final dragging = _dragging;
     final faint = Colors.white.withValues(alpha: .6);
     final caption = TextStyle(
       color: faint,
@@ -870,20 +894,20 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
+      spacing: 4,
       children: [
         SizedBox(
-          height: 24,
+          height: 36,
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              trackHeight: dragging ? 4 : 2,
+              trackHeight: dragging ? 4 : 2.5,
               padding: EdgeInsets.zero,
               activeTrackColor: Colors.white.withValues(alpha: .9),
               thumbColor: Colors.white,
               inactiveTrackColor: Colors.white.withValues(alpha: .2),
               secondaryActiveTrackColor: Colors.white.withValues(alpha: .35),
               thumbShape: RoundSliderThumbShape(
-                enabledThumbRadius: dragging ? 8 : 5,
+                enabledThumbRadius: dragging ? 9 : 6,
               ),
               overlayShape: SliderComponentShape.noOverlay,
               trackShape: const RoundedRectSliderTrackShape(),
@@ -898,16 +922,38 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 semanticFormatterCallback: (value) =>
                     formatClock(Duration(milliseconds: value.round())),
                 onChangeStart: seekable
-                    ? (value) => setState(() => _seekValue = value)
+                    ? (value) {
+                        _seekTimer?.cancel();
+                        _seekTarget = null;
+                        unawaited(
+                          HapticFeedback.selectionClick().catchError(
+                            (Object _) {},
+                          ),
+                        );
+                        setState(() {
+                          _dragging = true;
+                          _seekValue = value;
+                        });
+                      }
                     : null,
                 onChanged: seekable
                     ? (value) => setState(() => _seekValue = value)
                     : null,
-                onChangeEnd: (value) async {
+                onChangeEnd: (value) {
+                  _dragging = false;
                   if (seekable) {
-                    await session.seekTo(Duration(milliseconds: value.round()));
+                    _seekTarget = value;
+                    _seekTimer?.cancel();
+                    _seekTimer = Timer(const Duration(seconds: 2), () {
+                      if (mounted) setState(_endSeek);
+                    });
+                    unawaited(
+                      session.seekTo(Duration(milliseconds: value.round())),
+                    );
+                    setState(() {});
+                  } else {
+                    setState(_endSeek);
                   }
-                  if (mounted) setState(() => _seekValue = null);
                 },
               ),
             ),

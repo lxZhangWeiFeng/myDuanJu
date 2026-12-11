@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../media_controls.dart';
@@ -37,9 +38,14 @@ Future<void> showPlayerSheet(
   final height = MediaQuery.sizeOf(context).height * .6;
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     barrierColor: barrierColor,
     backgroundColor: theme.colorScheme.surfaceContainerLow,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    clipBehavior: Clip.antiAlias,
     constraints: fitContent
         ? BoxConstraints(maxHeight: height)
         : BoxConstraints.tightFor(height: height),
@@ -53,11 +59,13 @@ Future<void> showPlayerSheet(
           children: [
             Center(
               child: Container(
-                width: 32,
+                width: 36,
                 height: 4,
                 margin: const EdgeInsets.only(top: 10),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: .45,
+                  ),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -154,8 +162,9 @@ class PlaybackSettingsList extends StatelessWidget {
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
       final label = TextStyle(fontSize: 14, color: colors.onSurfaceVariant);
+      final bottom = MediaQuery.paddingOf(context).bottom;
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
         children: [
           Text(tr('倍速'), style: label),
           const SizedBox(height: 10),
@@ -361,6 +370,11 @@ class _Choice extends StatelessWidget {
     selected: selected,
     showCheckmark: false,
     shape: const StadiumBorder(),
-    onSelected: onSelected == null ? null : (_) => onSelected!(),
+    onSelected: onSelected == null
+        ? null
+        : (_) {
+            unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+            onSelected!();
+          },
   );
 }

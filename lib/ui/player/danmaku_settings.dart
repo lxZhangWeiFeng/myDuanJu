@@ -176,7 +176,18 @@ class DanmakuSettings extends StatelessWidget {
             children: [
               for (final (index, color) in danmakuColors.indexed)
                 ChoiceChip(
-                  avatar: CircleAvatar(backgroundColor: Color(color)),
+                  avatar: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: colors.outlineVariant,
+                        width: 1,
+                      ),
+                    ),
+                  ),
                   label: Text(_colorLabels[index]),
                   selected: preferences.danmakuColor == color,
                   showCheckmark: false,
@@ -342,69 +353,71 @@ class _WordsDialogState extends State<_WordsDialog> {
     final colors = Theme.of(context).colorScheme;
     return AlertDialog(
       title: Text(tr('弹幕屏蔽词')),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: FormTextField(
-                    controller: _controller,
-                    maxLength: danmakuWordLength,
-                    decoration: InputDecoration(
-                      hintText: tr('输入要屏蔽的词'),
-                      counterText: '',
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: FormTextField(
+                      controller: _controller,
+                      maxLength: danmakuWordLength,
+                      decoration: InputDecoration(
+                        hintText: tr('输入要屏蔽的词'),
+                        counterText: '',
+                      ),
+                      onSubmitted: (_) => _add(),
                     ),
-                    onSubmitted: (_) => _add(),
+                  ),
+                  FilledButton(onPressed: _add, child: Text(tr('添加'))),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (_error case final error?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    error,
+                    style: TextStyle(fontSize: 13, color: colors.error),
                   ),
                 ),
-                FilledButton(onPressed: _add, child: Text(tr('添加'))),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  error,
-                  style: TextStyle(fontSize: 13, color: colors.error),
-                ),
-              ),
-            if (_words.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  tr('还没有屏蔽词'),
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 260),
-                child: SingleChildScrollView(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final word in _words)
-                        InputChip(
-                          label: Text(word),
-                          onDeleted: () => setState(
-                            () => _words = [
-                              for (final entry in _words)
-                                if (entry != word) entry,
-                            ],
+              if (_words.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    tr('还没有屏蔽词'),
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final word in _words)
+                          InputChip(
+                            label: Text(word),
+                            onDeleted: () => setState(
+                              () => _words = [
+                                for (final entry in _words)
+                                  if (entry != word) entry,
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [

@@ -60,6 +60,7 @@ class LandscapePlayerPage extends StatefulWidget {
 class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final _lockOverlayKey = GlobalKey<PlayerLockOverlayState>();
   late final _tabs = TabController(length: 2, initialIndex: 1, vsync: this);
   final _selected = <int>{};
   final _links = {
@@ -82,7 +83,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   double? _seekValue;
   double? _seekTarget;
   int _streak = 0;
-  int _streakTaps = 0;
   _Panel? _panel;
   int _sidePanelMount = 0;
   bool _sidePanelShown = false;
@@ -198,7 +198,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   bool get _pinned =>
-      _session.paused || !_session.ready || _dragging || _panel != null;
+      !_session.store.playbackPreferences.autoHideControls ||
+      _session.paused ||
+      !_session.ready ||
+      _dragging ||
+      _panel != null;
 
   void _scheduleHide() {
     _hideTimer?.cancel();
@@ -255,9 +259,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       return;
     }
     final x = details.localPosition.dx;
-    final side =
-        !full && widget.onFullscreen == null ||
-            !_session.store.playbackPreferences.doubleTapSeek
+    final side = !_session.store.playbackPreferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -284,23 +286,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final duration = _session.player.state.duration;
     if (!_session.ready || duration <= Duration.zero) return;
     _streak = side;
-    _streakTaps = 0;
-    unawaited(HapticFeedback.selectionClick());
+    unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     _armStreak();
   }
 
   void _streakTap(int side) {
-    _streakTaps++;
-    if (_streakTaps.isEven) {
-      _streak += side;
-      unawaited(HapticFeedback.selectionClick());
-    }
+    _streak += side;
+    unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     _armStreak();
   }
 
   void _armStreak() {
     _streakTimer?.cancel();
-    _streakTimer = Timer(const Duration(milliseconds: 700), () {
+    _streakTimer = Timer(const Duration(milliseconds: 500), () {
       if (mounted) setState(_commitStreak);
     });
     setState(() {});
@@ -344,7 +342,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   void _back(bool full) {
     if (_session.locked) {
-      _say(tr('已锁定，点屏幕显示锁图标'));
+      _lockOverlayKey.currentState?.reveal();
+      _say(tr('已锁定，点击锁图标解锁'));
       return;
     }
     if (_panel != null) {
@@ -506,9 +505,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         SwipeControls(
           session: session,
-          enabled: full && !locked,
-          levels: session.store.playbackPreferences.swipeLevels,
-          episodes: session.store.playbackPreferences.swipeEpisodes,
+          enabled: !locked,
+          levels: full && session.store.playbackPreferences.swipeLevels,
+          episodes: full && session.store.playbackPreferences.swipeEpisodes,
+          edgeGuard: full,
           child: LayoutBuilder(
             builder: (context, constraints) => GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -544,12 +544,24 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           scaleFrom: .9,
           child: _streak != 0 ? _streakBadge(full) : null,
         ),
+        FadePresence(
+          scaleFrom: .9,
+          child: _dragging
+              ? IgnorePointer(
+                  child: Align(
+                    alignment: const Alignment(0, -.3),
+                    child: _seekBubble(_seekValue ?? 0),
+                  ),
+                )
+              : null,
+        ),
         RepaintBoundary(
           child: IgnorePointer(
             ignoring: !visible,
             child: AnimatedOpacity(
               opacity: visible ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
+              duration: Motion.of(context, Motion.medium),
+              curve: Motion.standard,
               child: Listener(
                 onPointerDown: (_) => _scheduleHide(),
                 child: full
@@ -575,7 +587,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           top: full ? 24 : 12,
           child: FadePresence(
             child: session.boosting
-                ? IgnorePointer(child: Center(child: _boostBadge()))
+                ? Center(
+                    child: _holding || !session.boostLocked
+                        ? IgnorePointer(child: _boostBadge(locked: false))
+                        : _boostBadge(locked: true),
+                  )
                 : null,
           ),
         ),
@@ -657,6 +673,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
         ),
         PlayerLockOverlay(
+          key: _lockOverlayKey,
           locked: locked,
           alignments: [Alignment.centerLeft, Alignment.centerRight],
           padding: EdgeInsets.only(
@@ -725,22 +742,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left,
           right: right,
-          bottom: 4,
+          bottom: 2,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Transform.translate(
-                offset: const Offset(0, 7),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: SizedBox(
-                    height: 20,
-                    child: _progress(context, thumb: 6, active: visible),
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: SizedBox(
+                  height: 32,
+                  child: _progress(context, thumb: 6, active: visible),
                 ),
               ),
               SizedBox(
-                height: 44,
+                height: 40,
                 child: Row(
                   children: [
                     _playButton(size: 40, iconSize: 26),
@@ -881,8 +895,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left + 8,
           right: right + 8,
-          bottom: bottom + 52,
-          height: 28,
+          bottom: bottom + 50,
+          height: 36,
           child: _progress(context, thumb: 8, active: visible),
         ),
         Positioned(
@@ -1069,16 +1083,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final dragging = _dragging;
     final colors = Theme.of(context).colorScheme;
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
-        trackHeight: 3,
+        trackHeight: dragging ? 5 : 3,
         padding: EdgeInsets.zero,
         activeTrackColor: colors.primary,
         thumbColor: colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
-        thumbShape: RoundSliderThumbShape(enabledThumbRadius: thumb),
+        thumbShape: RoundSliderThumbShape(
+          enabledThumbRadius: dragging ? thumb + 2 : thumb,
+        ),
         overlayShape: SliderComponentShape.noOverlay,
         trackShape: const RoundedRectSliderTrackShape(),
       ),
@@ -1097,6 +1114,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   _seekTimer?.cancel();
                   _seekTarget = null;
                   _hideTimer?.cancel();
+                  unawaited(
+                    HapticFeedback.selectionClick().catchError((Object _) {}),
+                  );
                   setState(() {
                     _dragging = true;
                     _seekValue = value;
@@ -1142,8 +1162,38 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     },
   );
 
+  Widget _seekBubble(double value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: .58),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text.rich(
+      TextSpan(
+        text: formatClock(Duration(milliseconds: value.round())),
+        children: [
+          TextSpan(
+            text: ' / ${formatClock(_session.player.state.duration)}',
+            style: TextStyle(color: Colors.white.withValues(alpha: .6)),
+          ),
+        ],
+      ),
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
+
   Widget _streakBadge(bool full) {
     final forward = _streak > 0;
+    final state = _session.player.state;
+    final target = (state.position.inMilliseconds + _streak * 10000).clamp(
+      0,
+      state.duration.inMilliseconds,
+    );
     return IgnorePointer(
       child: Align(
         alignment: Alignment(forward ? .75 : -.75, 0),
@@ -1151,7 +1201,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           height: 40,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: .5),
+            color: Colors.black.withValues(alpha: .55),
             borderRadius: BorderRadius.circular(20),
           ),
           child: Row(
@@ -1166,14 +1216,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 color: Colors.white,
               ),
               Text(
-                tr('{0} {1} 秒', [
+                '${tr('{0} {1} 秒', [
                   forward ? tr('快进') : tr('快退'),
                   _streak.abs() * 10,
-                ]),
+                ])} · ${formatClock(Duration(milliseconds: target))}',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
             ],
@@ -1183,29 +1234,62 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
   }
 
-  Widget _boostBadge() => Container(
-    height: 32,
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    decoration: BoxDecoration(
-      color: Colors.black.withValues(alpha: .5),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Row(
+  Widget _boostBadge({required bool locked}) {
+    final boost = _session.store.playbackPreferences.boostLabel;
+    final content = Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        const Icon(Icons.fast_forward_rounded, size: 16, color: Colors.white),
+        Icon(
+          locked ? Icons.lock_rounded : Icons.fast_forward_rounded,
+          size: 16,
+          color: Colors.white,
+        ),
         Text(
-          tr('{0}播放中', [_session.store.playbackPreferences.boostLabel]),
+          locked ? tr('{0} 已锁定 · 点击取消', [boost]) : tr('{0}播放中', [boost]),
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 14,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
           ),
         ),
+        if (locked)
+          const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
       ],
-    ),
-  );
+    );
+    if (!locked) {
+      return Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: .52),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: content,
+      );
+    }
+    return Material(
+      color: Colors.black.withValues(alpha: .64),
+      shape: StadiumBorder(
+        side: BorderSide(color: Colors.white.withValues(alpha: .22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+          _session.setBoostLocked(false);
+          _say(tr('已恢复原倍速'));
+        },
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _saveWarning(String warning) => Material(
     color: const Color(0xE6322424),
@@ -1294,31 +1378,43 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   Widget _popup(BuildContext context, _Panel panel) {
     final session = _session;
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final maxHeight = math.max(
+      120.0,
+      MediaQuery.sizeOf(context).height -
+          viewPadding.top -
+          viewPadding.bottom -
+          112,
+    );
     return Material(
       color: const Color(0xE0141414),
       borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: switch (panel) {
-          _Panel.speed => _options<double>(
-            values: playbackSpeeds.reversed.toList(),
-            selected: session.speed,
-            label: (value) => '${value}x',
-            onSelected: (value) => _change(() => session.setSpeed(value)),
-          ),
-          _Panel.fit => _options<VideoFit>(
-            values: VideoFit.values,
-            selected: session.videoFit,
-            label: (value) => value.label,
-            onSelected: (value) => _change(() => session.setVideoFit(value)),
-          ),
-          _ => _options<int>(
-            values: [...session.qualities, 0],
-            selected: session.quality,
-            label: (value) => value == 0 ? tr('自动') : '${value}P',
-            onSelected: (value) => _change(() => session.setQuality(value)),
-          ),
-        },
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(6),
+          child: switch (panel) {
+            _Panel.speed => _options<double>(
+              values: playbackSpeeds.reversed.toList(),
+              selected: session.speed,
+              label: (value) => '${value}x',
+              onSelected: (value) => _change(() => session.setSpeed(value)),
+            ),
+            _Panel.fit => _options<VideoFit>(
+              values: VideoFit.values,
+              selected: session.videoFit,
+              label: (value) => value.label,
+              onSelected: (value) => _change(() => session.setVideoFit(value)),
+            ),
+            _ => _options<int>(
+              values: [...session.qualities, 0],
+              selected: session.quality,
+              label: (value) => value == 0 ? tr('自动') : '${value}P',
+              onSelected: (value) => _change(() => session.setQuality(value)),
+            ),
+          },
+        ),
       ),
     );
   }
@@ -1785,7 +1881,12 @@ class _Shade extends StatelessWidget {
         gradient: LinearGradient(
           begin: top ? Alignment.topCenter : Alignment.bottomCenter,
           end: top ? Alignment.bottomCenter : Alignment.topCenter,
-          colors: const [Color(0x99000000), Color(0x00000000)],
+          stops: const [0, .45, 1],
+          colors: const [
+            Color(0xA6000000),
+            Color(0x42000000),
+            Color(0x00000000),
+          ],
         ),
       ),
     ),

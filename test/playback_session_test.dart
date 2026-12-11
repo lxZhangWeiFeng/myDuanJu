@@ -292,7 +292,7 @@ void main() {
     expect(session.qualityLabel, '720P');
   });
 
-  test('speed changes are saved and applied unless boosting', () async {
+  test('ending a boost restores the saved playback speed', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();
     final (session, player) = await _open(repository, store);
@@ -310,6 +310,38 @@ void main() {
     expect(player.rates.last, 1.5);
     expect(session.endBoost(), isFalse);
   });
+
+  for (final (locked, target) in [
+    (false, 1.5),
+    (false, 1.25),
+    (true, 1.5),
+    (true, 1.25),
+  ]) {
+    final boost = locked ? 'locked' : 'held';
+    final change = target == 1.5 ? 'reselecting' : 'changing';
+    test('$change the regular speed clears a $boost boost', () async {
+      final store = await openStore();
+      final (session, player) = await _open(_PlaybackRepository(), store);
+      await session.setSpeed(1.5);
+      if (locked) {
+        session.setBoostLocked(true);
+      } else {
+        session.holdBoost();
+      }
+      await pumpEventQueue();
+      expect(session.boosting, isTrue);
+      expect(session.boostLocked, locked);
+      expect(player.rates.last, 2);
+
+      await session.setSpeed(target);
+
+      expect(session.boosting, isFalse);
+      expect(session.boostLocked, isFalse);
+      expect(session.speed, target);
+      expect(store.playbackPreferences.speed, target);
+      expect(player.rates.last, target);
+    });
+  }
 
   test('a volume change while paused flushes audio before resuming', () async {
     final repository = _PlaybackRepository();
