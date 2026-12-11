@@ -94,20 +94,42 @@ String _nativeRequest(String body) {
 abstract final class _NativeWorkers {
   static const _maxIdle = 8;
   static final _idle = <SendPort>[];
+  static final _pending = <int, (Completer<Map<String, dynamic>>, SendPort)>{};
+  static ReceivePort? _inbox;
+  static var _nextId = 0;
+
+  static SendPort _ensureInbox() {
+    final existing = _inbox;
+    if (existing != null) return existing.sendPort;
+    final port = _inbox = ReceivePort();
+    port.listen((message) {
+      final (id, result, error, stack) =
+          message as (int, Map<String, dynamic>?, Object?, StackTrace?);
+      final entry = _pending.remove(id);
+      if (entry == null) return;
+      final (completer, worker) = entry;
+      if (_idle.length < _maxIdle) {
+        _idle.add(worker);
+      } else {
+        worker.send(null);
+      }
+      if (error != null) {
+        completer.completeError(error, stack);
+      } else {
+        completer.complete(result!);
+      }
+    });
+    return port.sendPort;
+  }
 
   static Future<Map<String, dynamic>> request(String body) async {
+    final inbox = _ensureInbox();
     final worker = _idle.isNotEmpty ? _idle.removeLast() : await _spawn();
-    final reply = ReceivePort();
-    worker.send((body, reply.sendPort));
-    final (result, error, stack) =
-        await reply.first as (Map<String, dynamic>?, Object?, StackTrace?);
-    if (_idle.length < _maxIdle) {
-      _idle.add(worker);
-    } else {
-      worker.send(null);
-    }
-    if (error != null) Error.throwWithStackTrace(error, stack!);
-    return result!;
+    final id = ++_nextId;
+    final completer = Completer<Map<String, dynamic>>();
+    _pending[id] = (completer, worker);
+    worker.send((id, body, inbox));
+    return completer.future;
   }
 
   static Future<SendPort> _spawn() async {
@@ -121,18 +143,19 @@ abstract final class _NativeWorkers {
     ready.send(requests.sendPort);
     requests.listen((message) {
       if (message == null) return requests.close();
-      final (body, reply) = message as (String, SendPort);
+      final (id, body, reply) = message as (int, String, SendPort);
       try {
         reply.send((
+          id,
           jsonDecode(_nativeRequest(body)) as Map<String, dynamic>,
           null,
           null,
         ));
       } catch (error, stack) {
         try {
-          reply.send((null, error, stack));
+          reply.send((id, null, error, stack));
         } catch (_) {
-          reply.send((null, RemoteError('$error', '$stack'), stack));
+          reply.send((id, null, RemoteError('$error', '$stack'), stack));
         }
       }
     });
@@ -1040,6 +1063,12 @@ class NativeRepository extends AppRepository {
             ),
       );
       if (response['ok'] != true) {
+        final sources = response['sources'];
+        if (response['code'] == 'module_load' &&
+            epoch == access?.profileEpoch &&
+            sources is List) {
+          _installSources(sources);
+        }
         throw AppFailure.fromNative(response);
       }
       final data = response['data'];
@@ -1052,6 +1081,7 @@ class NativeRepository extends AppRepository {
         }
         throw AppFailure(tr('用户已切换，请重新操作'));
       }
+      if (data is Map<String, dynamic>) return data;
       return data is Map ? Map<String, dynamic>.from(data) : {};
     } on AppFailure {
       rethrow;
@@ -1243,17 +1273,20 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> initialize() async {
-    final directory = await getApplicationSupportDirectory();
+    final (directory, cache, external) = await (
+      getApplicationSupportDirectory(),
+      getApplicationCacheDirectory(),
+      Platform.isAndroid
+          ? getExternalStorageDirectory()
+          : Future<Directory?>.value(),
+    ).wait;
     if (!background) {
       DiaryService.nativeLogPath = path.join(directory.path, 'logs', 'app.log');
     }
-    final external = Platform.isAndroid
-        ? await getExternalStorageDirectory()
-        : null;
     final build = await _call({
       'action': 'initialize',
       'directory': directory.path,
-      'cache': (await getApplicationCacheDirectory()).path,
+      'cache': cache.path,
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _initialized = true;

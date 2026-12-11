@@ -334,20 +334,30 @@ class LocalStore extends ChangeNotifier {
     _lastNonAdultSource = null;
     if (_configurationError != null) return;
     final id = _current;
-    _userSettings = await _readMap(_userFile(id, 'settings'));
+    final loaded = await Future.wait<Object?>([
+      _readMap(_userFile(id, 'settings')),
+      _readFile(_userFile(id, 'history')),
+      _readFavorites(id),
+      _readFile(_userFile(id, 'followChecks')),
+      _readFile(
+        _userFile(id, 'syncMeta'),
+      ).then(SyncMeta.fromJson).catchError((Object _) => const SyncMeta()),
+    ]);
+    _userSettings = loaded[0] as Map<String, Object?>;
     final savedSource = _userSettings['source'];
     if (savedSource is String &&
         allowsSource(savedSource) &&
         !SourceSite.isAdult(savedSource)) {
       _lastNonAdultSource = savedSource;
     }
-    for (final row in _rows(await _readFile(_userFile(id, 'history')))) {
+    for (final row in _rows(loaded[1])) {
       try {
         final entry = WatchEntry.fromJson(row);
         _history[entry.drama.id] = entry;
       } catch (_) {}
     }
-    final collection = await _readFavorites(id);
+    final collection =
+        loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
     for (final row in _rows(collection.favorites)) {
       try {
         final drama = Drama.fromJson(row);
@@ -363,17 +373,13 @@ class LocalStore extends ChangeNotifier {
         _followStates[drama.id] = FollowState.initial(drama);
       }
     }
-    final checks = _map(await _readFile(_userFile(id, 'followChecks')));
+    final checks = _map(loaded[3]);
     for (final entry in checks.entries) {
       try {
         _followChecks[entry.key] = FollowCheck.fromJson(entry.value);
       } catch (_) {}
     }
-    try {
-      _syncMeta = SyncMeta.fromJson(await _readFile(_userFile(id, 'syncMeta')));
-    } catch (_) {
-      _syncMeta = const SyncMeta();
-    }
+    _syncMeta = loaded[4] as SyncMeta;
   }
 
   static List<LocalProfile> _readProfiles(dynamic records) {

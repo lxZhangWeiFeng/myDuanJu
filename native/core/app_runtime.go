@@ -321,6 +321,15 @@ func NativeRequest(raw string) (result string) {
 		if errors.Is(err, ErrSourceUnavailable) {
 			envelope["code"] = "source_unavailable"
 		}
+		if errors.Is(err, errModuleLoad) {
+			envelope["code"] = "module_load"
+			nativeState.Lock()
+			engine := nativeState.engine
+			nativeState.Unlock()
+			if engine != nil {
+				envelope["sources"] = engine.sourceList()
+			}
+		}
 		var backoff *RequestBackoff
 		if errors.As(err, &backoff) {
 			envelope["code"] = "source_blocked"
@@ -503,6 +512,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativeCatalog(ctx, input)
 	case "cached":
 		if !ValidNativeCategory(canonicalProviderSource(input.Source), input.Category) {
+			if err := nativeSourceError(input.Source); err != nil {
+				return nil, err
+			}
 			return nil, errors.New("内容分类无效")
 		}
 		return engine.nativeCached(nativeCatalogKey(input.Source, input.Category)), nil
@@ -563,6 +575,9 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	}
 	category := strings.TrimSpace(input.Category)
 	if !ValidNativeCategory(source, category) {
+		if err := nativeSourceError(source); err != nil {
+			return nativeCatalogResult{}, err
+		}
 		return nativeCatalogResult{}, errors.New("内容分类无效")
 	}
 	cacheKey := nativeCatalogKey(source, category)

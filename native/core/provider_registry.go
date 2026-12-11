@@ -32,6 +32,7 @@ type SourceDescriptor struct {
 	ContinuousFeed     bool
 	BrowserFingerprint bool
 	ValidCategory      func(category string) bool
+	loadError          func() error
 	Rankings           []RankingBoard
 }
 

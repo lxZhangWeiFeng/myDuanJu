@@ -4,7 +4,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +20,7 @@ import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
 import 'ui/app.dart';
+import 'ui/player/playback_handle.dart';
 import 'ui/theme/app_theme.dart';
 import 'window_frame.dart';
 import 'window_on_top.dart';
@@ -70,9 +70,7 @@ Future<void> main() async {
     if (Platform.isWindows || Platform.isMacOS) await restoreBossKey();
     if (Platform.isWindows) await restoreMiniEdgeSnap();
   }
-  MediaKit.ensureInitialized(
-    libmpv: Platform.isLinux ? _bundledLinuxLibmpv() : null,
-  );
+  if (!Platform.isAndroid) ensureMediaKitInitialized();
   final device = await AppDevice.detect();
   final rendering = Platform.isAndroid
       ? ', 渲染: ${await AppDevice.compatibleRendering() ? 'skia' : 'impeller'}'
@@ -82,15 +80,6 @@ Future<void> main() async {
     '平台: ${Platform.operatingSystem}$rendering',
   );
   runApp(AppBootstrap(device: device));
-}
-
-String? _bundledLinuxLibmpv() {
-  final libDir = path.join(path.dirname(Platform.resolvedExecutable), 'lib');
-  for (final name in const ['libmpv.so', 'libmpv.so.2', 'libmpv.so.1']) {
-    final candidate = path.join(libDir, name);
-    if (File(candidate).existsSync()) return candidate;
-  }
-  return null;
 }
 
 Future<void> _installLinuxExitGuard() async {
@@ -179,15 +168,20 @@ class _AppBootstrapState extends State<AppBootstrap>
   Future<void> _initialize() async {
     setState(() => error = null);
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await _refreshDevice();
-      await repository.initialize();
-      final support = await getApplicationSupportDirectory();
+      final (preferences, support, _, _) = await (
+        SharedPreferences.getInstance(),
+        getApplicationSupportDirectory(),
+        _refreshDevice(),
+        repository.initialize(),
+      ).wait;
       final local = await LocalStore.open(
         preferences,
         LocalFiles(Directory(path.join(support.path, 'store'))),
       );
-      if (!mounted) return;
+      if (!mounted) {
+        local.dispose();
+        return;
+      }
       setState(() {
         store = local;
         repository.access = local;

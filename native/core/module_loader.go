@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ const (
 
 var moduleIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+var errModuleLoad = errors.New("站源模块加载失败，请重新安装")
+
 var moduleCapabilityTypes = map[string][]reflect.Type{
 	"search":          {reflect.TypeFor[Searcher](), reflect.TypeFor[WarningSearcher]()},
 	"account":         {reflect.TypeFor[AccountProvider]()},
@@ -52,17 +55,17 @@ type ModuleRanking struct {
 }
 
 type ModuleManifest struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Version           string   `json:"version"`
-	Description       string   `json:"description"`
-	Runtime           string   `json:"runtime"`
-	API               int      `json:"api"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Version           string              `json:"version"`
+	Description       string              `json:"description"`
+	Runtime           string              `json:"runtime"`
+	API               int                 `json:"api"`
 	Hosts             []string            `json:"hosts"`
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities      []string            `json:"capabilities"`
-	Adult             *bool    `json:"adult"`
-	AllowEmptyCatalog bool     `json:"allowEmptyCatalog"`
+	Adult             *bool               `json:"adult"`
+	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
 	Group              string   `json:"group"`
 	GroupName          string   `json:"groupName"`
@@ -82,7 +85,13 @@ type ModuleManifest struct {
 
 type jsModule struct {
 	manifest       ModuleManifest
+	directory      string
+	entryInfo      os.FileInfo
+	compileOnce    sync.Once
 	program        *goja.Program
+	compileErr     error
+	compileFailed  atomic.Bool
+	onCompileError func(error)
 	capabilities   map[reflect.Type]bool
 	active         atomic.Pointer[jsProvider]
 	dynamicMu      sync.RWMutex
@@ -90,10 +99,87 @@ type jsModule struct {
 	discovered     map[string]time.Time
 }
 
+func (module *jsModule) loadError() error {
+	if module.compileFailed.Load() {
+		return module.compileErr
+	}
+	return nil
+}
+
+func (module *jsModule) compiledProgram() (*goja.Program, error) {
+	module.compileOnce.Do(func() {
+		if module.program != nil {
+			return
+		}
+		defer func() {
+			if module.compileErr != nil {
+				module.compileFailed.Store(true)
+				if module.onCompileError != nil {
+					module.onCompileError(module.compileErr)
+				}
+			}
+		}()
+		entryPath := filepath.Join(module.directory, moduleEntry)
+		file, err := os.Open(entryPath)
+		if err != nil {
+			module.compileErr = err
+			return
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			module.compileErr = err
+			return
+		}
+		if module.entryInfo == nil || !os.SameFile(module.entryInfo, info) ||
+			info.Size() != module.entryInfo.Size() || !info.ModTime().Equal(module.entryInfo.ModTime()) {
+			module.compileErr = errors.New("站源模块已更换，请重试")
+			return
+		}
+		code, err := io.ReadAll(io.LimitReader(file, moduleEntryBytes+1))
+		if err != nil {
+			module.compileErr = err
+			return
+		}
+		if len(code) > moduleEntryBytes {
+			module.compileErr = fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
+			return
+		}
+		module.program, module.compileErr = goja.Compile(
+			module.manifest.ID+"/"+moduleEntry,
+			"(function(module, exports, host) {"+string(code)+"\n})",
+			true,
+		)
+	})
+	return module.program, module.compileErr
+}
+
 var loadedModules = struct {
 	sync.Mutex
 	ids map[string]bool
 }{ids: map[string]bool{}}
+
+func readModuleManifest(directory string) (*jsModule, error) {
+	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(filepath.Join(directory, moduleEntry))
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s 不是常规文件", moduleEntry)
+	}
+	if info.Size() > moduleEntryBytes {
+		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
+	}
+	manifest, capabilities, err := parseModuleManifest(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &jsModule{manifest: manifest, directory: directory, entryInfo: info, capabilities: capabilities}, nil
+}
 
 func readModule(directory string) (*jsModule, error) {
 	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
@@ -114,53 +200,61 @@ func readModule(directory string) (*jsModule, error) {
 	return parseModule(raw, code)
 }
 
-func parseModule(raw, code []byte) (*jsModule, error) {
+func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, error) {
 	var manifest ModuleManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("%s 无法解析：%w", moduleManifest, err)
+		return manifest, nil, fmt.Errorf("%s 无法解析：%w", moduleManifest, err)
 	}
 	if !moduleIDPattern.MatchString(manifest.ID) {
-		return nil, errors.New("模块标识只能用小写字母、数字、下划线和连字符，最长 32 个字符")
+		return manifest, nil, errors.New("模块标识只能用小写字母、数字、下划线和连字符，最长 32 个字符")
 	}
 	if strings.TrimSpace(manifest.Name) == "" {
-		return nil, errors.New("模块缺少名称")
+		return manifest, nil, errors.New("模块缺少名称")
 	}
 	if manifest.Runtime != moduleRuntimeJS {
-		return nil, fmt.Errorf("不支持的模块运行时 %q", manifest.Runtime)
+		return manifest, nil, fmt.Errorf("不支持的模块运行时 %q", manifest.Runtime)
 	}
 	if manifest.API < moduleMinAPIVersion || manifest.API > moduleAPIVersion {
-		return nil, fmt.Errorf("模块接口版本为 %d，当前应用支持 %d~%d", manifest.API, moduleMinAPIVersion, moduleAPIVersion)
+		return manifest, nil, fmt.Errorf("模块接口版本为 %d，当前应用支持 %d~%d", manifest.API, moduleMinAPIVersion, moduleAPIVersion)
 	}
 	if manifest.Adult == nil {
-		return nil, errors.New("模块缺少 adult 声明")
+		return manifest, nil, errors.New("模块缺少 adult 声明")
 	}
 	if err := validateDynamicHosts(&manifest); err != nil {
-		return nil, err
+		return manifest, nil, err
 	}
 	capabilities := map[reflect.Type]bool{}
 	for _, name := range manifest.Capabilities {
 		types, known := moduleCapabilityTypes[name]
 		if !known {
-			return nil, fmt.Errorf("未知的模块能力 %q", name)
+			return manifest, nil, fmt.Errorf("未知的模块能力 %q", name)
 		}
 		for _, capability := range types {
 			capabilities[capability] = true
 		}
 	}
 	if capabilities[reflect.TypeFor[MediaAuthorizer]()] != (len(manifest.MediaAuthPaths) > 0) {
-		return nil, errors.New("媒体鉴权能力与 mediaAuthPaths 须同时声明")
+		return manifest, nil, errors.New("媒体鉴权能力与 mediaAuthPaths 须同时声明")
 	}
 	for _, path := range manifest.MediaAuthPaths {
 		if !strings.HasPrefix(path, "/") {
-			return nil, errors.New("mediaAuthPaths 的每一项须以 / 开头")
+			return manifest, nil, errors.New("mediaAuthPaths 的每一项须以 / 开头")
 		}
 	}
 	rankings := map[string]bool{}
 	for _, ranking := range manifest.Rankings {
 		if strings.TrimSpace(ranking.ID) == "" || strings.TrimSpace(ranking.Name) == "" || rankings[ranking.ID] {
-			return nil, errors.New("榜单缺少标识、名称或标识重复")
+			return manifest, nil, errors.New("榜单缺少标识、名称或标识重复")
 		}
 		rankings[ranking.ID] = true
+	}
+	return manifest, capabilities, nil
+}
+
+func parseModule(raw, code []byte) (*jsModule, error) {
+	manifest, capabilities, err := parseModuleManifest(raw)
+	if err != nil {
+		return nil, err
 	}
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
@@ -188,6 +282,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		Description:       module.manifest.Description,
 		AllowEmptyCatalog: module.manifest.AllowEmptyCatalog,
 		ValidCategory:     module.validCategory,
+		loadError:         module.loadError,
 
 		Group:              module.manifest.Group,
 		GroupName:          module.manifest.GroupName,
@@ -292,7 +387,7 @@ func (d *Downloader) replaceModuleLocked(module *jsModule) {
 }
 
 func (d *Downloader) registerModuleLocked(name string) {
-	module, err := readModule(filepath.Join(d.moduleRoot(), name))
+	module, err := readModuleManifest(filepath.Join(d.moduleRoot(), name))
 	if err == nil && module.manifest.ID != name {
 		err = fmt.Errorf("模块文件夹名应与标识 %q 一致", module.manifest.ID)
 	}
@@ -303,6 +398,7 @@ func (d *Downloader) registerModuleLocked(name string) {
 		d.recordModuleFailure(name, err)
 		return
 	}
+	module.onCompileError = func(err error) { d.recordModuleFailure(name, err) }
 	d.loadModuleDynamicHosts(module)
 	Register(module.descriptor(), module.provider)
 	loadedModules.ids[module.manifest.ID] = true

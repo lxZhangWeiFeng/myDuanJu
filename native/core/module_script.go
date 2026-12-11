@@ -343,6 +343,10 @@ func (p *jsProvider) acquire(ctx context.Context) (*jsInstance, error) {
 }
 
 func (p *jsProvider) newInstance() (*jsInstance, error) {
+	program, err := p.module.compiledProgram()
+	if err != nil {
+		return nil, errModuleLoad
+	}
 	vm := goja.New()
 	vm.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	instance := &jsInstance{vm: vm, ctx: context.Background()}
@@ -350,7 +354,7 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 	if err := module.Set("exports", exports); err != nil {
 		return nil, err
 	}
-	wrapper, err := vm.RunProgram(p.module.program)
+	wrapper, err := vm.RunProgram(program)
 	if err != nil {
 		return nil, moduleError(instance.ctx, err)
 	}

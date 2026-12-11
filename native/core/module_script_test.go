@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -446,6 +447,96 @@ module.exports = {
 	}
 	if _, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1,"adult":"yes"}`), []byte("")); err == nil {
 		t.Fatal("manifest with non-boolean adult was accepted")
+	}
+}
+
+func TestLazyModuleCompilationKeepsItsEntryRevision(t *testing.T) {
+	directory := writeTestModule(t, `{"id":"lazy","name":"Lazy","runtime":"js","api":1,"adult":false}`, `module.exports = {};`)
+	loaded, err := readModuleManifest(directory)
+	if err != nil || loaded.program != nil {
+		t.Fatalf("expected a module without a compiled program: %v", err)
+	}
+	stale, err := readModuleManifest(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := loaded.compiledProgram()
+	if err != nil || program == nil {
+		t.Fatalf("lazy compile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, moduleEntry), []byte(`module.exports = { replaced: true };`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := loaded.compiledProgram(); err != nil || next != program {
+		t.Fatalf("compiled program was not reused: %v", err)
+	}
+	if _, err := stale.compiledProgram(); err == nil {
+		t.Fatal("compiled a replacement entry with a stale manifest")
+	}
+}
+
+func TestBrokenLazyModuleIsDisabledUntilReloaded(t *testing.T) {
+	const id = "lazybroken"
+	directory := writeTestModule(t, `{"id":"lazybroken","name":"Broken","runtime":"js","api":1,"adult":false}`, `module.exports = ;`)
+	data := t.TempDir()
+	downloader := &Downloader{cfg: Config{dataDir: data}, diagnostics: newDiagnosticLog(data)}
+	target := filepath.Join(downloader.moduleRoot(), id)
+	if err := os.CopyFS(target, os.DirFS(directory)); err != nil {
+		t.Fatal(err)
+	}
+	loadedModules.Lock()
+	downloader.registerModuleLocked(id)
+	loadedModules.Unlock()
+	t.Cleanup(func() {
+		loadedModules.Lock()
+		defer loadedModules.Unlock()
+		Unregister(id)
+		delete(loadedModules.ids, id)
+	})
+	if !nativeSourceAvailable(id) {
+		t.Fatal("module was not registered lazily")
+	}
+	nativeState.Lock()
+	previous := nativeState.engine
+	nativeState.engine = &nativeEngine{downloader: downloader}
+	nativeState.Unlock()
+	t.Cleanup(func() {
+		nativeState.Lock()
+		nativeState.engine = previous
+		nativeState.Unlock()
+	})
+	for range 2 {
+		var response struct {
+			OK      bool               `json:"ok"`
+			Code    string             `json:"code"`
+			Sources []nativeSourceInfo `json:"sources"`
+		}
+		raw := NativeRequest(`{"action":"categories","source":"lazybroken"}`)
+		if err := json.Unmarshal([]byte(raw), &response); err != nil || response.OK || response.Code != "module_load" {
+			t.Fatalf("expected a module load error, got %s (%v)", raw, err)
+		}
+		disabled := false
+		for _, source := range response.Sources {
+			if source.ID == id {
+				disabled = !source.Available
+			}
+		}
+		if !disabled || nativeSourceAvailable(id) {
+			t.Fatalf("expected the source to be disabled: %s", raw)
+		}
+	}
+	log, err := os.ReadFile(filepath.Join(data, "logs", "app.log"))
+	if err != nil || strings.Count(string(log), `"event":"module_load"`) != 1 {
+		t.Fatalf("expected a single diagnostic: %s (%v)", log, err)
+	}
+	if err := os.WriteFile(filepath.Join(target, moduleEntry), []byte(`module.exports = {};`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadedModules.Lock()
+	downloader.reloadModuleLocked(id)
+	loadedModules.Unlock()
+	if !nativeSourceAvailable(id) {
+		t.Fatal("reloading the repaired module did not restore availability")
 	}
 }
 
