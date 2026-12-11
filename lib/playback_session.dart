@@ -144,6 +144,12 @@ class PlaybackSession extends ChangeNotifier {
       unawaited(subscription.cancel());
     }
     _subscriptions.clear();
+    _observedExoPlayer?.hasVideoFrame.removeListener(_onVideoFrameChanged);
+    _observedExoPlayer = switch (player.platform) {
+      final AndroidExoPlayer exo => exo,
+      _ => null,
+    };
+    _observedExoPlayer?.hasVideoFrame.addListener(_onVideoFrameChanged);
     final size = videoDisplaySize(player.state.videoParams);
     if (size != null) _videoSize = size;
     _audioDetected = audioOnly(player.state.tracks);
@@ -182,10 +188,26 @@ class PlaybackSession extends ChangeNotifier {
       stream.buffering.listen((buffering) {
         _buffering(buffering);
         _sync();
+        if (!buffering &&
+            paused &&
+            _observedExoPlayer != null &&
+            !_observedExoPlayer!.hasVideoFrame.value &&
+            player.state.duration > Duration.zero) {
+          _notify();
+        }
       }),
       stream.buffer.listen((_) => _syncPreload()),
-      for (final changes in [stream.duration, stream.rate])
-        changes.listen((_) => _sync()),
+      stream.duration.listen((duration) {
+        _sync();
+        if (paused &&
+            !player.state.buffering &&
+            duration > Duration.zero &&
+            _observedExoPlayer != null &&
+            !_observedExoPlayer!.hasVideoFrame.value) {
+          _notify();
+        }
+      }),
+      stream.rate.listen((_) => _sync()),
       stream.tracks.listen((tracks) {
         final next = _hasVideoTrack(tracks)
             ? false
@@ -205,6 +227,11 @@ class PlaybackSession extends ChangeNotifier {
         unawaited(_logVideoOutput(parameters));
       }),
     ]);
+  }
+
+  void _onVideoFrameChanged() {
+    if (_closed) return;
+    _notify();
   }
 
   int? _networkSpeed;
@@ -317,6 +344,7 @@ class PlaybackSession extends ChangeNotifier {
   DramaDetail detail;
   Player _player;
   Player? _standby;
+  AndroidExoPlayer? _observedExoPlayer;
   final Player Function()? _nativeFallback;
   bool _engineFellBack = false;
   late final DanmakuController danmaku;
@@ -419,6 +447,19 @@ class PlaybackSession extends ChangeNotifier {
   bool get loginRequired => _loginRequired;
   String? get saveWarning => _saveWarning;
   bool get ready => !_loading && _error == null;
+  bool get awaitingFirstFrame {
+    if (_closed || _loading || _error != null || audio) return false;
+    final platform = player.platform;
+    if (platform is! AndroidExoPlayer) return false;
+    if (platform.hasVideoFrame.value) return false;
+    if (audioOnly(player.state.tracks) || player.state.completed) return false;
+    if (paused &&
+        !player.state.buffering &&
+        player.state.duration > Duration.zero) {
+      return false;
+    }
+    return true;
+  }
   @visibleForTesting
   bool get healthTimerActive => _healthTimer?.isActive ?? false;
   int get videoGeneration => _generation;
@@ -2256,6 +2297,8 @@ class PlaybackSession extends ChangeNotifier {
     _standbyIdleTimer?.cancel();
     _resumeTimer?.cancel();
     if (_volumeTimer != null) _saveVolume();
+    _observedExoPlayer?.hasVideoFrame.removeListener(_onVideoFrameChanged);
+    _observedExoPlayer = null;
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }

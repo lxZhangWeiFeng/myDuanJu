@@ -164,7 +164,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   bool get _controlsVisible =>
       !_session.locked &&
-      (_visible || _session.paused || _session.stalled || !_session.ready);
+      (_visible ||
+          _session.paused ||
+          _session.stalled ||
+          !_session.ready ||
+          _session.awaitingFirstFrame);
 
   bool get _lockable => widget.touch && widget.fullscreen && !desktopPlatform;
 
@@ -487,15 +491,18 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               ),
             FadePresence(
               duration: Motion.medium,
-              child: _session.ready && _session.stalled
+              child:
+                  _session.ready &&
+                      !_session.awaitingFirstFrame &&
+                      _session.stalled
                   ? const IgnorePointer(
                       child: Center(child: CircularProgressIndicator()),
                     )
                   : null,
             ),
             FadePresence(
-              duration: Motion.medium,
-              child: _session.loading
+              duration: Motion.short,
+              child: _session.loading || _session.awaitingFirstFrame
                   ? PlaybackLoading(session: _session)
                   : null,
             ),
@@ -509,7 +516,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 null => null,
               },
             ),
-            _pausedMark(_session.ready && _session.paused),
+            _pausedMark(
+              _session.ready && !_session.awaitingFirstFrame && _session.paused,
+            ),
             FadePresence(
               scaleFrom: .9,
               child: _streak != 0 ? _streakBadge() : null,
@@ -1341,7 +1350,7 @@ class PlaybackLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: Colors.black.withValues(alpha: .78),
+    color: Colors.black,
     child: Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

@@ -219,6 +219,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
             : null,
       );
     } else {
+      if ((session.loading || session.awaitingFirstFrame) && !_pip.active) {
+        return;
+      }
       _pip.update(
         aspectRatio: session.aspectRatio,
         playing: state.playing,

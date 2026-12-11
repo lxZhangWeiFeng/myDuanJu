@@ -178,7 +178,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           _sheets > 0 ||
           _session.paused ||
           _session.error != null ||
-          _session.loading && !_quietSwitch);
+          (_session.loading || _session.awaitingFirstFrame) && !_quietSwitch);
 
   void _lock() {
     if (_holding) _pressEnd();
@@ -566,14 +566,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         : index == session.standbyIndex
         ? session.standby
         : null;
-    final waiting = player == null || current && session.loading;
+    final waiting =
+        player == null ||
+        current && (session.loading || session.awaitingFirstFrame);
     return PlayerPointerRegion(
       controller: _inputs,
       enabled: !_session.locked,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (!waiting)
+          if (player != null)
             RepaintBoundary(
               child: ClipRect(
                 child: AnimatedScale(
@@ -592,25 +594,28 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ),
             ),
           FadePresence(
-            duration: Motion.medium,
+            duration: Motion.short,
             child: waiting
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 16,
-                      children: [
-                        Text(
-                          tr('第 {0} 集', [
-                            session.detail.episodes[index].number,
-                          ]),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
+                ? ColoredBox(
+                    color: Colors.black,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 16,
+                        children: [
+                          Text(
+                            tr('第 {0} 集', [
+                              session.detail.episodes[index].number,
+                            ]),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        ),
-                        if (current) const CircularProgressIndicator(),
-                      ],
+                          if (current) const CircularProgressIndicator(),
+                        ],
+                      ),
                     ),
                   )
                 : null,
@@ -689,11 +694,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Center(
           child: IgnorePointer(
             child: AnimatedOpacity(
-              opacity: session.ready && session.paused ? 1 : 0,
+              opacity: session.ready && !session.awaitingFirstFrame && session.paused ? 1 : 0,
               duration: Motion.of(context, Motion.short),
               curve: Motion.standard,
               child: AnimatedScale(
-                scale: session.ready && session.paused ? 1 : .8,
+                scale: session.ready && !session.awaitingFirstFrame && session.paused ? 1 : .8,
                 duration: Motion.of(context, Motion.short),
                 curve: Motion.enter,
                 child: Container(
@@ -715,7 +720,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         ),
         FadePresence(
           duration: Motion.medium,
-          child: session.ready && session.stalled
+          child: session.ready && !session.awaitingFirstFrame && session.stalled
               ? const IgnorePointer(
                   child: Center(child: CircularProgressIndicator()),
                 )

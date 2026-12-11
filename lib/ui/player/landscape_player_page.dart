@@ -201,6 +201,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       !_session.store.playbackPreferences.autoHideControls ||
       _session.paused ||
       !_session.ready ||
+      _session.awaitingFirstFrame ||
       _dragging ||
       _panel != null;
 
@@ -523,15 +524,17 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         FadePresence(
           duration: Motion.medium,
-          child: session.ready && session.stalled
+          child: session.ready && !session.awaitingFirstFrame && session.stalled
               ? const IgnorePointer(
                   child: Center(child: CircularProgressIndicator()),
                 )
               : null,
         ),
         FadePresence(
-          duration: Motion.medium,
-          child: session.loading ? PlaybackLoading(session: session) : null,
+          duration: Motion.short,
+          child: session.loading || session.awaitingFirstFrame
+              ? PlaybackLoading(session: session)
+              : null,
         ),
         FadePresence(
           duration: Motion.medium,

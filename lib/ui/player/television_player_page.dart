@@ -507,14 +507,17 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       ),
                     ),
                     FadePresence(
-                      duration: Motion.medium,
-                      child: _session.loading
+                      duration: Motion.short,
+                      child: _session.loading || _session.awaitingFirstFrame
                           ? PlaybackLoading(session: _session)
                           : null,
                     ),
                     FadePresence(
                       duration: Motion.medium,
-                      child: _session.ready && _session.stalled
+                      child:
+                          _session.ready &&
+                              !_session.awaitingFirstFrame &&
+                              _session.stalled
                           ? const Center(child: CircularProgressIndicator())
                           : null,
                     ),

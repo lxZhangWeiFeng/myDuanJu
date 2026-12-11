@@ -49,7 +49,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   final bool software;
   final bool lowMemory;
   final ValueNotifier<int?> textureId = ValueNotifier<int?>(null);
-  final ValueNotifier<int?> surfaceViewId = ValueNotifier<int?>(null);
+  final ValueNotifier<bool> hasVideoFrame = ValueNotifier<bool>(false);
   final ValueNotifier<Rect> videoCrop = ValueNotifier<Rect>(
     const Rect.fromLTRB(0, 0, 1, 1),
   );
@@ -57,12 +57,9 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       StreamController<({String tag, bool auto})>.broadcast();
 
   int? _id;
-  bool _useSurfaceView = false;
   bool _disposed = false;
   bool _ready = false;
   Object? _initError;
-
-  bool get useSurfaceView => _useSurfaceView;
 
   @override
   Stream<({String tag, bool auto})> get onQueueTransition =>
@@ -86,21 +83,13 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
         return;
       }
       final id = result?['id'] as int?;
-      final useSurfaceView = result?['useSurfaceView'] == true;
       final texture = (result?['textureId'] as num?)?.toInt();
-      if (id == null || (!useSurfaceView && texture == null)) {
+      if (id == null || texture == null) {
         throw StateError(tr('无法初始化 ExoPlayer'));
       }
       _id = id;
-      _useSurfaceView = useSurfaceView;
       _instances[id] = this;
-      if (useSurfaceView) {
-        textureId.value = null;
-        surfaceViewId.value = id;
-      } else {
-        surfaceViewId.value = null;
-        textureId.value = texture;
-      }
+      textureId.value = texture;
       _ready = true;
       if (!completer.isCompleted) completer.complete();
       configuration.ready?.call();
@@ -274,6 +263,10 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
           positionController.add(Duration.zero);
           _transitionController.add((tag: tag, auto: auto));
         }
+      case 'firstFrame':
+        if (!hasVideoFrame.value) {
+          hasVideoFrame.value = true;
+        }
       case 'error':
         final message = event['message'] as String? ?? tr('播放出错');
         errorController.add(message);
@@ -297,6 +290,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       return;
     }
     final tag = media.extras?['tag']?.toString();
+    hasVideoFrame.value = false;
     await _channel.invokeMethod<void>('open', {
       'id': id,
       'url': media.uri,
@@ -384,6 +378,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
 
   @override
   Future<void> stop() async {
+    hasVideoFrame.value = false;
     final id = await _requireId();
     if (id == null) return;
     await _channel.invokeMethod<void>('stop', {'id': id});
@@ -455,8 +450,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
         await _channel.invokeMethod<void>('dispose', {'id': id});
       } catch (_) {}
     }
-    _useSurfaceView = false;
-    surfaceViewId.value = null;
+    hasVideoFrame.value = false;
     textureId.value = null;
     videoCrop.value = const Rect.fromLTRB(0, 0, 1, 1);
     await _transitionController.close();
