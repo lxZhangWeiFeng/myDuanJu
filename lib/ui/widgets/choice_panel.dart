@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../source_organization.dart';
@@ -89,15 +90,24 @@ Future<T?> showChoicePanel<T>({
   );
   switch (form) {
     case FormFactor.phone:
+      final maxHeight = math.min(
+        640.0,
+        MediaQuery.sizeOf(context).height * 0.78,
+      );
       return showModalBottomSheet<T>(
         context: context,
+        useRootNavigator: true,
         isScrollControlled: true,
         showDragHandle: true,
+        clipBehavior: Clip.antiAlias,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
         sheetAnimationStyle: Motion.reduced(context)
             ? AnimationStyle.noAnimation
             : null,
         useSafeArea: true,
-        constraints: const BoxConstraints(maxHeight: 640),
+        constraints: BoxConstraints(maxHeight: maxHeight),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
         builder: panel,
       );
@@ -227,7 +237,11 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
       }
     }
     final theme = Theme.of(context);
-    final padding = EdgeInsets.all(television ? 12 : 6);
+    final padding = television
+        ? const EdgeInsets.all(12)
+        : form == FormFactor.phone
+        ? const EdgeInsets.symmetric(vertical: 6)
+        : const EdgeInsets.all(6);
     return [
       for (final group in [
         if (pinned.isNotEmpty) (title: tr('常用置顶'), options: pinned),
@@ -275,8 +289,11 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     final theme = Theme.of(context);
     final television = form == FormFactor.television;
     final phone = form == FormFactor.phone;
-    final viewInsets = search && phone
-        ? MediaQuery.viewInsetsOf(context).bottom
+    final bottomInset = phone
+        ? math.max(
+            search ? MediaQuery.viewInsetsOf(context).bottom : 0.0,
+            MediaQuery.paddingOf(context).bottom,
+          )
         : 0.0;
     final query = _query.text.trim();
     final options = query.isEmpty
@@ -352,7 +369,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     final grids = _grids(options);
     return Padding(
       padding: switch (form) {
-        FormFactor.phone => EdgeInsets.fromLTRB(16, 0, 4, 20 + viewInsets),
+        FormFactor.phone => EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
         FormFactor.pad ||
         FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
         FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
@@ -361,7 +378,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
           ? scroll([
               SliverToBoxAdapter(child: header),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(0, 12, phone ? 12 : 0, 8),
+                padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
                 sliver: SliverToBoxAdapter(
                   child: SearchField(
                     controller: _query,
@@ -371,11 +388,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                   ),
                 ),
               ),
-              for (final grid in grids)
-                SliverPadding(
-                  padding: EdgeInsets.only(right: phone ? 12 : 0),
-                  sliver: grid,
-                ),
+              ...grids,
             ])
           : Column(
               mainAxisSize: MainAxisSize.min,
@@ -383,12 +396,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
               children: [
                 header,
                 SizedBox(height: television ? 20 : 12),
-                Flexible(
-                  child: Padding(
-                    padding: EdgeInsets.only(right: phone ? 12 : 0),
-                    child: scroll(grids),
-                  ),
-                ),
+                Flexible(child: scroll(grids)),
                 if (action != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -440,7 +448,10 @@ class _ChoiceCell<T> extends StatelessWidget {
         child: InkWell(
           autofocus: selected,
           focusColor: Colors.transparent,
-          onTap: () => Navigator.pop(context, option.value),
+          onTap: () {
+            if (!selected) HapticFeedback.selectionClick();
+            Navigator.pop(context, option.value);
+          },
           child: Semantics(
             selected: selected,
             child: Center(

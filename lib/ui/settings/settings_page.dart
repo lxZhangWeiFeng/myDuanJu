@@ -27,7 +27,12 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
       : Scaffold(
           appBar: AppBar(title: Text(SettingsGroup.users.label)),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               UsersView(
                 store: store,
@@ -71,7 +76,12 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(SettingsGroup.proxy.label)),
     body: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         SettingsSection(
           group: SettingsGroup.proxy,
@@ -258,29 +268,53 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) =>
       settingsSplit(context) ? _split(context) : _phone(context);
 
+  static const _phoneSections = [
+    [
+      SettingsGroup.appearance,
+      SettingsGroup.playback,
+      SettingsGroup.danmaku,
+      SettingsGroup.bindings,
+      SettingsGroup.slacking,
+    ],
+    [
+      SettingsGroup.download,
+      SettingsGroup.storage,
+      SettingsGroup.backup,
+      SettingsGroup.proxy,
+    ],
+    [SettingsGroup.users, SettingsGroup.about, SettingsGroup.diagnostics],
+  ];
+
   Widget _phone(BuildContext context) {
     final scope = AppScope.of(context);
     final television = scope.television;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final sections = [
+      for (final section in _phoneSections)
+        [
+          for (final group in section)
+            if (group.visibleFor(television: television)) group,
+        ],
+    ].where((section) => section.isNotEmpty).toList();
     return Scaffold(
       appBar: AppBar(title: Text(tr('设置'))),
       body: ListenableBuilder(
         listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            GroupCard(
-              children: [
-                for (final group in SettingsGroup.values)
-                  if (group.visibleFor(television: television))
-                    SettingsTile(
-                      icon: group.icon,
-                      title: group.label,
-                      subtitle: _summary(group),
-                      onTap: () => _openGroup(group),
-                    ),
-              ],
-            ),
-          ],
+        builder: (context, _) => ListView.separated(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
+          itemCount: sections.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 12),
+          itemBuilder: (context, index) => SettingsCard(
+            children: [
+              for (final group in sections[index])
+                SettingsTile(
+                  icon: group.icon,
+                  title: group.label,
+                  subtitle: _summary(group),
+                  onTap: () => _openGroup(group),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -288,10 +322,15 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _openGroup(SettingsGroup group) => openPage<void>(
     context,
-    (_) => Scaffold(
+    (context) => Scaffold(
       appBar: AppBar(title: Text(group.label)),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [_section(group)],
       ),
     ),

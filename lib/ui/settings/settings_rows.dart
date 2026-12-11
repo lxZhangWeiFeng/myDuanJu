@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
@@ -28,28 +31,104 @@ Future<T?> showOptionDialog<T>(
   required String title,
   required Map<T, String> options,
   required T? selected,
-}) => showDialog<T>(
-  context: context,
-  builder: (context) => SimpleDialog(
-    title: Text(title),
-    children: [
-      for (final option in options.entries)
-        TileFocus(
-          builder: (focusNode) => ListTile(
-            focusNode: focusNode,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            autofocus: option.key == selected,
-            selected: option.key == selected,
-            title: Text(option.value),
-            trailing: option.key == selected
-                ? const Icon(Icons.check_rounded)
-                : null,
-            onTap: () => Navigator.pop(context, option.key),
+}) {
+  if (AppScope.formFactorOf(context) == FormFactor.phone) {
+    return showModalBottomSheet<T>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        final colors = theme.colorScheme;
+        final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final option in options.entries)
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                            ),
+                            selected: option.key == selected,
+                            selectedColor: colors.primary,
+                            title: Text(
+                              option.value,
+                              style: option.key == selected
+                                  ? const TextStyle(fontWeight: FontWeight.w600)
+                                  : null,
+                            ),
+                            trailing: option.key == selected
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    color: colors.primary,
+                                  )
+                                : null,
+                            onTap: () {
+                              unawaited(
+                                HapticFeedback.selectionClick().catchError(
+                                  (Object _) {},
+                                ),
+                              );
+                              Navigator.pop(context, option.key);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-    ],
-  ),
-);
+        );
+      },
+    );
+  }
+  return showDialog<T>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(title),
+      children: [
+        for (final option in options.entries)
+          TileFocus(
+            builder: (focusNode) => ListTile(
+              focusNode: focusNode,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              autofocus: option.key == selected,
+              selected: option.key == selected,
+              title: Text(option.value),
+              trailing: option.key == selected
+                  ? const Icon(Icons.check_rounded)
+                  : null,
+              onTap: () => Navigator.pop(context, option.key),
+            ),
+          ),
+      ],
+    ),
+  );
+}
 
 class SettingsCard extends StatelessWidget {
   const SettingsCard({super.key, required this.children});
@@ -87,7 +166,14 @@ class SwitchTile extends StatelessWidget {
       title: Text(title),
       subtitle: subtitle == null ? null : Text(subtitle!),
       value: value,
-      onChanged: onChanged,
+      onChanged: onChanged == null
+          ? null
+          : (next) {
+              unawaited(
+                HapticFeedback.selectionClick().catchError((Object _) {}),
+              );
+              onChanged!(next);
+            },
     ),
   );
 }

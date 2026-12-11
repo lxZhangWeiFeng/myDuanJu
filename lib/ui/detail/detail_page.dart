@@ -103,8 +103,8 @@ const _phone = _Metrics(
   buttonIcon: 24,
   section: 17,
   summary: 13,
-  chip: 32,
-  chipRadius: 8,
+  chip: 36,
+  chipRadius: 10,
   chipText: 13,
   chipPadding: 14,
   cell: 54,
@@ -615,13 +615,48 @@ class _DetailPageState extends State<DetailPage> {
 
   PreferredSizeWidget _phoneAppBar(DramaDetails details, double height) {
     final colors = Theme.of(context).colorScheme;
+    Widget frostIcon({
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback? onPressed,
+      required bool solid,
+    }) => AnimatedContainer(
+      duration: Motion.of(context, Motion.short),
+      curve: Motion.standard,
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: solid
+            ? Colors.transparent
+            : colors.surfaceContainerHigh.withValues(alpha: 0.72),
+        shape: BoxShape.circle,
+      ),
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        icon: Icon(icon),
+      ),
+    );
     return AppBar(
       toolbarHeight: height,
       titleSpacing: 0,
+      leadingWidth: 56,
       backgroundColor: WidgetStateColor.resolveWith(
         (states) => states.contains(WidgetState.scrolledUnder)
             ? colors.surfaceContainer.withValues(alpha: 0.96)
             : Colors.transparent,
+      ),
+      leading: ValueListenableBuilder<bool>(
+        valueListenable: _phoneBarTitle,
+        builder: (context, shown, _) => Center(
+          child: frostIcon(
+            icon: Icons.arrow_back_rounded,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => unawaited(Navigator.maybePop(context)),
+            solid: shown,
+          ),
+        ),
       ),
       title: ValueListenableBuilder<bool>(
         valueListenable: _phoneBarTitle,
@@ -641,12 +676,18 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
       actions: [
-        IconButton(
-          tooltip: tr('更新剧集信息'),
-          onPressed: details.loading ? null : _refresh,
-          icon: const Icon(Icons.refresh_rounded),
+        ValueListenableBuilder<bool>(
+          valueListenable: _phoneBarTitle,
+          builder: (context, shown, _) => Center(
+            child: frostIcon(
+              icon: Icons.refresh_rounded,
+              tooltip: tr('更新剧集信息'),
+              onPressed: details.loading ? null : _refresh,
+              solid: shown,
+            ),
+          ),
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 8),
       ],
     );
   }
@@ -770,7 +811,7 @@ class _DetailPageState extends State<DetailPage> {
                   aspectRatio: 16 / 9,
                   child: DramaCover(
                     drama: drama,
-                    radius: 16,
+                    radius: 14,
                     details: false,
                     smartFill: true,
                     adaptiveDecode: true,
@@ -1639,31 +1680,26 @@ class _DetailPageState extends State<DetailPage> {
                 borderRadius: radius,
                 child: InkWell(
                   borderRadius: radius,
-                  onTap: canSearch ? () => _searchTag(drama, tag) : null,
+                  onTap: canSearch
+                      ? () {
+                          unawaited(HapticFeedback.selectionClick());
+                          _searchTag(drama, tag);
+                        }
+                      : null,
                   onLongPress: copy,
                   onSecondaryTap: copy,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minWidth: desktopPlatform ? 32 : 48,
-                      minHeight: desktopPlatform ? 32 : 48,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
                     ),
-                    child: Align(
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: TranslatedText(
-                          tag,
-                          builder: (translation) => Text(
-                            [tag, translation].join(' · '),
-                            style: style,
-                          ),
-                          placeholder: Text(tag, style: style),
-                        ),
+                    child: TranslatedText(
+                      tag,
+                      builder: (translation) => Text(
+                        [tag, translation].join(' · '),
+                        style: style,
                       ),
+                      placeholder: Text(tag, style: style),
                     ),
                   ),
                 ),
@@ -1676,7 +1712,7 @@ class _DetailPageState extends State<DetailPage> {
 
     return Wrap(
       spacing: 8,
-      runSpacing: 4,
+      runSpacing: 8,
       children: [for (final tag in drama.tags.take(12)) chip(tag)],
     );
   }
@@ -1690,7 +1726,26 @@ class _DetailPageState extends State<DetailPage> {
     );
     const radius = BorderRadius.all(Radius.circular(12));
     void copy() => unawaited(_copyText(drama.description, tr('已复制简介')));
-    void toggle() => setState(() => _expanded = !_expanded);
+    void toggle() {
+      unawaited(HapticFeedback.selectionClick());
+      setState(() => _expanded = !_expanded);
+    }
+
+    bool exceedsThreeLines(String content, TextStyle textStyle, double maxWidth) {
+      final painter = TextPainter(
+        text: TextSpan(text: content, style: textStyle),
+        maxLines: 3,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      );
+      try {
+        painter.layout(maxWidth: maxWidth);
+        return painter.didExceedMaxLines;
+      } finally {
+        painter.dispose();
+      }
+    }
+
     Widget body(String? translation) {
       Widget paragraph(String text, TextStyle style) => Text(
         text,
@@ -1708,36 +1763,50 @@ class _DetailPageState extends State<DetailPage> {
         ],
       );
       if (!_expanded) {
-        return FocusRing(
-          radius: 12,
-          offset: -3,
-          child: Semantics(
-            hint: tr('点按展开，长按复制简介'),
-            child: InkWell(
-              borderRadius: radius,
-              onTap: toggle,
-              onLongPress: copy,
-              onSecondaryTap: copy,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  spacing: 8,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    text,
-                    Text(
-                      tr('展开简介'),
-                      style: TextStyle(
-                        fontSize: m.note,
-                        color: colors.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final textWidth = math.max(0.0, constraints.maxWidth - 24);
+            final overflowed =
+                exceedsThreeLines(drama.description, style, textWidth) ||
+                (translation != null &&
+                    exceedsThreeLines(
+                      translation,
+                      style.copyWith(fontStyle: FontStyle.italic),
+                      textWidth,
+                    ));
+            return FocusRing(
+              radius: 12,
+              offset: -3,
+              child: Semantics(
+                hint: overflowed ? tr('点按展开，长按复制简介') : tr('长按复制简介'),
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: overflowed ? toggle : null,
+                  onLongPress: copy,
+                  onSecondaryTap: copy,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      spacing: 8,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        text,
+                        if (overflowed)
+                          Text(
+                            tr('展开简介'),
+                            style: TextStyle(
+                              fontSize: m.note,
+                              color: colors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       }
       return Padding(
@@ -1872,7 +1941,9 @@ class _DetailPageState extends State<DetailPage> {
   Widget _episodeStatus(DramaDetails details, {bool autofocus = false}) =>
       FadeSwitcher(
         child: details.loading
-            ? StatusView.loading(key: ValueKey('loading'))
+            ? AppScope.formFactorOf(context) == FormFactor.phone
+                ? const _EpisodeGridSkeleton(key: ValueKey('loading'))
+                : StatusView.loading(key: const ValueKey('loading'))
             : _episodeError(details, autofocus),
       );
 
@@ -2024,7 +2095,10 @@ class _DetailPageState extends State<DetailPage> {
     label: details.groupLabel(group),
     selected: group == details.group,
     metrics: m,
-    onPressed: () => _swipeTo(details, group),
+    onPressed: () {
+      if (group != details.group) unawaited(HapticFeedback.selectionClick());
+      _swipeTo(details, group);
+    },
   );
 
   PageController _groupPagerFor(DramaDetails details, bool reversed) {
@@ -2793,6 +2867,50 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _EpisodeGridSkeleton extends StatelessWidget {
+  const _EpisodeGridSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final box = colors.surfaceContainerHigh.withValues(alpha: 0.65);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          Container(
+            width: 112,
+            height: 20,
+            decoration: BoxDecoration(
+              color: box,
+              borderRadius: BorderRadius.circular(6),
+            ),
+          ),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 15,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 5,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              mainAxisExtent: 54,
+            ),
+            itemBuilder: (_, _) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: box,
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

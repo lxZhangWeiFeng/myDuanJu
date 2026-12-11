@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -291,7 +293,10 @@ class _FollowPageState extends State<FollowPage> {
       label: Text(label),
       showCheckmark: false,
       selected: view.source == id,
-      onSelected: (_) => setState(() => _source = id),
+      onSelected: (_) {
+        if (view.source != id) unawaited(HapticFeedback.selectionClick());
+        setState(() => _source = id);
+      },
     ),
   );
 
@@ -330,43 +335,72 @@ class _FollowPageState extends State<FollowPage> {
 
   Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
+      appBar: selection == null
+          ? null
+          : AppBar(
+              leading: IconButton(
+                tooltip: tr('退出编辑'),
+                onPressed: _finishEditing,
+                icon: const Icon(Icons.close_rounded),
+              ),
+              title: Text(tr('已选择 {0} 部', [selection.length])),
+              actions: [
+                _selectAll(view),
+                _textButton(tr('完成'), _finishEditing),
+                const SizedBox(width: 8),
+              ],
+            ),
       body: SafeArea(
+        top: selection == null,
         bottom: false,
         child: _content(
           context,
           view,
           inset: 16,
           header: [
-            FadeSwitcher(
-              child: selection == null
-                  ? PageHeader(
-                      key: const ValueKey(false),
-                      title: tr('追剧'),
-                      actions: [_editButtonFor(view, icon: false)],
-                    )
-                  : PageHeader(
-                      key: const ValueKey(true),
-                      title: tr('已选择 {0} 部', [selection.length]),
-                      actions: [
-                        _selectAll(view),
-                        _textButton(tr('完成'), _finishEditing),
-                      ],
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: _search(),
-            ),
+            if (selection == null)
+              PageHeader(
+                title: tr('追剧'),
+                actions: [
+                  if (view.follows.isNotEmpty)
+                    _editButtonFor(view, icon: false),
+                ],
+              ),
+            if (view.follows.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  selection == null ? 0 : 4,
+                  16,
+                  8,
+                ),
+                child: _search(),
+              ),
             ?_sources(view, inset: 16, scroll: true),
           ],
         ),
       ),
       bottomNavigationBar: selection == null
           ? null
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SizedBox(height: 48, child: _unfollowButton(view)),
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(
+                  top: BorderSide(
+                    color: colors.outlineVariant.withValues(alpha: 0.45),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(height: 48, child: _unfollowButton(view)),
+                ),
+              ),
             ),
     );
   }
@@ -544,6 +578,7 @@ class _FollowPageState extends State<FollowPage> {
           ? null
           : (updated.firstOrNull ?? rest.first);
       return CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
             padding: EdgeInsets.only(top: top),
@@ -651,7 +686,9 @@ class _FollowPageState extends State<FollowPage> {
             ],
             SliverPadding(
               padding: EdgeInsets.only(
-                bottom: AppScope.of(context).television ? 27 : 32,
+                bottom: AppScope.of(context).television
+                    ? 27
+                    : 32 + MediaQuery.paddingOf(context).bottom,
               ),
             ),
           ],

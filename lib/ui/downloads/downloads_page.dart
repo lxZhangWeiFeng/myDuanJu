@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../download_collections.dart';
@@ -9,8 +12,10 @@ import '../../merge_queue.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
+import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
+import '../widgets/copy_feedback.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
@@ -485,18 +490,32 @@ class _DownloadsPageState extends State<DownloadsPage>
       ),
       bottomNavigationBar: selection == null
           ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(
-                  height: 48,
-                  child: Row(
-                    spacing: 12,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final action in _selectionActions(view))
-                        Expanded(child: action),
-                    ],
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                border: Border(
+                  top: BorderSide(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outlineVariant.withValues(alpha: 0.45),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    height: 48,
+                    child: Row(
+                      spacing: 12,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final action in _selectionActions(view))
+                          Expanded(child: action),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -622,7 +641,10 @@ class _DownloadsPageState extends State<DownloadsPage>
         label: Text(label),
         showCheckmark: false,
         selected: view.source == id,
-        onSelected: (_) => setState(() => _sources[_tabs.index] = id),
+        onSelected: (_) {
+          if (view.source != id) unawaited(HapticFeedback.selectionClick());
+          setState(() => _sources[_tabs.index] = id);
+        },
       ),
     );
     final chips = [
@@ -674,8 +696,9 @@ class _DownloadsPageState extends State<DownloadsPage>
       ])
         if (counts[state] case final count?) '$label $count',
     ].join(' · ');
+    final bottomPad = 32.0 + MediaQuery.paddingOf(context).bottom;
     return ListView.separated(
-      padding: EdgeInsets.fromLTRB(inset, 8, inset, 32),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset, bottomPad),
       itemCount: view.pending.length + 1,
       separatorBuilder: (_, index) => SizedBox(height: index == 0 ? 4 : 8),
       itemBuilder: (context, index) => index == 0
@@ -702,12 +725,58 @@ class _DownloadsPageState extends State<DownloadsPage>
                 ),
                 selected: view.selection?.contains(view.pending[index - 1].id),
                 busy: _busy,
-                onToggle: () => _toggle(view.pending[index - 1].id),
-                onSelect: () =>
-                    setState(() => _selection = {view.pending[index - 1].id}),
+                onToggle: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  _toggle(view.pending[index - 1].id);
+                },
+                onSelect: () {
+                  unawaited(HapticFeedback.mediumImpact());
+                  setState(() => _selection = {view.pending[index - 1].id});
+                },
+                onOpen: () => _openJob(view.pending[index - 1]),
                 onControl: () => _control(view.pending[index - 1]),
               ),
             ),
+    );
+  }
+
+  void _openJob(DownloadJob job) {
+    if (job.state == 'failed' && job.error.isNotEmpty) {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(tr('第 {0} 集下载失败', [job.episode.number])),
+            content: SelectableText(job.error),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  unawaited(
+                    copyWithFeedback(context, job.error, tr('已复制错误信息')),
+                  );
+                },
+                child: Text(tr('复制')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('关闭')),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _control(job);
+                },
+                child: Text(tr('重试')),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+    openPage<void>(
+      context,
+      (_) => DetailPage(store: widget.store, drama: job.drama),
     );
   }
 
@@ -729,7 +798,12 @@ class _DownloadsPageState extends State<DownloadsPage>
         ? 16.0
         : 24.0;
     return ListView.separated(
-      padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
+      padding: EdgeInsets.fromLTRB(
+        inset,
+        12,
+        inset,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: tasks.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) => _MergeRow(
@@ -774,7 +848,12 @@ class _DownloadsPageState extends State<DownloadsPage>
         final (columns, gap, runGap) = _grid(context, width);
         final tile = (width - gap * (columns - 1)) / columns;
         return GridView.builder(
-          padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            12,
+            inset,
+            32 + MediaQuery.paddingOf(context).bottom,
+          ),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             crossAxisSpacing: gap,
@@ -802,7 +881,10 @@ class _DownloadsPageState extends State<DownloadsPage>
                 badge: item.pending > 0 ? tr('{0} 集下载中', [item.pending]) : null,
                 selected: view.selection?.contains(item.drama.id),
                 onTap: view.selection != null
-                    ? () => _toggle(item.drama.id)
+                    ? () {
+                        unawaited(HapticFeedback.selectionClick());
+                        _toggle(item.drama.id);
+                      }
                     : () => openPage<void>(
                         context,
                         (_) => DownloadedDramaPage(
@@ -813,7 +895,10 @@ class _DownloadsPageState extends State<DownloadsPage>
                         ),
                       ),
                 onMore: view.selection == null
-                    ? () => setState(() => _selection = {item.drama.id})
+                    ? () {
+                        unawaited(HapticFeedback.mediumImpact());
+                        setState(() => _selection = {item.drama.id});
+                      }
                     : null,
               ),
             );
@@ -833,6 +918,7 @@ class _JobRow extends StatelessWidget {
     required this.busy,
     required this.onToggle,
     required this.onSelect,
+    required this.onOpen,
     required this.onControl,
   });
   final DownloadJob job;
@@ -841,6 +927,7 @@ class _JobRow extends StatelessWidget {
   final bool busy;
   final VoidCallback onToggle;
   final VoidCallback onSelect;
+  final VoidCallback onOpen;
   final VoidCallback onControl;
 
   @override
@@ -879,7 +966,7 @@ class _JobRow extends StatelessWidget {
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: selected == null ? null : onToggle,
+            onTap: selected == null ? onOpen : onToggle,
             onLongPress: selected == null ? onSelect : null,
             child: Padding(
               padding: const EdgeInsets.all(12),

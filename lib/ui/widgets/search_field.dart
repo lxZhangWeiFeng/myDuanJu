@@ -115,7 +115,7 @@ class _SearchFieldState extends State<SearchField> {
       filled: true,
       fillColor: colors.surfaceContainerHigh,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
+      prefixIconConstraints: BoxConstraints.tightFor(width: 44, height: height),
       prefixIcon: Icon(
         Icons.search_rounded,
         size: 20,
@@ -153,7 +153,10 @@ class _SearchFieldState extends State<SearchField> {
           ),
           tooltip: hasText ? tr('清空') : tr('粘贴'),
           onPressed: hasText
-              ? () => _setText(_controller, '')
+              ? () {
+                  unawaited(HapticFeedback.selectionClick());
+                  _setText(_controller, '');
+                }
               : () => unawaited(_paste()),
           icon: AnimatedSwitcher(
             duration: Motion.of(context, Motion.short),
@@ -205,7 +208,7 @@ class _SearchFieldState extends State<SearchField> {
                   AdaptiveTextSelectionToolbar.editableText(
                     editableTextState: state,
                   ),
-              style: const TextStyle(fontSize: 14),
+              style: TextStyle(fontSize: desktopPlatform || television ? 14 : 15),
               decoration: _decoration(colors, height, action: action),
             ),
     );

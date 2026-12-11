@@ -35,6 +35,9 @@ class StatusView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isError =
+        icon == Icons.cloud_off_rounded || icon == Icons.error_outline_rounded;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(28),
@@ -45,11 +48,23 @@ class StatusView extends StatelessWidget {
               scale: true,
               child: loading
                   ? const CircularProgressIndicator(key: ValueKey(true))
-                  : Icon(
-                      icon,
+                  : Container(
                       key: const ValueKey(false),
-                      size: 56,
-                      color: theme.colorScheme.primary,
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        color: isError
+                            ? colors.errorContainer.withValues(alpha: 0.7)
+                            : colors.surfaceContainerHigh,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 36,
+                        color: isError
+                            ? colors.onErrorContainer
+                            : colors.onSurfaceVariant,
+                      ),
                     ),
             ),
             const SizedBox(height: 20),

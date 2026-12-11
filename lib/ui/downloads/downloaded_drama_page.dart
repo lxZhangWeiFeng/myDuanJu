@@ -246,6 +246,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     final progress = ValueNotifier(0);
     var stopped = false;
     setState(() => _busy = true);
+    final stopping = ValueNotifier(false);
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -266,11 +267,19 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
             ),
           ),
           actions: [
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                onPressed: () => stopped = true,
-                child: Text(tr('停止')),
+            ValueListenableBuilder<bool>(
+              valueListenable: stopping,
+              builder: (context, isStopping, _) => FocusRing(
+                radius: 20,
+                child: TextButton(
+                  onPressed: isStopping
+                      ? null
+                      : () {
+                          stopped = true;
+                          stopping.value = true;
+                        },
+                  child: Text(isStopping ? tr('正在停止…') : tr('停止')),
+                ),
               ),
             ),
           ],
@@ -301,6 +310,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     }
     navigator.pop();
     progress.dispose();
+    stopping.dispose();
     await widget.downloads.refresh();
     final summary = stopped
         ? tr('已停止，已缓存 {0} 集弹幕（共 {1} 条）', [succeeded, totalItems])
@@ -517,11 +527,44 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     Set<String>? selection,
   ) {
     final drama = item?.drama ?? widget.drama;
+    final colors = Theme.of(context).colorScheme;
+    final phoneActions = selection == null || item == null
+        ? const <Widget>[]
+        : [
+            _phoneBarAction(
+              icon: Icons.merge_rounded,
+              label: tr('合并'),
+              enabled: selection.length >= 2 && !_busy,
+              onPressed: () => _merge(item, selection),
+            ),
+            if (SourceSite.byId(item.drama.source).danmaku)
+              _phoneBarAction(
+                icon: Icons.subtitles_outlined,
+                label: tr('弹幕'),
+                enabled: selection.isNotEmpty && !_busy,
+                onPressed: () => _cacheSelectedDanmaku(item, selection),
+              ),
+            if (Platform.isAndroid)
+              _phoneBarAction(
+                icon: Icons.drive_folder_upload_outlined,
+                label: tr('导出'),
+                enabled: selection.isNotEmpty && !_busy,
+                onPressed: () => _export(item, selection),
+              ),
+            _phoneBarAction(
+              icon: Icons.delete_outline_rounded,
+              label: tr('删除'),
+              enabled: selection.isNotEmpty && !_busy,
+              destructive: true,
+              onPressed: () => _remove(item, selection),
+            ),
+          ];
     return Scaffold(
       appBar: selection == null || item == null
           ? AppBar(
               title: Text(drama.title),
               actions: [
+                _fillButton(drama, icon: false),
                 _textButton(tr('详情'), () => _openDetail(drama)),
                 _editButton(item, icon: false),
                 const SizedBox(width: 8),
@@ -535,7 +578,6 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
               ),
               title: Text(tr('已选择 {0} 集', [selection.length])),
               actions: [
-                _fillButton(drama, icon: false),
                 _selectAll(item, selection),
                 const SizedBox(width: 8),
               ],
@@ -551,42 +593,24 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 DockedPlaybackBar(store: widget.store),
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                    child: SizedBox(
-                      height: 48,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    border: Border(
+                      top: BorderSide(
+                        color: colors.outlineVariant.withValues(alpha: 0.45),
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 8,
                         children: [
-                          Expanded(
-                            child: _mergeButton(item, selection, compact: true),
-                          ),
-                          if (SourceSite.byId(item.drama.source).danmaku)
-                            Expanded(
-                              child: _danmakuButton(
-                                item,
-                                selection,
-                                compact: true,
-                              ),
-                            ),
-                          if (Platform.isAndroid)
-                            Expanded(
-                              child: _exportButton(
-                                item,
-                                selection,
-                                compact: true,
-                              ),
-                            ),
-                          Expanded(
-                            child: _deleteButton(
-                              item,
-                              selection,
-                              compact: true,
-                            ),
-                          ),
+                          for (final action in phoneActions)
+                            Expanded(child: action),
                         ],
                       ),
                     ),
@@ -594,6 +618,54 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _phoneBarAction({
+    required IconData icon,
+    required String label,
+    required bool enabled,
+    required VoidCallback onPressed,
+    bool destructive = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final foreground = !enabled
+        ? colors.onSurface.withValues(alpha: 0.38)
+        : destructive
+        ? colors.error
+        : colors.onSurface;
+    return Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled
+            ? () {
+                unawaited(HapticFeedback.selectionClick());
+                onPressed();
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 2,
+            children: [
+              Icon(icon, size: 22, color: foreground),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: foreground,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -810,7 +882,6 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
 
 const _cardHeight = 64.0;
 const _cardGap = 12.0;
-const _rowExtent = _cardHeight + _cardGap;
 const _gridTop = 12.0;
 
 class _EpisodeList extends StatefulWidget {
@@ -850,6 +921,9 @@ class _EpisodeListState extends State<_EpisodeList> {
   double _width = 0;
   double _height = 0;
   int _columns = 1;
+  double _itemHeight = _cardHeight;
+
+  double get _itemExtent => _itemHeight + _cardGap;
 
   List<DownloadJob> get _episodes => widget.episodes;
 
@@ -881,12 +955,12 @@ class _EpisodeListState extends State<_EpisodeList> {
             y < 0 ||
             x >= pitch * _columns ||
             x % pitch > _cardWidth ||
-            y % _rowExtent > _cardHeight)) {
+            y % _itemExtent > _itemHeight)) {
       return null;
     }
     final rows = (_episodes.length / _columns).ceil();
     final column = (x / pitch).floor().clamp(0, _columns - 1);
-    final row = (y / _rowExtent).floor().clamp(0, rows - 1);
+    final row = (y / _itemExtent).floor().clamp(0, rows - 1);
     final index = row * _columns + column;
     if (index < _episodes.length) return index;
     return exact ? null : _episodes.length - 1;
@@ -1003,6 +1077,8 @@ class _EpisodeListState extends State<_EpisodeList> {
     builder: (context, constraints) {
       _width = constraints.maxWidth;
       _height = constraints.maxHeight;
+      final scaledText = MediaQuery.textScalerOf(context).scale(1.0);
+      _itemHeight = (_cardHeight * max(1.0, scaledText)).ceilToDouble();
       _columns =
           ((_width - widget.inset * 2 + _cardGap) /
                   ((widget.inset == 16 ? 160 : 220) + _cardGap))
@@ -1027,14 +1103,14 @@ class _EpisodeListState extends State<_EpisodeList> {
               widget.inset,
               _gridTop,
               widget.inset,
-              32,
+              32 + MediaQuery.paddingOf(context).bottom,
             ),
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: _columns,
                 crossAxisSpacing: _cardGap,
                 mainAxisSpacing: _cardGap,
-                mainAxisExtent: _cardHeight,
+                mainAxisExtent: _itemHeight,
               ),
               itemCount: _episodes.length,
               itemBuilder: (context, index) {

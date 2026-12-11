@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'focus_ring.dart';
 
@@ -44,7 +47,12 @@ class FilterPills<T> extends StatelessWidget {
                 showCheckmark: false,
                 materialTapTargetSize: MaterialTapTargetSize.padded,
                 visualDensity: VisualDensity.standard,
-                onSelected: (_) => onSelect(value),
+                onSelected: (_) {
+                  if (value != selected) {
+                    unawaited(HapticFeedback.selectionClick());
+                  }
+                  onSelect(value);
+                },
               ),
             ),
         ],

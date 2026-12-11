@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../content_translation.dart';
@@ -111,24 +114,18 @@ class AppearanceSettings extends StatelessWidget {
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
             const Divider(indent: 16, endIndent: 16),
-            TileFocus(
-              builder: (focusNode) => SwitchListTile(
-                focusNode: focusNode,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                title: Text(tr('跟随系统取色')),
-                subtitle: Text(
-                  systemColorAvailable
-                      ? tr('Android 12 及以上跟随壁纸，Windows 跟随系统强调色')
-                      : tr('本机不支持系统取色，使用预设色板'),
-                ),
-                value: following,
-                onChanged: systemColorAvailable
-                    ? (value) => saveSetting(
-                        context,
-                        () => store.setFollowSystemColor(value),
-                      )
-                    : null,
-              ),
+            SwitchTile(
+              title: tr('跟随系统取色'),
+              subtitle: systemColorAvailable
+                  ? tr('Android 12 及以上跟随壁纸，Windows 跟随系统强调色')
+                  : tr('本机不支持系统取色，使用预设色板'),
+              value: following,
+              onChanged: systemColorAvailable
+                  ? (value) => saveSetting(
+                      context,
+                      () => store.setFollowSystemColor(value),
+                    )
+                  : null,
             ),
             const Divider(indent: 16, endIndent: 16),
             Opacity(
@@ -369,7 +366,16 @@ class _Swatch extends StatelessWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: onPressed,
+                  onTap: onPressed == null
+                      ? null
+                      : () {
+                          unawaited(
+                            HapticFeedback.selectionClick().catchError(
+                              (Object _) {},
+                            ),
+                          );
+                          onPressed!();
+                        },
                   child: ToggleIconSwitcher(
                     child: selected
                         ? Icon(

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
@@ -7,14 +10,16 @@ import '../theme/motion.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
 
-Future<void> _toggle(BuildContext context, LocalStore store, Drama drama) =>
-    store.toggleFavorite(drama).catchError((Object failure) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
-      }
-    });
+Future<void> _toggle(BuildContext context, LocalStore store, Drama drama) {
+  unawaited(HapticFeedback.selectionClick());
+  return store.toggleFavorite(drama).catchError((Object failure) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$failure')));
+    }
+  });
+}
 
 Future<void> quickFollow(
   BuildContext context,
@@ -28,6 +33,7 @@ Future<void> quickFollow(
       store.profileEpoch == epoch &&
       store.allowsSource(drama.source);
   if (!allowed()) return;
+  unawaited(HapticFeedback.selectionClick());
   final followed = store.isFavorite(drama.id);
   try {
     await store.toggleFavorite(drama);

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/motion.dart';
 
@@ -29,6 +30,7 @@ class PullRefreshState extends State<PullRefresh>
   late final _pull = AnimationController(vsync: this, upperBound: 1.5);
   double? _dragged;
   double _threshold = 1;
+  bool _armed = false;
   Future<void>? _refresh;
   late ScrollBehavior _behavior;
 
@@ -53,6 +55,7 @@ class PullRefreshState extends State<PullRefresh>
 
   Future<void> _run() async {
     _dragged = null;
+    _armed = false;
     setState(() {});
     unawaited(
       _pull.animateTo(
@@ -86,6 +89,7 @@ class PullRefreshState extends State<PullRefresh>
     if (notification is ScrollStartNotification) {
       if (notification.dragDetails != null && metrics.extentBefore == 0) {
         _dragged = 0;
+        _armed = false;
         _threshold = metrics.viewportDimension * _reach;
       }
       return false;
@@ -111,12 +115,21 @@ class PullRefreshState extends State<PullRefresh>
         : (offset < 0 ? math.max(offset, -dragged) : 0.0);
     if (used == 0) return 0;
     _dragged = dragged + used;
-    _pull.value = _dragged! / _threshold;
+    final ratio = _dragged! / _threshold;
+    final armed = ratio >= 1;
+    if (armed != _armed) {
+      _armed = armed;
+      if (armed) unawaited(HapticFeedback.lightImpact());
+    }
+    _pull.value = ratio <= 1
+        ? ratio
+        : 1 + 0.5 * (1 - math.exp(-(ratio - 1) * 1.4));
     return used;
   }
 
   void _release(double dragged) {
     _dragged = null;
+    _armed = false;
     if (dragged >= _threshold) {
       unawaited(show());
       return;

@@ -32,6 +32,8 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
   final _keys = <T, GlobalKey>{};
   final _row = GlobalKey();
   bool _overflows = false;
+  bool _fadeLeft = false;
+  bool _fadeRight = false;
   Rect? _indicator;
   bool _sliding = false;
 
@@ -55,7 +57,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     Scrollable.ensureVisible(
       context,
       alignment: 0.5,
-      duration: const Duration(milliseconds: 200),
+      duration: Motion.of(context, Motion.medium),
       curve: Curves.easeOutCubic,
     );
   }
@@ -79,9 +81,19 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     });
   }
 
-  bool _metricsChanged(ScrollMetricsNotification notification) {
-    final overflows = notification.metrics.maxScrollExtent > 0;
-    if (overflows != _overflows) setState(() => _overflows = overflows);
+  bool _metricsChanged(ScrollMetrics metrics) {
+    final overflows = metrics.maxScrollExtent > 0;
+    final fadeLeft = overflows && metrics.pixels > 4;
+    final fadeRight = overflows && metrics.pixels < metrics.maxScrollExtent - 4;
+    if (overflows != _overflows ||
+        fadeLeft != _fadeLeft ||
+        fadeRight != _fadeRight) {
+      setState(() {
+        _overflows = overflows;
+        _fadeLeft = fadeLeft;
+        _fadeRight = fadeRight;
+      });
+    }
     return false;
   }
 
@@ -98,7 +110,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       (value, _) => !widget.options.any((option) => option.value == value),
     );
     final television = form == FormFactor.television;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measure(padding));
+    if (widget.pager == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure(padding));
+    }
     final indicator = _indicator;
     final showAll = switch (widget.onShowAll) {
       final onShowAll? when _overflows => Padding(
@@ -124,9 +138,13 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
           Expanded(
             child: Stack(
               children: [
-                NotificationListener<ScrollMetricsNotification>(
-                  onNotification: _metricsChanged,
-                  child: SingleChildScrollView(
+                NotificationListener<ScrollNotification>(
+                  onNotification: (notification) =>
+                      _metricsChanged(notification.metrics),
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (notification) =>
+                        _metricsChanged(notification.metrics),
+                    child: SingleChildScrollView(
                     controller: _scroll,
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.only(
@@ -202,9 +220,29 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                           ),
                       ],
                     ),
+                    ),
                   ),
                 ),
-                if (_overflows)
+                if (_fadeLeft)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    width: fade * 0.75,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              colors.surface,
+                              colors.surface.withValues(alpha: 0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_fadeRight)
                   Positioned(
                     top: 0,
                     right: 0,

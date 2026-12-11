@@ -82,10 +82,30 @@ abstract final class AppTheme {
       appBarTheme: AppBarTheme(
         backgroundColor: scheme.surface,
         foregroundColor: scheme.onSurface,
-        scrolledUnderElevation: 0,
+        surfaceTintColor: scheme.surfaceContainerHighest,
+        scrolledUnderElevation: 2,
         centerTitle: false,
         systemOverlayStyle: systemBars(brightness),
       ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        dragHandleSize: const Size(36, 4),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      snackBarTheme: television
+          ? null
+          : SnackBarThemeData(
+              behavior: SnackBarBehavior.floating,
+              elevation: 4,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,
         space: 1,

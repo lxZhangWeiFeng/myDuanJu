@@ -81,6 +81,7 @@ class MinePage extends StatelessWidget {
         _Entry(
           icon: Icons.download_rounded,
           title: tr('下载'),
+          badge: _DownloadBadge(downloads: downloads, merges: merges),
           onTap: () => _openDownloads(context),
         ),
       if (store.profile.admin)
@@ -107,6 +108,7 @@ class MinePage extends StatelessWidget {
     final total = drama.episodes;
     return ProgressPoster(
       drama: drama,
+      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: total > 0 ? entry.episode / total : 0,
@@ -125,7 +127,7 @@ class MinePage extends StatelessWidget {
     const width = 100.0;
     final history = store.history.take(20).toList();
     return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
       children: [
         PageHeader(title: tr('我的')),
         Padding(
@@ -134,8 +136,8 @@ class MinePage extends StatelessWidget {
         ),
         SectionHeader(
           title: tr('最近观看'),
-          action: tr('全部'),
-          onAction: () => _openHistory(context),
+          action: history.isEmpty ? null : tr('全部'),
+          onAction: history.isEmpty ? null : () => _openHistory(context),
         ),
         const SizedBox(height: 6),
         if (history.isEmpty)
@@ -459,15 +461,102 @@ class _UserCard extends StatelessWidget {
   }
 }
 
+const _entryGap = 14.0;
+
+class _DownloadBadge extends StatefulWidget {
+  const _DownloadBadge({required this.downloads, required this.merges});
+
+  final DownloadOverview downloads;
+  final MergeQueue merges;
+
+  @override
+  State<_DownloadBadge> createState() => _DownloadBadgeState();
+}
+
+class _DownloadBadgeState extends State<_DownloadBadge> {
+  late Listenable _tasks;
+  late int _count;
+
+  int get _activeCount => widget.downloads.active + widget.merges.active;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DownloadBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.downloads == widget.downloads &&
+        oldWidget.merges == widget.merges) {
+      return;
+    }
+    _tasks.removeListener(_updateCount);
+    _subscribe();
+  }
+
+  @override
+  void dispose() {
+    _tasks.removeListener(_updateCount);
+    super.dispose();
+  }
+
+  void _subscribe() {
+    _tasks = Listenable.merge([widget.downloads, widget.merges]);
+    _count = _activeCount;
+    _tasks.addListener(_updateCount);
+  }
+
+  void _updateCount() {
+    final count = _activeCount;
+    if (count != _count) setState(() => _count = count);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_count == 0) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: _entryGap),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: colors.primaryContainer,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          tr('{0} 个进行中', [_count]),
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: colors.onPrimaryContainer,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Entry extends StatelessWidget {
-  const _Entry({required this.icon, required this.title, required this.onTap});
+  const _Entry({
+    required this.icon,
+    required this.title,
+    this.badge,
+    required this.onTap,
+  });
   final IconData icon;
   final String title;
+  final Widget? badge;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final chevron = Icon(
+      Icons.chevron_right_rounded,
+      color: colors.onSurfaceVariant,
+    );
     return FocusRing(
       radius: 20,
       child: Material(
@@ -476,12 +565,12 @@ class _Entry extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-            height: 60,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 60),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
-                spacing: 14,
+                spacing: _entryGap,
                 children: [
                   Icon(icon, size: 22, color: colors.onSurfaceVariant),
                   Expanded(
@@ -493,10 +582,13 @@ class _Entry extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.onSurfaceVariant,
-                  ),
+                  if (badge case final badge?)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [badge, chevron],
+                    )
+                  else
+                    chevron,
                 ],
               ),
             ),

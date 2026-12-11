@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
+import '../widgets/copy_feedback.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -242,7 +242,7 @@ class _StorageViewState extends State<StorageView> {
                 child: IconButton(
                   tooltip: tr('复制路径'),
                   onPressed: () =>
-                      Clipboard.setData(ClipboardData(text: directory)),
+                      copyWithFeedback(context, directory, tr('已复制路径')),
                   icon: const Icon(Icons.copy_rounded),
                 ),
               ),

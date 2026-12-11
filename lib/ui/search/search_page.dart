@@ -162,6 +162,57 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(widget.store.forgetSearch(query).catchError((Object _) {}));
   }
 
+  Future<void> _confirmClearRecent() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('清空最近搜索')),
+        content: Text(tr('确定要清空所有最近搜索记录吗？')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('清空')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    unawaited(HapticFeedback.lightImpact());
+    unawaited(widget.store.clearRecentSearches().catchError((Object _) {}));
+  }
+
+  Widget _highlightedSuggestion(
+    BuildContext context,
+    String text,
+    String keyword,
+  ) {
+    if (keyword.isEmpty) return Text(text);
+    final lowerText = text.toLowerCase();
+    final lowerKeyword = keyword.toLowerCase();
+    final start = lowerText.indexOf(lowerKeyword);
+    if (start < 0) return Text(text);
+    final end = start + lowerKeyword.length;
+    final primary = Theme.of(context).colorScheme.primary;
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (start > 0) TextSpan(text: text.substring(0, start)),
+          TextSpan(
+            text: text.substring(start, end),
+            style: TextStyle(color: primary, fontWeight: FontWeight.w700),
+          ),
+          if (end < text.length) TextSpan(text: text.substring(end)),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   @override
   void didUpdateWidget(covariant SearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -427,12 +478,15 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
+    final bottomPad = television ? 27.0 : 16.0 + MediaQuery.paddingOf(context).bottom;
     if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
+      final keyword = _controller.text.trim();
       return ListView(
         key: const ValueKey('suggest'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: television
             ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
-            : const EdgeInsets.symmetric(vertical: 8),
+            : EdgeInsets.fromLTRB(0, 8, 0, bottomPad),
         children: [
           for (final (index, item) in _suggestions.indexed)
             EnterOnce(
@@ -444,7 +498,24 @@ class _SearchPageState extends State<SearchPage> {
                 builder: (focusNode) => ListTile(
                   focusNode: focusNode,
                   leading: const Icon(Icons.search_rounded),
-                  title: Text(item),
+                  title: _highlightedSuggestion(context, item, keyword),
+                  trailing: television
+                      ? null
+                      : IconButton(
+                          tooltip: tr('填入搜索框'),
+                          icon: const Icon(Icons.north_west_rounded, size: 18),
+                          onPressed: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            _controller.value = TextEditingValue(
+                              text: item,
+                              selection: TextSelection.collapsed(
+                                offset: item.length,
+                              ),
+                            );
+                            _focus.requestFocus();
+                            _changed(item);
+                          },
+                        ),
                   onTap: () => _submit(item),
                 ),
               ),
@@ -464,7 +535,13 @@ class _SearchPageState extends State<SearchPage> {
     }
     if (results.items.isEmpty) {
       if (results.loading) {
-        return StatusView.loading(key: ValueKey('loading'), title: tr('正在搜索'));
+        final inset = _resultInset(context);
+        return DramaGridSkeleton(
+          key: const ValueKey('loading'),
+          padding: EdgeInsets.fromLTRB(inset, television ? 16 : 8, inset, 0),
+          phoneLayout: widget.store.phoneListLayout,
+          sourceId: _targets.length == 1 ? _targets.first.id : null,
+        );
       }
       if (results.error.isNotEmpty) {
         return StatusView(
@@ -491,6 +568,7 @@ class _SearchPageState extends State<SearchPage> {
         builder: (context, constraints) => AutoLoadMore(
           feed: results,
           child: CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
@@ -515,7 +593,7 @@ class _SearchPageState extends State<SearchPage> {
                   inset,
                   8,
                   inset,
-                  television ? 27 : 16,
+                  bottomPad,
                 ),
                 sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
               ),
@@ -542,11 +620,13 @@ class _SearchPageState extends State<SearchPage> {
           ]);
     final failed = progress.failedSources;
     final theme = Theme.of(context);
+    final bottomPad = television ? 27.0 : 24.0 + MediaQuery.paddingOf(context).bottom;
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
       listenable: widget.store,
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) => CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
               padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
@@ -596,7 +676,7 @@ class _SearchPageState extends State<SearchPage> {
               ),
             if (items.isNotEmpty)
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
+                padding: EdgeInsets.fromLTRB(inset, 4, inset, bottomPad),
                 sliver: DramaSliverGrid(
                   width: constraints.maxWidth - inset * 2,
                   phoneLayout: widget.store.phoneListLayout,
@@ -610,7 +690,14 @@ class _SearchPageState extends State<SearchPage> {
                       showSearchDramaActions(context, widget.store, drama),
                 ),
               )
-            else if (progress.complete)
+            else if (!progress.complete)
+              SliverFillRemaining(
+                child: DramaGridSkeleton(
+                  padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+                  phoneLayout: widget.store.phoneListLayout,
+                ),
+              )
+            else
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: StatusView(
@@ -654,11 +741,18 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     final theme = Theme.of(context);
+    final television = AppScope.of(context).television;
     return ListView(
       key: const ValueKey('recent'),
-      padding: AppScope.of(context).television
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: television
           ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
-          : const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          : EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
       children: [
         if (clipboard != null) ...[
           _clipboardChip(clipboard),
@@ -678,9 +772,7 @@ class _SearchPageState extends State<SearchPage> {
               FocusRing(
                 radius: 999,
                 child: TextButton(
-                  onPressed: () => widget.store
-                      .clearRecentSearches()
-                      .catchError((Object _) {}),
+                  onPressed: _confirmClearRecent,
                   child: Text(tr('清空')),
                 ),
               ),
@@ -701,10 +793,13 @@ class _SearchPageState extends State<SearchPage> {
                     child: GestureDetector(
                       onLongPress: () => _forget(query),
                       onSecondaryTap: () => _forget(query),
-                      child: ActionChip(
+                      child: InputChip(
                         avatar: const Icon(Icons.history_rounded, size: 16),
                         label: Text(query),
                         onPressed: () => _submit(query),
+                        onDeleted: television ? null : () => _forget(query),
+                        deleteButtonTooltipMessage: tr('删除记录'),
+                        deleteIcon: const Icon(Icons.close_rounded, size: 16),
                       ),
                     ),
                   ),

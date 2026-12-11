@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
@@ -289,7 +292,10 @@ class _HistoryPageState extends State<HistoryPage> {
       label: Text(label),
       showCheckmark: false,
       selected: view.source == id,
-      onSelected: (_) => setState(() => _source = id),
+      onSelected: (_) {
+        if (view.source != id) unawaited(HapticFeedback.selectionClick());
+        setState(() => _source = id);
+      },
     ),
   );
 
@@ -315,10 +321,11 @@ class _HistoryPageState extends State<HistoryPage> {
   Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
     final root = widget.root;
+    final colors = Theme.of(context).colorScheme;
+    final showAppBar = !root || selection != null;
     return Scaffold(
-      appBar: root
-          ? null
-          : AppBar(
+      appBar: showAppBar
+          ? AppBar(
               leading: selection == null
                   ? null
                   : IconButton(
@@ -344,52 +351,61 @@ class _HistoryPageState extends State<HistoryPage> {
                     key: ValueKey(selection == null),
                     mainAxisSize: MainAxisSize.min,
                     children: selection == null
-                        ? _browseActions(view, icons: false)
-                        : [_selectAll(view)],
+                        ? (view.history.isEmpty
+                              ? const []
+                              : _browseActions(view, icons: false))
+                        : [
+                            _selectAll(view),
+                            if (root) _textButton(tr('完成'), _finishEditing),
+                          ],
                   ),
                 ),
                 const SizedBox(width: 8),
               ],
-            ),
+            )
+          : null,
       body: SafeArea(
-        top: root,
+        top: !showAppBar,
         bottom: false,
         child: _content(
           context,
           view,
           inset: 16,
           header: [
-            if (root)
-              FadeSwitcher(
-                child: selection == null
-                    ? PageHeader(
-                        key: const ValueKey(false),
-                        title: tr('观看记录'),
-                        actions: _browseActions(view, icons: false),
-                      )
-                    : PageHeader(
-                        key: const ValueKey(true),
-                        title: tr('已选择 {0} 部', [selection.length]),
-                        actions: [
-                          _selectAll(view),
-                          _textButton(tr('完成'), _finishEditing),
-                        ],
-                      ),
+            if (!showAppBar)
+              PageHeader(
+                title: tr('观看记录'),
+                actions: view.history.isEmpty
+                    ? const []
+                    : _browseActions(view, icons: false),
               ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(16, root ? 0 : 4, 16, 8),
-              child: _search(),
-            ),
+            if (view.history.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, showAppBar ? 4 : 0, 16, 8),
+                child: _search(),
+              ),
             ?_sources(view, inset: 16, scroll: true),
           ],
         ),
       ),
       bottomNavigationBar: selection == null
           ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(height: 48, child: _deleteButton(view)),
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(
+                  top: BorderSide(
+                    color: colors.outlineVariant.withValues(alpha: 0.45),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(height: 48, child: _deleteButton(view)),
+                ),
               ),
             ),
     );
@@ -520,6 +536,7 @@ class _HistoryPageState extends State<HistoryPage> {
       ];
       final first = sections.firstOrNull?.$2.firstOrNull;
       return CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
             padding: EdgeInsets.only(top: top),
@@ -604,7 +621,11 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             ],
             SliverPadding(
-              padding: EdgeInsets.only(bottom: television ? 27 : 32),
+              padding: EdgeInsets.only(
+                bottom: television
+                    ? 27
+                    : 32 + MediaQuery.paddingOf(context).bottom,
+              ),
             ),
           ],
         ],
