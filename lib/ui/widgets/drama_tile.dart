@@ -276,11 +276,9 @@ class DramaTile extends StatelessWidget {
     ],
   );
 
-  Widget _card(BuildContext context) => ListenableBuilder(
-    listenable: CoverAspectCache.instance,
-    builder: (context, _) {
-      final ratio =
-          CoverAspectCache.instance.ofDrama(drama) ?? coverAspectRatio;
+  Widget _card(BuildContext context) => CoverAspectBuilder(
+    drama: drama,
+    builder: (context, ratio) {
       final orientation = CoverAspectCache.classify(ratio);
       final portrait = orientation == CoverOrientation.portrait;
       final square = orientation == CoverOrientation.square;
@@ -316,6 +314,7 @@ class DramaTile extends StatelessWidget {
                     radius: portrait ? _coverRadius : 0,
                     fit: square ? BoxFit.contain : coverFit,
                     smartFill: square || AppScope.isMobilePhone(context),
+                    adaptiveDecode: true,
                     details: false,
                     rank: rank,
                     sourceTag: sourceTag,

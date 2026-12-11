@@ -159,10 +159,11 @@ class AppFailure implements Exception {
 }
 
 class CoverAsset {
-  const CoverAsset.file(this.path) : bytes = null;
-  const CoverAsset.memory(this.bytes) : path = null;
+  const CoverAsset.file(this.path, {this.revision}) : bytes = null;
+  const CoverAsset.memory(this.bytes, {this.revision}) : path = null;
   final String? path;
   final Uint8List? bytes;
+  final Object? revision;
 }
 
 abstract class AppRepository {
@@ -355,10 +356,19 @@ abstract class AppRepository {
   Future<void> release(String session);
 }
 
+typedef _CoverScope = ({
+  LocalStore? store,
+  int? user,
+  int cache,
+  bool incognito,
+});
+
 class NativeRepository extends AppRepository {
   static final _coverDecoder = CoverDecoder();
-  static final _coverPaths = <String, String>{};
-  static final _memoryCovers = <String, Uint8List>{};
+  static final _fileCovers = <String, CoverAsset>{};
+  static final _memoryCovers = <String, CoverAsset>{};
+  static var _coverGeneration = 0;
+  final _coverRequests = <(_CoverScope, String, String), Future<CoverAsset>>{};
   NativeRepository({this.background = false});
   final bool background;
   LocalStore? access;
@@ -702,13 +712,21 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> clearCache() async {
     await _call({'action': 'clearCache'});
-    _coverPaths.clear();
+    _clearCoverCache();
+  }
+
+  static void _clearCoverCache() {
+    _coverGeneration++;
+    _fileCovers.clear();
     _memoryCovers.clear();
   }
 
   @override
   Future<void> syncIncognito(String mode, {bool clear = false}) async {
-    if (clear) _memoryCovers.clear();
+    if (clear) {
+      _coverGeneration++;
+      _memoryCovers.clear();
+    }
     await _call({'action': 'setIncognito', 'incognito': mode, 'clear': clear});
   }
 
@@ -726,6 +744,7 @@ class NativeRepository extends AppRepository {
     await workLease('storage', 'start');
     try {
       final result = await _call({'action': 'deleteAllData'});
+      _clearCoverCache();
       notifyDownloadsChanged();
       return [
         for (final item in result['leftover'] as List? ?? const []) '$item',
@@ -1299,103 +1318,143 @@ class NativeRepository extends AppRepository {
           'category': category,
         }),
       );
-  bool _isCoverIncognito(Drama drama) =>
-      access != null && !access!.locked && access!.isIncognito(drama.source);
+  _CoverScope _coverScope(Drama drama) {
+    final store = access;
+    return (
+      store: store,
+      user: store?.profileEpoch,
+      cache: _coverGeneration,
+      incognito:
+          store != null && !store.locked && store.isIncognito(drama.source),
+    );
+  }
 
-  @override
-  bool coverCached(Drama drama) {
-    final key = '${drama.id}\u0000${drama.cover}';
-    return _isCoverIncognito(drama)
-        ? _memoryCovers.containsKey(key)
-        : _coverPaths.containsKey(key);
+  bool _allowsCover(Drama drama) {
+    final store = access;
+    return SourceSite.isAvailable(drama.source) &&
+        (store == null || !store.locked && store.allowsSource(drama.source));
+  }
+
+  void _validateCoverScope(Drama drama, _CoverScope scope) {
+    _authorize(drama.source);
+    final current = _coverScope(drama);
+    if (current.store != scope.store || current.user != scope.user) {
+      throw AppFailure(tr('用户已切换，请重新操作'));
+    }
+    if (current != scope) throw AppFailure(tr('海报暂不可用'));
   }
 
   @override
-  String? knownCover(Drama drama) => _isCoverIncognito(drama)
+  bool coverCached(Drama drama) {
+    if (!_allowsCover(drama)) return false;
+    final key = '${drama.id}\u0000${drama.cover}';
+    return _coverScope(drama).incognito
+        ? _memoryCovers.containsKey(key)
+        : _fileCovers.containsKey(key);
+  }
+
+  @override
+  String? knownCover(Drama drama) =>
+      !_allowsCover(drama) || _coverScope(drama).incognito
       ? null
-      : _coverPaths['${drama.id}\u0000${drama.cover}'];
+      : _fileCovers['${drama.id}\u0000${drama.cover}']?.path;
 
   @override
   CoverAsset? cachedCover(Drama drama) {
+    if (!_allowsCover(drama)) return null;
     final key = '${drama.id}\u0000${drama.cover}';
-    if (_isCoverIncognito(drama)) {
-      return switch (_memoryCovers[key]) {
-        final bytes? => CoverAsset.memory(bytes),
-        null => null,
-      };
-    }
-    return switch (_coverPaths[key]) {
-      final file? => CoverAsset.file(file),
-      null => null,
-    };
+    return _coverScope(drama).incognito ? _memoryCovers[key] : _fileCovers[key];
   }
 
   @override
   Future<CoverAsset> cover(Drama drama, {bool force = false}) async {
+    _authorize(drama.source);
     final key = '${drama.id}\u0000${drama.cover}';
-    final incognito = _isCoverIncognito(drama);
-    if (incognito) {
-      final known = force ? null : _memoryCovers[key];
-      if (known != null) {
-        _authorize(drama.source);
-        return CoverAsset.memory(known);
-      }
-    } else {
-      final known = force ? null : _coverPaths[key];
-      if (known != null) {
-        _authorize(drama.source);
-        if (await File(known).exists()) return CoverAsset.file(known);
-        _coverPaths.remove(key);
+    final scope = _coverScope(drama);
+    if (force) return _loadCover(drama, key, scope, force: true);
+    final requestKey = (scope, drama.source, key);
+    final request = _coverRequests[requestKey] ??= _loadCover(
+      drama,
+      key,
+      scope,
+      force: false,
+    );
+    try {
+      final asset = await request;
+      _validateCoverScope(drama, scope);
+      return asset;
+    } finally {
+      if (identical(_coverRequests[requestKey], request)) {
+        _coverRequests.remove(requestKey);
       }
     }
-    final epoch = access?.profileEpoch;
+  }
+
+  Future<CoverAsset> _loadCover(
+    Drama drama,
+    String key,
+    _CoverScope scope, {
+    required bool force,
+  }) async {
+    if (!force) {
+      if (scope.incognito) {
+        final known = _memoryCovers[key];
+        if (known != null) return known;
+      } else {
+        final known = _fileCovers[key];
+        if (known != null) {
+          final exists = await File(known.path!).exists();
+          _validateCoverScope(drama, scope);
+          if (exists) return _fileCovers[key] ?? known;
+          if (identical(_fileCovers[key], known)) _fileCovers.remove(key);
+        }
+      }
+    }
     final result = await _call({
       'action': 'cover',
       'drama': drama.toJson(),
       'force': force,
     });
+    _validateCoverScope(drama, scope);
     if (result['bytes'] case final String encoded when encoded.isNotEmpty) {
-      return CoverAsset.memory(
-        _rememberMemoryCover(key, base64Decode(encoded)),
-      );
+      return _rememberMemoryCover(key, base64Decode(encoded));
     }
+    Future<Map<String, dynamic>> prepare() {
+      _validateCoverScope(drama, scope);
+      return _call({'action': 'prepareCover', 'drama': drama.toJson()});
+    }
+
     if (result['memory'] == true && result['heic'] == true) {
-      final bytes = await _coverDecoder.convertToBytes(
-        () => _call({'action': 'prepareCover', 'drama': drama.toJson()}),
-      );
-      _authorize(drama.source);
-      if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
-      return CoverAsset.memory(_rememberMemoryCover(key, bytes));
+      final bytes = await _coverDecoder.convertToBytes(prepare);
+      _validateCoverScope(drama, scope);
+      return _rememberMemoryCover(key, bytes);
     }
     final file = result['path'] as String? ?? '';
     if (file.isEmpty) throw AppFailure(tr('海报暂不可用'));
     if (result['heic'] != true) {
-      return CoverAsset.file(_rememberCover(key, file));
+      return _rememberCover(key, file);
     }
-    final converted = await _coverDecoder.convert(
-      file,
-      () => _call({'action': 'prepareCover', 'drama': drama.toJson()}),
-      force: force,
-    );
-    _authorize(drama.source);
-    if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
-    return CoverAsset.file(_rememberCover(key, converted));
+    final converted = await _coverDecoder.convert(file, prepare, force: force);
+    _validateCoverScope(drama, scope);
+    return _rememberCover(key, converted);
   }
 
-  String _rememberCover(String key, String path) {
-    _coverPaths.remove(key);
-    _coverPaths[key] = path;
-    if (_coverPaths.length > 2000) _coverPaths.remove(_coverPaths.keys.first);
-    return path;
+  CoverAsset _rememberCover(String key, String path) {
+    final asset = CoverAsset.file(path, revision: Object());
+    _fileCovers.remove(key);
+    _fileCovers[key] = asset;
+    if (_fileCovers.length > 2000) _fileCovers.remove(_fileCovers.keys.first);
+    return asset;
   }
 
-  Uint8List _rememberMemoryCover(String key, Uint8List bytes) {
+  CoverAsset _rememberMemoryCover(String key, Uint8List bytes) {
+    final asset = CoverAsset.memory(bytes, revision: Object());
     _memoryCovers.remove(key);
-    _memoryCovers[key] = bytes;
+    _memoryCovers[key] = asset;
     if (_memoryCovers.length > 200) {
       _memoryCovers.remove(_memoryCovers.keys.first);
     }
-    return bytes;
+    return asset;
   }
 
   @override

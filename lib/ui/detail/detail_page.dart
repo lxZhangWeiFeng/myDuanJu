@@ -708,10 +708,10 @@ class _DetailPageState extends State<DetailPage> {
   Widget _phoneHeroHeader(DramaDetails details, _Metrics m) {
     final drama = details.drama;
     final colors = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: CoverAspectCache.instance,
-      builder: (context, _) {
-        final orientation = CoverAspectCache.instance.orientationOfDrama(drama);
+    return CoverAspectBuilder(
+      drama: drama,
+      builder: (context, ratio) {
+        final orientation = CoverAspectCache.classify(ratio);
         final title = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 6,
@@ -773,6 +773,7 @@ class _DetailPageState extends State<DetailPage> {
                     radius: 16,
                     details: false,
                     smartFill: true,
+                    adaptiveDecode: true,
                   ),
                 ),
               ),
@@ -796,6 +797,7 @@ class _DetailPageState extends State<DetailPage> {
                   radius: 14,
                   details: false,
                   smartFill: true,
+                  adaptiveDecode: true,
                 ),
               ),
             ),

@@ -133,6 +133,7 @@ class DramaSliverGrid extends StatelessWidget {
       final asCard = layout == PhoneListLayout.cards;
       final sourceId = items.isEmpty ? '' : items.first.source;
       final uniformSource =
+          !asCard &&
           sourceTagOf == null &&
           sourceId.isNotEmpty &&
           items.every((item) => item.source == sourceId);
@@ -176,9 +177,7 @@ class DramaSliverGrid extends StatelessWidget {
             showScore: showScore,
             exploreBlur: exploreBlur,
             asCard: asCard,
-            coverAspectRatio: asCard
-                ? CoverAspectCache.instance.aspectForSource(drama.source)
-                : aspectRatio,
+            coverAspectRatio: aspectRatio,
             onTap: () => onOpen(drama),
             onMore: onMore == null ? null : () => onMore!(drama),
           ),

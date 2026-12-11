@@ -21,18 +21,21 @@ class CoverRequest {
 
   void _run() {
     CoverLoader._running++;
-    _start()
-        .then(_result.complete, onError: _result.completeError)
-        .whenComplete(() {
-          CoverLoader._running--;
-          CoverLoader._drain();
-        });
+    Future.sync(
+      _start,
+    ).then(_result.complete, onError: _result.completeError).whenComplete(() {
+      CoverLoader._running--;
+      CoverLoader._drain();
+    });
   }
 }
 
 abstract final class CoverLoader {
   static const _limit = 6;
   static const _delay = Duration(milliseconds: 150);
+  static const _idleGap = Duration(milliseconds: 200);
+  static final _clock = Stopwatch()..start();
+  static Duration? _lastScheduled;
   static final _waiting = <CoverRequest>[];
   static var _running = 0;
 
@@ -41,11 +44,20 @@ abstract final class CoverLoader {
 
   static CoverRequest request(AppRepository repository, Drama drama) {
     final request = CoverRequest._(() => repository.cover(drama));
-    request._delay = Timer(_delay, () {
+    final now = _clock.elapsed;
+    final last = _lastScheduled;
+    _lastScheduled = now;
+    void enqueue() {
       if (request._cancelled) return;
       _waiting.add(request);
       _drain();
-    });
+    }
+
+    if (last == null || now - last >= _idleGap && _running == 0) {
+      enqueue();
+    } else {
+      request._delay = Timer(_delay, enqueue);
+    }
     return request;
   }
 

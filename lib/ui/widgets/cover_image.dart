@@ -20,7 +20,8 @@ class CoverAspectCache extends ChangeNotifier {
   CoverAspectCache._();
   static final instance = CoverAspectCache._();
 
-  final _dramas = <(String, String), (String, double)>{};
+  final _dramas =
+      <(String, String), ({String cover, Object? revision, double ratio})>{};
   final _sourceSamples = <String, Map<String, double>>{};
   final _sourceOrientation = <String, CoverOrientation>{};
   final _sourceChanges = ValueNotifier(0);
@@ -31,7 +32,14 @@ class CoverAspectCache extends ChangeNotifier {
 
   double? ofDrama(Drama drama) {
     final cached = _dramas[(drama.source, drama.id)];
-    return cached?.$1 == drama.cover ? cached?.$2 : null;
+    return cached?.cover == drama.cover ? cached?.ratio : null;
+  }
+
+  bool _hasMeasured(Drama drama, Object? revision) {
+    final cached = _dramas[(drama.source, drama.id)];
+    return revision != null &&
+        cached?.cover == drama.cover &&
+        identical(cached?.revision, revision);
   }
 
   CoverOrientation orientationOfDrama(Drama drama) {
@@ -55,12 +63,15 @@ class CoverAspectCache extends ChangeNotifier {
     return CoverOrientation.portrait;
   }
 
-  void record(Drama drama, double ratio) {
-    if (drama.id.isEmpty || ofDrama(drama) == ratio) return;
+  void record(Drama drama, double ratio, {Object? revision}) {
+    if (drama.id.isEmpty) return;
+    final unchanged = ofDrama(drama) == ratio;
+    if (unchanged && _hasMeasured(drama, revision)) return;
     final key = (drama.source, drama.id);
     _dramas.remove(key);
-    _dramas[key] = (drama.cover, ratio);
+    _dramas[key] = (cover: drama.cover, revision: revision, ratio: ratio);
     if (_dramas.length > 1024) _dramas.remove(_dramas.keys.first);
+    if (unchanged) return;
 
     if (drama.source.isNotEmpty) {
       final samples = _sourceSamples.putIfAbsent(drama.source, () => {});
@@ -93,6 +104,55 @@ class CoverAspectCache extends ChangeNotifier {
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
+}
+
+class CoverAspectBuilder extends StatefulWidget {
+  const CoverAspectBuilder({
+    super.key,
+    required this.drama,
+    required this.builder,
+  });
+
+  final Drama drama;
+  final Widget Function(BuildContext context, double ratio) builder;
+
+  @override
+  State<CoverAspectBuilder> createState() => _CoverAspectBuilderState();
+}
+
+class _CoverAspectBuilderState extends State<CoverAspectBuilder> {
+  final _cache = CoverAspectCache.instance;
+  late double _ratio = _currentRatio;
+
+  double get _currentRatio =>
+      _cache.ofDrama(widget.drama) ??
+      _cache.aspectForSource(widget.drama.source);
+
+  @override
+  void initState() {
+    super.initState();
+    _cache.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(covariant CoverAspectBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ratio = _currentRatio;
+  }
+
+  void _changed() {
+    final ratio = _currentRatio;
+    if (_ratio != ratio) setState(() => _ratio = ratio);
+  }
+
+  @override
+  void dispose() {
+    _cache.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _ratio);
 }
 
 class VipBadge extends StatelessWidget {
@@ -130,6 +190,7 @@ class DramaCover extends StatelessWidget {
     this.showScore = false,
     this.exploreBlur = false,
     this.fullResolution = false,
+    this.adaptiveDecode = false,
   });
   final Drama drama;
   final double radius;
@@ -139,6 +200,7 @@ class DramaCover extends StatelessWidget {
   final bool exploreBlur;
   final bool showScore;
   final bool fullResolution;
+  final bool adaptiveDecode;
   final int? rank;
   final String? sourceTag;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
@@ -182,6 +244,7 @@ class DramaCover extends StatelessWidget {
               fit: fit,
               smartFill: smartFill,
               fullResolution: fullResolution,
+              adaptiveDecode: adaptiveDecode,
             ),
         ],
       ),
@@ -364,6 +427,7 @@ class CoverImage extends StatefulWidget {
     this.retryable = true,
     this.smartFill = false,
     this.fullResolution = false,
+    this.adaptiveDecode = false,
   });
   final Drama drama;
   final AppRepository repository;
@@ -372,13 +436,31 @@ class CoverImage extends StatefulWidget {
   final bool retryable;
   final bool smartFill;
   final bool fullResolution;
+  final bool adaptiveDecode;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
 }
 
+class _CoverFileImage extends FileImage {
+  const _CoverFileImage(super.file, this.revision);
+
+  final Object? revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CoverFileImage &&
+      identical(revision, other.revision) &&
+      super == other;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, revision);
+}
+
 class _CoverImageState extends State<CoverImage> {
   static const _decodeWidth = 440;
+  static const _decodeStep = 128;
+  static const _maxDecodeSide = 1440;
   CoverRequest? _request;
   Future<CoverAsset>? _asset;
   CoverAsset? _known;
@@ -386,7 +468,7 @@ class _CoverImageState extends State<CoverImage> {
   bool _failed = false;
   bool _retryOnFailure = false;
   bool _retryQueued = false;
-  CoverAsset? _failedAsset;
+  ImageProvider? _failedImage;
   ImageStream? _measuredStream;
   ImageStreamListener? _measuredListener;
   ImageProvider? _measuredProvider;
@@ -396,7 +478,10 @@ class _CoverImageState extends State<CoverImage> {
   void initState() {
     super.initState();
     _revision = widget.repository.catalogUpdates.coverRevision(widget.drama.id);
-    widget.repository.catalogUpdates.addListener(_metadataChanged);
+    widget.repository.catalogUpdates.addDramaListener(
+      widget.drama.id,
+      _metadataChanged,
+    );
     _load();
   }
 
@@ -404,19 +489,28 @@ class _CoverImageState extends State<CoverImage> {
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.smartFill != widget.smartFill ||
-        oldWidget.fullResolution != widget.fullResolution) {
+        oldWidget.fullResolution != widget.fullResolution ||
+        oldWidget.adaptiveDecode != widget.adaptiveDecode) {
       _clearMeasure();
     }
-    if (oldWidget.repository != widget.repository) {
-      oldWidget.repository.catalogUpdates.removeListener(_metadataChanged);
-      widget.repository.catalogUpdates.addListener(_metadataChanged);
+    if (oldWidget.repository != widget.repository ||
+        oldWidget.drama.id != widget.drama.id) {
+      oldWidget.repository.catalogUpdates.removeDramaListener(
+        oldWidget.drama.id,
+        _metadataChanged,
+      );
+      widget.repository.catalogUpdates.addDramaListener(
+        widget.drama.id,
+        _metadataChanged,
+      );
     }
     if (oldWidget.repository != widget.repository ||
         oldWidget.drama.source != widget.drama.source ||
-        oldWidget.drama.id != widget.drama.id) {
+        oldWidget.drama.id != widget.drama.id ||
+        oldWidget.drama.cover != widget.drama.cover) {
       _clearMeasure();
       _failed = _retryOnFailure = false;
-      _failedAsset = null;
+      _failedImage = null;
       _revision = widget.repository.catalogUpdates.coverRevision(
         widget.drama.id,
       );
@@ -428,7 +522,10 @@ class _CoverImageState extends State<CoverImage> {
   void dispose() {
     _clearMeasure();
     _request?.cancel();
-    widget.repository.catalogUpdates.removeListener(_metadataChanged);
+    widget.repository.catalogUpdates.removeDramaListener(
+      widget.drama.id,
+      _metadataChanged,
+    );
     super.dispose();
   }
 
@@ -448,12 +545,18 @@ class _CoverImageState extends State<CoverImage> {
     _imageRatio = null;
   }
 
-  void _measureProvider(ImageProvider provider) {
+  void _measureProvider(ImageProvider provider, CoverAsset asset) {
     if (_measuredProvider == provider) return;
     _stopMeasuring();
     _measuredProvider = provider;
     final drama = widget.drama;
-    _imageRatio = CoverAspectCache.instance.ofDrama(drama);
+    final cache = CoverAspectCache.instance;
+    _imageRatio = cache.ofDrama(drama);
+    if (widget.adaptiveDecode &&
+        !widget.fullResolution &&
+        cache._hasMeasured(drama, asset.revision)) {
+      return;
+    }
     final stream = provider.resolve(ImageConfiguration.empty);
     final listener = ImageStreamListener(
       (info, synchronous) {
@@ -461,7 +564,7 @@ class _CoverImageState extends State<CoverImage> {
         info.dispose();
         if (!identical(_measuredStream, stream)) return;
         _stopMeasuring();
-        CoverAspectCache.instance.record(drama, ratio);
+        cache.record(drama, ratio, revision: asset.revision);
         if (synchronous) {
           _imageRatio = ratio;
         } else if (mounted && _imageRatio != ratio) {
@@ -507,13 +610,13 @@ class _CoverImageState extends State<CoverImage> {
       _retryQueued = false;
       if (!mounted || !_retryOnFailure) return;
       _retryOnFailure = false;
-      _retry(_failedAsset);
+      _retry(_failedImage);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _retry(CoverAsset? asset) async {
-    if (asset != null) await _imageProvider(asset).evict();
+  Future<void> _retry(ImageProvider? image) async {
+    if (image != null) await image.evict();
     if (!mounted) return;
     _clearMeasure();
     _request?.cancel();
@@ -521,7 +624,7 @@ class _CoverImageState extends State<CoverImage> {
       _request = null;
       _known = null;
       _failed = _retryOnFailure = false;
-      _failedAsset = null;
+      _failedImage = null;
       _asset = widget.repository.cover(
         widget.repository.catalogUpdates.current(widget.drama),
         force: true,
@@ -529,15 +632,15 @@ class _CoverImageState extends State<CoverImage> {
     });
   }
 
-  Widget _failure(CoverAsset? asset) {
+  Widget _failure(ImageProvider? image) {
     _failed = true;
-    _failedAsset = asset;
+    _failedImage = image;
     if (_retryOnFailure) _queueRetry();
     if (!widget.retryable) return widget.placeholder;
     return Center(
       child: IconButton(
         tooltip: tr('重试海报'),
-        onPressed: () => _retry(asset),
+        onPressed: () => _retry(image),
         icon: Icon(
           Icons.refresh_rounded,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -559,67 +662,93 @@ class _CoverImageState extends State<CoverImage> {
     },
   );
 
-  ImageProvider _imageProvider(CoverAsset asset) {
+  static int _decodeSide(double pixels) =>
+      ((pixels / _decodeStep).ceil() * _decodeStep).clamp(
+        _decodeStep,
+        _maxDecodeSide,
+      );
+
+  ImageProvider _imageProvider(CoverAsset asset, {Size? pixels}) {
     final ImageProvider<Object> provider = switch (asset.bytes) {
       final bytes? => MemoryImage(bytes),
-      null => FileImage(File(asset.path!)),
+      null => _CoverFileImage(File(asset.path!), asset.revision),
     };
-    return widget.fullResolution
-        ? provider
-        : ResizeImage.resizeIfNeeded(_decodeWidth, null, provider);
+    if (widget.fullResolution) return provider;
+    if (pixels == null || !pixels.isFinite || pixels.isEmpty) {
+      return ResizeImage(provider, width: _decodeWidth);
+    }
+    return ResizeImage(
+      provider,
+      width: _decodeSide(pixels.width),
+      height: _decodeSide(pixels.height),
+      policy: ResizeImagePolicy.fit,
+    );
   }
 
   Widget _image(CoverAsset asset) {
-    final provider = _imageProvider(asset);
-    if (widget.smartFill || widget.fullResolution) _measureProvider(provider);
+    if (!widget.smartFill && !widget.adaptiveDecode) {
+      return _renderImage(asset, _imageProvider(asset), Size.zero);
+    }
+    final dpr = widget.adaptiveDecode
+        ? MediaQuery.devicePixelRatioOf(context)
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final provider = _imageProvider(
+          asset,
+          pixels: dpr == null ? null : size * dpr,
+        );
+        return _renderImage(asset, provider, size);
+      },
+    );
+  }
+
+  Widget _renderImage(CoverAsset asset, ImageProvider provider, Size size) {
+    if (widget.smartFill || widget.fullResolution) {
+      _measureProvider(provider, asset);
+    }
     Widget foreground(BoxFit fit) => Image(
       image: provider,
       fit: fit,
       excludeFromSemantics: true,
       frameBuilder: fadeInFrameBuilder,
-      errorBuilder: (_, _, _) => _failure(asset),
+      errorBuilder: (_, _, _) => _failure(provider),
     );
-    if (!widget.smartFill) return foreground(widget.fit);
+    final ratio = _imageRatio;
+    if (!widget.smartFill || ratio == null || !size.isFinite || size.isEmpty) {
+      return foreground(widget.fit);
+    }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final ratio = _imageRatio;
-        final size = constraints.biggest;
-        if (ratio == null || !size.isFinite || size.isEmpty) {
-          return foreground(widget.fit);
-        }
+    final scale = ratio / size.aspectRatio;
+    if (widget.fit == BoxFit.contain
+        ? (scale - 1).abs() < .02
+        : scale >= .78 && scale <= 1.28) {
+      return foreground(widget.fit);
+    }
 
-        final scale = ratio / size.aspectRatio;
-        if (widget.fit == BoxFit.contain
-            ? (scale - 1).abs() < .02
-            : scale >= .78 && scale <= 1.28) {
-          return foreground(widget.fit);
-        }
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ClipRect(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: 18,
-                  sigmaY: 18,
-                  tileMode: TileMode.clamp,
-                ),
-                child: Image(
-                  image: provider,
-                  fit: BoxFit.cover,
-                  color: const Color(0x48000000),
-                  colorBlendMode: BlendMode.darken,
-                  excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-              ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: ImageFiltered(
+            imageFilter: ImageFilter.blur(
+              sigmaX: 18,
+              sigmaY: 18,
+              tileMode: TileMode.clamp,
             ),
-            foreground(BoxFit.contain),
-          ],
-        );
-      },
+            child: Image(
+              image: provider,
+              fit: BoxFit.cover,
+              color: const Color(0x48000000),
+              colorBlendMode: BlendMode.darken,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+          ),
+        ),
+        foreground(BoxFit.contain),
+      ],
     );
   }
 }

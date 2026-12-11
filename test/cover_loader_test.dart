@@ -21,7 +21,7 @@ class _CoverRepository extends FakeRepository {
 String _id(int index) => 'hongguo:$index';
 
 void main() {
-  testWidgets('covers wait briefly, run six at a time, newest first', (
+  testWidgets('first cover starts promptly, remaining covers stay queued', (
     tester,
   ) async {
     final repository = _CoverRepository();
@@ -32,7 +32,7 @@ void main() {
     };
 
     await tester.pump(const Duration(milliseconds: 100));
-    expect(repository.started, isEmpty);
+    expect(repository.started, [_id(0)]);
     requests[7]!.cancel();
     await tester.pump(const Duration(milliseconds: 60));
     expect(repository.started, [
