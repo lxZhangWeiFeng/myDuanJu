@@ -162,7 +162,11 @@ class PlaybackSession extends ChangeNotifier {
           if (!_isUnexpectedPositionDrop(position)) {
             _resumePosition = position.inMilliseconds / 1000;
           }
-          if (position >= const Duration(seconds: 2)) {
+          final session = _plan?.session;
+          if (session != null &&
+              session.isNotEmpty &&
+              session != _videoOutputSession &&
+              position >= const Duration(seconds: 2)) {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
         }

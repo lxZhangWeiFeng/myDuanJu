@@ -295,9 +295,10 @@ func cencWriteCached(writer http.ResponseWriter, cached []byte, layout *cencLayo
 	buf := getStreamCopyBuffer()
 	defer putStreamCopyBuffer(buf)
 	chunk := buf[:]
+	cursor := -1
 	for offset := int64(0); offset < int64(len(cached)); {
 		size := copy(chunk, cached[offset:])
-		layout.apply(start+offset, chunk[:size])
+		layout.applyAt(start+offset, chunk[:size], &cursor)
 		if _, writeErr := writer.Write(chunk[:size]); writeErr != nil {
 			return false
 		}
@@ -310,10 +311,12 @@ func cencWriteDecrypted(writer http.ResponseWriter, reader io.Reader, layout *ce
 	buf := getStreamCopyBuffer()
 	defer putStreamCopyBuffer(buf)
 	buffer := buf[:]
+	cursor := -1
 	for offset := start; offset <= end; {
-		size, err := io.ReadFull(reader, buffer[:min(int64(len(buffer)), end-offset+1)])
+		limit := min(int64(len(buffer)), end-offset+1)
+		size, err := reader.Read(buffer[:limit])
 		if size > 0 {
-			layout.apply(offset, buffer[:size])
+			layout.applyAt(offset, buffer[:size], &cursor)
 			if _, writeErr := writer.Write(buffer[:size]); writeErr != nil {
 				return
 			}
