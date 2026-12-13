@@ -26,14 +26,32 @@ class AppBuild:
     def package_version_suffix(self):
         return os.environ.get('PACKAGE_VERSION_SUFFIX', '').strip()
 
+    def is_online_module_repo_disabled(self, environ=None):
+        source = os.environ if environ is None else environ
+        return source.get('DISABLE_ONLINE_MODULE_REPO', '').strip().lower() in ('1', 'true', 'yes')
+
     @property
-    def flutter_arguments(self):
+    def online_module_repo_disabled(self):
+        return self.is_online_module_repo_disabled()
+
+    @property
+    def android_variant_suffix(self):
+        return '-no-repo' if self.online_module_repo_disabled else ''
+
+    def flutter_arguments_for(self, environ=None):
+        source = os.environ if environ is None else environ
         arguments = []
         for name in ENVIRONMENT_DEFINES:
-            value = os.environ.get(name, '').strip()
+            value = source.get(name, '').strip()
             if value:
                 arguments.append(f'--dart-define={name}={value}')
+        if self.is_online_module_repo_disabled(source):
+            arguments.append('--dart-define=DISABLE_ONLINE_MODULE_REPO=true')
         return arguments
+
+    @property
+    def flutter_arguments(self):
+        return self.flutter_arguments_for()
 
     @property
     def go_arguments(self):
@@ -54,6 +72,8 @@ class AppBuild:
         project = os.environ.get('PROJECT_URL', '').strip()
         if project:
             flags += ' -X duanjuapp/native/core.nativeProjectURL=' + project
+        if self.online_module_repo_disabled:
+            flags += ' -X duanjuapp/native/core.nativeDisableOnlineModuleRepo=true'
         return flags
 
 

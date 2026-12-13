@@ -62,32 +62,12 @@ class ChoiceGrid {
 
 typedef ChoiceAction = ({String label, IconData icon, VoidCallback onPressed});
 
-Future<T?> showChoicePanel<T>({
+Future<T?> showChoiceModal<T>({
   required BuildContext context,
-  required String title,
-  required List<ChoiceOption<T>> options,
-  required T? selected,
   required ChoiceGrid grid,
-  ChoiceAction? action,
-  bool searchable = false,
+  required WidgetBuilder builder,
 }) {
   final form = AppScope.formFactorOf(context);
-  final twoLine = options.any((option) => option.translate != null);
-  final columns = switch (form) {
-    FormFactor.phone => grid.phone,
-    FormFactor.pad || FormFactor.window => grid.wide,
-    FormFactor.television => grid.television,
-  };
-  Widget panel(BuildContext context) => _ChoicePanel<T>(
-    form: form,
-    title: title,
-    options: options,
-    selected: selected,
-    twoLine: twoLine,
-    columns: twoLine ? math.max(2, columns - 1) : columns,
-    action: action,
-    searchable: searchable,
-  );
   switch (form) {
     case FormFactor.phone:
       final maxHeight = math.min(
@@ -109,13 +89,13 @@ Future<T?> showChoicePanel<T>({
         useSafeArea: true,
         constraints: BoxConstraints(maxHeight: maxHeight),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-        builder: panel,
+        builder: builder,
       );
     case FormFactor.pad || FormFactor.window:
       return showAnchoredPanel<T>(
         context: context,
         width: grid.wideWidth,
-        builder: panel,
+        builder: builder,
       );
     case FormFactor.television:
       return showGeneralDialog<T>(
@@ -137,7 +117,7 @@ Future<T?> showChoicePanel<T>({
             child: SizedBox(
               width: grid.televisionWidth,
               height: double.infinity,
-              child: panel(context),
+              child: builder(context),
             ),
           ),
         ),
@@ -149,6 +129,38 @@ Future<T?> showChoicePanel<T>({
         ),
       );
   }
+}
+
+Future<T?> showChoicePanel<T>({
+  required BuildContext context,
+  required String title,
+  required List<ChoiceOption<T>> options,
+  required T? selected,
+  required ChoiceGrid grid,
+  ChoiceAction? action,
+  bool searchable = false,
+}) {
+  final form = AppScope.formFactorOf(context);
+  final twoLine = options.any((option) => option.translate != null);
+  final columns = switch (form) {
+    FormFactor.phone => grid.phone,
+    FormFactor.pad || FormFactor.window => grid.wide,
+    FormFactor.television => grid.television,
+  };
+  return showChoiceModal<T>(
+    context: context,
+    grid: grid,
+    builder: (context) => _ChoicePanel<T>(
+      form: form,
+      title: title,
+      options: options,
+      selected: selected,
+      twoLine: twoLine,
+      columns: twoLine ? math.max(2, columns - 1) : columns,
+      action: action,
+      searchable: searchable,
+    ),
+  );
 }
 
 Future<T?> showAnchoredPanel<T>({
@@ -167,6 +179,7 @@ Future<T?> showAnchoredPanel<T>({
       width: width,
       builder: builder,
       theme: theme,
+      transitionDuration: Motion.of(context, Motion.short),
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     ),
   );
@@ -502,6 +515,7 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
     required this.width,
     required this.builder,
     this.theme,
+    required this.transitionDuration,
     required this.barrierLabel,
   });
   final Rect anchor;
@@ -516,7 +530,7 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
   @override
   bool get barrierDismissible => true;
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 150);
+  final Duration transitionDuration;
 
   @override
   Widget buildPage(BuildContext context, _, _) {

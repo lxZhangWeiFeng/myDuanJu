@@ -21,7 +21,8 @@ const (
 )
 
 var (
-	moduleIndexAddresses = []string{
+	nativeDisableOnlineModuleRepo = ""
+	moduleIndexAddresses          = []string{
 		"https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
 		"https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
 		"https://fastly.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
@@ -116,9 +117,21 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 	return nil, 0, fmt.Errorf("读取模块索引失败：%s", strings.Join(failures, "；"))
 }
 
+func onlineModuleRepositoryEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(nativeDisableOnlineModuleRepo)) {
+	case "1", "true", "yes":
+		return false
+	default:
+		return true
+	}
+}
+
 func (engine *nativeEngine) moduleStore(ctx context.Context) (map[string]any, error) {
-	entries, _, err := engine.moduleIndex(ctx)
 	bundled := bundledIndexEntries()
+	if !onlineModuleRepositoryEnabled() {
+		return map[string]any{"items": bundled}, nil
+	}
+	entries, _, err := engine.moduleIndex(ctx)
 	if err != nil && len(bundled) == 0 {
 		return nil, err
 	}
@@ -137,6 +150,9 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 			return nil, fmt.Errorf("安装包没有内置 %s", id)
 		}
 		return zipModuleFiles(modules[id].raw, modules[id].code)
+	}
+	if !onlineModuleRepositoryEnabled() {
+		return nil, errors.New("当前安装包未启用在线仓库")
 	}
 	entries, mirror, err := engine.moduleIndex(ctx)
 	if err != nil {

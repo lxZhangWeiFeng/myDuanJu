@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
@@ -26,6 +27,7 @@ import 'installed_module_widgets.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_bundle_install.dart';
 import 'module_install.dart';
+import 'module_uninstall.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -66,7 +68,28 @@ List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
   return [for (final id in order) ?byId.remove(id), ...byId.values];
 }
 
-List<String> get _tabLabels => [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动')];
+enum _ModulesTab {
+  installed,
+  online,
+  bundled,
+  manual;
+
+  String get label => switch (this) {
+    installed => tr('已安装'),
+    online => tr('在线仓库'),
+    bundled => tr('内置'),
+    manual => tr('手动'),
+  };
+}
+
+List<_ModulesTab> get _visibleTabs => [
+  _ModulesTab.installed,
+  if (onlineModuleRepositoryEnabled) _ModulesTab.online,
+  _ModulesTab.bundled,
+  _ModulesTab.manual,
+];
+
+List<String> get _tabLabels => [for (final tab in _visibleTabs) tab.label];
 
 enum _InstalledFilter {
   all,
@@ -338,42 +361,13 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _uninstall(SourceModule module) async {
-    if (await _confirmUninstall(module)) await _remove(module);
-  }
-
-  Future<bool> _confirmUninstall(SourceModule module) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('卸载 {0}？', [module.name])),
-        content: Text(tr('该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
-            ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('卸载')),
-            ),
-          ),
-        ],
-      ),
-    );
-    return accepted == true;
+    if (await confirmUninstallSource(context, name: module.name)) {
+      await _remove(module);
+    }
   }
 
   Future<void> _remove(SourceModule module) => _run(() async {
-    if (_repository.supportsDownloads && SourceSite.isAvailable(module.id)) {
-      await _repository.controlDownloads('pauseSource', id: module.id);
-    }
-    await _repository.uninstallModule(module.id);
+    await uninstallSingleSourceModule(_repository, module.id);
     _show(tr('{0} 已卸载', [module.name]));
   });
 
@@ -584,6 +578,7 @@ class _ModulesPageState extends State<ModulesPage>
       );
 
   Map<String, ModuleIndexEntry> _updates(List<SourceModule> modules) {
+    if (!onlineModuleRepositoryEnabled) return const {};
     final latest = <String, ModuleIndexEntry>{};
     for (final entry in _index?.entries ?? const <ModuleIndexEntry>[]) {
       final current = latest[entry.id];
@@ -713,7 +708,11 @@ class _ModulesPageState extends State<ModulesPage>
         else if (loaded == null)
           const _Loading()
         else
-          _Note(tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')),
+          _Note(
+            onlineModuleRepositoryEnabled
+                ? tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')
+                : tr('还没有安装模块。站源以模块的形式提供，可以从内置或手动安装。'),
+          ),
       ]);
     }
     final modules = _arranged(
@@ -808,9 +807,11 @@ class _ModulesPageState extends State<ModulesPage>
       toolbar,
       _filterBar({
         for (final filter in _InstalledFilter.values)
-          filter: matches
-              .where((module) => matchesFilter(module, filter))
-              .length,
+          if (onlineModuleRepositoryEnabled ||
+              filter != _InstalledFilter.updates)
+            filter: matches
+                .where((module) => matchesFilter(module, filter))
+                .length,
       }, updates.values.toList()),
       if (error != null) _Note(error),
       if (sections.isEmpty) _Note(tr('没有匹配的站源')),
@@ -930,7 +931,16 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  Widget? _refreshButton() => _tabs.index == 1
+  _ModulesTab get _activeTab => _visibleTabs[_tabs.index];
+
+  Widget _tabView(_ModulesTab tab) => switch (tab) {
+    _ModulesTab.installed => _installedTab(),
+    _ModulesTab.online => _catalogTab(bundled: false),
+    _ModulesTab.bundled => _catalogTab(bundled: true),
+    _ModulesTab.manual => _manualTab(),
+  };
+
+  Widget? _refreshButton() => _activeTab == _ModulesTab.online
       ? BarButton(
           icon: Icons.refresh_rounded,
           tooltip: tr('刷新'),
@@ -959,23 +969,13 @@ class _ModulesPageState extends State<ModulesPage>
       Expanded(
         child: TabBarView(
           controller: _tabs,
-          children: [
-            _installedTab(),
-            _catalogTab(bundled: false),
-            _catalogTab(bundled: true),
-            _manualTab(),
-          ],
+          children: [for (final tab in _visibleTabs) _tabView(tab)],
         ),
       ),
     ],
   );
 
-  Widget _content() => switch (_tabs.index) {
-    0 => _installedTab(),
-    1 => _catalogTab(bundled: false),
-    2 => _catalogTab(bundled: true),
-    _ => _manualTab(),
-  };
+  Widget _content() => _tabView(_activeTab);
 
   void _select(int index) => _tabs.index = index;
 

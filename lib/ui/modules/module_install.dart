@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
@@ -120,7 +121,13 @@ Future<void> offerRestoredModules(
     ];
   } catch (failure) {
     messenger.showSnackBar(
-      SnackBar(content: Text(tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure]))),
+      SnackBar(
+        content: Text(
+          onlineModuleRepositoryEnabled
+              ? tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure])
+              : tr('无法读取内置模块，备份里的模块未安装：{0}', [failure]),
+        ),
+      ),
     );
     return;
   }
@@ -138,7 +145,10 @@ Future<void> offerRestoredModules(
       title: tr('安装备份里的模块？'),
       message: [
         tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
-        if (unknown.isNotEmpty) tr('另有 {0} 个模块不在仓库里，需要手动安装。', [unknown.length]),
+        if (unknown.isNotEmpty)
+          onlineModuleRepositoryEnabled
+              ? tr('另有 {0} 个模块不在仓库里，需要手动安装。', [unknown.length])
+              : tr('另有 {0} 个模块未内置在当前安装包中，需要手动安装。', [unknown.length]),
       ].join(''),
     ),
   );

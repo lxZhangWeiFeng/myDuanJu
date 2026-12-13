@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../module_updates.dart';
@@ -16,6 +17,7 @@ Future<void> checkModuleUpdatesAtStartup(
   BuildContext context,
   LocalStore store,
 ) async {
+  if (!onlineModuleRepositoryEnabled) return;
   bool allowed() =>
       context.mounted &&
       store.profile.admin &&

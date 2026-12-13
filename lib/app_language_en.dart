@@ -581,11 +581,15 @@ const englishTexts = <String, String>{
   '{0} 个失败：{1}': '{0} failed: {1}',
   '无法读取模块仓库，备份里的模块未安装：{0}':
       'Can\'t read the module repository; modules in the backup weren\'t installed: {0}',
+  '无法读取内置模块，备份里的模块未安装：{0}':
+      'Can\'t read built-in modules; modules in the backup weren\'t installed: {0}',
   '安装备份里的模块？': 'Install modules from the backup?',
   '备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。':
       'The backup has {0} modules not installed on this device. Once installed, they\'re enabled according to the backup\'s source switches.',
   '另有 {0} 个模块不在仓库里，需要手动安装。':
       '{0} more modules aren\'t in the repository and must be installed manually.',
+  '另有 {0} 个模块未内置在当前安装包中，需要手动安装。':
+      '{0} more modules aren\'t bundled in this package and must be installed manually.',
   '正在安装 {0} 个模块': 'Installing {0} modules',
   '各站源可访问的域名和功能，安装后可在「已安装」里查看。':
       'Each source\'s accessible domains and features can be viewed under "Installed" after installation.',
@@ -622,9 +626,30 @@ const englishTexts = <String, String>{
   '该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。':
       'This source\'s follows, watch history and downloaded videos are kept but hidden until it\'s reinstalled. Episodes being downloaded will be paused.',
   '卸载': 'Uninstall',
+  '卸载 {0} 个站源？': 'Uninstall {0} sources?',
+  '这些站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。':
+      'These sources\' follows, watch history and downloaded videos are kept but hidden until they are reinstalled. Episodes being downloaded will be paused.',
+  '卸载 ({0})': 'Uninstall ({0})',
+  '卸载所选': 'Uninstall selected',
+  '正在卸载…': 'Uninstalling…',
+  '已卸载 {0} 个站源': 'Uninstalled {0} sources',
+  '站源卸载失败：{0}': 'Source uninstall failed: {0}',
+  '已取消卸载': 'Uninstall canceled',
+  '站源操作失败：{0}': 'Source action failed: {0}',
+  '站源快捷操作': 'Source quick actions',
+  '当前站源': 'Current source',
+  '已置顶': 'Pinned',
+  '卸载站源': 'Uninstall source',
+  '卸载此站源': 'Uninstall this source',
+  '整理': 'Organize',
+  '整理站源': 'Organize sources',
+  '点选要卸载的站源': 'Select sources to uninstall',
+  '清空选择': 'Clear selection',
   '{0} 已卸载': '{0} uninstalled',
   '还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。':
       'No modules installed yet. Sources are provided as modules and can be installed from the online repository, built-ins, or manually.',
+  '还没有安装模块。站源以模块的形式提供，可以从内置或手动安装。':
+      'No modules installed yet. Sources are provided as modules and can be installed from built-ins or manually.',
   '常用置顶': 'Pinned',
   '常规站源': 'Regular sources',
   '限制级站源': 'Age-restricted sources',

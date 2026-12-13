@@ -195,13 +195,17 @@ func nativeReleaseAssetName(version, goos, goarch string, portable bool) string 
 	slug := nativeAppBuildSlug()
 	switch goos {
 	case "android":
+		variant := ""
+		if !onlineModuleRepositoryEnabled() {
+			variant = "-no-repo"
+		}
 		switch goarch {
 		case "arm64":
-			return fmt.Sprintf("%s-%s-arm64-v8a.apk", slug, version)
+			return fmt.Sprintf("%s-%s%s-arm64-v8a.apk", slug, version, variant)
 		case "arm":
-			return fmt.Sprintf("%s-%s-armeabi-v7a.apk", slug, version)
+			return fmt.Sprintf("%s-%s%s-armeabi-v7a.apk", slug, version, variant)
 		case "amd64":
-			return fmt.Sprintf("%s-%s-x86_64.apk", slug, version)
+			return fmt.Sprintf("%s-%s%s-x86_64.apk", slug, version, variant)
 		}
 	case "windows":
 		if goarch == "amd64" {

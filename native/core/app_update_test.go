@@ -80,6 +80,25 @@ func TestNativeReleaseDownloadURL(t *testing.T) {
 			t.Fatalf("nativeReleaseDownloadURL(%s/%s, portable=%v) = %q, want %q", tc.goos, tc.goarch, tc.portable, got, tc.want)
 		}
 	}
+
+	previousDisabled := nativeDisableOnlineModuleRepo
+	nativeDisableOnlineModuleRepo = "true"
+	t.Cleanup(func() { nativeDisableOnlineModuleRepo = previousDisabled })
+	noRepoCases := []struct {
+		goos, goarch string
+		want         string
+	}{
+		{"android", "arm64", "https://github.com/Xanerix/guoapp/releases/download/app-v2.0.7-120/guoapp-2.0.7%2B120-no-repo-arm64-v8a.apk"},
+		{"android", "arm", "https://github.com/Xanerix/guoapp/releases/download/app-v2.0.7-120/guoapp-2.0.7%2B120-no-repo-armeabi-v7a.apk"},
+		{"android", "amd64", "https://github.com/Xanerix/guoapp/releases/download/app-v2.0.7-120/guoapp-2.0.7%2B120-no-repo-x86_64.apk"},
+		{"windows", "amd64", "https://github.com/Xanerix/guoapp/releases/download/app-v2.0.7-120/guoapp-2.0.7%2B120-windows-x64-setup.exe"},
+	}
+	for _, tc := range noRepoCases {
+		got := nativeReleaseDownloadURL("2.0.7+120", releaseURL, tc.goos, tc.goarch, false)
+		if got != tc.want {
+			t.Fatalf("no-repo nativeReleaseDownloadURL(%s/%s) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+		}
+	}
 }
 
 func TestResolveUpdateDownloadSelectsHealthyMirror(t *testing.T) {

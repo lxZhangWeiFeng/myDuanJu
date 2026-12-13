@@ -117,3 +117,61 @@ func TestModuleIndexMirrorsMatchFilePatterns(t *testing.T) {
 		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(moduleIndexAddresses), len(moduleFileAddresses))
 	}
 }
+
+func TestModuleIndexDisabledSkipsOnlineRepository(t *testing.T) {
+	example := filepath.Join("..", "module_example", "jsexample")
+	manifest, err := os.ReadFile(filepath.Join(example, moduleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := os.ReadFile(filepath.Join(example, moduleEntry))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		hits.Add(1)
+		http.Error(writer, "should not request online index", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	addresses := moduleIndexAddresses
+	previousBundled := bundledModules
+	previousDisabled := nativeDisableOnlineModuleRepo
+	moduleIndexAddresses = []string{server.URL + "/index.json"}
+	bundledModules = fstest.MapFS{
+		"jsexample/" + moduleManifest: {Data: manifest},
+		"jsexample/" + moduleEntry:    {Data: code},
+	}
+	nativeDisableOnlineModuleRepo = "true"
+	t.Cleanup(func() {
+		moduleIndexAddresses = addresses
+		bundledModules = previousBundled
+		nativeDisableOnlineModuleRepo = previousDisabled
+	})
+
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
+	ctx := context.Background()
+
+	store, err := engine.moduleStore(ctx)
+	if err != nil {
+		t.Fatalf("moduleStore error = %v", err)
+	}
+	items, _ := store["items"].([]moduleIndexEntry)
+	if len(items) != 1 || !items[0].Bundled || items[0].ID != "jsexample" {
+		t.Fatalf("store items = %+v", items)
+	}
+	if _, hasWarning := store["warning"]; hasWarning {
+		t.Fatalf("unexpected warning in disabled online repository store: %+v", store)
+	}
+	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.ID != "jsexample" {
+		t.Fatalf("bundled prepare = %+v, %v", info, err)
+	}
+	if _, err := engine.prepareModule(ctx, "", "", "jsexample", false); err == nil || !strings.Contains(err.Error(), "未启用在线仓库") {
+		t.Fatalf("online prepare error = %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 online index requests, got %d", hits.Load())
+	}
+}

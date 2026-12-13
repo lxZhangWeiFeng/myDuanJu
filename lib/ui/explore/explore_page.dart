@@ -12,6 +12,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
+import '../modules/module_uninstall.dart';
 import '../search/search_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
@@ -49,6 +50,7 @@ class ExplorePageState extends State<ExplorePage> {
   int? _pagerTarget;
   bool _paged = false;
   bool _dragging = false;
+  bool _uninstallingSource = false;
   String _shown = '';
 
   @override
@@ -477,6 +479,21 @@ class ExplorePageState extends State<ExplorePage> {
     );
   }
 
+  Future<void> _uninstallSource(SourceSite source) async {
+    if (_uninstallingSource ||
+        !widget.store.profile.admin ||
+        widget.store.locked ||
+        !widget.store.allowsSource(source.id)) {
+      return;
+    }
+    setState(() => _uninstallingSource = true);
+    try {
+      await uninstallSourcesWithConfirm(context, widget.store, [source]);
+    } finally {
+      if (mounted) setState(() => _uninstallingSource = false);
+    }
+  }
+
   Widget _status(DramaFeed feed, double inset) {
     if (feed.loading) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
@@ -488,6 +505,7 @@ class ExplorePageState extends State<ExplorePage> {
       );
     }
     if (feed.error.isNotEmpty) {
+      final source = _explore?.source;
       return StatusView(
         key: const ValueKey('error'),
         title: tr('暂时无法加载'),
@@ -495,6 +513,27 @@ class ExplorePageState extends State<ExplorePage> {
         icon: Icons.cloud_off_rounded,
         action: tr('重试'),
         onAction: () => feed.reload(force: true),
+        secondaryActions: [
+          if (widget.store.sources.length > 1)
+            StatusAction(
+              label: tr('切换站源'),
+              icon: Icons.public_rounded,
+              onPressed: _uninstallingSource
+                  ? null
+                  : (anchor) => pickSource(anchor, widget.store),
+            ),
+          if (source != null &&
+              widget.store.profile.admin &&
+              !widget.store.locked)
+            StatusAction(
+              label: tr('卸载此站源'),
+              icon: Icons.delete_outline_rounded,
+              destructive: true,
+              onPressed: _uninstallingSource
+                  ? null
+                  : (_) => _uninstallSource(source),
+            ),
+        ],
       );
     }
     return StatusView(
