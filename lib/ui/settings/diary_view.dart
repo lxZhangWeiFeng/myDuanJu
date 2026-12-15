@@ -1,10 +1,20 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../diary_service.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../theme/android_design.dart';
+import '../widgets/copy_feedback.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
+
+part '../android/pages/android_diary_page.dart';
 
 final _failure = RegExp('err|fail|exception|异常|失败', caseSensitive: false);
 
@@ -63,6 +73,7 @@ class _DiaryViewState extends State<DiaryView> {
 
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) return const _AndroidDiaryPage();
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

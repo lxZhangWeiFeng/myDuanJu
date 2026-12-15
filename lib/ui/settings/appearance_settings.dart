@@ -7,7 +7,10 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../local_store.dart';
 import '../../theme_color.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_pressable.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -37,6 +40,40 @@ Map<String, String> get availableDisplayModes => {
 String platformDisplayMode(String mode) =>
     mode == 'window' && !desktopPlatform ? 'pad' : mode;
 
+Map<String, String> get _glassEffectModes => {
+  'auto': tr('自动'),
+  'on': tr('开启'),
+  'off': tr('关闭'),
+};
+
+String glassEffectSummary(BuildContext context, LocalStore store) {
+  final mode = store.glassEffectMode;
+  final scope = AppScope.of(context);
+  final highContrast = MediaQuery.highContrastOf(context);
+  final pureBlack =
+      store.pureBlack && Theme.of(context).brightness == Brightness.dark;
+  final tier = resolveGlassTier(
+    highContrast: highContrast,
+    compatibleRendering: scope.compatibleRendering,
+    lowPower: scope.lowPower,
+    pureBlack: pureBlack,
+    glassEffectMode: mode,
+  );
+  final state = switch (tier) {
+    GlassTier.fullFrost => tr('液态玻璃已启用'),
+    GlassTier.tintedGlass when scope.compatibleRendering => tr(
+      '兼容渲染：已降级为无模糊玻璃',
+    ),
+    GlassTier.tintedGlass when scope.lowPower => tr('省电或内存受限：已降级为无模糊玻璃'),
+    GlassTier.tintedGlass => tr('纯黑模式：已降级为无模糊玻璃'),
+    GlassTier.accessibleSolid when highContrast && mode != 'off' => tr(
+      '系统高对比度：已改用实色表面',
+    ),
+    GlassTier.accessibleSolid => tr('使用高对比实色表面'),
+  };
+  return '${_glassEffectModes[mode]} · $state';
+}
+
 String _languageLabel(String key) =>
     key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;
 
@@ -54,6 +91,7 @@ class AppearanceSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    final android = isAndroidUi(context);
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
     final following = systemColorAvailable && store.followSystemColor;
     return Column(
@@ -113,6 +151,32 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
+            if (android) ...[
+              const Divider(height: 1, indent: 12, endIndent: 12),
+              SettingsTile(
+                title: tr('液态玻璃效果'),
+                icon: Icons.blur_on_rounded,
+                subtitle: glassEffectSummary(context, store),
+                onTap: () async {
+                  final mode = await showOptionDialog<String>(
+                    context,
+                    title: tr('液态玻璃效果'),
+                    options: {
+                      'auto': tr('自动 · 按渲染、功耗和主题调整'),
+                      'on': tr('开启 · 兼容渲染与高对比度下仍降级'),
+                      'off': tr('关闭 · 使用高对比实色表面'),
+                    },
+                    selected: store.glassEffectMode,
+                  );
+                  if (mode != null && context.mounted) {
+                    await saveSetting(
+                      context,
+                      () => store.setGlassEffectMode(mode),
+                    );
+                  }
+                },
+              ),
+            ],
             const Divider(indent: 16, endIndent: 16),
             SwitchTile(
               title: tr('跟随系统取色'),
@@ -128,60 +192,65 @@ class AppearanceSettings extends StatelessWidget {
                   : null,
             ),
             const Divider(indent: 16, endIndent: 16),
-            Opacity(
-              opacity: following ? 0.45 : 1,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 12,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Text(tr('预设色板'), style: text.titleMedium),
-                        Text(
-                          following ? tr('关闭「跟随系统取色」后可选') : tr('选一个种子色生成整套配色'),
-                          style: text.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
+            if (android)
+              _CinePalette(store: store, following: following)
+            else
+              Opacity(
+                opacity: following ? 0.45 : 1,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 12,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(tr('预设色板'), style: text.titleMedium),
+                          Text(
+                            following
+                                ? tr('关闭「跟随系统取色」后可选')
+                                : tr('选一个种子色生成整套配色'),
+                            style: text.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        const colors = ThemeColor.values;
-                        final columns =
-                            constraints.maxWidth >= colors.length * 50
-                            ? colors.length
-                            : 4;
-                        return Wrap(
-                          runSpacing: 12,
-                          children: [
-                            for (final color in colors)
-                              SizedBox(
-                                width: constraints.maxWidth / columns,
-                                child: _Swatch(
-                                  color: color,
-                                  selected:
-                                      !following && store.themeColor == color,
-                                  onPressed: following
-                                      ? null
-                                      : () => saveSetting(
-                                          context,
-                                          () => store.setThemeColor(color),
-                                        ),
+                        ],
+                      ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          const colors = ThemeColor.values;
+                          final columns =
+                              constraints.maxWidth >= colors.length * 50
+                              ? colors.length
+                              : 4;
+                          return Wrap(
+                            runSpacing: 12,
+                            children: [
+                              for (final color in colors)
+                                SizedBox(
+                                  width: constraints.maxWidth / columns,
+                                  child: _Swatch(
+                                    color: color,
+                                    selected:
+                                        !following && store.themeColor == color,
+                                    onPressed: following
+                                        ? null
+                                        : () => saveSetting(
+                                            context,
+                                            () => store.setThemeColor(color),
+                                          ),
+                                  ),
                                 ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         GroupCard(
@@ -310,6 +379,155 @@ class AppearanceSettings extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _CinePalette extends StatelessWidget {
+  const _CinePalette({required this.store, required this.following});
+  final LocalStore store;
+  final bool following;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        CineSectionHeader(title: tr('预设色板')),
+        Text(
+          following ? tr('关闭「跟随系统取色」后可选') : tr('选一个种子色生成整套配色'),
+          style: AndroidDesign.of(context).meta,
+        ),
+        Opacity(
+          opacity: following ? .5 : 1,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              const gap = 6.0;
+              final columns = ((box.maxWidth + gap) / 73).floor().clamp(
+                2,
+                ThemeColor.values.length,
+              );
+              final width = (box.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final preset in ThemeColor.values)
+                    SizedBox(
+                      width: width,
+                      child: _CineSwatch(
+                        preset: preset,
+                        selected: !following && store.themeColor == preset,
+                        onTap: following
+                            ? null
+                            : () => saveSetting(
+                                context,
+                                () => store.setThemeColor(preset),
+                              ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _CineSwatch extends StatelessWidget {
+  const _CineSwatch({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+  final ThemeColor preset;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final design = AndroidDesign.of(context);
+    final monochrome = preset == ThemeColor.white;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Color(preset.seed),
+      brightness: theme.brightness,
+      dynamicSchemeVariant: monochrome
+          ? DynamicSchemeVariant.monochrome
+          : DynamicSchemeVariant.tonalSpot,
+    );
+    final accent = monochrome ? theme.colorScheme.onSurface : scheme.primary;
+    final radius = BorderRadius.circular(CineRadius.radiusMD);
+    return CinePressable(
+      expand: true,
+      borderRadius: radius,
+      selected: selected,
+      mutuallyExclusive: true,
+      haptic: CineHaptic.selection,
+      semanticLabel: preset.label,
+      onTap: onTap,
+      child: CineGroupedCard(
+        padding: const EdgeInsets.all(6),
+        borderColor: selected ? accent : null,
+        color: selected
+            ? theme.colorScheme.primaryContainer
+            : design.surfaceElevated,
+        child: Column(
+          spacing: 4,
+          children: [
+            SizedBox.square(
+              dimension: 36,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: SweepGradient(
+                    colors: [
+                      scheme.primary,
+                      scheme.tertiary,
+                      scheme.primaryContainer,
+                      scheme.primary,
+                    ],
+                  ),
+                  border: Border.all(color: accent),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: monochrome
+                          ? Colors.white
+                          : scheme.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: selected
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 17,
+                            color: monochrome
+                                ? Colors.black
+                                : scheme.onPrimaryContainer,
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+            Text(
+              preset.label,
+              textAlign: TextAlign.center,
+              style: design.meta.copyWith(
+                color: selected
+                    ? theme.colorScheme.onPrimaryContainer
+                    : design.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

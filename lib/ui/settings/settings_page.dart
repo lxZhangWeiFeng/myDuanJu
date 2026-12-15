@@ -6,9 +6,15 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
 import '../../local_store.dart';
+import '../../playback_preferences.dart';
 import '../../resource_settings_editor.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_settings.dart';
+import '../android/shell/android_shell_metrics.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../users/users_view.dart';
 import '../widgets/bar_button.dart';
@@ -18,11 +24,13 @@ import 'appearance_settings.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
 
+part '../android/pages/android_settings_page.dart';
+
 typedef _Subpage = ({String title, WidgetBuilder body});
 
 void openUsers(BuildContext context, LocalStore store) => openPage<void>(
   context,
-  (context) => settingsSplit(context)
+  (context) => isAndroidUi(context) || settingsSplit(context)
       ? SettingsPage(store: store, initialGroup: SettingsGroup.users)
       : Scaffold(
           appBar: AppBar(title: Text(SettingsGroup.users.label)),
@@ -73,24 +81,26 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(SettingsGroup.proxy.label)),
-    body: ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        24 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        SettingsSection(
-          group: SettingsGroup.proxy,
-          store: widget.store,
-          editor: _editor!,
-          open: (title, body) => _openFullPage(context, title, body),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? CineSettingsPane(title: SettingsGroup.proxy.label, content: _content)
+      : Scaffold(
+          appBar: AppBar(title: Text(SettingsGroup.proxy.label)),
+          body: ListView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
+            children: [_content(context)],
+          ),
+        );
+
+  Widget _content(BuildContext context) => SettingsSection(
+    group: SettingsGroup.proxy,
+    store: widget.store,
+    editor: _editor!,
+    open: (title, body) => _openFullPage(context, title, body),
   );
 }
 
@@ -128,6 +138,7 @@ class _SettingsPageState extends State<SettingsPage> {
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
   late var _group = widget.initialGroup;
+  var _androidGroupOpen = false;
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
@@ -196,12 +207,16 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   void _open(String title, WidgetBuilder body) {
-    if (!settingsSplit(context)) {
+    final android = isAndroidUi(context);
+    if (!android && !settingsSplit(context)) {
       _openFullPage(context, title, body);
       return;
     }
     _opener = FocusManager.instance.primaryFocus;
-    setState(() => _subpage = (title: title, body: body));
+    setState(() {
+      if (android) _androidGroupOpen = true;
+      _subpage = (title: title, body: body);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
   }
 
@@ -212,6 +227,16 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!AppScope.of(context).television) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (opener != null && opener.context != null) revealFocus(opener);
+    });
+  }
+
+  void _showAndroidGroup(SettingsGroup? group) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _androidGroupOpen = group != null;
+      if (group != null) _group = group;
+      _subpage = null;
+      _opener = null;
     });
   }
 
@@ -265,8 +290,11 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      settingsSplit(context) ? _split(context) : _phone(context);
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? _androidSettings(context)
+      : settingsSplit(context)
+      ? _split(context)
+      : _phone(context);
 
   static const _phoneSections = [
     [

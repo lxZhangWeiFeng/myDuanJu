@@ -6,7 +6,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/copy_feedback.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -93,48 +96,41 @@ class _StorageViewState extends State<StorageView> {
   Future<void> _restore() => _migrate('', tr('应用默认目录'));
 
   Future<void> _migrate(String parent, String destination) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('迁移已下载内容？')),
-        content: Text(
-          tr(
-            '将下载目录里的全部内容迁移到：\n{0}\n\n下载会先暂停，复制成功后清理旧目录。请保证目标有足够空间，并在完成后继续下载。',
-            [destination],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('迁移')),
-          ),
-        ],
-      ),
+    final title = tr('迁移已下载内容？');
+    final message = tr(
+      '将下载目录里的全部内容迁移到：\n{0}\n\n下载会先暂停，复制成功后清理旧目录。请保证目标有足够空间，并在完成后继续下载。',
+      [destination],
     );
+    final action = tr('迁移');
+    final confirmed = isAndroidUi(context)
+        ? await showCineConfirm(
+            context,
+            title: title,
+            message: message,
+            action: action,
+          )
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(title),
+              content: Text(message),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(tr('取消')),
+                ),
+                FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(action),
+                ),
+              ],
+            ),
+          );
     if (confirmed != true || !mounted) return;
     final repository = AppScope.of(context).repository;
     final navigator = Navigator.of(context, rootNavigator: true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          content: Row(
-            spacing: 20,
-            children: [
-              CircularProgressIndicator(),
-              Expanded(child: Text(tr('正在迁移，请保持应用运行…'))),
-            ],
-          ),
-        ),
-      ),
-    );
+    showSettingsWorkDialog(context, tr('正在迁移，请保持应用运行…'));
     var leftover = (path: '', reason: '');
     String? failed;
     try {
@@ -147,24 +143,39 @@ class _StorageViewState extends State<StorageView> {
     await _refresh();
     if (failed != null && mounted) setState(() => _error = failed);
     if (leftover.path.isEmpty || !mounted) return;
+    final warningTitle = tr('旧下载目录没有删干净');
+    final details = tr(
+      '下载内容已迁移到新位置，但旧目录没能删除，仍然占用空间：\n{0}\n\n系统报错：{1}\n\n常见原因是文件被其他程序占用、只读或没有权限，处理后请手动删除该文件夹。',
+      [leftover.path, leftover.reason],
+    );
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('旧下载目录没有删干净')),
-        content: SelectableText(
-          tr(
-            '下载内容已迁移到新位置，但旧目录没能删除，仍然占用空间：\n{0}\n\n系统报错：{1}\n\n常见原因是文件被其他程序占用、只读或没有权限，处理后请手动删除该文件夹。',
-            [leftover.path, leftover.reason],
-          ),
-        ),
-        actions: [
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('知道了')),
-          ),
-        ],
-      ),
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => isAndroidUi(context)
+          ? CineDialogPanel(
+              title: warningTitle,
+              body: SelectableText(
+                details,
+                style: AndroidDesign.of(context).body,
+              ),
+              actions: [
+                CineActionPill(
+                  label: tr('知道了'),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            )
+          : AlertDialog(
+              title: Text(warningTitle),
+              content: SelectableText(details),
+              actions: [
+                FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('知道了')),
+                ),
+              ],
+            ),
     );
   }
 
@@ -200,6 +211,7 @@ class _StorageViewState extends State<StorageView> {
     }
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    final design = isAndroidUi(context) ? AndroidDesign.of(context) : null;
     final directory = info['directory'] as String? ?? '';
     final admin = widget.store.profile.admin;
     final isDefault = info['default'] == true;
@@ -219,16 +231,20 @@ class _StorageViewState extends State<StorageView> {
                     tr('已使用 {0}', [
                       storageSize((info['bytes'] as num?)?.toInt() ?? 0),
                     ]),
-                    style: text.headlineSmall,
+                    style: design == null
+                        ? text.headlineSmall
+                        : tabular(design.displayTitle),
                   ),
                   Text(
                     tr('剩余 {0} · {1} 个下载文件', [
                       storageSize((info['free'] as num?)?.toInt() ?? -1),
                       info['files'] ?? 0,
                     ]),
-                    style: text.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style:
+                        design?.meta ??
+                        text.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
                   ),
                 ],
               ),
@@ -270,13 +286,16 @@ class _StorageViewState extends State<StorageView> {
           ],
         ),
         if (_error case final error?)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              error,
-              style: text.bodyMedium?.copyWith(color: colors.error),
+          if (design != null)
+            CineNotice(message: error, warning: true)
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                error,
+                style: text.bodyMedium?.copyWith(color: colors.error),
+              ),
             ),
-          ),
       ],
     );
   }

@@ -4,14 +4,21 @@ import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_pressable.dart';
 import '../settings/settings_rows.dart';
 import '../settings/settings_sections.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'password_dialog.dart';
 import 'user_editor.dart';
+
+part '../android/pages/android_users_view.dart';
 
 const maxProfiles = 20;
 
@@ -40,6 +47,7 @@ Future<void> switchToProfile(
   await showPasswordDialog(
     context,
     title: tr('登录 {0}', [profile.name]),
+    retryAfter: () => store.passwordRetryAfter,
     onSubmit: (pin) => store.switchProfile(profile.id, pin: pin),
   );
 }
@@ -50,11 +58,7 @@ class UsersView extends StatelessWidget {
   final OpenSubpage open;
 
   void _edit([LocalProfile? profile]) => open(
-    profile == null
-        ? tr('添加用户')
-        : profile.admin
-        ? tr('编辑管理员')
-        : tr('编辑用户'),
+    profileEditorTitle(profile),
     (_) => UserEditor(store: store, profile: profile),
   );
 
@@ -64,8 +68,32 @@ class UsersView extends StatelessWidget {
     builder: (context, _) {
       final admin = store.profile.admin;
       final profiles = store.profiles;
-      final adminProtected = profiles.firstWhere((p) => p.admin).protected;
+      final adminProtected = store.adminProtected;
       final full = profiles.length >= maxProfiles;
+      final incognito = ValueTile<String>(
+        title: tr('无痕浏览'),
+        subtitle: tr('不保存观看记录、搜索记录与本地缓存，退出或关闭后回到原站源'),
+        options: incognitoBrowseModes,
+        value: store.incognitoBrowse,
+        onChanged: (value) =>
+            saveSetting(context, () => store.setIncognitoBrowse(value)),
+      );
+      final startup = SwitchTile(
+        title: tr('启动时需要登录'),
+        subtitle: admin ? tr('每次打开应用先选择用户，有密码的用户需验证') : adminOnly,
+        value: store.forceLogin,
+        onChanged: admin
+            ? (value) => saveSetting(context, () => store.setForceLogin(value))
+            : null,
+      );
+      if (isAndroidUi(context)) {
+        return _androidUsers(
+          context,
+          profiles,
+          incognito: incognito,
+          startup: startup,
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
@@ -104,23 +132,8 @@ class UsersView extends StatelessWidget {
           ),
           SettingsCard(
             children: [
-              ValueTile<String>(
-                title: tr('无痕浏览'),
-                subtitle: tr('不保存观看记录、搜索记录与本地缓存，退出或关闭后回到原站源'),
-                options: incognitoBrowseModes,
-                value: store.incognitoBrowse,
-                onChanged: (value) =>
-                    saveSetting(context, () => store.setIncognitoBrowse(value)),
-              ),
-              SwitchTile(
-                title: tr('启动时需要登录'),
-                subtitle: admin ? tr('每次打开应用先选择用户，有密码的用户需验证') : adminOnly,
-                value: store.forceLogin,
-                onChanged: admin
-                    ? (value) =>
-                          saveSetting(context, () => store.setForceLogin(value))
-                    : null,
-              ),
+              incognito,
+              startup,
               if (store.profile.protected)
                 SettingsTile(
                   title: tr('锁定当前用户'),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../android/components/cine_cards.dart';
+import '../theme/android_design.dart';
 import 'contained_slider.dart';
 
 class SliderTile extends StatefulWidget {
@@ -13,6 +15,7 @@ class SliderTile extends StatefulWidget {
     this.subtitle,
     this.divisions,
     this.label,
+    this.cineSettings = false,
     this.padding = const EdgeInsets.fromLTRB(0, 10, 0, 6),
   });
 
@@ -25,6 +28,7 @@ class SliderTile extends StatefulWidget {
   final String Function(double value)? label;
   final ValueChanged<double> onChanged;
   final EdgeInsetsGeometry padding;
+  final bool cineSettings;
 
   @override
   State<SliderTile> createState() => _SliderTileState();
@@ -45,8 +49,11 @@ class _SliderTileState extends State<SliderTile> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final value = _draft ?? widget.value;
+    final cine = widget.cineSettings && isAndroidUi(context);
+    final design = cine ? AndroidDesign.of(context) : null;
+    final labelText = widget.label?.call(value) ?? '${(value * 100).round()}%';
     final label = Text(
-      widget.label?.call(value) ?? '${(value * 100).round()}%',
+      labelText,
       style: theme.textTheme.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
         fontFeatures: const [FontFeature.tabularFigures()],
@@ -65,25 +72,38 @@ class _SliderTileState extends State<SliderTile> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 2,
                   children: [
-                    Text(widget.title, style: theme.textTheme.bodyLarge),
+                    Text(
+                      widget.title,
+                      style: design?.cardTitle ?? theme.textTheme.bodyLarge,
+                    ),
                     if (widget.subtitle case final subtitle?)
                       Text(
                         subtitle,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
+                        style:
+                            design?.meta ??
+                            theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
                       ),
                   ],
                 ),
               ),
-              label,
+              if (cine)
+                Flexible(
+                  child: CineBadge(
+                    label: labelText,
+                    tone: CineBadgeTone.accent,
+                  ),
+                )
+              else
+                label,
             ],
           ),
           SizedBox(
-            height: 40,
+            height: cine ? 48 : 40,
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
-                trackHeight: 4,
+                trackHeight: cine ? 5 : 4,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
               ),

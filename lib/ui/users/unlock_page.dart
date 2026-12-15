@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
+import '../android/pages/android_unlock_page.dart';
 import '../app_scope.dart';
 import '../settings/backup_actions.dart';
 import '../settings/settings_rows.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'users_view.dart';
@@ -40,9 +42,28 @@ class _UnlockPageState extends State<UnlockPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final store = widget.store;
     final error = store.configurationError;
+    if (isAndroidUi(context)) {
+      return AndroidUnlockPage(
+        profiles: error == null ? store.profiles : const [],
+        error: error,
+        onSelect: _busy
+            ? null
+            : (profile) => switchToProfile(context, store, profile),
+        onRecover: _busy
+            ? null
+            : () => _run(() => recoverBackupFile(context, store)),
+        onExport: _busy ? null : () => _run(() => exportRecoveryFile(store)),
+        onReload: _busy
+            ? null
+            : () => _run(() async {
+                await store.reload();
+                return null;
+              }),
+      );
+    }
+    final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
         child: Center(

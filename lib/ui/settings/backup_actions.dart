@@ -8,7 +8,9 @@ import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
 
@@ -107,6 +109,7 @@ Future<String?> recoverBackupFile(
     context,
     title: tr('验证管理员'),
     helper: tr('原配置或备份中的管理员密码'),
+    retryAfter: () => store.passwordRetryAfter,
     onSubmit: (pin) => store.recoverBackup(content, pin: pin),
   );
   return null;
@@ -129,27 +132,29 @@ Future<bool?> _confirm(
   required String title,
   required String message,
   required String action,
-}) => showDialog<bool>(
-  context: context,
-  builder: (context) => AlertDialog(
-    title: Text(title),
-    content: Text(message),
-    actions: [
-      FocusRing(
-        radius: 20,
-        child: TextButton(
-          autofocus: true,
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(tr('取消')),
+}) => isAndroidUi(context)
+    ? showCineConfirm(context, title: title, message: message, action: action)
+    : showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('取消')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(action),
+              ),
+            ),
+          ],
         ),
-      ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(action),
-        ),
-      ),
-    ],
-  ),
-);
+      );

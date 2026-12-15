@@ -18,8 +18,14 @@ import '../../playback_preferences.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_settings.dart';
 import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
+import '../terms_page.dart';
+import '../theme/android_design.dart';
 import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
@@ -145,7 +151,7 @@ class SettingsSection extends StatelessWidget {
               SettingsGroup.proxy => _proxy(context),
               SettingsGroup.users => [UsersView(store: store, open: open)],
               SettingsGroup.about => _about(context),
-              SettingsGroup.diagnostics => _diagnostics(),
+              SettingsGroup.diagnostics => _diagnostics(context),
               _ => const [],
             },
           ),
@@ -160,6 +166,16 @@ class SettingsSection extends StatelessWidget {
     ),
     null => null,
   };
+
+  String? _resourceHint(BuildContext context, String? hint) {
+    if (!store.profile.admin) return adminOnly;
+    if (!isAndroidUi(context)) return hint;
+    if (editor.saving) return tr('正在保存…');
+    if (editor.error != null && editor.settings == null) {
+      return tr('无法读取网络与下载设置');
+    }
+    return editor.settings == null ? tr('正在加载…') : hint;
+  }
 
   List<Widget> _danmaku(BuildContext context) {
     final preferences = store.playbackPreferences;
@@ -194,7 +210,6 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _playback(BuildContext context) {
     final preferences = store.playbackPreferences;
     final television = AppScope.of(context).television;
-    final admin = store.profile.admin;
     final resource = editor.settings;
     final editable = resource != null && !editor.saving;
     void savePreferences(PlaybackPreferences next) =>
@@ -286,9 +301,10 @@ class SettingsSection extends StatelessWidget {
           ?_editorError(),
           SwitchTile(
             title: tr('过滤 HLS 插播广告'),
-            subtitle: admin
-                ? tr('播放和下载时跳过 m3u8 中的插播广告切片；如个别视频缺段可关闭，下次打开或新建下载时生效')
-                : adminOnly,
+            subtitle: _resourceHint(
+              context,
+              tr('播放和下载时跳过 m3u8 中的插播广告切片；如个别视频缺段可关闭，下次打开或新建下载时生效'),
+            ),
             value: resource?.filterHlsAds ?? true,
             onChanged: editable
                 ? (value) => _saveResource(
@@ -495,7 +511,6 @@ class SettingsSection extends StatelessWidget {
 
   List<Widget> _download(BuildContext context) {
     final canDownload = store.canDownload;
-    final admin = store.profile.admin;
     final preferences = store.downloadPreferences;
     final settings = editor.settings;
     final editable = settings != null && !editor.saving;
@@ -547,7 +562,7 @@ class SettingsSection extends StatelessWidget {
           ?_editorError(),
           ValueTile<int>(
             title: tr('同时下载数量'),
-            subtitle: admin ? null : adminOnly,
+            subtitle: _resourceHint(context, null),
             options: _counts,
             value: settings?.downloadConcurrency,
             onChanged: editable
@@ -559,7 +574,7 @@ class SettingsSection extends StatelessWidget {
           ),
           SwitchTile(
             title: tr('按站源分类保存'),
-            subtitle: admin ? tr('新任务放入各站源的子目录，已有下载继续使用原位置') : adminOnly,
+            subtitle: _resourceHint(context, tr('新任务放入各站源的子目录，已有下载继续使用原位置')),
             value: settings?.downloadBySource ?? false,
             onChanged: editable
                 ? (value) => _saveResource(
@@ -631,7 +646,6 @@ class SettingsSection extends StatelessWidget {
   ];
 
   List<Widget> _proxy(BuildContext context) {
-    final admin = store.profile.admin;
     final settings = editor.settings;
     final editable = settings != null && !editor.saving;
     final mode = settings?.proxyMode;
@@ -643,14 +657,12 @@ class SettingsSection extends StatelessWidget {
           ?_editorError(),
           ValueTile<String>(
             title: tr('连接方式'),
-            subtitle: !admin
-                ? adminOnly
-                : switch (mode) {
-                    'auto' when settings!.systemProxyStatus.isNotEmpty =>
-                      settings.systemProxyStatus,
-                    'auto' => tr('使用系统静态代理；未配置时使用环境变量或直连'),
-                    _ => null,
-                  },
+            subtitle: _resourceHint(context, switch (mode) {
+              'auto' when settings!.systemProxyStatus.isNotEmpty =>
+                settings.systemProxyStatus,
+              'auto' => tr('使用系统静态代理；未配置时使用环境变量或直连'),
+              _ => null,
+            }),
             options: _proxyModes,
             value: mode,
             onChanged: editable
@@ -665,7 +677,10 @@ class SettingsSection extends StatelessWidget {
           if (mode == 'manual')
             SettingsTile(
               title: tr('代理地址'),
-              subtitle: tr('支持 HTTP、HTTPS、SOCKS5；仅保存在本机，不进入配置备份'),
+              subtitle: _resourceHint(
+                context,
+                tr('支持 HTTP、HTTPS、SOCKS5；仅保存在本机，不进入配置备份'),
+              ),
               value: settings!.proxyUrl.isEmpty ? tr('未设置') : tr('已设置'),
               enabled: editable,
               onTap: () => _editProxy(context, settings),
@@ -692,6 +707,9 @@ class SettingsSection extends StatelessWidget {
           for (final MapEntry(key: group, value: name) in groups.entries) ...[
             ValueTile<String>(
               title: name,
+              subtitle: isAndroidUi(context)
+                  ? _resourceHint(context, null)
+                  : null,
               options: _sourceProxyModes,
               value: settings.sourceProxies[group]?.mode ?? 'follow',
               onChanged: editable
@@ -728,6 +746,7 @@ class SettingsSection extends StatelessWidget {
   ) async {
     final address = await showDialog<String>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) =>
           _ProxyDialog(initial: settings.sourceProxies[group]?.url ?? ''),
     );
@@ -744,6 +763,7 @@ class SettingsSection extends StatelessWidget {
   ) async {
     final address = await showDialog<String>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => _ProxyDialog(initial: settings.proxyUrl),
     );
     if (address == null || !context.mounted) return;
@@ -755,13 +775,13 @@ class SettingsSection extends StatelessWidget {
 
   List<Widget> _about(BuildContext context) {
     final version = formatDisplayVersion(AppScope.of(context).version);
+    final versionLabel = version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]);
+    final android = isAndroidUi(context);
     return [
+      if (android) _AppIdentityCard(version: versionLabel),
       SettingsCard(
         children: [
-          SettingsTile(
-            title: appName,
-            value: version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]),
-          ),
+          if (!android) SettingsTile(title: appName, value: versionLabel),
           const _UpdateCheckTile(),
           SwitchTile(
             title: tr('启动时检查更新'),
@@ -779,6 +799,17 @@ class SettingsSection extends StatelessWidget {
           ),
         ],
       ),
+      if (android)
+        SettingsCard(
+          children: [
+            SettingsTile(
+              title: tr('使用条款'),
+              icon: Icons.description_outlined,
+              onTap: () =>
+                  open(tr('使用条款'), (_) => const AndroidTermsDocument()),
+            ),
+          ],
+        ),
       for (final links in _links)
         if (links.any((link) => link.$2.isNotEmpty))
           SettingsCard(
@@ -809,17 +840,51 @@ class SettingsSection extends StatelessWidget {
     }
   }
 
-  List<Widget> _diagnostics() => [
+  List<Widget> _diagnostics(BuildContext context) => [
     SettingsCard(
       children: [
         SettingsTile(
           title: tr('播放调试日记'),
-          subtitle: tr('查看并复制应用运行与播放器的详细事件日志'),
+          subtitle: isAndroidUi(context)
+              ? tr('筛选、复制或导出应用与播放器日志')
+              : tr('查看并复制应用运行与播放器的详细事件日志'),
           onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
         ),
       ],
     ),
   ];
+}
+
+class _AppIdentityCard extends StatelessWidget {
+  const _AppIdentityCard({required this.version});
+  final String version;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    return CineGroupedCard(
+      borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+      child: Row(
+        spacing: 14,
+        children: [
+          const CineSettingIcon(Icons.play_circle_fill_rounded, size: 60),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(appName, style: design.displayTitle),
+                ),
+                CineBadge(label: version, tone: CineBadgeTone.accent),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _UpdateCheckTile extends StatefulWidget {
@@ -923,30 +988,40 @@ class _RenderingTileState extends State<_RenderingTile> {
   }
 
   Future<void> _switch(bool enabled) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(enabled ? tr('开启兼容渲染模式？') : tr('关闭兼容渲染模式？')),
-        content: Text(tr('需要重启应用才能生效，正在进行的下载会中断。')),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(tr('取消')),
+    final title = enabled ? tr('开启兼容渲染模式？') : tr('关闭兼容渲染模式？');
+    final message = tr('需要重启应用才能生效，正在进行的下载会中断。');
+    final action = tr('立即重启');
+    final accepted = isAndroidUi(context)
+        ? await showCineConfirm(
+            context,
+            title: title,
+            message: message,
+            action: action,
+          )
+        : await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(title),
+              content: Text(message),
+              actions: [
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: Text(tr('取消')),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: Text(action),
+                  ),
+                ),
+              ],
             ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(tr('立即重启')),
-            ),
-          ),
-        ],
-      ),
-    );
+          );
     if (accepted != true || !mounted) return;
     if (!await AppDevice.setCompatibleRendering(enabled) && mounted) {
       ScaffoldMessenger.of(
@@ -958,7 +1033,9 @@ class _RenderingTileState extends State<_RenderingTile> {
   @override
   Widget build(BuildContext context) => SwitchTile(
     title: tr('兼容渲染模式'),
-    subtitle: tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
+    subtitle: isAndroidUi(context) && _compatible == null
+        ? tr('正在加载…')
+        : tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
     value: _compatible ?? false,
     onChanged: _compatible == null ? null : _switch,
   );
@@ -969,15 +1046,17 @@ class _Note extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? CineNotice(message: text)
+      : Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        );
 }
 
 class _ProxyDialog extends StatefulWidget {
@@ -1003,33 +1082,62 @@ class _ProxyDialogState extends State<_ProxyDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('代理地址')),
-    content: SizedBox(
-      width: 420,
-      child: FormTextField(
-        controller: _address,
-        autofocus: true,
-        url: true,
-        onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          hintText: 'http://127.0.0.1:7890',
-          helperText: tr('支持 HTTP、HTTPS、SOCKS5'),
+  Widget build(BuildContext context) {
+    final android = isAndroidUi(context);
+    final title = tr('代理地址');
+    const hint = 'http://127.0.0.1:7890';
+    final support = tr('支持 HTTP、HTTPS、SOCKS5');
+    final field = FormTextField(
+      controller: _address,
+      autofocus: true,
+      url: true,
+      onSubmitted: (_) => _submit(),
+      decoration: android
+          ? cineFieldDecoration(
+              context,
+              label: title,
+              hint: hint,
+              icon: Icons.language_rounded,
+            )
+          : InputDecoration(hintText: hint, helperText: support),
+    );
+    if (android) {
+      return CineDialogPanel(
+        title: title,
+        scrollActions: true,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            field,
+            Text(support, style: AndroidDesign.of(context).meta),
+          ],
         ),
-      ),
-    ),
-    actions: [
-      FocusRing(
-        radius: 20,
-        child: TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('取消')),
+        actions: [
+          CineFilterPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+          CineActionPill(label: tr('保存'), onPressed: _submit),
+        ],
+      );
+    }
+    return AlertDialog(
+      title: Text(title),
+      content: SizedBox(width: 420, child: field),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
         ),
-      ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(onPressed: _submit, child: Text(tr('保存'))),
-      ),
-    ],
-  );
+        FocusRing(
+          radius: 20,
+          child: FilledButton(onPressed: _submit, child: Text(tr('保存'))),
+        ),
+      ],
+    );
+  }
 }

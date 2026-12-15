@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_settings.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 
@@ -32,6 +35,14 @@ Future<T?> showOptionDialog<T>(
   required Map<T, String> options,
   required T? selected,
 }) {
+  if (isAndroidUi(context)) {
+    return showCineOptions(
+      context,
+      title: title,
+      options: options,
+      selected: selected,
+    );
+  }
   if (AppScope.formFactorOf(context) == FormFactor.phone) {
     return showModalBottomSheet<T>(
       context: context,
@@ -138,10 +149,42 @@ class SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) => GroupCard(
     children: [
       for (final (index, child) in children.indexed) ...[
-        if (index > 0) const Divider(indent: 16, endIndent: 16),
+        if (index > 0)
+          if (isAndroidUi(context))
+            const Divider(height: 1, indent: 12, endIndent: 12)
+          else
+            const Divider(indent: 16, endIndent: 16),
         child,
       ],
     ],
+  );
+}
+
+void showSettingsWorkDialog(BuildContext context, String message) {
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => PopScope(
+        canPop: false,
+        child: isAndroidUi(context)
+            ? CineDialogPanel(
+                title: message,
+                body: const LinearProgressIndicator(),
+                scrollActions: true,
+              )
+            : AlertDialog(
+                content: Row(
+                  spacing: 20,
+                  children: [
+                    const CircularProgressIndicator(),
+                    Expanded(child: Text(message)),
+                  ],
+                ),
+              ),
+      ),
+    ),
   );
 }
 
@@ -159,23 +202,47 @@ class SwitchTile extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) => TileFocus(
-    builder: (focusNode) => SwitchListTile(
-      focusNode: focusNode,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      value: value,
-      onChanged: onChanged == null
-          ? null
-          : (next) {
-              unawaited(
-                HapticFeedback.selectionClick().catchError((Object _) {}),
-              );
-              onChanged!(next);
-            },
-    ),
-  );
+  Widget build(BuildContext context) {
+    final change = onChanged;
+    void toggle(bool next) {
+      unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+      change?.call(next);
+    }
+
+    if (isAndroidUi(context)) {
+      final design = AndroidDesign.of(context);
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 3,
+          ),
+          title: Text(
+            title,
+            style: design.cardTitle.copyWith(
+              color: change == null ? design.textSecondary : design.textPrimary,
+            ),
+          ),
+          subtitle: subtitle == null
+              ? null
+              : Text(subtitle!, style: design.meta),
+          value: value,
+          onChanged: change == null ? null : toggle,
+        ),
+      );
+    }
+    return TileFocus(
+      builder: (focusNode) => SwitchListTile(
+        focusNode: focusNode,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle!),
+        value: value,
+        onChanged: change == null ? null : toggle,
+      ),
+    );
+  }
 }
 
 class ValueTile<T> extends StatelessWidget {
@@ -208,7 +275,7 @@ class ValueTile<T> extends StatelessWidget {
     final label = options[value];
     final enabled = onChanged != null;
     final onTap = enabled ? () => _choose(context) : null;
-    if (!settingsSplit(context)) {
+    if (isAndroidUi(context) || !settingsSplit(context)) {
       return SettingsTile(
         title: title,
         subtitle: subtitle,

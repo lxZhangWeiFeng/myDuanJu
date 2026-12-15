@@ -6,6 +6,8 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
+import '../android/components/cine_collection.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import 'settings_rows.dart';
 
@@ -48,6 +50,7 @@ class _TranslationTileState extends State<TranslationTile> {
   void _showProgress(BuildContext context, Future<bool> download) => unawaited(
     showDialog<void>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => _DownloadDialog(download: download),
     ),
   );
@@ -55,13 +58,21 @@ class _TranslationTileState extends State<TranslationTile> {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: contentTranslation.downloadStarted,
-    builder: (context, started, _) => TileFocus(
-      builder: (focusNode) => SwitchListTile(
-        focusNode: focusNode,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        title: Text(tr('翻译站源内容')),
+    builder: (context, started, _) {
+      final android = isAndroidUi(context);
+      final design = android ? AndroidDesign.of(context) : null;
+      Widget tile([FocusNode? focus]) => SwitchListTile(
+        focusNode: focus,
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: android ? 12 : 16,
+          vertical: android ? 3 : 0,
+        ),
+        title: Text(tr('翻译站源内容'), style: design?.cardTitle),
         subtitle: started == null
-            ? Text(tr('在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型'))
+            ? Text(
+                tr('在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型'),
+                style: design?.meta,
+              )
             : _Elapsed(started: started, template: '正在下载翻译模型（约 30 MB），已用时 {0}'),
         value: started != null || widget.store.translateContent,
         onChanged: (value) {
@@ -77,8 +88,14 @@ class _TranslationTileState extends State<TranslationTile> {
                 : widget.store.setTranslateContent(false),
           );
         },
-      ),
-    ),
+      );
+      return android
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: tile(),
+            )
+          : TileFocus(builder: tile);
+    },
   );
 }
 
@@ -104,18 +121,33 @@ class _DownloadDialogState extends State<_DownloadDialog> {
   @override
   Widget build(BuildContext context) {
     final started = contentTranslation.downloadStarted.value;
-    return AlertDialog(
-      title: Text(tr('正在下载翻译模型')),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 16,
-        children: [
-          const LinearProgressIndicator(),
-          Text(tr('约 30 MB，用时取决于网络速度。下载完成后会自动开启翻译，可以先关闭此窗口。')),
-          if (started != null) _Elapsed(started: started, template: '已用时 {0}'),
+    final title = tr('正在下载翻译模型');
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 16,
+      children: [
+        const LinearProgressIndicator(),
+        Text(tr('约 30 MB，用时取决于网络速度。下载完成后会自动开启翻译，可以先关闭此窗口。')),
+        if (started != null) _Elapsed(started: started, template: '已用时 {0}'),
+      ],
+    );
+    if (isAndroidUi(context)) {
+      return CineDialogPanel(
+        title: title,
+        body: body,
+        actions: [
+          CineActionPill(
+            label: tr('后台下载'),
+            icon: Icons.download_rounded,
+            onPressed: () => Navigator.pop(context),
+          ),
         ],
-      ),
+      );
+    }
+    return AlertDialog(
+      title: Text(title),
+      content: body,
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -154,6 +186,9 @@ class _ElapsedState extends State<_Elapsed> {
   Widget build(BuildContext context) {
     final elapsed = DateTime.now().difference(widget.started);
     final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
-    return Text(tr(widget.template, ['${elapsed.inMinutes}:$seconds']));
+    return Text(
+      tr(widget.template, ['${elapsed.inMinutes}:$seconds']),
+      style: isAndroidUi(context) ? AndroidDesign.of(context).meta : null,
+    );
   }
 }

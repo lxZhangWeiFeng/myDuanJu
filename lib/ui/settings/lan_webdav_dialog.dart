@@ -6,7 +6,11 @@ import 'package:qr/qr.dart';
 import '../../app_language.dart';
 import '../../lan_webdav_server.dart';
 import '../../webdav_sync_data.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 
 Future<WebDavConfig?> showLanWebDavDialog(
@@ -14,6 +18,7 @@ Future<WebDavConfig?> showLanWebDavDialog(
   WebDavConfig initial = const WebDavConfig(),
 }) => showDialog<WebDavConfig>(
   context: context,
+  animationStyle: cineDialogAnimation(context),
   builder: (_) => _LanWebDavDialog(initial: initial),
 );
 
@@ -70,6 +75,8 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
   @override
   Widget build(BuildContext context) {
     final television = AppScope.of(context).television;
+    final android = isAndroidUi(context);
+    final design = android ? AndroidDesign.of(context) : null;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final server = _server;
@@ -78,17 +85,19 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
 
     Widget body;
     if (_error != null) {
-      body = Text(_error!, style: TextStyle(color: colors.error));
+      body = android
+          ? CineNotice(message: _error!, warning: true)
+          : Text(_error!, style: TextStyle(color: colors.error));
     } else if (server == null) {
       body = const Padding(
         padding: EdgeInsets.all(24),
         child: Center(child: CircularProgressIndicator()),
       );
     } else if (currentUrl == null) {
-      body = Text(
-        tr('未检测到局域网地址，请确认设备已连接 Wi-Fi 或有线网络后重试。'),
-        style: TextStyle(color: colors.onSurfaceVariant),
-      );
+      final notice = tr('未检测到局域网地址，请确认设备已连接 Wi-Fi 或有线网络后重试。');
+      body = android
+          ? CineNotice(message: notice, warning: true)
+          : Text(notice, style: TextStyle(color: colors.onSurfaceVariant));
     } else {
       final qr = Container(
         padding: const EdgeInsets.all(12),
@@ -98,34 +107,56 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
         ),
         child: _QrCodeView(data: currentUrl, size: television ? 200 : 180),
       );
+      final scanHint = tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可填写并发送 WebDAV 配置。');
       final guide = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可填写并发送 WebDAV 配置。')),
+          Text(scanHint, style: design?.body),
           SelectableText(
             currentUrl,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: colors.primary,
-            ),
+            style:
+                design?.body.copyWith(
+                  color: colors.primary,
+                  fontFamily: 'monospace',
+                ) ??
+                theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.primary,
+                ),
           ),
           Text(
             tr('提交后会在此界面弹出确认，配置仅在当前局域网内传输；关闭窗口将停止接收。'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
+            style:
+                design?.meta ??
+                theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
           ),
         ],
       );
-      body = television
+      body = android
+          ? CineGroupedCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 12,
+                children: [
+                  FittedBox(fit: BoxFit.scaleDown, child: qr),
+                  guide,
+                ],
+              ),
+            )
+          : television
           ? SizedBox(
               width: 580,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: 24,
-                children: [qr, Expanded(child: guide)],
+                children: [
+                  qr,
+                  Expanded(child: guide),
+                ],
               ),
             )
           : SingleChildScrollView(
@@ -137,8 +168,28 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
             );
     }
 
+    final title = tr('局域网扫码配置');
+    final addressLabel = tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length]);
+    if (android) {
+      return CineDialogPanel(
+        title: title,
+        body: body,
+        actions: [
+          if (urls.length > 1)
+            CineFilterPill(
+              label: addressLabel,
+              icon: Icons.swap_horiz_rounded,
+              onPressed: _nextAddress,
+            ),
+          CineActionPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      );
+    }
     return AlertDialog(
-      title: Text(tr('局域网扫码配置')),
+      title: Text(title),
       content: body,
       actions: [
         if (urls.length > 1)
@@ -146,7 +197,7 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
             radius: 20,
             child: TextButton(
               onPressed: _nextAddress,
-              child: Text(tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length])),
+              child: Text(addressLabel),
             ),
           ),
         FocusRing(

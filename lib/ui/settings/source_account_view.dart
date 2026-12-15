@@ -9,7 +9,11 @@ import '../../core_bridge.dart';
 import '../../models.dart';
 import '../../slider_captcha_solver.dart';
 import '../../source_account.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 
@@ -24,14 +28,21 @@ Future<SourceAccount?> showSourceAccountLogin(
   BuildContext context, {
   required String source,
   String? sourceName,
+  ThemeData? playerTheme,
 }) => showDialog<SourceAccount>(
   context: context,
   barrierDismissible: false,
-  builder: (_) => _SourceLoginDialog(
-    repository: AppScope.of(context).repository,
-    source: source,
-    sourceName: _resolveSourceName(source, sourceName),
-  ),
+  animationStyle: cineDialogAnimation(context),
+  builder: (_) {
+    final theme = isAndroidUi(context) ? playerTheme : null;
+    final dialog = _SourceLoginDialog(
+      repository: AppScope.of(context).repository,
+      source: source,
+      sourceName: _resolveSourceName(source, sourceName),
+      playerStyle: theme != null,
+    );
+    return theme == null ? dialog : Theme(data: theme, child: dialog);
+  },
 );
 
 class SourceAccountButton extends StatefulWidget {
@@ -125,13 +136,21 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = _account?.loggedIn ?? false;
+    final label = loggedIn ? tr('退出登录') : tr('登录');
+    final icon = loggedIn ? Icons.logout_rounded : Icons.login_rounded;
+    final onPressed = widget.admin && _account != null && !_busy
+        ? _toggle
+        : null;
+    if (isAndroidUi(context) && widget.style == null) {
+      return CineFilterPill(label: label, icon: icon, onPressed: onPressed);
+    }
     return FocusRing(
       radius: 20,
       child: FilledButton.tonalIcon(
         style: widget.style,
-        onPressed: widget.admin && _account != null && !_busy ? _toggle : null,
-        icon: Icon(loggedIn ? Icons.logout_rounded : Icons.login_rounded),
-        label: Text(loggedIn ? tr('退出登录') : tr('登录')),
+        onPressed: onPressed,
+        icon: Icon(icon),
+        label: Text(label),
       ),
     );
   }
@@ -142,10 +161,12 @@ class _SourceLoginDialog extends StatefulWidget {
     required this.repository,
     required this.source,
     required this.sourceName,
+    required this.playerStyle,
   });
   final AppRepository repository;
   final String source;
   final String sourceName;
+  final bool playerStyle;
 
   @override
   State<_SourceLoginDialog> createState() => _SourceLoginDialogState();
@@ -371,6 +392,9 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
 
   Widget _loadingBody() {
     if (_loadError case final error?) {
+      if (isAndroidUi(context)) {
+        return CineNotice(message: error, warning: true);
+      }
       return Text(
         error,
         style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -383,6 +407,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
   }
 
   Widget _form(SourceAccount config) {
+    final android = isAndroidUi(context);
     final colors = Theme.of(context).colorScheme;
     final registerUrl = validAccountRegisterUrl(config.registerUrl)
         ? config.registerUrl
@@ -392,7 +417,9 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        if (config.hint.isNotEmpty)
+        if (config.hint.isNotEmpty && android)
+          CineNotice(message: config.hint)
+        else if (config.hint.isNotEmpty)
           Text(
             config.hint,
             style: Theme.of(
@@ -418,14 +445,37 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
                       _next();
                     }
                   },
-            decoration: InputDecoration(
-              labelText: _fields[i].label,
-              hintText: _fields[i].hint.isEmpty ? null : _fields[i].hint,
-            ),
+            decoration: android
+                ? cineFieldDecoration(
+                    context,
+                    label: _fields[i].label,
+                    hint: _fields[i].hint.isEmpty ? null : _fields[i].hint,
+                    icon: _fields[i].obscure
+                        ? Icons.lock_outline_rounded
+                        : _fields[i].url
+                        ? Icons.link_rounded
+                        : Icons.edit_outlined,
+                  )
+                : InputDecoration(
+                    labelText: _fields[i].label,
+                    hintText: _fields[i].hint.isEmpty ? null : _fields[i].hint,
+                  ),
           ),
         if (_error case final error?)
-          Text(error, style: TextStyle(color: colors.error)),
-        if (registerUrl.isNotEmpty)
+          if (android)
+            CineNotice(message: error, warning: true)
+          else
+            Text(error, style: TextStyle(color: colors.error)),
+        if (registerUrl.isNotEmpty && android)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CineFilterPill(
+              label: tr('没有账号？在浏览器中注册'),
+              icon: Icons.open_in_new_rounded,
+              onPressed: _busy ? null : () => _register(registerUrl),
+            ),
+          )
+        else if (registerUrl.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,
             child: FocusRing(
@@ -475,10 +525,13 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
             onTrack: _submitSlider,
           ),
         if (error != null)
-          Text(
-            error,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          if (isAndroidUi(context))
+            CineNotice(message: error, warning: true)
+          else
+            Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
       ],
     );
   }
@@ -486,62 +539,76 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
   @override
   Widget build(BuildContext context) {
     final config = _config;
-    return AlertDialog(
-      title: Text(_verifying ? tr('安全验证') : tr('登录{0}', [widget.sourceName])),
-      content: SizedBox(
-        width: 352,
-        child: SingleChildScrollView(
-          child: config == null
-              ? _loadingBody()
-              : _verifying
-              ? _verification()
-              : _form(config),
-        ),
+    final android = isAndroidUi(context);
+    final title = _verifying ? tr('安全验证') : tr('登录{0}', [widget.sourceName]);
+    final body = config == null
+        ? _loadingBody()
+        : _verifying
+        ? _verification()
+        : _form(config);
+    Widget action(
+      String label,
+      VoidCallback? onPressed, {
+      bool primary = false,
+    }) {
+      if (android) {
+        return primary
+            ? CineActionPill(label: label, onPressed: onPressed)
+            : CineFilterPill(label: label, onPressed: onPressed);
+      }
+      return FocusRing(
+        radius: 20,
+        child: primary
+            ? FilledButton(onPressed: onPressed, child: Text(label))
+            : TextButton(onPressed: onPressed, child: Text(label)),
+      );
+    }
+
+    final actions = [
+      action(
+        _verifying ? tr('返回') : tr('取消'),
+        _busy
+            ? null
+            : _verifying
+            ? () {
+                ++_captchaGeneration;
+                setState(() {
+                  _verifying = false;
+                  _reloading = false;
+                  _error = null;
+                });
+              }
+            : () => Navigator.pop(context),
       ),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            onPressed: _busy
-                ? null
-                : _verifying
-                ? () {
-                    ++_captchaGeneration;
-                    setState(() {
-                      _verifying = false;
-                      _reloading = false;
-                      _error = null;
-                    });
-                  }
-                : () => Navigator.pop(context),
-            child: Text(_verifying ? tr('返回') : tr('取消')),
-          ),
+      if (config == null && _loadError != null)
+        action(tr('重试'), _loadConfig, primary: true)
+      else if (_verifying)
+        action(
+          tr('换一张'),
+          _busy || _reloading ? null : () => _reloadCaptcha(clearError: true),
+        )
+      else if (config != null)
+        action(
+          config.usesSliderCaptcha ? tr('下一步') : tr('登录'),
+          _busy ? null : _next,
+          primary: true,
         ),
-        if (config == null && _loadError != null)
-          FocusRing(
-            radius: 20,
-            child: FilledButton(onPressed: _loadConfig, child: Text(tr('重试'))),
+    ];
+    return android
+        ? CineDialogPanel(
+            title: title,
+            body: body,
+            actions: actions,
+            playerStyle: widget.playerStyle,
           )
-        else if (_verifying)
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              onPressed: _busy || _reloading
-                  ? null
-                  : () => _reloadCaptcha(clearError: true),
-              child: Text(tr('换一张')),
+        : AlertDialog(
+            title: Text(title),
+            content: SizedBox(
+              width: 352,
+              child: SingleChildScrollView(child: body),
             ),
-          )
-        else if (config != null)
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              onPressed: _busy ? null : _next,
-              child: Text(config.usesSliderCaptcha ? tr('下一步') : tr('登录')),
-            ),
-          ),
-      ],
-    );
+            actions: actions,
+          );
   }
 }
 
@@ -714,7 +781,15 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
       );
       final limit = width - template.width;
       final colors = Theme.of(context).colorScheme;
-      return FocusRing(
+      final android = isAndroidUi(context);
+      final design = android ? AndroidDesign.of(context) : null;
+      final trackHeight = android ? 48.0 : 44.0;
+      final knobWidth = android
+          ? math.min(width, math.max(48.0, template.width))
+          : template.width;
+      final knobLeft = android ? math.min(_offset, width - knobWidth) : _offset;
+      final trackRadius = BorderRadius.circular(trackHeight / 2);
+      final content = FocusRing(
         radius: 12,
         scale: 1,
         child: Focus(
@@ -726,7 +801,9 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
             spacing: 12,
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(
+                  android ? CineRadius.radiusSM : 8,
+                ),
                 child: SizedBox.fromSize(
                   size: background,
                   child: Stack(
@@ -762,14 +839,19 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
               ),
               SizedBox(
                 width: width,
-                height: 44,
+                height: trackHeight,
                 child: Stack(
                   children: [
                     Positioned.fill(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(22),
+                          color:
+                              design?.surfaceElevated ??
+                              colors.surfaceContainerHighest,
+                          borderRadius: trackRadius,
+                          border: design == null
+                              ? null
+                              : Border.all(color: design.hairline),
                         ),
                       ),
                     ),
@@ -777,19 +859,19 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
                       left: 0,
                       top: 0,
                       bottom: 0,
-                      width: _offset + template.width,
+                      width: knobLeft + knobWidth,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: colors.primaryContainer,
-                          borderRadius: BorderRadius.circular(22),
+                          borderRadius: trackRadius,
                         ),
                       ),
                     ),
                     Positioned(
-                      left: _offset,
+                      left: knobLeft,
                       top: 0,
                       bottom: 0,
-                      width: template.width,
+                      width: knobWidth,
                       child: Listener(
                         behavior: HitTestBehavior.opaque,
                         onPointerDown: (event) => _down(event, limit),
@@ -802,7 +884,7 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
                             color: widget.enabled
                                 ? colors.primary
                                 : colors.onSurface.withValues(alpha: 0.38),
-                            borderRadius: BorderRadius.circular(22),
+                            borderRadius: trackRadius,
                           ),
                           child: Icon(
                             Icons.arrow_forward_rounded,
@@ -818,6 +900,15 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
           ),
         ),
       );
+      return android
+          ? Semantics(
+              slider: true,
+              enabled: widget.enabled,
+              label: tr('安全验证'),
+              hint: tr('拖动下方滑块，让拼图块与缺口重合'),
+              child: content,
+            )
+          : content;
     },
   );
 }

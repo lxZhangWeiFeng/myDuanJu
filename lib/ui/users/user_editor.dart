@@ -1,14 +1,72 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_settings.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+
+String profileEditorTitle(LocalProfile? profile) => profile == null
+    ? tr('添加用户')
+    : profile.admin
+    ? tr('编辑管理员')
+    : tr('编辑用户');
+
+Future<bool?> confirmProfileRemoval(
+  BuildContext context,
+  LocalProfile profile,
+) {
+  final title = tr('删除 {0}？', [profile.name]);
+  final message = tr('会同时删除该用户的追剧和观看记录，下载文件保留。');
+  if (isAndroidUi(context)) {
+    return showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: tr('删除'),
+      danger: true,
+    );
+  }
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('删除')),
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 class UserEditor extends StatefulWidget {
   const UserEditor({super.key, required this.store, this.profile});
@@ -33,6 +91,7 @@ class _UserEditorState extends State<UserEditor> {
   var _clearPin = false;
   var _busy = false;
   String? _error;
+  final _errorAnchor = GlobalKey();
 
   LocalProfile? get _profile => widget.profile;
   bool get _admin => _profile?.admin ?? false;
@@ -58,6 +117,13 @@ class _UserEditorState extends State<UserEditor> {
         setState(
           () => _error = failure is StateError ? failure.message : '$failure',
         );
+        if (isAndroidUi(context)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_errorAnchor.currentContext case final anchor?) {
+              Scrollable.ensureVisible(anchor, alignment: .45);
+            }
+          });
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -65,6 +131,11 @@ class _UserEditorState extends State<UserEditor> {
   }
 
   void _save() => _run(() async {
+    if (isAndroidUi(context) &&
+        _profile == null &&
+        !widget.store.adminProtected) {
+      throw StateError(tr('请先为管理员设置密码，再添加用户'));
+    }
     if (!_clearPin && _pin.text != _confirm.text) {
       throw StateError(tr('两次输入的密码不一致'));
     }
@@ -84,34 +155,7 @@ class _UserEditorState extends State<UserEditor> {
 
   Future<void> _delete() async {
     final profile = _profile!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('删除 {0}？', [profile.name])),
-        content: Text(tr('会同时删除该用户的追剧和观看记录，下载文件保留。')),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
-            ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-              ),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('删除')),
-            ),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await confirmProfileRemoval(context, profile);
     if (confirmed == true && mounted) {
       await _run(() => widget.store.deleteProfile(profile.id));
     }
@@ -124,8 +168,204 @@ class _UserEditorState extends State<UserEditor> {
     return (tr('设置密码（可选）'), tr('不设密码时切换到该用户无需验证'));
   }
 
+  Widget _clearPassword({bool enabled = true}) => GroupCard(
+    children: [
+      SwitchTile(
+        title: tr('取消此用户密码'),
+        subtitle: tr('保存后切换到该用户不再需要验证'),
+        value: _clearPin,
+        onChanged: !enabled
+            ? null
+            : (value) => setState(() => _clearPin = value),
+      ),
+    ],
+  );
+
+  Widget _permissions({bool enabled = true}) => GroupCard(
+    children: [
+      SwitchTile(
+        title: tr('允许浏览发现与搜索'),
+        subtitle: tr('关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集'),
+        value: _browse,
+        onChanged: !enabled ? null : (value) => setState(() => _browse = value),
+      ),
+      SwitchTile(
+        title: tr('允许下载'),
+        subtitle: tr('可下载和管理本机视频；关闭后仅在线观看，下载入口置灰'),
+        value: _download,
+        onChanged: !enabled
+            ? null
+            : (value) => setState(() => _download = value),
+      ),
+    ],
+  );
+
+  Widget _androidFields(BuildContext context, int selected) {
+    final design = AndroidDesign.of(context);
+    final (pinLabel, pinHint) = _pinText;
+    final editablePin = !_busy && !_clearPin;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (_error case final error?)
+          Semantics(
+            key: _errorAnchor,
+            liveRegion: true,
+            child: CineNotice(message: error, warning: true),
+          ),
+        CineGroupedCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              FormTextField(
+                controller: _name,
+                enabled: !_busy,
+                maxLength: 40,
+                decoration: cineFieldDecoration(
+                  context,
+                  label: tr('用户名'),
+                  hint: tr('1 至 40 个字符'),
+                  icon: Icons.person_outline_rounded,
+                ),
+              ),
+              CinePasswordField(
+                controller: _pin,
+                label: pinLabel,
+                enabled: editablePin,
+                textInputAction: TextInputAction.next,
+              ),
+              CinePasswordField(
+                controller: _confirm,
+                label: tr('再次输入密码'),
+                enabled: editablePin,
+              ),
+              if (!_clearPin)
+                Text(
+                  [tr('6 至 128 个字符'), pinHint].join(' · '),
+                  style: design.meta,
+                ),
+            ],
+          ),
+        ),
+        if (_profile?.protected == true) _clearPassword(enabled: !_busy),
+        if (_admin)
+          CineNotice(message: tr('管理员可以访问全部站源和功能；如需限制其他用户切回管理员，可为管理员设置密码。'))
+        else ...[
+          _permissions(enabled: !_busy),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(tr('允许访问的站源'), style: design.sectionTitle),
+              ),
+              CineBadge(
+                label: tr('已选 {0} 个', [selected]),
+                tone: CineBadgeTone.accent,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _androidSource(SourceSite site) {
+    final allowed = _sources.contains(site.id);
+    return CineFilterPill(
+      key: ValueKey(site.id),
+      label: site.name,
+      selected: allowed,
+      icon: allowed ? Icons.check_rounded : null,
+      onPressed: _busy
+          ? null
+          : () => setState(() {
+              if (allowed) {
+                _sources.remove(site.id);
+              } else {
+                _sources.add(site.id);
+              }
+            }),
+    );
+  }
+
+  Widget _androidEditor(BuildContext context) {
+    final sites = SourceSite.values;
+    final selected = sites.where((site) => _sources.contains(site.id)).length;
+    final cellHeight = math.max(
+      48.0,
+      MediaQuery.textScalerOf(context).scale(12) * 2.6 + 20,
+    );
+    return CinePageFrame(
+      title: profileEditorTitle(_profile),
+      back: true,
+      busy: _busy,
+      actions: [
+        CineActionPill(label: tr('保存'), onPressed: _busy ? null : _save),
+      ],
+      body: (context, top, bottom, inset) => LayoutBuilder(
+        builder: (context, constraints) {
+          final margin = math.max(inset, (constraints.maxWidth - 760) / 2);
+          final columns = ((constraints.maxWidth - 2 * margin + 8) / 140)
+              .floor()
+              .clamp(1, 4);
+          return CineCollectionScroll(
+            top: top,
+            bottom: bottom,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: margin),
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: _androidFields(context, selected),
+                    ),
+                    if (!_admin) ...[
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                      SliverGrid.builder(
+                        itemCount: sites.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 6,
+                          mainAxisExtent: cellHeight,
+                        ),
+                        itemBuilder: (context, index) =>
+                            _androidSource(sites[index]),
+                      ),
+                      if (_profile != null)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: CineActionPill(
+                                label: tr('删除用户'),
+                                icon: Icons.delete_outline_rounded,
+                                danger: true,
+                                onPressed: _busy ? null : _delete,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) return _androidEditor(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final (pinLabel, pinHint) = _pinText;
@@ -193,19 +433,7 @@ class _UserEditorState extends State<UserEditor> {
             ),
           ],
         ),
-        if (canClear) ...[
-          const SizedBox(height: 12),
-          GroupCard(
-            children: [
-              SwitchTile(
-                title: tr('取消此用户密码'),
-                subtitle: tr('保存后切换到该用户不再需要验证'),
-                value: _clearPin,
-                onChanged: (value) => setState(() => _clearPin = value),
-              ),
-            ],
-          ),
-        ],
+        if (canClear) ...[const SizedBox(height: 12), _clearPassword()],
         if (!_admin) ...[
           const SizedBox(height: 12),
           GroupCard(
@@ -275,22 +503,7 @@ class _UserEditorState extends State<UserEditor> {
             ],
           ),
           const SizedBox(height: 12),
-          GroupCard(
-            children: [
-              SwitchTile(
-                title: tr('允许浏览发现与搜索'),
-                subtitle: tr('关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集'),
-                value: _browse,
-                onChanged: (value) => setState(() => _browse = value),
-              ),
-              SwitchTile(
-                title: tr('允许下载'),
-                subtitle: tr('可下载和管理本机视频；关闭后仅在线观看，下载入口置灰'),
-                value: _download,
-                onChanged: (value) => setState(() => _download = value),
-              ),
-            ],
-          ),
+          _permissions(),
         ],
         if (_admin) ...[
           const SizedBox(height: 12),

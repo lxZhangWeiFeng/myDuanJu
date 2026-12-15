@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_settings.dart';
+import '../theme/android_design.dart';
 import 'focus_ring.dart';
 
 class GroupCard extends StatelessWidget {
@@ -7,12 +10,21 @@ class GroupCard extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainer,
-    borderRadius: BorderRadius.circular(20),
-    clipBehavior: Clip.antiAlias,
-    child: Column(children: children),
-  );
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? CineGroupedCard(
+          padding: EdgeInsets.zero,
+          borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        )
+      : Material(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: children),
+        );
 }
 
 class SettingsTile extends StatelessWidget {
@@ -36,6 +48,17 @@ class SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) {
+      return CineSettingRow(
+        title: title,
+        subtitle: subtitle,
+        icon: icon,
+        value: value,
+        trailing: trailing,
+        onTap: onTap,
+        enabled: enabled,
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     return TileFocus(
       builder: (focusNode) => ListTile(
