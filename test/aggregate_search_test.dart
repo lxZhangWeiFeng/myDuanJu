@@ -161,6 +161,43 @@ void main() {
     },
   );
 
+  test(
+    'retry visits only failed sources and retains successful results',
+    () async {
+      final calls = <String>[];
+      final progress = <AggregateSearchProgress>[];
+      var failing = true;
+      final search = AggregateSearch(
+        load: (site, query, _) async {
+          calls.add(site.id);
+          if (site == other && failing) {
+            return CatalogPage([item(other.id, 'partial')], warning: '部分命中');
+          }
+          return CatalogPage([item(site.id)]);
+        },
+      );
+      await search.start('剧', [current, other], onProgress: progress.add);
+      expect(progress.last.failedSources, 1);
+      failing = false;
+      final retry = search.retryFailed();
+      expect(progress.last.searchedSources, 1);
+      expect(progress.last.resultsFor('').map((d) => d.id), [
+        'current:a',
+        'other:partial',
+      ]);
+      await retry;
+      expect(calls, ['current', 'other', 'other']);
+      expect(progress.last.complete, isTrue);
+      expect(progress.last.failedSources, 0);
+      expect(progress.last.resultsFor('').map((d) => d.id), [
+        'current:a',
+        'other:a',
+      ]);
+      await search.retryFailed();
+      expect(calls, hasLength(3));
+    },
+  );
+
   test('cancellation stops all queued work and later updates', () async {
     final pending = Completer<CatalogPage>();
     final calls = <String>[];

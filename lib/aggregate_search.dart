@@ -62,6 +62,7 @@ class AggregateSearch {
   int _generation = 0;
   int _inFlight = 0;
   _SearchRun? _active;
+  _SearchRun? _completed;
 
   Future<void> start(
     String query,
@@ -70,12 +71,29 @@ class AggregateSearch {
   }) {
     cancel();
     final unique = {for (final site in sources) site.id: site};
+    final ordered = unique.values.toList();
+    return _begin(_SearchRun(_generation, query, ordered, ordered, onProgress));
+  }
+
+  Future<void> retryFailed() async {
+    final completed = _completed;
+    if (completed == null || completed.failed.isEmpty) return;
+    cancel();
+    final pending = [
+      for (final site in completed.sources)
+        if (completed.failed.contains(site.id)) site,
+    ];
     final run = _SearchRun(
       _generation,
-      query,
-      unique.values.toList(),
-      onProgress,
-    );
+      completed.query,
+      completed.sources,
+      pending,
+      completed.onProgress,
+    )..matches.addAll(completed.matches);
+    await _begin(run);
+  }
+
+  Future<void> _begin(_SearchRun run) {
     _active = run;
     _publish(run);
     _pump();
@@ -86,6 +104,7 @@ class AggregateSearch {
     _generation++;
     final active = _active;
     _active = null;
+    _completed = null;
     active?.done.complete();
   }
 
@@ -94,8 +113,8 @@ class AggregateSearch {
     if (run == null) return;
     while (identical(_active, run) &&
         _inFlight < maxConcurrent &&
-        run.next < run.sources.length) {
-      final source = run.sources[run.next++];
+        run.next < run.pending.length) {
+      final source = run.pending[run.next++];
       _inFlight++;
       unawaited(_fetch(run, source));
     }
@@ -112,10 +131,17 @@ class AggregateSearch {
     try {
       if (run.generation == _generation) {
         run.searched++;
-        if (page == null || page.warning.isNotEmpty) run.failed++;
+        if (page == null || page.warning.isNotEmpty) run.failed.add(source.id);
         if (page != null) {
-          final items = _matchesFor(source.id, page.items);
-          if (items.isNotEmpty) run.matches[source.id] = items;
+          final items = _matchesFor(source.id, [
+            if (page.warning.isNotEmpty) ...?run.matches[source.id],
+            ...page.items,
+          ]);
+          if (items.isEmpty) {
+            run.matches.remove(source.id);
+          } else {
+            run.matches[source.id] = items;
+          }
         }
         _publish(run);
       }
@@ -128,13 +154,14 @@ class AggregateSearch {
     final progress = AggregateSearchProgress._(
       totalSources: run.sources.length,
       searchedSources: run.searched,
-      failedSources: run.failed,
+      failedSources: run.failed.length,
       matches: Map.unmodifiable({
         for (final source in run.sources) source.id: ?run.matches[source.id],
       }),
     );
     if (progress.complete) {
       _active = null;
+      if (run.failed.isNotEmpty) _completed = run;
       run.done.complete();
     }
     run.onProgress(progress);
@@ -142,17 +169,24 @@ class AggregateSearch {
 }
 
 class _SearchRun {
-  _SearchRun(this.generation, this.query, this.sources, this.onProgress);
+  _SearchRun(
+    this.generation,
+    this.query,
+    this.sources,
+    this.pending,
+    this.onProgress,
+  ) : searched = sources.length - pending.length;
 
   final int generation;
   final String query;
   final List<SourceSite> sources;
+  final List<SourceSite> pending;
   final void Function(AggregateSearchProgress) onProgress;
   final done = Completer<void>();
   final matches = <String, List<Drama>>{};
   int next = 0;
-  int searched = 0;
-  int failed = 0;
+  int searched;
+  final failed = <String>{};
 }
 
 List<Drama> _matchesFor(String source, Iterable<Drama> items) {
