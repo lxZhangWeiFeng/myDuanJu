@@ -8,7 +8,10 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
@@ -16,6 +19,7 @@ import 'danmaku_settings.dart';
 (Color, ThemeData)? _darkPlayerTheme;
 
 ThemeData playerTheme(BuildContext context) {
+  if (isAndroidUi(context)) return androidPlayerTheme(context);
   final theme = Theme.of(context);
   if (theme.brightness == Brightness.dark) return theme;
   final seed = theme.colorScheme.primary;
@@ -34,6 +38,14 @@ Future<void> showPlayerSheet(
   bool fitContent = false,
   Color? barrierColor,
 }) {
+  if (isAndroidUi(context)) {
+    return showAndroidPlayerSheet<void>(
+      context: context,
+      builder: builder,
+      fitContent: fitContent,
+      barrierColor: barrierColor,
+    );
+  }
   final theme = dark ? playerTheme(context) : Theme.of(context);
   final height = MediaQuery.sizeOf(context).height * .6;
   return showModalBottomSheet<void>(
@@ -109,16 +121,22 @@ class PlaybackSettings extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SheetHeader(
-        children: [
-          Expanded(child: Text(tr('播放设置'), style: sheetTitle)),
-          IconButton(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded),
-            tooltip: tr('关闭'),
-          ),
-        ],
-      ),
+      if (isAndroidUi(context))
+        AndroidPlayerHeader(
+          title: tr('播放设置'),
+          onClose: () => Navigator.pop(context),
+        )
+      else
+        SheetHeader(
+          children: [
+            Expanded(child: Text(tr('播放设置'), style: sheetTitle)),
+            IconButton(
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+              tooltip: tr('关闭'),
+            ),
+          ],
+        ),
       Expanded(
         child: PlaybackSettingsList(
           session: session,
@@ -163,159 +181,199 @@ class PlaybackSettingsList extends StatelessWidget {
       final colors = Theme.of(context).colorScheme;
       final label = TextStyle(fontSize: 14, color: colors.onSurfaceVariant);
       final bottom = MediaQuery.paddingOf(context).bottom;
+      final cine = isAndroidUi(context);
+      final sections = [
+        (
+          title: tr('倍速'),
+          choices: [
+            for (final speed in playbackSpeeds)
+              _Choice(
+                label: '${speed}x',
+                selected: speed == session.speed,
+                onSelected: () => _change(() => session.setSpeed(speed)),
+              ),
+          ],
+        ),
+        (
+          title: tr('清晰度'),
+          choices: session.local
+              ? [
+                  _Choice(
+                    label: session.qualityLabel,
+                    selected: true,
+                    onSelected: null,
+                  ),
+                ]
+              : [
+                  for (final quality in [...session.qualities, 0])
+                    _Choice(
+                      label: quality == 0
+                          ? (session.quality == 0
+                                ? session.qualityLabel
+                                : tr('自动'))
+                          : '${quality}P',
+                      selected: quality == session.quality,
+                      onSelected: session.ready
+                          ? () => _change(() => session.setQuality(quality))
+                          : null,
+                    ),
+                ],
+        ),
+        if (!session.audio)
+          (
+            title: tr('画面比例'),
+            choices: [
+              for (final fit in VideoFit.values)
+                _Choice(
+                  label: fit.label,
+                  selected: fit == session.videoFit,
+                  onSelected: () => _change(() => session.setVideoFit(fit)),
+                ),
+            ],
+          ),
+        (
+          title: sleepTimerLabel(session),
+          choices: [
+            for (final choice in sleepChoices)
+              _Choice(
+                label: choice.label,
+                selected: choice.selected(session),
+                onSelected: () => choice.apply(session),
+              ),
+          ],
+        ),
+      ];
+      final danmaku = <Widget>[
+        if (session.danmakuSupported) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('弹幕')),
+            value: session.danmakuEnabled,
+            onChanged: (_) => _change(session.toggleDanmaku),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            leading: const Icon(Icons.text_fields_rounded),
+            title: Text(tr('弹幕样式')),
+            subtitle: Text(
+              tr('字号、颜色、透明度、合并与显示区域'),
+              style: TextStyle(fontSize: 12, color: label.color),
+            ),
+            children: [
+              DanmakuSettings(
+                session: session,
+                onFailure: onFailure,
+                dense: true,
+              ),
+            ],
+          ),
+        ],
+      ];
+      final tools = <Widget>[
+        if (MediaControls.backgroundToggleSupported)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('后台播放')),
+            subtitle: Text(
+              Platform.isAndroid || Platform.isIOS
+                  ? tr('离开应用或锁屏后继续播放')
+                  : tr('最小化后继续播放'),
+              style: TextStyle(fontSize: 12, color: label.color),
+            ),
+            value: session.backgroundPlayback,
+            onChanged: (value) =>
+                _change(() => session.setBackgroundPlayback(value)),
+          ),
+        if (!AppScope.of(context).television)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('退出播放页后继续播放')),
+            subtitle: Text(
+              tr('播放中返回主界面时继续播放'),
+              style: TextStyle(fontSize: 12, color: label.color),
+            ),
+            value: session.keepPlayingOnExit,
+            onChanged: (value) =>
+                _change(() => session.setKeepPlayingOnExit(value)),
+          ),
+      ];
+      final output = <Widget>[
+        if (onMiniWindow case final onMiniWindow?)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.picture_in_picture_alt_rounded),
+            title: Text(tr('小窗播放')),
+            onTap: onMiniWindow,
+          ),
+        if (castSupported)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cast_rounded),
+            title: Text(tr('投屏')),
+            onTap: onCast,
+          ),
+      ];
+      Widget options(List<Widget> choices) =>
+          Wrap(spacing: 8, runSpacing: 8, children: choices);
       return ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
         children: [
-          Text(tr('倍速'), style: label),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final speed in playbackSpeeds)
-                _Choice(
-                  label: '${speed}x',
-                  selected: speed == session.speed,
-                  onSelected: () => _change(() => session.setSpeed(speed)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text(tr('清晰度'), style: label),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: session.local
-                ? [
-                    _Choice(
-                      label: session.qualityLabel,
-                      selected: true,
-                      onSelected: null,
+          if (cine) ...[
+            for (final section in sections)
+              _SettingsGroup(
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      section.title,
+                      style: AndroidDesign.of(context).sectionTitle,
                     ),
-                  ]
-                : [
-                    for (final quality in [...session.qualities, 0])
-                      _Choice(
-                        label: quality == 0
-                            ? (session.quality == 0
-                                  ? session.qualityLabel
-                                  : tr('自动'))
-                            : '${quality}P',
-                        selected: quality == session.quality,
-                        onSelected: session.ready
-                            ? () => _change(() => session.setQuality(quality))
-                            : null,
-                      ),
-                  ],
-          ),
-          if (!session.audio) ...[
-            const SizedBox(height: 18),
-            Text(tr('画面比例'), style: label),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final fit in VideoFit.values)
-                  _Choice(
-                    label: fit.label,
-                    selected: fit == session.videoFit,
-                    onSelected: () => _change(() => session.setVideoFit(fit)),
                   ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 18),
-          Text(sleepTimerLabel(session), style: label),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final choice in sleepChoices)
-                _Choice(
-                  label: choice.label,
-                  selected: choice.selected(session),
-                  onSelected: () => choice.apply(session),
-                ),
+                  const SizedBox(height: 8),
+                  options(section.choices),
+                ],
+              ),
+            for (final rows in [danmaku, tools, output])
+              if (rows.isNotEmpty) _SettingsGroup(children: rows),
+          ] else ...[
+            for (final (index, section) in sections.indexed) ...[
+              if (index > 0) const SizedBox(height: 18),
+              Text(section.title, style: label),
+              const SizedBox(height: 10),
+              options(section.choices),
             ],
-          ),
-          if (session.danmakuSupported) ...[
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tr('弹幕')),
-              value: session.danmakuEnabled,
-              onChanged: (_) => _change(session.toggleDanmaku),
-            ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 8),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              leading: const Icon(Icons.text_fields_rounded),
-              title: Text(tr('弹幕样式')),
-              subtitle: Text(
-                tr('字号、颜色、透明度、合并与显示区域'),
-                style: TextStyle(fontSize: 12, color: label.color),
-              ),
-              children: [
-                DanmakuSettings(
-                  session: session,
-                  onFailure: onFailure,
-                  dense: true,
-                ),
-              ],
-            ),
+            if (danmaku.isNotEmpty || tools.isNotEmpty)
+              const SizedBox(height: 8),
+            ...danmaku,
+            ...tools,
+            ...output,
           ],
-          if (MediaControls.backgroundToggleSupported ||
-              !AppScope.of(context).television) ...[
-            if (!session.danmakuSupported) const SizedBox(height: 8),
-            if (MediaControls.backgroundToggleSupported)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(tr('后台播放')),
-                subtitle: Text(
-                  Platform.isAndroid || Platform.isIOS
-                      ? tr('离开应用或锁屏后继续播放')
-                      : tr('最小化后继续播放'),
-                  style: TextStyle(fontSize: 12, color: label.color),
-                ),
-                value: session.backgroundPlayback,
-                onChanged: (value) =>
-                    _change(() => session.setBackgroundPlayback(value)),
-              ),
-            if (!AppScope.of(context).television)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(tr('退出播放页后继续播放')),
-                subtitle: Text(
-                  tr('播放中返回主界面时继续播放'),
-                  style: TextStyle(fontSize: 12, color: label.color),
-                ),
-                value: session.keepPlayingOnExit,
-                onChanged: (value) =>
-                    _change(() => session.setKeepPlayingOnExit(value)),
-              ),
-          ],
-          if (onMiniWindow case final onMiniWindow?)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.picture_in_picture_alt_rounded),
-              title: Text(tr('小窗播放')),
-              onTap: onMiniWindow,
-            ),
-          if (castSupported)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.cast_rounded),
-              title: Text(tr('投屏')),
-              onTap: onCast,
-            ),
         ],
       );
     },
+  );
+}
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: AndroidPlayerGlass(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: ListTileTheme(
+        data: const ListTileThemeData(minTileHeight: 48),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    ),
   );
 }
 
@@ -365,16 +423,26 @@ class _Choice extends StatelessWidget {
   final VoidCallback? onSelected;
 
   @override
-  Widget build(BuildContext context) => ChoiceChip(
-    label: Text(label),
-    selected: selected,
-    showCheckmark: false,
-    shape: const StadiumBorder(),
-    onSelected: onSelected == null
-        ? null
-        : (_) {
-            unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
-            onSelected!();
-          },
-  );
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? AndroidPlayerAction(
+          label: label,
+          text: label,
+          selected: selected,
+          haptic: CineHaptic.selection,
+          onPressed: onSelected,
+        )
+      : ChoiceChip(
+          label: Text(label),
+          selected: selected,
+          showCheckmark: false,
+          shape: const StadiumBorder(),
+          onSelected: onSelected == null
+              ? null
+              : (_) {
+                  unawaited(
+                    HapticFeedback.selectionClick().catchError((Object _) {}),
+                  );
+                  onSelected!();
+                },
+        );
 }

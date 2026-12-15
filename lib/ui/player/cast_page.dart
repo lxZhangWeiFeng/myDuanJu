@@ -8,6 +8,9 @@ import '../../core_bridge.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/player/android_player_chrome.dart';
+import '../theme/android_design.dart';
 import 'playback_sheets.dart';
 import 'player_surface.dart' show formatClock;
 
@@ -85,44 +88,97 @@ class _CastDevicesState extends State<_CastDevices> {
   );
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SheetHeader(
-        children: [
-          Expanded(child: Text(tr('选择投屏设备'), style: sheetTitle)),
-          IconButton(
-            onPressed: _searching ? null : _search,
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: tr('重新搜索'),
-          ),
-          IconButton(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded),
-            tooltip: tr('关闭'),
-          ),
-        ],
-      ),
-      Expanded(
-        child: _searching
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? _message(_error!)
-            : _devices.isEmpty
-            ? _message(tr('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。'))
-            : ListView(
-                children: [
-                  for (final device in _devices)
-                    ListTile(
-                      leading: const Icon(Icons.tv_rounded),
-                      title: Text(device.name),
-                      onTap: () => widget.onPick(device),
-                    ),
-                ],
+  Widget build(BuildContext context) {
+    final cine = isAndroidUi(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (cine)
+          AndroidPlayerHeader(
+            title: tr('选择投屏设备'),
+            onClose: () => Navigator.pop(context),
+            actions: [
+              AndroidPlayerAction(
+                icon: Icons.refresh_rounded,
+                label: tr('重新搜索'),
+                glass: false,
+                onPressed: _searching ? null : _search,
               ),
-      ),
-    ],
-  );
+            ],
+          )
+        else
+          SheetHeader(
+            children: [
+              Expanded(child: Text(tr('选择投屏设备'), style: sheetTitle)),
+              IconButton(
+                onPressed: _searching ? null : _search,
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: tr('重新搜索'),
+              ),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded),
+                tooltip: tr('关闭'),
+              ),
+            ],
+          ),
+        Expanded(
+          child: _searching
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? _message(_error!)
+              : _devices.isEmpty
+              ? _message(
+                  tr('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。'),
+                )
+              : ListView(
+                  padding: cine
+                      ? const EdgeInsets.fromLTRB(12, 4, 12, 16)
+                      : null,
+                  children: [
+                    for (final device in _devices)
+                      if (cine)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: CinePressable(
+                            expand: true,
+                            semanticLabel: device.name,
+                            haptic: CineHaptic.selection,
+                            borderRadius: playerPanelRadius,
+                            onTap: () => widget.onPick(device),
+                            child: AndroidPlayerGlass(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                spacing: 10,
+                                children: [
+                                  const Icon(Icons.tv_rounded),
+                                  Expanded(
+                                    child: Text(
+                                      device.name,
+                                      style: playerStatusStyle,
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_right_rounded),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        ListTile(
+                          leading: const Icon(Icons.tv_rounded),
+                          title: Text(device.name),
+                          onTap: () => widget.onPick(device),
+                        ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 class CastPage extends StatefulWidget {
@@ -359,6 +415,30 @@ class _CastPageState extends State<CastPage> {
         final max = _duration > 0 ? _duration : 1.0;
         final shown = (_drag ?? _position).clamp(0.0, max);
         final muted = TextStyle(fontSize: 13, color: colors.onSurfaceVariant);
+        final cine = isAndroidUi(context);
+        final clock =
+            '${formatClock(Duration(milliseconds: (shown * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}';
+        final title =
+            '${_session.detail.drama.title} · ${_episodes[_index].title}';
+        final guidance = Platform.isAndroid
+            ? tr('投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。')
+            : tr('投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。');
+        final slider = Slider(
+          value: shown,
+          max: max,
+          semanticFormatterCallback: cine
+              ? (value) =>
+                    formatClock(Duration(milliseconds: (value * 1000).round()))
+              : null,
+          onChanged: seekable ? (value) => setState(() => _drag = value) : null,
+          onChangeEnd: (value) {
+            setState(() {
+              _drag = null;
+              _position = value;
+            });
+            unawaited(_control('seek', position: value));
+          },
+        );
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
@@ -366,133 +446,289 @@ class _CastPageState extends State<CastPage> {
           },
           child: Scaffold(
             appBar: AppBar(
-              leading: BackButton(onPressed: _exit),
+              leading: cine
+                  ? AndroidPlayerAction(
+                      icon: Icons.arrow_back_rounded,
+                      label: tr('返回'),
+                      glass: false,
+                      onPressed: _exit,
+                    )
+                  : BackButton(onPressed: _exit),
               title: Text(tr('投屏')),
             ),
-            body: SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
+            body: cine
+                ? _androidCastBody(
+                    context,
+                    active: active,
+                    title: title,
+                    clock: clock,
+                    slider: slider,
+                    guidance: guidance,
+                  )
+                : SafeArea(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          child: Column(
+                            spacing: 12,
+                            children: [
+                              Icon(
+                                Icons.cast_connected_rounded,
+                                size: 56,
+                                color: colors.primary,
+                              ),
+                              Text(
+                                widget.device.name,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(title, textAlign: TextAlign.center),
+                              Text(_label, style: muted),
+                              if (_error case final error?)
+                                Text(
+                                  error,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: colors.error),
+                                ),
+                              slider,
+                              Text(
+                                clock,
+                                style: muted.copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                spacing: 16,
+                                children: [
+                                  IconButton(
+                                    onPressed: !_busy && !_leaving && _index > 0
+                                        ? () => _play(_index - 1)
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.skip_previous_rounded,
+                                    ),
+                                    iconSize: 32,
+                                    tooltip: tr('上一集'),
+                                  ),
+                                  if (_started || _busy)
+                                    IconButton.filled(
+                                      onPressed: active
+                                          ? () =>
+                                                _setPlaying(_state != 'playing')
+                                          : null,
+                                      icon: Icon(
+                                        _state == 'playing'
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
+                                      iconSize: 40,
+                                      tooltip: _state == 'playing'
+                                          ? tr('暂停')
+                                          : tr('播放'),
+                                    )
+                                  else
+                                    IconButton.filled(
+                                      onPressed: _leaving
+                                          ? null
+                                          : () => _play(
+                                              _index,
+                                              position: _position,
+                                            ),
+                                      icon: const Icon(Icons.refresh_rounded),
+                                      iconSize: 40,
+                                      tooltip: tr('重试'),
+                                    ),
+                                  IconButton(
+                                    onPressed:
+                                        !_busy &&
+                                            !_leaving &&
+                                            _index + 1 < _episodes.length
+                                        ? () => _play(_index + 1)
+                                        : null,
+                                    icon: const Icon(Icons.skip_next_rounded),
+                                    iconSize: 32,
+                                    tooltip: tr('下一集'),
+                                  ),
+                                ],
+                              ),
+                              FilledButton.tonal(
+                                onPressed: _leaving ? null : _exit,
+                                child: Text(tr('结束投屏')),
+                              ),
+                              Text(
+                                guidance,
+                                textAlign: TextAlign.center,
+                                style: muted,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        );
+      },
+    ),
+  );
+
+  Widget _androidCastBody(
+    BuildContext context, {
+    required bool active,
+    required String title,
+    required String clock,
+    required Widget slider,
+    required String guidance,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final design = AndroidDesign.of(context);
+    final playing = _state == 'playing';
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            colors.primaryContainer.withValues(alpha: .44),
+            design.canvas,
+            Colors.black,
+          ],
+          stops: const [0, .55, 1],
+        ),
+      ),
+      child: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  AndroidPlayerGlass(
+                    padding: const EdgeInsets.all(20),
                     child: Column(
-                      spacing: 12,
+                      spacing: 8,
                       children: [
                         Icon(
                           Icons.cast_connected_rounded,
-                          size: 56,
+                          size: 44,
                           color: colors.primary,
                         ),
-                        Text(
-                          widget.device.name,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          '${_session.detail.drama.title} · ${_episodes[_index].title}',
-                          textAlign: TextAlign.center,
-                        ),
-                        Text(_label, style: muted),
-                        if (_error case final error?)
-                          Text(
-                            error,
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            widget.device.name,
+                            style: design.pageTitle,
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: colors.error),
                           ),
-                        Slider(
-                          value: shown,
-                          max: max,
-                          onChanged: seekable
-                              ? (value) => setState(() => _drag = value)
-                              : null,
-                          onChangeEnd: (value) {
-                            setState(() {
-                              _drag = null;
-                              _position = value;
-                            });
-                            unawaited(_control('seek', position: value));
-                          },
                         ),
                         Text(
-                          '${formatClock(Duration(milliseconds: (shown * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}',
-                          style: muted.copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                          title,
+                          style: design.body,
+                          textAlign: TextAlign.center,
                         ),
+                        Text(
+                          _label,
+                          style: playerStatusStyle.copyWith(color: playerMuted),
+                        ),
+                        if (_error case final error?)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              error,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: colors.error),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  AndroidPlayerGlass(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: Column(
+                      spacing: 8,
+                      children: [
+                        SizedBox(height: 48, child: slider),
+                        Text(clock, style: playerStatusStyle),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
-                          spacing: 16,
+                          spacing: 10,
                           children: [
-                            IconButton(
+                            AndroidPlayerAction(
+                              icon: Icons.skip_previous_rounded,
+                              label: tr('上一集'),
+                              iconSize: 28,
                               onPressed: !_busy && !_leaving && _index > 0
                                   ? () => _play(_index - 1)
                                   : null,
-                              icon: const Icon(Icons.skip_previous_rounded),
-                              iconSize: 32,
-                              tooltip: tr('上一集'),
                             ),
                             if (_started || _busy)
-                              IconButton.filled(
+                              AndroidPlayerAction(
+                                icon: playing
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                label: playing ? tr('暂停') : tr('播放'),
+                                size: 64,
+                                iconSize: 36,
+                                emphasized: active,
                                 onPressed: active
-                                    ? () => _setPlaying(_state != 'playing')
+                                    ? () => _setPlaying(!playing)
                                     : null,
-                                icon: Icon(
-                                  _state == 'playing'
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                ),
-                                iconSize: 40,
-                                tooltip: _state == 'playing'
-                                    ? tr('暂停')
-                                    : tr('播放'),
                               )
                             else
-                              IconButton.filled(
+                              AndroidPlayerAction(
+                                icon: Icons.refresh_rounded,
+                                label: tr('重试'),
+                                size: 64,
+                                iconSize: 30,
+                                emphasized: !_leaving,
                                 onPressed: _leaving
                                     ? null
                                     : () => _play(_index, position: _position),
-                                icon: const Icon(Icons.refresh_rounded),
-                                iconSize: 40,
-                                tooltip: tr('重试'),
                               ),
-                            IconButton(
+                            AndroidPlayerAction(
+                              icon: Icons.skip_next_rounded,
+                              label: tr('下一集'),
+                              iconSize: 28,
                               onPressed:
                                   !_busy &&
                                       !_leaving &&
                                       _index + 1 < _episodes.length
                                   ? () => _play(_index + 1)
                                   : null,
-                              icon: const Icon(Icons.skip_next_rounded),
-                              iconSize: 32,
-                              tooltip: tr('下一集'),
                             ),
                           ],
                         ),
-                        FilledButton.tonal(
+                        AndroidPlayerAction(
+                          icon: Icons.stop_circle_outlined,
+                          label: tr('结束投屏'),
+                          text: tr('结束投屏'),
                           onPressed: _leaving ? null : _exit,
-                          child: Text(tr('结束投屏')),
-                        ),
-                        Text(
-                          Platform.isAndroid
-                              ? tr(
-                                  '投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。',
-                                )
-                              : tr('投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。'),
-                          textAlign: TextAlign.center,
-                          style: muted,
                         ),
                       ],
                     ),
                   ),
-                ),
+                  Text(
+                    guidance,
+                    textAlign: TextAlign.center,
+                    style: design.meta.copyWith(color: playerMuted),
+                  ),
+                ],
               ),
             ),
           ),
-        );
-      },
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }

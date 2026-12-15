@@ -11,10 +11,12 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../downloads/download_picker_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/contained_slider.dart';
@@ -27,6 +29,7 @@ import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_home_button.dart';
+import 'player_status.dart';
 import 'player_surface.dart';
 import 'portrait_player_page.dart';
 import 'player_input.dart';
@@ -302,6 +305,31 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     required String title,
     required List<({String label, bool selected, VoidCallback apply})> choices,
   }) {
+    if (isAndroidUi(context)) {
+      return showPlayerSheet(
+        context,
+        (context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AndroidPlayerHeader(
+              title: title,
+              onClose: () => Navigator.pop(context),
+            ),
+            Expanded(
+              child: AndroidPlayerChoices<int>(
+                values: List.generate(choices.length, (index) => index),
+                selected: choices.indexWhere((choice) => choice.selected),
+                label: (index) => choices[index].label,
+                onSelected: (index) {
+                  Navigator.pop(context);
+                  choices[index].apply();
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     Widget body(BuildContext context, {bool compact = false}) => Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -374,48 +402,386 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   );
 
   @override
-  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: AppTheme.systemBars(Brightness.dark),
-    child: Theme(
-      data: playerTheme(context),
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: DesktopPlayerShortcuts(
-          controller: _inputs,
-          child: PlayerPointerRegion(
+  Widget build(BuildContext context) {
+    final cine = isAndroidUi(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.systemBars(Brightness.dark),
+      child: Theme(
+        data: playerTheme(context),
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: DesktopPlayerShortcuts(
             controller: _inputs,
-            wheel: false,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                CoverBackdrop(
-                  drama: _session.detail.drama,
-                  sigma: 48,
-                  opacity: 1,
-                  overlay: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x59000000), Color(0xB3000000)],
+            child: PlayerPointerRegion(
+              controller: _inputs,
+              wheel: false,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CoverBackdrop(
+                    drama: _session.detail.drama,
+                    sigma: 48,
+                    opacity: 1,
+                    overlay: cine
+                        ? const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x880B0D12),
+                              Color(0xAB0B0D12),
+                              Color(0xF40B0D12),
+                            ],
+                            stops: [0, .45, .84],
+                          )
+                        : const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x59000000), Color(0xB3000000)],
+                          ),
                   ),
-                ),
-                LayoutBuilder(
-                  builder: (context, box) {
-                    if (box.maxWidth >= 820) {
-                      return SafeArea(child: _desktopWide(box));
-                    }
-                    if (box.maxWidth > box.maxHeight && box.maxWidth >= 600) {
-                      return SafeArea(child: _compactWide(box));
-                    }
-                    return _narrow();
-                  },
-                ),
-              ],
+                  LayoutBuilder(
+                    builder: (context, box) {
+                      if (cine) return _androidLayout();
+                      if (box.maxWidth >= 820) {
+                        return SafeArea(child: _desktopWide(box));
+                      }
+                      if (box.maxWidth > box.maxHeight && box.maxWidth >= 600) {
+                        return SafeArea(child: _compactWide(box));
+                      }
+                      return _narrow();
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _androidLayout() => SafeArea(
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final pad = isAndroidPadUi(context) && box.maxWidth >= 580;
+        final inset = pad ? 20.0 : 12.0;
+        final session = _session;
+        final drama = session.detail.drama;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(inset, 6, inset, pad ? 16 : 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              AndroidPlayerGlass(
+                radius: playerPillRadius,
+                child: Row(
+                  spacing: 4,
+                  children: [
+                    AndroidPlayerAction(
+                      icon: Icons.keyboard_arrow_down_rounded,
+                      label: tr('返回'),
+                      glass: false,
+                      onPressed: () => unawaited(Navigator.maybePop(context)),
+                    ),
+                    if (PlayerHomeButton.available(context))
+                      const PlayerHomeButton(),
+                    Expanded(
+                      child: Text(
+                        SourceSite.byId(drama.source).name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: playerStatusStyle,
+                      ),
+                    ),
+                    if (widget.onMiniWindow case final mini?)
+                      AndroidPlayerAction(
+                        icon: Icons.picture_in_picture_alt_rounded,
+                        label: tr('小窗播放'),
+                        glass: false,
+                        onPressed: mini,
+                      ),
+                  ],
+                ),
+              ),
+              if (session.saveWarning case final warning?)
+                AndroidPlayerSaveWarning(
+                  message: warning,
+                  retry: session.saveProgress,
+                ),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    Expanded(child: _androidStage(pad: pad)),
+                    if (pad && _showPlaylist)
+                      SizedBox(
+                        width: (box.maxWidth * .36).clamp(216.0, 400.0),
+                        child: _androidPlaylist(),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     ),
   );
+
+  Widget _androidStage({required bool pad}) => LayoutBuilder(
+    builder: (context, box) {
+      final session = _session;
+      final drama = session.detail.drama;
+      final error = session.error;
+      final design = AndroidDesign.of(context);
+      final artHeight = (box.maxHeight * (pad ? .49 : .52)).clamp(156.0, 320.0);
+      return SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Column(
+              spacing: 16,
+              children: [
+                PlayerPointerRegion(
+                  controller: _inputs,
+                  child: error != null
+                      ? SizedBox(
+                          height: math.max(200.0, artHeight),
+                          child: AndroidPlayerFailure(
+                            session: session,
+                            error: error,
+                          ),
+                        )
+                      : SizedBox(
+                          height: artHeight,
+                          child: AspectRatio(
+                            aspectRatio: 3 / 4,
+                            child: AndroidPlayerGlass(
+                              padding: const EdgeInsets.all(1),
+                              child: DramaCover(
+                                drama: drama,
+                                radius: CineRadius.radiusLG,
+                                details: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+                AndroidPlayerGlass(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    spacing: 10,
+                    children: [
+                      Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 4,
+                              children: [
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    session.episode.label,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: design.pageTitle,
+                                  ),
+                                ),
+                                Text(
+                                  drama.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: design.meta.copyWith(
+                                    color: playerMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          AndroidPlayerFollowAction(
+                            store: widget.store,
+                            drama: drama,
+                            glass: false,
+                          ),
+                        ],
+                      ),
+                      PlaybackProgressBuilder(
+                        player: session.player,
+                        builder: (context) => _progress(),
+                      ),
+                      _androidTransport(),
+                    ],
+                  ),
+                ),
+                _androidToolDock(pad: pad),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _androidTransport() {
+    final session = _session;
+    final busy = session.loading || session.ready && session.stalled;
+    return Column(
+      spacing: 4,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 12,
+          children: [
+            AndroidPlayerAction(
+              icon: Icons.skip_previous_rounded,
+              label: tr('上一集'),
+              iconSize: 28,
+              onPressed: session.hasPrevious
+                  ? () => unawaited(session.previous())
+                  : null,
+            ),
+            if (busy)
+              const SizedBox.square(
+                dimension: 68,
+                child: AndroidPlayerGlass(
+                  radius: playerPillRadius,
+                  padding: EdgeInsets.all(20),
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                ),
+              )
+            else
+              AndroidPlayerAction(
+                icon: session.paused
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+                label: session.paused ? tr('播放') : tr('暂停'),
+                size: 68,
+                iconSize: 36,
+                emphasized: true,
+                onPressed: session.togglePlayback,
+              ),
+            AndroidPlayerAction(
+              icon: Icons.skip_next_rounded,
+              label: tr('下一集'),
+              iconSize: 28,
+              onPressed: session.hasNext
+                  ? () => unawaited(session.next())
+                  : null,
+            ),
+          ],
+        ),
+        if (busy && !session.local)
+          NetworkSpeedText(session: session, style: playerStatusStyle),
+      ],
+    );
+  }
+
+  Widget _androidToolDock({required bool pad}) {
+    final session = _session;
+    final playlist = pad
+        ? _showPlaylist
+              ? tr('收起选集')
+              : tr('展开选集')
+        : tr('选集');
+    final sleeping = session.sleepAtEpisodeEnd || session.sleepAt != null;
+    return AndroidPlayerGlass(
+      padding: const EdgeInsets.all(4),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          AndroidPlayerAction(
+            label: tr('倍速'),
+            text: '${session.speed}x',
+            glass: false,
+            onPressed: session.ready ? _openSpeed : null,
+          ),
+          AndroidPlayerAction(
+            icon: Icons.queue_music_rounded,
+            label: playlist,
+            selected: pad ? _showPlaylist : null,
+            glass: false,
+            onPressed: pad
+                ? () => setState(() => _showPlaylist = !_showPlaylist)
+                : _openEpisodes,
+          ),
+          AndroidPlayerAction(
+            icon: sleeping ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+            label: sleepTimerLabel(session),
+            selected: sleeping,
+            glass: false,
+            onPressed: _openSleep,
+          ),
+          if (_canDownload)
+            AndroidPlayerAction(
+              icon: Icons.download_rounded,
+              label: tr('下载选集'),
+              glass: false,
+              onPressed: _openDownloads,
+            ),
+          if (castSupported)
+            AndroidPlayerAction(
+              icon: Icons.cast_rounded,
+              label: tr('投屏'),
+              glass: false,
+              onPressed: () => unawaited(startCast(context, session)),
+            ),
+          AndroidPlayerAction(
+            icon: Icons.settings_rounded,
+            label: tr('播放设置'),
+            glass: false,
+            onPressed: _openSettings,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _androidPlaylist() {
+    final session = _session;
+    final episodes = session.detail.episodes;
+    return AndroidPlayerGlass(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AndroidPlayerHeader(
+            title: tr('选集'),
+            subtitle: '${session.index + 1} / ${episodes.length}',
+            actions: [
+              if (session.detail.seasons.isNotEmpty)
+                AndroidPlayerAction(
+                  icon: Icons.layers_rounded,
+                  label: tr('选择季'),
+                  glass: false,
+                  onPressed: () => _openSeasons(reopenEpisodes: false),
+                ),
+            ],
+          ),
+          Expanded(
+            child: EpisodeGrid(
+              episodes: episodes,
+              current: session.index,
+              selecting: false,
+              selected: const {},
+              touch: true,
+              cineGlass: true,
+              inset: 12,
+              onSelectionChanged: () {},
+              onPick: (index) {
+                if (index != session.index) unawaited(session.play(index));
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _narrow() {
     final padding = MediaQuery.paddingOf(context);
@@ -869,6 +1235,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
 
   String get _status {
     if (_session.loading) return _session.loadingMessage;
+    if (isAndroidUi(context) && _session.ready && _session.stalled) {
+      return tr('正在缓冲');
+    }
     if (_session.sleepAtEpisodeEnd || _session.sleepAt != null) {
       return sleepTimerLabel(_session);
     }
@@ -886,7 +1255,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
     final dragging = _dragging;
-    final faint = Colors.white.withValues(alpha: .6);
+    final cine = isAndroidUi(context);
+    final trackColor = cine
+        ? Theme.of(context).colorScheme.primary
+        : Colors.white;
+    final faint = cine ? playerMuted : Colors.white.withValues(alpha: .6);
     final caption = TextStyle(
       color: faint,
       fontSize: 12,
@@ -897,13 +1270,13 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       spacing: 4,
       children: [
         SizedBox(
-          height: 36,
+          height: cine ? 48 : 36,
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: dragging ? 4 : 2.5,
               padding: EdgeInsets.zero,
-              activeTrackColor: Colors.white.withValues(alpha: .9),
-              thumbColor: Colors.white,
+              activeTrackColor: trackColor.withValues(alpha: .9),
+              thumbColor: trackColor,
               inactiveTrackColor: Colors.white.withValues(alpha: .2),
               secondaryActiveTrackColor: Colors.white.withValues(alpha: .35),
               thumbShape: RoundSliderThumbShape(

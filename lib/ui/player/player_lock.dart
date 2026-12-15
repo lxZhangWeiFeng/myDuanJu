@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/player/android_player_chrome.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 
@@ -12,14 +15,25 @@ class PlayerLockButton extends StatelessWidget {
     required this.locked,
     required this.onPressed,
     this.size = 44,
+    this.cineGlass = false,
   });
   final bool locked;
   final VoidCallback onPressed;
   final double size;
+  final bool cineGlass;
 
   @override
   Widget build(BuildContext context) {
     final label = locked ? tr('解锁') : tr('锁定');
+    if (cineGlass && isAndroidUi(context)) {
+      return AndroidPlayerAction(
+        icon: locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+        label: label,
+        size: size < 48 ? 48 : size,
+        haptic: CineHaptic.none,
+        onPressed: onPressed,
+      );
+    }
     return Semantics(
       label: label,
       button: true,
@@ -57,8 +71,10 @@ class PlayerLockOverlay extends StatefulWidget {
     required this.onBlocked,
     required this.alignments,
     this.padding = EdgeInsets.zero,
+    this.cineGlass = false,
   });
   final bool locked;
+  final bool cineGlass;
   final VoidCallback onUnlock;
   final VoidCallback onBlocked;
   final List<AlignmentGeometry> alignments;
@@ -124,6 +140,12 @@ class PlayerLockOverlayState extends State<PlayerLockOverlay> {
   @override
   Widget build(BuildContext context) {
     if (!widget.locked) return const SizedBox.shrink();
+    final cine = widget.cineGlass && isAndroidUi(context);
+    final unlock = PlayerLockButton(
+      locked: true,
+      onPressed: widget.onUnlock,
+      cineGlass: cine,
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -142,10 +164,15 @@ class PlayerLockOverlayState extends State<PlayerLockOverlay> {
                       opacity: _shown ? 1 : 0,
                       duration: Motion.of(context, Motion.medium),
                       curve: Motion.standard,
-                      child: PlayerLockButton(
-                        locked: true,
-                        onPressed: widget.onUnlock,
-                      ),
+                      child: cine
+                          ? ExcludeFocus(
+                              excluding: !_shown,
+                              child: ExcludeSemantics(
+                                excluding: !_shown,
+                                child: unlock,
+                              ),
+                            )
+                          : unlock,
                     ),
                   ),
                 ),

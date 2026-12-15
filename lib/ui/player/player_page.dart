@@ -9,15 +9,20 @@ import '../../desktop_player_bindings.dart';
 import '../../models.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
+import '../android/components/cine_cards.dart';
+import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
+import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
+import 'playback_sheets.dart';
 import 'player_surface.dart';
+import 'portrait_player_page.dart' show EpisodeSheet, SeasonSheet;
 import 'player_input.dart';
 import 'window_fullscreen.dart';
 
@@ -171,6 +176,42 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openTabletEpisodes() => showPlayerSheet(
+    context,
+    (_) => EpisodeSheet(
+      session: _playback,
+      onSeasons: () => unawaited(_openTabletSeasons()),
+      canDownload: _canDownload,
+      onDownload: (indexes) => unawaited(
+        downloadEpisodes(context, widget.store, _playback.detail, [
+          for (final index in indexes) _episodes[index],
+        ]),
+      ),
+    ),
+  );
+
+  Future<void> _openTabletSeasons() async {
+    DramaSeason? selected;
+    await showPlayerSheet(
+      context,
+      fitContent: true,
+      (_) => SeasonSheet(
+        session: _playback,
+        onSeason: (season) => selected = season,
+      ),
+    );
+    if (!mounted) return;
+    if (selected case final season?) {
+      if (!_playback.switchingSeason &&
+          !await _playback.playSeason(season) &&
+          mounted) {
+        _say(tr('{0}切换失败，请稍后重试', [season.label]));
+      }
+    } else {
+      await _openTabletEpisodes();
+    }
+  }
+
   void _say(String text) {
     _hintTimer?.cancel();
     _hint.value = text;
@@ -271,7 +312,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark
+    final cine = isAndroidPadUi(context);
+    final panel = _roomy && (!_wide || _selecting);
+    final dark = cine
+        ? androidPlayerTheme(context)
+        : theme.brightness == Brightness.dark
         ? theme
         : AppTheme.build(
             theme.colorScheme.primary,
@@ -282,7 +327,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       data: dark,
       child: ClipRRect(
         key: _surfaceKey,
-        borderRadius: BorderRadius.circular(_filled ? 0 : 16),
+        borderRadius: _filled
+            ? BorderRadius.zero
+            : cine
+            ? playerPanelRadius
+            : BorderRadius.circular(16),
         child: ColoredBox(
           color: Colors.black,
           child: PlayerSurface(
@@ -296,13 +345,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             onWheel: (event) => _inputs.wheel(event, context),
             onPointerDown: (event) => _inputs.pointerDown(event, context),
             onMiniWindow: widget.onMiniWindow,
+            onEpisodes: cine && (_filled || !panel)
+                ? _openTabletEpisodes
+                : null,
             onSurface: _focus.requestFocus,
             onSay: _say,
           ),
         ),
       ),
     );
-    final panel = _roomy && (!_wide || _selecting);
     return PopScope(
       canPop: !_playback.locked && !_fullscreen && !_selecting && !_wide,
       onPopInvokedWithResult: (didPop, _) {
@@ -320,7 +371,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                     listenable: _playback,
                     builder: (context, _) => Column(
                       children: [
-                        _header(),
+                        cine ? _androidHeader(dark, panel: panel) : _header(),
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -332,7 +383,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                   const SizedBox(width: 16),
                                   SizedBox(
                                     width: _panelWidth,
-                                    child: _panel(),
+                                    child: cine
+                                        ? _androidPanel(dark)
+                                        : _panel(),
                                   ),
                                 ],
                               ],
@@ -344,6 +397,94 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                   ),
                 ),
         ),
+      ),
+    );
+  }
+
+  Widget _androidHeader(ThemeData dark, {required bool panel}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+    child: Theme(
+      data: dark,
+      child: AndroidPlayerGlass(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          spacing: 6,
+          children: [
+            AndroidPlayerAction(
+              icon: Icons.arrow_back_rounded,
+              label: tr('返回'),
+              glass: false,
+              onPressed: _back,
+            ),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  '${_drama.title} · ${_playback.episode.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AndroidDesign.of(
+                    context,
+                  ).sectionTitle.copyWith(color: Colors.white),
+                ),
+              ),
+            ),
+            AndroidPlayerFollowAction(
+              store: widget.store,
+              drama: _drama,
+              onToggled: _focus.requestFocus,
+              glass: false,
+            ),
+            if (!_selecting && _canDownload && panel)
+              AndroidPlayerAction(
+                icon: Icons.download_rounded,
+                label: tr('下载选集'),
+                glass: false,
+                onPressed: _startSelection,
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _androidPanel(ThemeData dark) {
+    final all = _selected.length == _episodes.length;
+    return CineGroupedCard(
+      padding: EdgeInsets.zero,
+      borderRadius: playerPanelRadius,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: CineSectionHeader(
+              title: _selecting ? tr('下载选集') : tr('选集'),
+              count: _episodes.length,
+            ),
+          ),
+          Expanded(child: _episodeList(cine: true)),
+          if (_selecting)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Theme(
+                data: dark,
+                child: AndroidPlayerBatchBar(
+                  count: _selected.length,
+                  all: all,
+                  onCancel: _endSelection,
+                  onToggleAll: () => setState(() {
+                    all
+                        ? _selected.clear()
+                        : _selected.addAll(
+                            List.generate(_episodes.length, (i) => i),
+                          );
+                  }),
+                  onDownload: _selected.isEmpty ? null : _download,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -431,8 +572,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _episodeList() => EpisodeGrid(
+  Widget _episodeList({bool cine = false}) => EpisodeGrid(
     episodes: _episodes,
+    cineGlass: cine,
+    touch: cine,
     current: _playback.index,
     selecting: _selecting,
     selected: _selected,

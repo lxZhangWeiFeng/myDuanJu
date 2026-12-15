@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
+import '../android/player/android_player_episode_cell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 
@@ -24,11 +26,13 @@ class EpisodeGrid extends StatefulWidget {
     required this.onSelectionChanged,
     required this.onPick,
     this.touch = false,
+    this.cineGlass = false,
     this.header,
     this.downloaded = const {},
     this.downloading = const {},
     this.minCellWidth,
     this.inset = 16,
+    this.bottomPadding,
   });
   final List<Episode> episodes;
   final int current;
@@ -37,11 +41,13 @@ class EpisodeGrid extends StatefulWidget {
   final VoidCallback onSelectionChanged;
   final ValueChanged<int> onPick;
   final bool touch;
+  final bool cineGlass;
   final Widget? header;
   final Set<int> downloaded;
   final Set<int> downloading;
   final double? minCellWidth;
   final double inset;
+  final double? bottomPadding;
 
   @override
   State<EpisodeGrid> createState() => _EpisodeGridState();
@@ -169,10 +175,13 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   double _edgeSpeed(double y) {
     const zone = 64.0;
+    final bottomEdge = widget.bottomPadding == null
+        ? _gridHeight - zone
+        : max(zone, _gridHeight - widget.bottomPadding! - zone);
     final depth = y < zone
         ? y - zone
-        : y > _gridHeight - zone
-        ? y - (_gridHeight - zone)
+        : y > bottomEdge
+        ? y - bottomEdge
         : 0.0;
     if (depth == 0) return 0;
     final t = (depth.abs() / zone).clamp(0.0, 2.0) / 2;
@@ -235,8 +244,10 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       );
       final bottomInset = MediaQuery.paddingOf(context).bottom;
       final named = episodesNamed(_episodes);
+      final cineGlass = widget.cineGlass && isAndroidUi(context);
       final available = _gridWidth - widget.inset * 2;
-      _columns = switch (widget.minCellWidth) {
+      _columns = switch (widget.minCellWidth ?? (cineGlass ? 52.0 : null)) {
+        _ when cineGlass && named => 1,
         null when named => 1,
         null => 5,
         final minimum => max(
@@ -270,27 +281,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                 )
                   Expanded(
                     child: index < _episodes.length
-                        ? _EpisodeCell(
-                            episode: _episodes[index],
-                            named: named,
-                            current: index == widget.current,
-                            watched: index < widget.current,
-                            selected: selecting
-                                ? _selected.contains(index)
-                                : null,
-                            marker: widget.downloaded.contains(index)
-                                ? Icons.check_rounded
-                                : widget.downloading.contains(index)
-                                ? Icons.arrow_downward_rounded
-                                : null,
-                            onPressed: _locked(index)
-                                ? null
-                                : !selecting
-                                ? () => widget.onPick(index)
-                                : widget.touch
-                                ? () => _toggle(index)
-                                : null,
-                          )
+                        ? _cell(index, named: named, cineGlass: cineGlass)
                         : const SizedBox.shrink(),
                   ),
               ],
@@ -310,7 +301,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
               widget.inset,
               _listTop,
               widget.inset,
-              16 + bottomInset,
+              widget.bottomPadding ?? (16 + bottomInset),
             ),
             sliver: rows,
           ),
@@ -343,6 +334,44 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       );
     },
   );
+
+  Widget _cell(int index, {required bool named, required bool cineGlass}) {
+    final episode = _episodes[index];
+    final current = index == widget.current;
+    final selected = widget.selecting ? _selected.contains(index) : null;
+    final marker = widget.downloaded.contains(index)
+        ? Icons.check_rounded
+        : widget.downloading.contains(index)
+        ? Icons.arrow_downward_rounded
+        : null;
+    final onPressed = _locked(index)
+        ? null
+        : !widget.selecting
+        ? () => widget.onPick(index)
+        : widget.touch
+        ? () => _toggle(index)
+        : null;
+    final watched = index < widget.current;
+    return cineGlass
+        ? AndroidPlayerEpisodeCell(
+            episode: episode,
+            named: named,
+            current: current,
+            watched: watched,
+            selected: selected,
+            marker: marker,
+            onPressed: onPressed,
+          )
+        : _EpisodeCell(
+            episode: episode,
+            named: named,
+            current: current,
+            watched: watched,
+            selected: selected,
+            marker: marker,
+            onPressed: onPressed,
+          );
+  }
 }
 
 class _EpisodeCell extends StatelessWidget {

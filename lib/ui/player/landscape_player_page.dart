@@ -12,9 +12,14 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/pages/android_season_strip.dart';
+import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
+import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -416,6 +421,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   Widget build(BuildContext context) {
     final full = MediaQuery.orientationOf(context) == Orientation.landscape;
     final theme = Theme.of(context);
+    final cine = isAndroidUi(context);
     final dark = playerTheme(context);
     final video = Theme(
       data: dark,
@@ -449,7 +455,23 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                           height: MediaQuery.paddingOf(context).top,
                         ),
                       ),
-                      AspectRatio(aspectRatio: 16 / 9, child: video),
+                      if (cine)
+                        SafeArea(
+                          top: false,
+                          bottom: false,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                            child: ClipRRect(
+                              borderRadius: playerPanelRadius,
+                              child: AspectRatio(
+                                aspectRatio: 16 / 9,
+                                child: video,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        AspectRatio(aspectRatio: 16 / 9, child: video),
                       Expanded(child: _details(context)),
                     ],
                   ),
@@ -482,8 +504,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final session = _session;
     final locked = session.locked;
     final visible = !locked && (_visible || _pinned);
+    final cine = isAndroidUi(context);
     final sidePanel = switch (_panel) {
-      final panel? when full && _sidePanel(panel) => _panelBody(context, panel),
+      final panel? when !cine && full && _sidePanel(panel) => _panelBody(
+        context,
+        panel,
+      ),
       _ => null,
     };
     if (sidePanel != null && !_sidePanelShown) _sidePanelMount++;
@@ -507,6 +533,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         SwipeControls(
           session: session,
+          cineGlass: cine,
           enabled: !locked,
           levels: full && session.store.playbackPreferences.swipeLevels,
           episodes: full && session.store.playbackPreferences.swipeEpisodes,
@@ -526,21 +553,34 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         FadePresence(
           duration: Motion.medium,
           child: session.ready && !session.awaitingFirstFrame && session.stalled
-              ? const IgnorePointer(
-                  child: Center(child: CircularProgressIndicator()),
-                )
+              ? cine
+                    ? AndroidPlayerLoading(session: session, buffering: true)
+                    : const IgnorePointer(
+                        child: Center(child: CircularProgressIndicator()),
+                      )
               : null,
         ),
         FadePresence(
           duration: Motion.short,
           child: session.loading || session.awaitingFirstFrame
-              ? PlaybackLoading(session: session)
+              ? cine
+                    ? AndroidPlayerLoading(session: session)
+                    : PlaybackLoading(session: session)
               : null,
         ),
         FadePresence(
           duration: Motion.medium,
           child: switch (session.error) {
-            final error? => PlaybackFailure(session: session, error: error),
+            final error? =>
+              cine
+                  ? Padding(
+                      padding: EdgeInsets.only(top: 56, bottom: full ? 108 : 0),
+                      child: AndroidPlayerFailure(
+                        session: session,
+                        error: error,
+                      ),
+                    )
+                  : PlaybackFailure(session: session, error: error),
             null => null,
           },
         ),
@@ -568,7 +608,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               curve: Motion.standard,
               child: Listener(
                 onPointerDown: (_) => _scheduleHide(),
-                child: full
+                child: cine
+                    ? ExcludeFocus(
+                        excluding: !visible || _panel != null,
+                        child: ExcludeSemantics(
+                          excluding: !visible || _panel != null,
+                          child: _androidControls(
+                            context,
+                            full: full,
+                            visible: visible,
+                          ),
+                        ),
+                      )
+                    : full
                     ? _fullControls(context, visible)
                     : _miniControls(context, visible),
               ),
@@ -604,38 +656,50 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             left: 12,
             right: 12,
             bottom: full ? 120 : 64,
-            child: _saveWarning(warning),
+            child: cine
+                ? AndroidPlayerSaveWarning(
+                    message: warning,
+                    retry: session.saveProgress,
+                  )
+                : _saveWarning(warning),
           ),
-        Positioned.fill(
-          child: FadePresence(
-            child: switch (_panel) {
-              final panel? when full => GestureDetector(
-                onTap: _closePanel,
-                child: ColoredBox(
-                  color: _sidePanel(panel)
-                      ? const Color(0x4D000000)
-                      : Colors.transparent,
+        if (cine && full)
+          AndroidPlayerDrawer(
+            onClose: _closePanel,
+            child: _panel == null ? null : _androidPanel(_panel!),
+          ),
+        if (!cine)
+          Positioned.fill(
+            child: FadePresence(
+              child: switch (_panel) {
+                final panel? when full => GestureDetector(
+                  onTap: _closePanel,
+                  child: ColoredBox(
+                    color: _sidePanel(panel)
+                        ? const Color(0x4D000000)
+                        : Colors.transparent,
+                  ),
                 ),
-              ),
-              _ => null,
-            },
+                _ => null,
+              },
+            ),
           ),
-        ),
-        Positioned(
-          top: 0,
-          right: 0,
-          bottom: 0,
-          width: 360,
-          child: FadePresence(
-            // A fresh key on every show keeps reopen-during-fade from reusing
-            // the closing panel's state, matching the old unmount behavior.
-            key: ValueKey(_sidePanelMount),
-            duration: Motion.long,
-            slideFrom: const Offset(1, 0),
-            child: sidePanel,
+        if (!cine)
+          Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: 360,
+            child: FadePresence(
+              // A fresh key on every show keeps reopen-during-fade from reusing
+              // the closing panel's state, matching the old unmount behavior.
+              key: ValueKey(_sidePanelMount),
+              duration: Motion.long,
+              slideFrom: const Offset(1, 0),
+              child: sidePanel,
+            ),
           ),
-        ),
-        if (_panel case final panel? when full)
+        if (_panel case final panel? when full && !cine)
           if (!_sidePanel(panel))
             Positioned(
               left: 0,
@@ -656,29 +720,32 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               : IgnorePointer(
                   child: Align(
                     alignment: const Alignment(0, -.5),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: .72),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        _hint,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
+                    child: cine
+                        ? AndroidPlayerHud(child: Text(_hint))
+                        : Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: .72),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              _hint,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
                   ),
                 ),
         ),
         PlayerLockOverlay(
           key: _lockOverlayKey,
           locked: locked,
+          cineGlass: cine,
           alignments: [Alignment.centerLeft, Alignment.centerRight],
           padding: EdgeInsets.only(
             left: full
@@ -697,6 +764,308 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   bool _sidePanel(_Panel panel) =>
       panel == _Panel.episodes || panel == _Panel.settings;
+
+  Widget _androidControls(
+    BuildContext context, {
+    required bool full,
+    required bool visible,
+  }) {
+    final session = _session;
+    final preferences = session.store.playbackPreferences;
+    final padding = MediaQuery.viewPaddingOf(context);
+    final inset = full ? 12.0 : 6.0;
+    final left = full ? math.max(padding.left, inset) : inset;
+    final right = full ? math.max(padding.right, inset) : inset;
+    final top = full ? math.max(padding.top, inset) : 6.0;
+    final bottom = full ? math.max(padding.bottom, inset) : 6.0;
+    final playing = !session.paused;
+    final danmaku = session.danmakuEnabled;
+    final fullscreen = AndroidPlayerAction(
+      icon: full ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+      label: full ? tr('退出全屏') : tr('全屏'),
+      glass: false,
+      onPressed: full
+          ? () => _rotate(true)
+          : widget.onFullscreen ?? () => _rotate(false),
+    );
+    final danmakuControl = AndroidPlayerAction(
+      icon: danmaku ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
+      label: danmaku ? tr('关闭弹幕') : tr('打开弹幕'),
+      selected: danmaku,
+      glass: false,
+      haptic: CineHaptic.selection,
+      onPressed: () => _change(session.toggleDanmaku),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 110,
+          child: AndroidPlayerShade(top: true),
+        ),
+        const Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 148,
+          child: AndroidPlayerShade(),
+        ),
+        if (full)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.only(left: left),
+              child: PlayerLockButton(
+                locked: false,
+                onPressed: _lock,
+                cineGlass: true,
+              ),
+            ),
+          ),
+        Positioned(
+          left: left,
+          right: right,
+          top: top,
+          height: 48,
+          child: AndroidPlayerGlass(
+            radius: playerPillRadius,
+            child: Row(
+              children: [
+                AndroidPlayerAction(
+                  icon: Icons.arrow_back_rounded,
+                  label: full ? tr('退出全屏') : tr('返回'),
+                  glass: false,
+                  onPressed: full
+                      ? () => _rotate(true)
+                      : () => unawaited(Navigator.maybePop(context)),
+                ),
+                if (PlayerHomeButton.available(context))
+                  const PlayerHomeButton(),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    '${session.detail.drama.title} · ${session.episode.label}',
+                    maxLines: full ? 2 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: playerStatusStyle,
+                  ),
+                ),
+                if (full)
+                  Flexible(
+                    flex: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 8,
+                          children: [
+                            if (preferences.showNetworkSpeed)
+                              NetworkSpeedText(
+                                session: session,
+                                active: visible,
+                                style: playerStatusStyle,
+                              ),
+                            _FullSystemStatus(
+                              active: visible,
+                              showClock: preferences.showClock,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (full)
+                  AndroidPlayerFollowAction(
+                    store: widget.store,
+                    drama: session.detail.drama,
+                    glass: false,
+                  ),
+                if (widget.onMiniWindow case final onMiniWindow?)
+                  AndroidPlayerAction(
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    label: tr('小窗'),
+                    glass: false,
+                    onPressed: onMiniWindow,
+                  ),
+                if (!full && session.error != null) fullscreen,
+                AndroidPlayerAction(
+                  icon: Icons.settings_rounded,
+                  label: tr('播放设置'),
+                  glass: false,
+                  onPressed: full
+                      ? () => _openPanel(_Panel.settings)
+                      : _openSettings,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (full || session.error == null)
+          Positioned(
+            left: left,
+            right: right,
+            bottom: bottom,
+            child: AndroidPlayerTransportDock(
+              progress: _progress(
+                context,
+                thumb: full ? 8 : 6,
+                active: visible,
+              ),
+              clock: _clock(13, active: visible),
+              pinned: fullscreen,
+              leading: [
+                if (full)
+                  AndroidPlayerAction(
+                    icon: Icons.skip_previous_rounded,
+                    label: tr('上一集'),
+                    glass: false,
+                    onPressed: session.hasPrevious
+                        ? () => unawaited(session.previous())
+                        : null,
+                  ),
+                AndroidPlayerAction(
+                  icon: playing
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  label: playing ? tr('暂停') : tr('播放'),
+                  iconSize: 28,
+                  emphasized: session.ready,
+                  glass: false,
+                  onPressed: session.ready ? session.togglePlayback : null,
+                ),
+                if (full)
+                  AndroidPlayerAction(
+                    icon: Icons.skip_next_rounded,
+                    label: tr('下一集'),
+                    glass: false,
+                    onPressed: session.hasNext
+                        ? () => unawaited(session.next())
+                        : null,
+                  ),
+              ],
+              trailing: [
+                if (session.danmakuSupported) danmakuControl,
+                if (full) ...[
+                  AndroidPlayerAction(
+                    icon: Icons.playlist_play_rounded,
+                    label: tr('选集'),
+                    glass: false,
+                    onPressed: () => _openPanel(_Panel.episodes),
+                  ),
+                  AndroidPlayerAction(
+                    label: tr('清晰度'),
+                    text: session.qualityLabel,
+                    glass: false,
+                    onPressed: session.ready && !session.local
+                        ? () => _openPanel(_Panel.quality)
+                        : null,
+                  ),
+                  AndroidPlayerAction(
+                    label: tr('倍速'),
+                    text: '${session.speed}x',
+                    glass: false,
+                    onPressed: session.ready
+                        ? () => _openPanel(_Panel.speed)
+                        : null,
+                  ),
+                  AndroidPlayerAction(
+                    icon: Icons.aspect_ratio_rounded,
+                    label: tr('画面比例 · {0}', [session.videoFit.label]),
+                    selected: session.videoFit != VideoFit.auto,
+                    glass: false,
+                    onPressed: () => _openPanel(_Panel.fit),
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _androidPanel(_Panel panel) {
+    final session = _session;
+    final title = switch (panel) {
+      _Panel.episodes => tr('选集'),
+      _Panel.settings => tr('播放设置'),
+      _Panel.speed => tr('倍速'),
+      _Panel.quality => tr('清晰度'),
+      _Panel.fit => tr('画面比例'),
+    };
+    void choose(Future<void> Function() change) {
+      _closePanel();
+      unawaited(_change(change));
+    }
+
+    return Column(
+      key: ValueKey(panel),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AndroidPlayerHeader(
+          title: title,
+          subtitle: panel == _Panel.episodes
+              ? tr('共 {0} 集', [session.detail.episodes.length])
+              : null,
+          onClose: _closePanel,
+        ),
+        Expanded(
+          child: switch (panel) {
+            _Panel.episodes => EpisodeGrid(
+              episodes: session.detail.episodes,
+              current: session.index,
+              selecting: false,
+              selected: const {},
+              touch: true,
+              cineGlass: true,
+              onSelectionChanged: () {},
+              onPick: (index) {
+                _closePanel();
+                if (index != session.index) unawaited(session.play(index));
+              },
+            ),
+            _Panel.settings => PlaybackSettingsList(
+              session: session,
+              onFailure: _saveFailed,
+              onCast: () {
+                _closePanel();
+                unawaited(startCast(context, session));
+              },
+              onMiniWindow: widget.onMiniWindow == null
+                  ? null
+                  : () {
+                      _closePanel();
+                      widget.onMiniWindow!();
+                    },
+            ),
+            _Panel.speed => AndroidPlayerChoices<double>(
+              values: playbackSpeeds.reversed.toList(),
+              selected: session.speed,
+              label: (value) => '${value}x',
+              onSelected: (value) => choose(() => session.setSpeed(value)),
+            ),
+            _Panel.quality => AndroidPlayerChoices<int>(
+              values: [...session.qualities, 0],
+              selected: session.quality,
+              label: (value) => value == 0 ? tr('自动') : '${value}P',
+              onSelected: (value) => choose(() => session.setQuality(value)),
+            ),
+            _Panel.fit => AndroidPlayerChoices<VideoFit>(
+              values: VideoFit.values,
+              selected: session.videoFit,
+              label: (value) => value.label,
+              onSelected: (value) => choose(() => session.setVideoFit(value)),
+            ),
+          },
+        ),
+      ],
+    );
+  }
 
   Widget _miniControls(BuildContext context, bool visible) {
     final session = _session;
@@ -1166,13 +1535,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     },
   );
 
-  Widget _seekBubble(double value) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    decoration: BoxDecoration(
-      color: Colors.black.withValues(alpha: .58),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Text.rich(
+  Widget _seekBubble(double value) {
+    final content = Text.rich(
       TextSpan(
         text: formatClock(Duration(milliseconds: value.round())),
         children: [
@@ -1188,8 +1552,18 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         fontWeight: FontWeight.w700,
         fontFeatures: [FontFeature.tabularFigures()],
       ),
-    ),
-  );
+    );
+    return isAndroidUi(context)
+        ? AndroidPlayerHud(child: content)
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: .58),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: content,
+          );
+  }
 
   Widget _streakBadge(bool full) {
     final forward = _streak > 0;
@@ -1198,42 +1572,40 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       0,
       state.duration.inMilliseconds,
     );
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        Icon(
+          forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+          size: 20,
+          color: Colors.white,
+        ),
+        Text(
+          '${tr('{0} {1} 秒', [forward ? tr('快进') : tr('快退'), _streak.abs() * 10])} · ${formatClock(Duration(milliseconds: target))}',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
     return IgnorePointer(
       child: Align(
         alignment: Alignment(forward ? .75 : -.75, 0),
-        child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: .55),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Icon(
-                forward
-                    ? Icons.fast_forward_rounded
-                    : Icons.fast_rewind_rounded,
-                size: 20,
-                color: Colors.white,
-              ),
-              Text(
-                '${tr('{0} {1} 秒', [
-                  forward ? tr('快进') : tr('快退'),
-                  _streak.abs() * 10,
-                ])} · ${formatClock(Duration(milliseconds: target))}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()],
+        child: isAndroidUi(context)
+            ? AndroidPlayerHud(child: content)
+            : Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: .55),
+                  borderRadius: BorderRadius.circular(20),
                 ),
+                child: content,
               ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1261,6 +1633,23 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
       ],
     );
+    void unlockBoost() {
+      unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+      _session.setBoostLocked(false);
+      _say(tr('已恢复原倍速'));
+    }
+
+    if (isAndroidUi(context)) {
+      return locked
+          ? AndroidPlayerAction(
+              icon: Icons.lock_rounded,
+              label: tr('{0} 已锁定 · 点击取消', [boost]),
+              text: tr('{0} 已锁定 · 点击取消', [boost]),
+              haptic: CineHaptic.none,
+              onPressed: unlockBoost,
+            )
+          : AndroidPlayerHud(child: content);
+    }
     if (!locked) {
       return Container(
         height: 32,
@@ -1279,11 +1668,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
-          unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
-          _session.setBoostLocked(false);
-          _say(tr('已恢复原倍速'));
-        },
+        onTap: unlockBoost,
         child: SizedBox(
           height: 34,
           child: Padding(
@@ -1466,55 +1851,85 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   Widget _details(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final cine = isAndroidUi(context);
     return SafeArea(
       top: false,
       child: Column(
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: colors.outlineVariant)),
-            ),
-            child: SizedBox(
-              height: 48,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (index, label) in [tr('简介'), tr('选集')].indexed)
-                        Expanded(child: _tabButton(context, index, label)),
-                    ],
+          if (cine)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: CineSegmentedControl<int>(
+                segments: [
+                  CineSegment(
+                    value: 0,
+                    label: tr('简介'),
+                    icon: Icons.notes_rounded,
                   ),
-                  IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _tabs.animation!,
-                      builder: (context, child) => Align(
-                        alignment: Alignment(_tabs.animation!.value * 2 - 1, 1),
-                        child: child,
-                      ),
-                      child: FractionallySizedBox(
-                        widthFactor: .5,
-                        child: Center(
-                          heightFactor: 1,
-                          child: Container(
-                            width: 32,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: colors.primary,
-                              borderRadius: const BorderRadius.vertical(
-                                top: Radius.circular(3),
+                  CineSegment(
+                    value: 1,
+                    label: tr('选集'),
+                    icon: Icons.playlist_play_rounded,
+                  ),
+                ],
+                value: _tabs.index,
+                onChanged: _changeTab,
+              ),
+            )
+          else
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: colors.outlineVariant),
+                ),
+              ),
+              child: SizedBox(
+                height: 48,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (index, label) in [
+                          tr('简介'),
+                          tr('选集'),
+                        ].indexed)
+                          Expanded(child: _tabButton(context, index, label)),
+                      ],
+                    ),
+                    IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _tabs.animation!,
+                        builder: (context, child) => Align(
+                          alignment: Alignment(
+                            _tabs.animation!.value * 2 - 1,
+                            1,
+                          ),
+                          child: child,
+                        ),
+                        child: FractionallySizedBox(
+                          widthFactor: .5,
+                          child: Center(
+                            heightFactor: 1,
+                            child: Container(
+                              width: 32,
+                              height: 3,
+                              decoration: BoxDecoration(
+                                color: colors.primary,
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(3),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
           Expanded(
             child: TabBarView(
               controller: _tabs,
@@ -1533,14 +1948,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     return Semantics(
       selected: selected,
       child: InkWell(
-        onTap: () {
-          if (_selecting) _select(false);
-          _tabs.animateTo(
-            index,
-            duration: Motion.of(context, Motion.long),
-            curve: Motion.standard,
-          );
-        },
+        onTap: () => _changeTab(index),
         child: Center(
           child: Text(
             label,
@@ -1555,6 +1963,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
   }
 
+  void _changeTab(int index) {
+    if (_selecting) _select(false);
+    _tabs.animateTo(
+      index,
+      duration: Motion.of(context, Motion.long),
+      curve: Motion.standard,
+    );
+  }
+
   Widget _intro(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final session = _session;
@@ -1566,6 +1983,58 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       if (drama.category.isNotEmpty) drama.category,
     ];
     final description = drama.description.trim();
+    if (isAndroidUi(context)) {
+      final design = AndroidDesign.of(context);
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+        children: [
+          CineGroupedCard(
+            borderRadius: playerPanelRadius,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(drama.title, style: design.pageTitle),
+                      ),
+                    ),
+                    AndroidPlayerFollowAction(
+                      store: widget.store,
+                      drama: drama,
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [for (final item in meta) CineBadge(label: item)],
+                ),
+                Text(
+                  description.isEmpty ? tr('暂无简介') : description,
+                  style: design.body,
+                ),
+              ],
+            ),
+          ),
+          if (session.detail.seasons.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: AndroidSeasonStrip(
+                seasons: session.detail.seasons,
+                current: drama.id,
+                store: widget.store,
+                currentStatus: tr('正在播放'),
+                onSelected: (season) => unawaited(_playSeason(season)),
+              ),
+            ),
+        ],
+      );
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
@@ -1643,6 +2112,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final episodes = session.detail.episodes;
     final drama = session.detail.drama;
     final all = _selected.length == episodes.length;
+    final cine = isAndroidUi(context);
+    void toggleAll() => setState(() {
+      all
+          ? _selected.clear()
+          : _selected.addAll(List.generate(episodes.length, (i) => i));
+    });
     final status = drama.releaseLabel == tr('状态未知')
         ? ''
         : '${drama.releaseLabel} · ';
@@ -1663,11 +2138,18 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               ),
             ),
             if (_canDownload && !_selecting)
-              IconButton(
-                onPressed: () => _select(true),
-                icon: const Icon(Icons.download_rounded),
-                tooltip: tr('下载选集'),
-              ),
+              if (cine)
+                AndroidPlayerAction(
+                  icon: Icons.download_rounded,
+                  label: tr('下载选集'),
+                  onPressed: () => _select(true),
+                )
+              else
+                IconButton(
+                  onPressed: () => _select(true),
+                  icon: const Icon(Icons.download_rounded),
+                  tooltip: tr('下载选集'),
+                ),
           ],
         ),
       ),
@@ -1682,6 +2164,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             selecting: _selecting,
             selected: _selected,
             touch: true,
+            cineGlass: cine,
             onSelectionChanged: () => setState(() {}),
             onPick: (index) {
               if (index != session.index) unawaited(session.play(index));
@@ -1691,31 +2174,33 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         if (_selecting)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: () => _select(false),
-                  child: Text(tr('取消')),
-                ),
-                TextButton(
-                  onPressed: () => setState(() {
-                    all
-                        ? _selected.clear()
-                        : _selected.addAll(
-                            List.generate(episodes.length, (i) => i),
-                          );
-                  }),
-                  child: Text(all ? tr('取消全选') : tr('全选')),
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: _selected.isEmpty ? null : _download,
-                  icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text(tr('下载')),
-                ),
-              ],
-            ),
+            child: cine
+                ? AndroidPlayerBatchBar(
+                    count: _selected.length,
+                    all: all,
+                    onCancel: () => _select(false),
+                    onToggleAll: toggleAll,
+                    onDownload: _selected.isEmpty ? null : _download,
+                  )
+                : Row(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => _select(false),
+                        child: Text(tr('取消')),
+                      ),
+                      TextButton(
+                        onPressed: toggleAll,
+                        child: Text(all ? tr('取消全选') : tr('全选')),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        onPressed: _selected.isEmpty ? null : _download,
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: Text(tr('下载')),
+                      ),
+                    ],
+                  ),
           ),
       ],
     );

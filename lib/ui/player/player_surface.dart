@@ -11,8 +11,11 @@ import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../../source_account.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../settings/source_account_view.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -48,6 +51,7 @@ class PlayerSurface extends StatefulWidget {
     this.onWheel,
     this.onPointerDown,
     this.onMiniWindow,
+    this.onEpisodes,
     required this.onSurface,
     required this.onSay,
   });
@@ -61,6 +65,7 @@ class PlayerSurface extends StatefulWidget {
   final bool Function(PointerSignalEvent)? onWheel;
   final bool Function(PointerDownEvent)? onPointerDown;
   final VoidCallback? onMiniWindow;
+  final Future<void> Function()? onEpisodes;
   final VoidCallback onSurface;
   final ValueChanged<String> onSay;
 
@@ -87,6 +92,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _visible = true;
   bool _overBar = false;
   bool _pointer = false;
+  bool _tabletSheet = false;
   _Popup? _popup;
   double? _seekValue;
   double? _seekTarget;
@@ -197,6 +203,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       final state = _session.player.state;
       if (!mounted ||
           _overBar ||
+          _tabletSheet ||
           _popup != null ||
           _seekValue != null ||
           !state.playing ||
@@ -421,11 +428,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     try {
       await change();
     } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+      _saveFailed();
     }
+  }
+
+  void _saveFailed() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   @override
@@ -436,6 +447,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       final locked = _session.locked;
       final visible = _controlsVisible;
       final popup = visible ? _popup : null;
+      final cine = isAndroidPadUi(context);
       return MouseRegion(
         onHover: (_) => _movePointer(),
         cursor: visible || _pointer
@@ -465,6 +477,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 onPointerDown: _pointerDown,
                 child: SwipeControls(
                   session: _session,
+                  cineGlass: cine,
                   enabled: widget.fullscreen && !locked,
                   levels: _session.store.playbackPreferences.swipeLevels,
                   episodes: _session.store.playbackPreferences.swipeEpisodes,
@@ -496,24 +509,37 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   _session.ready &&
                       !_session.awaitingFirstFrame &&
                       _session.stalled
-                  ? const IgnorePointer(
-                      child: Center(child: CircularProgressIndicator()),
-                    )
+                  ? cine
+                        ? AndroidPlayerLoading(
+                            session: _session,
+                            buffering: true,
+                          )
+                        : const IgnorePointer(
+                            child: Center(child: CircularProgressIndicator()),
+                          )
                   : null,
             ),
             FadePresence(
               duration: Motion.short,
               child: _session.loading || _session.awaitingFirstFrame
-                  ? PlaybackLoading(session: _session)
+                  ? cine
+                        ? AndroidPlayerLoading(session: _session)
+                        : PlaybackLoading(session: _session)
                   : null,
             ),
             FadePresence(
               duration: Motion.medium,
               child: switch (_session.error) {
-                final error? => PlaybackFailure(
-                  session: _session,
-                  error: error,
-                ),
+                final error? =>
+                  cine
+                      ? Padding(
+                          padding: const EdgeInsets.only(bottom: 112),
+                          child: AndroidPlayerFailure(
+                            session: _session,
+                            error: error,
+                          ),
+                        )
+                      : PlaybackFailure(session: _session, error: error),
                 null => null,
               },
             ),
@@ -532,7 +558,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   child: AnimatedOpacity(
                     opacity: visible ? 1 : 0,
                     duration: state.playing
-                        ? const Duration(milliseconds: 180)
+                        ? cine
+                              ? Motion.of(context, Motion.medium)
+                              : const Duration(milliseconds: 180)
                         : Duration.zero,
                     child: Listener(
                       onPointerDown: widget.touch
@@ -585,6 +613,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             if (_session.saveWarning case final warning?) _saveWarning(warning),
             PlayerLockOverlay(
               locked: locked,
+              cineGlass: cine,
               alignments: [Alignment.centerLeft, Alignment.centerRight],
               padding: const EdgeInsets.only(left: 20, right: 20),
               onUnlock: _unlock,
@@ -598,7 +627,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   Widget _pausedMark(bool shown) => Positioned(
     right: 20,
-    bottom: 92,
+    bottom: isAndroidPadUi(context) ? 128 : 92,
     child: IgnorePointer(
       child: AnimatedOpacity(
         opacity: shown ? 1 : 0,
@@ -608,19 +637,29 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           scale: shown ? 1 : .8,
           duration: Motion.of(context, Motion.short),
           curve: shown ? Motion.enter : Motion.exit,
-          child: Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: .4),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.play_arrow_rounded,
-              size: 42,
-              color: Colors.white.withValues(alpha: .9),
-            ),
-          ),
+          child: isAndroidPadUi(context)
+              ? const SizedBox.square(
+                  dimension: 68,
+                  child: AndroidPlayerGlass(
+                    radius: playerPillRadius,
+                    child: Center(
+                      child: Icon(Icons.play_arrow_rounded, size: 42),
+                    ),
+                  ),
+                )
+              : Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: .4),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    size: 42,
+                    color: Colors.white.withValues(alpha: .9),
+                  ),
+                ),
         ),
       ),
     ),
@@ -628,41 +667,39 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   Widget _streakBadge() {
     final forward = _streak > 0;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        Icon(
+          forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+          size: 20,
+          color: Colors.white,
+        ),
+        Text(
+          tr('{0} {1} 秒', [forward ? tr('快进') : tr('快退'), _streak.abs() * 10]),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
     return IgnorePointer(
       child: Align(
         alignment: Alignment(forward ? .75 : -.75, 0),
-        child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: .5),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Icon(
-                forward
-                    ? Icons.fast_forward_rounded
-                    : Icons.fast_rewind_rounded,
-                size: 20,
-                color: Colors.white,
-              ),
-              Text(
-                tr('{0} {1} 秒', [
-                  forward ? tr('快进') : tr('快退'),
-                  _streak.abs() * 10,
-                ]),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+        child: isAndroidPadUi(context)
+            ? AndroidPlayerHud(child: content)
+            : Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: .5),
+                  borderRadius: BorderRadius.circular(20),
                 ),
+                child: content,
               ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -676,6 +713,61 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
     final colors = Theme.of(context).colorScheme;
+    final slider = SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 4,
+        activeTrackColor: colors.primary,
+        thumbColor: colors.primary,
+        inactiveTrackColor: Colors.white.withValues(alpha: .25),
+        secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+      ),
+      child: ContainedSlider(
+        slider: Slider(
+          value: position,
+          max: max,
+          secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
+            0.0,
+            max,
+          ),
+          semanticFormatterCallback: (value) =>
+              formatClock(Duration(milliseconds: value.round())),
+          onChangeStart: _session.ready && duration > Duration.zero
+              ? (_) {
+                  _hideTimer?.cancel();
+                  _seekTimer?.cancel();
+                  _seekTarget = null;
+                }
+              : null,
+          onChanged: _session.ready && duration > Duration.zero
+              ? (value) => setState(() => _seekValue = value)
+              : null,
+          onChangeEnd: (value) {
+            if (_session.ready && duration > Duration.zero) {
+              _seekTarget = value;
+              _seekTimer?.cancel();
+              _seekTimer = Timer(const Duration(seconds: 2), () {
+                if (mounted) setState(_endSeek);
+              });
+              unawaited(_session.seekTo(Duration(milliseconds: value.round())));
+            } else {
+              setState(_endSeek);
+            }
+            widget.onSurface();
+            _scheduleHide();
+          },
+        ),
+      ),
+    );
+    if (isAndroidPadUi(context)) {
+      return _tabletControls(
+        context,
+        visible: visible,
+        position: position,
+        slider: slider,
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -705,60 +797,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               child: PlayerLockButton(locked: false, onPressed: _lock),
             ),
           ),
-        Positioned(
-          left: 6,
-          right: 6,
-          bottom: 52,
-          height: 28,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              activeTrackColor: colors.primary,
-              thumbColor: colors.primary,
-              inactiveTrackColor: Colors.white.withValues(alpha: .25),
-              secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-            ),
-            child: ContainedSlider(
-              slider: Slider(
-                value: position,
-                max: max,
-                secondaryTrackValue: state.buffer.inMilliseconds
-                    .toDouble()
-                    .clamp(0.0, max),
-                semanticFormatterCallback: (value) =>
-                    formatClock(Duration(milliseconds: value.round())),
-                onChangeStart: _session.ready && duration > Duration.zero
-                    ? (_) {
-                        _hideTimer?.cancel();
-                        _seekTimer?.cancel();
-                        _seekTarget = null;
-                      }
-                    : null,
-                onChanged: _session.ready && duration > Duration.zero
-                    ? (value) => setState(() => _seekValue = value)
-                    : null,
-                onChangeEnd: (value) {
-                  if (_session.ready && duration > Duration.zero) {
-                    _seekTarget = value;
-                    _seekTimer?.cancel();
-                    _seekTimer = Timer(const Duration(seconds: 2), () {
-                      if (mounted) setState(_endSeek);
-                    });
-                    unawaited(
-                      _session.seekTo(Duration(milliseconds: value.round())),
-                    );
-                  } else {
-                    setState(_endSeek);
-                  }
-                  widget.onSurface();
-                  _scheduleHide();
-                },
-              ),
-            ),
-          ),
-        ),
+        Positioned(left: 6, right: 6, bottom: 52, height: 28, child: slider),
         Positioned(
           left: 12,
           right: 12,
@@ -794,6 +833,265 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       ],
     );
   }
+
+  Widget _tabletControls(
+    BuildContext context, {
+    required bool visible,
+    required double position,
+    required Widget slider,
+  }) {
+    final session = _session;
+    final playing = session.player.state.playing;
+    final ready = session.ready;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 164,
+          child: AndroidPlayerShade(),
+        ),
+        if (_lockable)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: PlayerLockButton(
+                locked: false,
+                onPressed: _lock,
+                cineGlass: true,
+              ),
+            ),
+          ),
+        if (widget.fullscreen &&
+            (session.preferences.showClock ||
+                session.preferences.showNetworkSpeed))
+          Positioned(
+            top: 12,
+            right: 12,
+            child: IgnorePointer(
+              child: AndroidPlayerGlass(
+                radius: playerPillRadius,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (session.preferences.showNetworkSpeed)
+                      NetworkSpeedText(
+                        session: session,
+                        style: playerStatusStyle,
+                        active: visible,
+                      ),
+                    if (session.preferences.showClock)
+                      ClockText(style: playerStatusStyle, active: visible),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: AndroidPlayerTransportDock(
+            progress: slider,
+            clock: Text(
+              '${formatClock(Duration(milliseconds: position.round()))} / ${formatClock(session.player.state.duration)}',
+              style: playerStatusStyle,
+            ),
+            pinned: AndroidPlayerAction(
+              icon: widget.fullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+              label: widget.fullscreen ? tr('退出全屏') : tr('全屏'),
+              glass: false,
+              onPressed: widget.onFullscreen,
+            ),
+            leading: [
+              AndroidPlayerAction(
+                icon: Icons.skip_previous_rounded,
+                label: tr('上一集'),
+                glass: false,
+                onPressed: session.hasPrevious
+                    ? () => unawaited(session.previous())
+                    : null,
+              ),
+              AndroidPlayerAction(
+                icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                label: playing ? tr('暂停') : tr('播放'),
+                emphasized: ready,
+                glass: false,
+                iconSize: 28,
+                onPressed: ready ? session.togglePlayback : null,
+              ),
+              AndroidPlayerAction(
+                icon: Icons.skip_next_rounded,
+                label: tr('下一集'),
+                glass: false,
+                onPressed: session.hasNext
+                    ? () => unawaited(session.next())
+                    : null,
+              ),
+            ],
+            trailing: [
+              if (widget.onEpisodes case final onEpisodes?)
+                AndroidPlayerAction(
+                  icon: Icons.playlist_play_rounded,
+                  label: tr('选集'),
+                  glass: false,
+                  onPressed: () => _withTabletSheet(onEpisodes),
+                ),
+              if (session.danmakuSupported)
+                AndroidPlayerAction(
+                  icon: session.danmakuEnabled
+                      ? Icons.subtitles_rounded
+                      : Icons.subtitles_off_rounded,
+                  label: session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
+                  selected: session.danmakuEnabled,
+                  glass: false,
+                  haptic: CineHaptic.selection,
+                  onPressed: () => _change(session.toggleDanmaku),
+                ),
+              AndroidPlayerAction(
+                label: tr('清晰度'),
+                text: session.qualityLabel,
+                glass: false,
+                onPressed: ready && !session.local
+                    ? () => _tabletOptions(_Popup.quality)
+                    : null,
+              ),
+              AndroidPlayerAction(
+                label: tr('倍速'),
+                text: '${session.speed}x',
+                glass: false,
+                onPressed: ready ? () => _tabletOptions(_Popup.speed) : null,
+              ),
+              AndroidPlayerAction(
+                icon: Icons.aspect_ratio_rounded,
+                label: tr('画面比例 · {0}', [session.videoFit.label]),
+                glass: false,
+                selected: session.videoFit != VideoFit.auto,
+                onPressed: () => _tabletOptions(_Popup.fit),
+              ),
+              if (widget.onMiniWindow case final onMiniWindow?)
+                AndroidPlayerAction(
+                  icon: Icons.picture_in_picture_alt_rounded,
+                  label: tr('画中画'),
+                  glass: false,
+                  onPressed: onMiniWindow,
+                ),
+              AndroidPlayerAction(
+                icon: Icons.bedtime_outlined,
+                label: sleepTimerLabel(session),
+                glass: false,
+                selected: session.sleepAt != null || session.sleepAtEpisodeEnd,
+                onPressed: () => _tabletOptions(_Popup.sleep),
+              ),
+              AndroidPlayerAction(
+                icon: Icons.settings_rounded,
+                label: tr('播放设置'),
+                glass: false,
+                onPressed: _tabletSettings,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _withTabletSheet(Future<void> Function() open) async {
+    if (_tabletSheet || _session.locked) return;
+    _tabletSheet = true;
+    _hideTimer?.cancel();
+    try {
+      await open();
+    } finally {
+      _tabletSheet = false;
+      if (mounted) _show();
+    }
+  }
+
+  Future<void> _tabletSettings() => _withTabletSheet(
+    () => showPlayerSheet(
+      context,
+      (context) => PlaybackSettings(
+        session: _session,
+        onFailure: _saveFailed,
+        onMiniWindow: widget.onMiniWindow == null
+            ? null
+            : () {
+                Navigator.pop(context);
+                widget.onMiniWindow!();
+              },
+      ),
+    ),
+  );
+
+  Future<void> _tabletOptions(_Popup popup) => _withTabletSheet(
+    () => showPlayerSheet(context, (context) {
+      final session = _session;
+      final title = switch (popup) {
+        _Popup.quality => tr('清晰度'),
+        _Popup.speed => tr('倍速'),
+        _Popup.fit => tr('画面比例'),
+        _Popup.sleep => sleepTimerLabel(session),
+        _Popup.volume => tr('音量'),
+      };
+      void change(Future<void> Function() apply) {
+        Navigator.pop(context);
+        unawaited(_change(apply));
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AndroidPlayerHeader(
+            title: title,
+            onClose: () => Navigator.pop(context),
+          ),
+          Expanded(
+            child: switch (popup) {
+              _Popup.speed => AndroidPlayerChoices<double>(
+                values: playbackSpeeds.reversed.toList(),
+                selected: session.speed,
+                label: (value) => '${value}x',
+                onSelected: (value) => change(() => session.setSpeed(value)),
+              ),
+              _Popup.quality => AndroidPlayerChoices<int>(
+                values: [...session.qualities, 0],
+                selected: session.quality,
+                label: (value) => value == 0 ? tr('自动') : '${value}P',
+                onSelected: (value) => change(() => session.setQuality(value)),
+              ),
+              _Popup.fit => AndroidPlayerChoices<VideoFit>(
+                values: VideoFit.values,
+                selected: session.videoFit,
+                label: (value) => value.label,
+                onSelected: (value) => change(() => session.setVideoFit(value)),
+              ),
+              _Popup.sleep => AndroidPlayerChoices<SleepChoice>(
+                values: sleepChoices,
+                selected: sleepChoices.firstWhere(
+                  (choice) => choice.selected(session),
+                ),
+                label: (choice) => choice.label,
+                onSelected: (choice) =>
+                    change(() async => choice.apply(session)),
+              ),
+              _Popup.volume => Center(child: _volume(context)),
+            },
+          ),
+        ],
+      );
+    }),
+  );
 
   static const _statusStyle = TextStyle(
     color: Colors.white,
@@ -1191,33 +1489,37 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             : IgnorePointer(
                 child: Align(
                   alignment: const Alignment(0, -.5),
-                  child: AnimatedContainer(
-                    duration: Motion.of(context, Motion.medium),
-                    curve: Motion.standard,
-                    padding: boosting
-                        ? const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          )
-                        : const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
+                  child: isAndroidPadUi(context)
+                      ? AndroidPlayerHud(child: Text(text))
+                      : AnimatedContainer(
+                          duration: Motion.of(context, Motion.medium),
+                          curve: Motion.standard,
+                          padding: boosting
+                              ? const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                )
+                              : const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 10,
+                                ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(
+                              alpha: boosting ? .6 : .72,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              boosting ? 10 : 12,
+                            ),
                           ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(
-                        alpha: boosting ? .6 : .72,
-                      ),
-                      borderRadius: BorderRadius.circular(boosting ? 10 : 12),
-                    ),
-                    child: Text(
-                      text,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: boosting ? 13 : 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
+                          child: Text(
+                            text,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: boosting ? 13 : 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
                 ),
               ),
       );
@@ -1230,28 +1532,39 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     right: 12,
     child: Align(
       alignment: Alignment.topCenter,
-      child: Material(
-        color: const Color(0xE6322424),
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  warning,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+      child: isAndroidPadUi(context)
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: AndroidPlayerSaveWarning(
+                message: warning,
+                retry: _session.saveProgress,
+              ),
+            )
+          : Material(
+              color: const Color(0xE6322424),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        warning,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _session.saveProgress,
+                      child: Text(tr('重试保存')),
+                    ),
+                  ],
                 ),
               ),
-              TextButton(
-                onPressed: _session.saveProgress,
-                child: Text(tr('重试保存')),
-              ),
-            ],
-          ),
-        ),
-      ),
+            ),
     ),
   );
 }
@@ -1310,10 +1623,7 @@ class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
     _cancel();
     if (!widget.active) return;
     final stream = widget.player.stream;
-    final streams = [
-      stream.position,
-      if (widget.listenBuffer) stream.buffer,
-    ];
+    final streams = [stream.position, if (widget.listenBuffer) stream.buffer];
     for (final changes in streams) {
       _subscriptions.add(changes.listen(_onProgress));
     }
@@ -1431,6 +1741,9 @@ class PlaybackFailure extends StatelessWidget {
                         if (await showSourceAccountLogin(
                               context,
                               source: session.detail.drama.source,
+                              playerTheme: isAndroidUi(context)
+                                  ? androidPlayerTheme(context)
+                                  : null,
                             ) !=
                             null) {
                           await session.retry();
