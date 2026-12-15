@@ -4,7 +4,10 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
 import '../../source_organization.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -340,51 +343,90 @@ class _SourceGroupDialogState extends State<SourceGroupDialog> {
 
   void _save() => Navigator.pop(context, _controller.text.trim());
 
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('设置分组')),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final group in ['', ...widget.groups])
-                FocusRing(
-                  radius: 8,
-                  child: ChoiceChip(
-                    label: Text(group.isEmpty ? tr('无分组') : group),
-                    selected: widget.group == group,
-                    onSelected: (_) => Navigator.pop(context, group),
-                  ),
-                ),
-            ],
+  Widget _androidGroupDialog(BuildContext context) => CineDialogPanel(
+    title: tr('设置分组'),
+    body: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final group in ['', ...widget.groups])
+              CineFilterPill(
+                label: group.isEmpty ? tr('无分组') : group,
+                selected: widget.group == group,
+                onPressed: () => Navigator.pop(context, group),
+              ),
+          ],
+        ),
+        FormTextField(
+          controller: _controller,
+          maxLength: sourceGroupNameLimit,
+          decoration: cineFieldDecoration(
+            context,
+            label: tr('新分组名称'),
+            icon: Icons.folder_outlined,
           ),
-          FormTextField(
-            controller: _controller,
-            maxLength: sourceGroupNameLimit,
-            decoration: InputDecoration(labelText: tr('新分组名称')),
-            onSubmitted: (_) => _save(),
-          ),
-        ],
-      ),
+          onSubmitted: (_) => _save(),
+        ),
+      ],
     ),
     actions: [
-      FocusRing(
-        radius: 20,
-        child: TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('取消')),
-        ),
-      ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(onPressed: _save, child: Text(tr('保存'))),
-      ),
+      CineFilterPill(label: tr('取消'), onPressed: () => Navigator.pop(context)),
+      CineActionPill(label: tr('保存'), onPressed: _save),
     ],
   );
+
+  @override
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? _androidGroupDialog(context)
+      : AlertDialog(
+          title: Text(tr('设置分组')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final group in ['', ...widget.groups])
+                      FocusRing(
+                        radius: 8,
+                        child: ChoiceChip(
+                          label: Text(group.isEmpty ? tr('无分组') : group),
+                          selected: widget.group == group,
+                          onSelected: (_) => Navigator.pop(context, group),
+                        ),
+                      ),
+                  ],
+                ),
+                FormTextField(
+                  controller: _controller,
+                  maxLength: sourceGroupNameLimit,
+                  decoration: InputDecoration(labelText: tr('新分组名称')),
+                  onSubmitted: (_) => _save(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('取消')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(onPressed: _save, child: Text(tr('保存'))),
+            ),
+          ],
+        );
 }

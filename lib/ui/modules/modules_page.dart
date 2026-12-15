@@ -15,9 +15,17 @@ import '../../models.dart';
 import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../../source_organization.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_pressable.dart';
+import '../android/components/glass_surface.dart';
 import '../app_scope.dart';
+import '../cover_blur.dart';
 import '../settings/settings_rows.dart';
 import '../settings/source_account_view.dart';
+import '../theme/android_design.dart';
+import '../theme/motion.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -28,6 +36,8 @@ import 'lan_transfer_dialog.dart';
 import 'module_bundle_install.dart';
 import 'module_install.dart';
 import 'module_uninstall.dart';
+
+part '../android/pages/android_modules_page.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -177,6 +187,13 @@ class _ModulesPageState extends State<ModulesPage>
     if (!_tabs.indexIsChanging) setState(() {});
   }
 
+  void _clearAndroidModuleMatches() => setState(_collapsedMatches.clear);
+
+  void _selectAndroidModuleFilter(_InstalledFilter filter) => setState(() {
+    _filter = filter;
+    _collapsedMatches.clear();
+  });
+
   Future<void> _refresh() async {
     try {
       final modules = await _repository.modules();
@@ -242,6 +259,7 @@ class _ModulesPageState extends State<ModulesPage>
     final epoch = _store.profileEpoch;
     final accepted = await showDialog<bool>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => _ModuleDialog(module: module, install: true),
     );
     if (accepted != true ||
@@ -264,6 +282,7 @@ class _ModulesPageState extends State<ModulesPage>
     final epoch = _store.profileEpoch;
     final accepted = await showDialog<bool>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => BatchInstallDialog(
         entries: entries,
         update: update,
@@ -333,6 +352,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _installAddress() async {
     final address = await showDialog<String>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => const _AddressDialog(),
     );
     if (address == null || address.isEmpty) return;
@@ -413,6 +433,7 @@ class _ModulesPageState extends State<ModulesPage>
     final epoch = _store.profileEpoch;
     final group = await showDialog<String>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => SourceGroupDialog(
         group: _store.sourceGroupOf(module.id),
         groups: _store.customSourceGroupNames,
@@ -438,13 +459,20 @@ class _ModulesPageState extends State<ModulesPage>
     if (!_canInstall) return;
     await showDialog<void>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (dialog) => ListenableBuilder(
         listenable: _store,
-        builder: (_, _) => AlertDialog(
-          title: Text(tr('账号管理')),
-          content: Text(module.name),
-          actions: [_accountButton(module), _closeModuleDialog(dialog)],
-        ),
+        builder: (context, _) => isAndroidUi(context)
+            ? CineDialogPanel(
+                title: tr('账号管理'),
+                body: Text(module.name, style: AndroidDesign.of(context).body),
+                actions: [_accountButton(module), _cineModuleClose(dialog)],
+              )
+            : AlertDialog(
+                title: Text(tr('账号管理')),
+                content: Text(module.name),
+                actions: [_accountButton(module), _closeModuleDialog(dialog)],
+              ),
       ),
     );
   }
@@ -479,7 +507,8 @@ class _ModulesPageState extends State<ModulesPage>
         (
           label: tr('模块详情'),
           icon: Icons.info_outline_rounded,
-          run: () => _menu(module, update),
+          run: () =>
+              isAndroidUi(context) ? _details(module) : _menu(module, update),
         ),
       if (manage && update != null)
         (
@@ -498,6 +527,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
+    animationStyle: cineDialogAnimation(context),
     builder: (_) => _ModuleDialog(module: module, install: false),
   );
 
@@ -523,13 +553,24 @@ class _ModulesPageState extends State<ModulesPage>
       ? const EdgeInsets.fromLTRB(24, 8, televisionInset, 27)
       : const EdgeInsets.fromLTRB(16, 8, 16, 24);
 
-  Widget _list(List<Widget> children, {double spacing = 12}) =>
-      ListView.separated(
-        padding: _listPadding,
-        itemCount: children.length,
-        itemBuilder: (_, index) => children[index],
-        separatorBuilder: (_, _) => SizedBox(height: spacing),
-      );
+  Widget _list(
+    List<Widget> children, {
+    double spacing = 12,
+    EdgeInsets? androidPadding,
+    _ModulesTab? tab,
+  }) => ListView.separated(
+    key: androidPadding == null
+        ? null
+        : PageStorageKey(('android-modules', tab)),
+    primary: androidPadding == null ? null : false,
+    keyboardDismissBehavior: androidPadding == null
+        ? null
+        : ScrollViewKeyboardDismissBehavior.onDrag,
+    padding: androidPadding ?? _listPadding,
+    itemCount: children.length,
+    itemBuilder: (_, index) => children[index],
+    separatorBuilder: (_, _) => SizedBox(height: spacing),
+  );
 
   Future<void> _reorder(List<SourceModule> modules, int from, int to) async {
     if (!_canInstall || _moving != null || from == to) return;
@@ -540,42 +581,49 @@ class _ModulesPageState extends State<ModulesPage>
     if (mounted) setState(() => _moving = null);
   }
 
-  Widget _reorderable(List<SourceModule> modules) =>
-      ReorderableListView.builder(
-        padding: _listPadding,
-        buildDefaultDragHandles: false,
-        itemCount: modules.length,
-        onReorderItem: (from, to) => _reorder(modules, from, to),
-        itemBuilder: (context, index) {
-          final module = modules[index];
-          return Padding(
-            key: ValueKey(module.id),
-            padding: const EdgeInsets.only(bottom: 6),
-            child: GroupCard(
-              children: [
-                ListTile(
-                  title: Text(
-                    module.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: ReorderableDragStartListener(
-                    index: index,
-                    enabled: _canInstall && _moving == null,
-                    child: Tooltip(
-                      message: tr('拖动调整顺序'),
-                      child: const SizedBox.square(
-                        dimension: 48,
-                        child: Icon(Icons.drag_handle_rounded),
-                      ),
-                    ),
+  Widget _reorderable(
+    List<SourceModule> modules, {
+    EdgeInsets? androidPadding,
+  }) => ReorderableListView.builder(
+    key: androidPadding == null
+        ? null
+        : const PageStorageKey('android-module-order'),
+    primary: androidPadding == null ? null : false,
+    padding: androidPadding ?? _listPadding,
+    buildDefaultDragHandles: false,
+    itemCount: modules.length,
+    onReorderItem: (from, to) => _reorder(modules, from, to),
+    itemBuilder: (context, index) {
+      final module = modules[index];
+      if (androidPadding != null) return _androidReorderItem(module, index);
+      return Padding(
+        key: ValueKey(module.id),
+        padding: const EdgeInsets.only(bottom: 6),
+        child: GroupCard(
+          children: [
+            ListTile(
+              title: Text(
+                module.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: ReorderableDragStartListener(
+                index: index,
+                enabled: _canInstall && _moving == null,
+                child: Tooltip(
+                  message: tr('拖动调整顺序'),
+                  child: const SizedBox.square(
+                    dimension: 48,
+                    child: Icon(Icons.drag_handle_rounded),
                   ),
                 ),
-              ],
+              ),
             ),
-          );
-        },
+          ],
+        ),
       );
+    },
+  );
 
   Map<String, ModuleIndexEntry> _updates(List<SourceModule> modules) {
     if (!onlineModuleRepositoryEnabled) return const {};
@@ -650,36 +698,64 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  bool _collapsed(SourceSectionKey section, bool filtering) => filtering
+  bool _collapsed(
+    SourceSectionKey section,
+    bool filtering, {
+    bool android = false,
+  }) => filtering
       ? _collapsedMatches[section] ?? false
       : _collapsedSections[section] ??
             (section.kind == SourceSectionKind.disabled ||
                 section.kind == SourceSectionKind.restricted &&
                     (_store.blurCoversLaunch != 'off' ||
-                        _store.incognitoBrowse != 'off'));
+                        _store.incognitoBrowse != 'off' ||
+                        android && _hasAndroidCoverBlur));
+
+  bool get _hasAndroidCoverBlur => switch (CoverBlurScope.of(context)) {
+    CoverBlurScope(enabled: true, mode: CoverBlur.adult || CoverBlur.all) =>
+      true,
+    _ => false,
+  };
 
   Widget _sectionHeader(
     SourceSectionKey section,
     List<SourceModule> modules,
-    bool filtering,
-  ) {
-    final collapsed = _collapsed(section, filtering);
+    bool filtering, {
+    bool android = false,
+  }) {
+    final collapsed = _collapsed(section, filtering, android: android);
     final switchable = _canInstall
         ? modules.where(_canToggle)
         : const <SourceModule>[];
-    return InstalledModuleSectionHeader(
-      key: ValueKey(section),
-      section: section,
-      count: modules.length,
-      collapsed: collapsed,
-      onToggle: () => setState(
-        () => (filtering ? _collapsedMatches : _collapsedSections)[section] =
-            !collapsed,
-      ),
-      canEnable: switchable.any((module) => !_store.sourceEnabled(module.id)),
-      canDisable: switchable.any((module) => _store.sourceEnabled(module.id)),
-      onSetEnabled: (enabled) => _setEnabled(modules, enabled),
+    void toggle() => setState(
+      () => (filtering ? _collapsedMatches : _collapsedSections)[section] =
+          !collapsed,
     );
+    final canEnable = switchable.any(
+      (module) => !_store.sourceEnabled(module.id),
+    );
+    final canDisable = switchable.any(
+      (module) => _store.sourceEnabled(module.id),
+    );
+    return android
+        ? _androidModuleGroup(
+            section,
+            modules,
+            collapsed,
+            canEnable,
+            canDisable,
+            toggle,
+          )
+        : InstalledModuleSectionHeader(
+            key: ValueKey(section),
+            section: section,
+            count: modules.length,
+            collapsed: collapsed,
+            onToggle: toggle,
+            canEnable: canEnable,
+            canDisable: canDisable,
+            onSetEnabled: (enabled) => _setEnabled(modules, enabled),
+          );
   }
 
   Widget _installedCard(
@@ -698,22 +774,28 @@ class _ModulesPageState extends State<ModulesPage>
     actions: _commands(module, update, details: true),
   );
 
-  Widget _installedTab() {
+  Widget _installedTab({EdgeInsets? androidPadding}) {
+    final android = androidPadding != null;
     final loaded = _modules;
     final error = _error;
     if (loaded == null || loaded.isEmpty) {
-      return _list([
-        if (error != null)
-          _Note(error)
-        else if (loaded == null)
-          const _Loading()
-        else
-          _Note(
-            onlineModuleRepositoryEnabled
-                ? tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')
-                : tr('还没有安装模块。站源以模块的形式提供，可以从内置或手动安装。'),
-          ),
-      ]);
+      return _list(
+        [
+          if (error != null)
+            _moduleNotice(error, android: android, warning: true)
+          else if (loaded == null)
+            const _Loading()
+          else
+            _moduleNotice(
+              onlineModuleRepositoryEnabled
+                  ? tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')
+                  : tr('还没有安装模块。站源以模块的形式提供，可以从内置或手动安装。'),
+              android: android,
+            ),
+        ],
+        androidPadding: androidPadding,
+        tab: _ModulesTab.installed,
+      );
     }
     final modules = _arranged(
       loaded,
@@ -729,48 +811,57 @@ class _ModulesPageState extends State<ModulesPage>
         !_store.locked &&
         !AppScope.of(context).television;
     final sorting = canSort && _sortEpoch == _store.profileEpoch;
-    final toolbar = Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        spacing: 8,
-        children: [
-          Expanded(
-            child: sorting
-                ? Text(tr('拖动调整顺序'))
-                : SearchField(
-                    controller: _installedSearch,
-                    hint: tr('搜索已安装站源（支持拼音首字母）'),
-                    onSubmitted: (_) {},
-                    onChanged: (_) => setState(_collapsedMatches.clear),
-                  ),
-          ),
-          if (canSort)
-            FocusRing(
-              radius: 20,
-              child: TextButton.icon(
-                icon: Icon(
-                  sorting ? Icons.check_rounded : Icons.reorder_rounded,
+    void toggleSort() {
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() => _sortEpoch = sorting ? null : _store.profileEpoch);
+    }
+
+    final toolbar = android
+        ? _androidInstalledToolbar(sorting, canSort, toggleSort)
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: sorting
+                      ? Text(tr('拖动调整顺序'))
+                      : SearchField(
+                          controller: _installedSearch,
+                          hint: tr('搜索已安装站源（支持拼音首字母）'),
+                          onSubmitted: (_) {},
+                          onChanged: (_) => setState(_collapsedMatches.clear),
+                        ),
                 ),
-                label: Text(sorting ? tr('完成') : tr('排序')),
-                onPressed: _canInstall && _moving == null
-                    ? () {
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        setState(
-                          () =>
-                              _sortEpoch = sorting ? null : _store.profileEpoch,
-                        );
-                      }
-                    : null,
-              ),
+                if (canSort)
+                  FocusRing(
+                    radius: 20,
+                    child: TextButton.icon(
+                      icon: Icon(
+                        sorting ? Icons.check_rounded : Icons.reorder_rounded,
+                      ),
+                      label: Text(sorting ? tr('完成') : tr('排序')),
+                      onPressed: _canInstall && _moving == null
+                          ? toggleSort
+                          : null,
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
-    );
+          );
     if (sorting) {
       return Column(
         children: [
-          Padding(padding: _listPadding.copyWith(bottom: 0), child: toolbar),
-          Expanded(child: _reorderable(modules)),
+          Padding(
+            padding: (androidPadding ?? _listPadding).copyWith(bottom: 0),
+            child: toolbar,
+          ),
+          Expanded(
+            child: _reorderable(
+              modules,
+              androidPadding: androidPadding?.copyWith(top: 0),
+            ),
+          ),
         ],
       );
     }
@@ -803,28 +894,47 @@ class _ModulesPageState extends State<ModulesPage>
       isEnabled: _store.sourceEnabled,
       builtInGroupOf: (id) => SourceSite.byId(id).groupLabel,
     );
-    return _list([
-      toolbar,
-      _filterBar({
-        for (final filter in _InstalledFilter.values)
-          if (onlineModuleRepositoryEnabled ||
-              filter != _InstalledFilter.updates)
-            filter: matches
-                .where((module) => matchesFilter(module, filter))
-                .length,
-      }, updates.values.toList()),
-      if (error != null) _Note(error),
-      if (sections.isEmpty) _Note(tr('没有匹配的站源')),
-      for (final section in sections.entries) ...[
-        _sectionHeader(section.key, section.value, filtering),
-        if (!_collapsed(section.key, filtering))
-          for (final module in section.value)
-            _installedCard(module, updates[module.id], pins),
+    final counts = {
+      for (final filter in _InstalledFilter.values)
+        if (onlineModuleRepositoryEnabled || filter != _InstalledFilter.updates)
+          filter: matches
+              .where((module) => matchesFilter(module, filter))
+              .length,
+    };
+    final latest = updates.values.toList();
+    return _list(
+      [
+        toolbar,
+        if (android)
+          ..._androidModuleFilters(counts, latest)
+        else
+          _filterBar(counts, latest),
+        if (error != null)
+          _moduleNotice(error, android: android, warning: true),
+        if (sections.isEmpty) _moduleNotice(tr('没有匹配的站源'), android: android),
+        for (final section in sections.entries) ...[
+          _sectionHeader(
+            section.key,
+            section.value,
+            filtering,
+            android: android,
+          ),
+          if (!_collapsed(section.key, filtering, android: android))
+            for (final module in section.value)
+              if (android)
+                _androidInstalledCard(module, updates[module.id], pins)
+              else
+                _installedCard(module, updates[module.id], pins),
+        ],
       ],
-    ], spacing: 6);
+      spacing: 6,
+      androidPadding: androidPadding,
+      tab: _ModulesTab.installed,
+    );
   }
 
-  Widget _catalogTab({required bool bundled}) {
+  Widget _catalogTab({required bool bundled, EdgeInsets? androidPadding}) {
+    final android = androidPadding != null;
     final enabled = _canInstall;
     final installed = {for (final module in _modules ?? const []) module.id};
     final missing = _missingSources(_store, _repository);
@@ -847,45 +957,80 @@ class _ModulesPageState extends State<ModulesPage>
     final shown = entries
         .where((entry) => matchesModuleIndexQuery(entry, query))
         .toList();
-    return _list([
-      if (searchable)
-        SearchField(
-          controller: _repositorySearch,
-          hint: tr('搜索在线站源（支持拼音）'),
-          onSubmitted: (_) {},
-          onChanged: (_) => setState(() {}),
-        ),
-      if (warning.isNotEmpty) _Note(warning),
-      if (!bundled && entries.isNotEmpty && query.isEmpty)
-        SettingsCard(
-          children: [
-            SettingsTile(
-              icon: Icons.download_rounded,
-              title: tr('安装全部站源'),
-              subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
-              enabled: enabled,
-              onTap: enabled ? () => _installAll(entries) : null,
-            ),
-          ],
-        ),
-      if (_indexError ?? _error case final error?)
-        _Note(error)
-      else if (_index == null || _modules == null)
-        const _Loading()
-      else if (listed.isEmpty && warning.isEmpty)
-        _Note(bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'))
-      else if (entries.isEmpty && listed.isNotEmpty)
-        _Note(bundled ? tr('内置模块都已安装。') : tr('仓库里的模块都已安装。'))
-      else if (searchable && shown.isEmpty)
-        _Note(tr('没有匹配的站源'))
-      else
-        for (final entry in shown)
-          _IndexCard(
-            entry: entry,
-            records: missing[entry.id],
-            onInstall: enabled ? () => _installIndexed(entry) : null,
+    final recovery = android
+        ? shown.where((entry) => missing.containsKey(entry.id)).length
+        : 0;
+    return _list(
+      [
+        if (searchable && android)
+          CineSearchInput(
+            controller: _repositorySearch,
+            hint: tr('搜索在线站源（支持拼音）'),
+            onChanged: (_) => setState(() {}),
+          )
+        else if (searchable)
+          SearchField(
+            controller: _repositorySearch,
+            hint: tr('搜索在线站源（支持拼音）'),
+            onSubmitted: (_) {},
+            onChanged: (_) => setState(() {}),
           ),
-    ]);
+        if (warning.isNotEmpty)
+          _moduleNotice(warning, android: android, warning: true),
+        if (recovery > 0) _androidRecoveryBanner(recovery),
+        if (!bundled && entries.isNotEmpty && query.isEmpty && android)
+          _AndroidModuleAction(
+            icon: Icons.download_rounded,
+            title: tr('安装全部站源'),
+            subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
+            onTap: enabled ? () => _installAll(entries) : null,
+          )
+        else if (!bundled && entries.isNotEmpty && query.isEmpty)
+          SettingsCard(
+            children: [
+              SettingsTile(
+                icon: Icons.download_rounded,
+                title: tr('安装全部站源'),
+                subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
+                enabled: enabled,
+                onTap: enabled ? () => _installAll(entries) : null,
+              ),
+            ],
+          ),
+        if (_indexError ?? _error case final error?)
+          _moduleNotice(error, android: android, warning: true)
+        else if (_index == null || _modules == null)
+          const _Loading()
+        else if (listed.isEmpty && warning.isEmpty)
+          _moduleNotice(
+            bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'),
+            android: android,
+          )
+        else if (entries.isEmpty && listed.isNotEmpty)
+          _moduleNotice(
+            bundled ? tr('内置模块都已安装。') : tr('仓库里的模块都已安装。'),
+            android: android,
+          )
+        else if (searchable && shown.isEmpty)
+          _moduleNotice(tr('没有匹配的站源'), android: android)
+        else
+          for (final entry in shown)
+            if (android)
+              _AndroidModuleIndexCard(
+                entry: entry,
+                records: missing[entry.id],
+                onInstall: enabled ? () => _installIndexed(entry) : null,
+              )
+            else
+              _IndexCard(
+                entry: entry,
+                records: missing[entry.id],
+                onInstall: enabled ? () => _installIndexed(entry) : null,
+              ),
+      ],
+      androidPadding: androidPadding,
+      tab: bundled ? _ModulesTab.bundled : _ModulesTab.online,
+    );
   }
 
   Widget _manualTab() {
@@ -1132,7 +1277,9 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _store,
-    builder: (context, _) => AppScope.of(context).television
+    builder: (context, _) => isAndroidUi(context)
+        ? _androidModules(context)
+        : AppScope.of(context).television
         ? _television()
         : Scaffold(
             appBar: AppBar(
@@ -1519,43 +1666,67 @@ class _ModuleDialog extends StatelessWidget {
   final bool install;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      !install
-          ? module.name
-          : module.installed
-          ? tr('更新 {0}？', [module.name])
-          : tr('安装 {0}？', [module.name]),
-    ),
-    content: _ModuleDetails(module: module, install: install),
-    actions: [
-      if (install) ...[
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
+  Widget build(BuildContext context) {
+    final title = !install
+        ? module.name
+        : module.installed
+        ? tr('更新 {0}？', [module.name])
+        : tr('安装 {0}？', [module.name]);
+    if (isAndroidUi(context)) {
+      return CineDialogPanel(
+        title: title,
+        body: _androidModuleFacts(
+          context,
+          module,
+          _moduleFacts(module, install: install),
         ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(module.installed ? tr('更新') : tr('安装')),
+        scrollable: false,
+        actions: install
+            ? [
+                CineFilterPill(
+                  label: tr('取消'),
+                  onPressed: () => Navigator.pop(context, false),
+                ),
+                CineActionPill(
+                  label: module.installed ? tr('更新') : tr('安装'),
+                  onPressed: () => Navigator.pop(context, true),
+                ),
+              ]
+            : [_cineModuleClose(context)],
+      );
+    }
+    return AlertDialog(
+      title: Text(title),
+      content: _ModuleDetails(module: module, install: install),
+      actions: [
+        if (install) ...[
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
           ),
-        ),
-      ] else
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('关闭')),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(module.installed ? tr('更新') : tr('安装')),
+            ),
           ),
-        ),
-    ],
-  );
+        ] else
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('关闭')),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 Widget _closeModuleDialog(BuildContext context) => FocusRing(
@@ -1661,29 +1832,50 @@ class _AddressDialogState extends State<_AddressDialog> {
   void _submit() => Navigator.pop(context, _controller.text.trim());
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('从地址安装')),
-    content: FormTextField(
+  Widget build(BuildContext context) {
+    final android = isAndroidUi(context);
+    final title = tr('从地址安装');
+    const hint = 'https://…/module.zip';
+    final field = FormTextField(
       controller: _controller,
       autofocus: true,
       url: true,
-      decoration: const InputDecoration(hintText: 'https://…/module.zip'),
+      decoration: android
+          ? cineFieldDecoration(context, hint: hint, icon: Icons.link_rounded)
+          : const InputDecoration(hintText: hint),
       onSubmitted: (_) => _submit(),
-    ),
-    actions: [
-      FocusRing(
-        radius: 20,
-        child: TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('取消')),
+    );
+    if (android) {
+      return CineDialogPanel(
+        title: title,
+        body: field,
+        actions: [
+          CineFilterPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+          CineActionPill(label: tr('下一步'), onPressed: _submit),
+        ],
+      );
+    }
+    return AlertDialog(
+      title: Text(title),
+      content: field,
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
         ),
-      ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(onPressed: _submit, child: Text(tr('下一步'))),
-      ),
-    ],
-  );
+        FocusRing(
+          radius: 20,
+          child: FilledButton(onPressed: _submit, child: Text(tr('下一步'))),
+        ),
+      ],
+    );
+  }
 }
 
 class _Loading extends StatelessWidget {

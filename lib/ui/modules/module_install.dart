@@ -6,7 +6,10 @@ import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 
 Future<String?> applyModuleInstall(
@@ -192,38 +195,53 @@ class BatchInstallDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final adult = entries.where((entry) => entry.adult).length;
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text(message),
+        Text(
+          update
+              ? tr('各站源可访问的域名和功能，更新后可在「已安装」里查看。')
+              : tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。'),
+        ),
+        for (final entry in entries)
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(child: Text('${entry.name} · ${entry.version}')),
+              if (entry.adult)
+                Text(tr('限制级'), style: TextStyle(color: colors.error)),
+            ],
+          ),
+        if (adult > 0)
+          Text(
+            tr('包含 {0} 个限制级站源。', [adult]),
+            style: TextStyle(color: colors.error),
+          ),
+        Text(update ? tr('更新失败的会跳过，完成后提示结果。') : tr('安装失败的会跳过，完成后提示结果。')),
+      ],
+    );
+    if (isAndroidUi(context)) {
+      return CineDialogPanel(
+        title: title,
+        body: body,
+        actions: [
+          CineFilterPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context, false),
+          ),
+          CineActionPill(
+            label: update ? tr('全部更新') : tr('全部安装'),
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      );
+    }
     return AlertDialog(
       title: Text(title),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 8,
-          children: [
-            Text(message),
-            Text(
-              update
-                  ? tr('各站源可访问的域名和功能，更新后可在「已安装」里查看。')
-                  : tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。'),
-            ),
-            for (final entry in entries)
-              Row(
-                spacing: 8,
-                children: [
-                  Expanded(child: Text('${entry.name} · ${entry.version}')),
-                  if (entry.adult)
-                    Text(tr('限制级'), style: TextStyle(color: colors.error)),
-                ],
-              ),
-            if (adult > 0)
-              Text(
-                tr('包含 {0} 个限制级站源。', [adult]),
-                style: TextStyle(color: colors.error),
-              ),
-            Text(update ? tr('更新失败的会跳过，完成后提示结果。') : tr('安装失败的会跳过，完成后提示结果。')),
-          ],
-        ),
-      ),
+      content: SingleChildScrollView(child: body),
       actions: [
         FocusRing(
           radius: 20,

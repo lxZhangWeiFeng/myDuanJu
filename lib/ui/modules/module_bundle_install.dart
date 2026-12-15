@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,11 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_pressable.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import 'module_install.dart';
 
@@ -41,6 +47,7 @@ Future<void> installLocalModuleBundle(
     if (!context.mounted || !authorized()) return;
     final selected = await showDialog<List<SourceModule>>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => _BundleSelection(items: items, onDetails: onDetails),
     );
     if (selected == null || !context.mounted || !authorized()) return;
@@ -68,35 +75,45 @@ Future<void> installLocalModuleBundle(
     } else {
       await showDialog<void>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('安装结果')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                Text(
-                  [
-                    summary,
-                    if (failed > 0) tr('{0} 个失败', [failed]),
-                  ].join(tr('，')),
-                ),
-                for (final notice in notices) Text(notice),
-              ],
-            ),
-          ),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(tr('关闭')),
+        animationStyle: cineDialogAnimation(context),
+        builder: (dialog) {
+          final title = tr('安装结果');
+          final content = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text(
+                [
+                  summary,
+                  if (failed > 0) tr('{0} 个失败', [failed]),
+                ].join(tr('，')),
               ),
-            ),
-          ],
-        ),
+              for (final notice in notices) Text(notice),
+            ],
+          );
+          void close() => Navigator.pop(dialog);
+          return isAndroidUi(dialog)
+              ? CineDialogPanel(
+                  title: title,
+                  body: content,
+                  actions: [CineActionPill(label: tr('关闭'), onPressed: close)],
+                )
+              : AlertDialog(
+                  title: Text(title),
+                  content: SingleChildScrollView(child: content),
+                  actions: [
+                    FocusRing(
+                      radius: 20,
+                      child: TextButton(
+                        autofocus: true,
+                        onPressed: close,
+                        child: Text(tr('关闭')),
+                      ),
+                    ),
+                  ],
+                );
+        },
       );
     }
   } finally {
@@ -162,6 +179,9 @@ class _BundleSelectionState extends State<_BundleSelection> {
     final theme = Theme.of(context);
     final modules = [for (final item in widget.items) ?item.module];
     final allSelected = _selected.length == modules.length;
+    if (isAndroidUi(context)) {
+      return _androidBundle(context, modules, allSelected);
+    }
     return Dialog(
       constraints: const BoxConstraints(maxWidth: 580, maxHeight: 640),
       child: Column(
@@ -244,6 +264,163 @@ class _BundleSelectionState extends State<_BundleSelection> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _androidBundle(
+    BuildContext context,
+    List<SourceModule> modules,
+    bool all,
+  ) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final height = math.min(widget.items.length * 82.0 * scale, 390.0);
+    return CineDialogPanel(
+      title: tr('选择要安装的站源'),
+      scrollable: false,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          CineNotice(
+            message: tr('请仅安装信任来源的模块'),
+            icon: Icons.verified_user_outlined,
+          ),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Text(
+                  tr('已选 {0} 个', [_selected.length]),
+                  style: AndroidDesign.of(context).meta,
+                ),
+              ),
+              CineFilterPill(
+                label: all ? tr('取消全选') : tr('全选'),
+                onPressed: modules.isEmpty
+                    ? null
+                    : () => setState(() {
+                        all
+                            ? _selected.clear()
+                            : _selected.addAll(
+                                modules.map((module) => module.id),
+                              );
+                      }),
+              ),
+            ],
+          ),
+          if (widget.items.isNotEmpty)
+            Flexible(
+              child: SizedBox(
+                height: height,
+                child: ListView.separated(
+                  primary: false,
+                  itemCount: widget.items.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (_, index) =>
+                      _androidBundleItem(context, widget.items[index]),
+                ),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        CineFilterPill(
+          label: tr('取消'),
+          onPressed: () => Navigator.pop(context),
+        ),
+        CineActionPill(
+          label: tr('安装所选'),
+          icon: Icons.download_rounded,
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.pop(context, [
+                  for (final module in modules)
+                    if (_selected.contains(module.id)) module,
+                ]),
+        ),
+      ],
+    );
+  }
+
+  Widget _androidBundleItem(BuildContext context, ModuleBundleItem item) {
+    final module = item.module;
+    final design = AndroidDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    if (module == null) {
+      return CineNotice(
+        message: tr('{0}：{1}', [item.path, tr(item.error)]),
+        warning: true,
+      );
+    }
+    final checked = _selected.contains(module.id);
+    final version = module.version.isEmpty ? tr('未标注') : module.version;
+    return CineGroupedCard(
+      padding: const EdgeInsets.all(6),
+      borderColor: checked ? colors.primary : null,
+      child: Row(
+        spacing: 4,
+        children: [
+          Expanded(
+            child: CinePressable(
+              expand: true,
+              checked: checked,
+              haptic: CineHaptic.selection,
+              onTap: () => setState(() {
+                if (!_selected.remove(module.id)) _selected.add(module.id);
+              }),
+              child: Row(
+                spacing: 6,
+                children: [
+                  Icon(
+                    checked
+                        ? Icons.check_box_rounded
+                        : Icons.check_box_outline_blank_rounded,
+                    size: 20,
+                    color: checked ? colors.primary : design.textSecondary,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          module.name,
+                          style: design.cardTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            CineBadge(label: module.id),
+                            CineBadge(
+                              label: module.installed
+                                  ? '${module.previous.isEmpty ? tr('未标注') : module.previous} → $version'
+                                  : version,
+                            ),
+                            if (module.adult)
+                              CineBadge(
+                                label: tr('限制级'),
+                                icon: Icons.warning_amber_rounded,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          CineRoundAction(
+            icon: Icons.info_outline_rounded,
+            label: tr('模块详情'),
+            onPressed: () => widget.onDetails(module),
           ),
         ],
       ),

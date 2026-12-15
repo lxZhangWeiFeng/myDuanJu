@@ -6,12 +6,16 @@ import 'package:qr/qr.dart';
 
 import '../../app_language.dart';
 import '../../lan_module_server.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 
 Future<LanModulePayload?> showLanTransferDialog(BuildContext context) =>
     showDialog<LanModulePayload>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => const _LanTransferDialog(),
     );
 
@@ -137,8 +141,28 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
             );
     }
 
+    final title = tr('局域网传输安装');
+    if (isAndroidUi(context)) {
+      return CineDialogPanel(
+        title: title,
+        body: body,
+        scrollable: false,
+        actions: [
+          if (urls.length > 1)
+            CineFilterPill(
+              label: tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length]),
+              icon: Icons.swap_horiz_rounded,
+              onPressed: _nextAddress,
+            ),
+          CineActionPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      );
+    }
     return AlertDialog(
-      title: Text(tr('局域网传输安装')),
+      title: Text(title),
       content: body,
       actions: [
         if (urls.length > 1)
