@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -16,12 +18,14 @@ import '../core_bridge.dart';
 import '../local_store.dart';
 import '../theme_color.dart';
 import '../webdav_sync.dart';
+import 'android/pages/android_entry.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
 import 'device_registration.dart';
 import 'player/player_input.dart';
 import 'shell/app_shell.dart';
 import 'terms_page.dart';
+import 'theme/android_design.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
@@ -37,6 +41,8 @@ class DuanjuApp extends StatefulWidget {
     this.onRetry,
     this.television = false,
     this.version = '',
+    this.compatibleRendering = false,
+    this.lowPower = false,
   });
   final AppRepository repository;
   final LocalStore? store;
@@ -44,6 +50,8 @@ class DuanjuApp extends StatefulWidget {
   final VoidCallback? onRetry;
   final bool television;
   final String version;
+  final bool compatibleRendering;
+  final bool lowPower;
 
   @override
   State<DuanjuApp> createState() => _DuanjuAppState();
@@ -57,7 +65,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool)? _themeKey;
+  (Color, bool, bool, GlassTier?, GlassTier?)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
@@ -294,7 +302,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final store = widget.store;
     return ListenableBuilder(
       listenable: Listenable.merge([?store]),
-      builder: (_, _) => _application(store),
+      builder: (context, _) => _application(context, store),
     );
   }
 
@@ -317,7 +325,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     );
   }
 
-  Widget _application(LocalStore? store) {
+  Widget _application(BuildContext context, LocalStore? store) {
     final language = store?.language ?? 'zh';
     if (applyLanguage(language)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _rebuildAll());
@@ -396,15 +404,45 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    if ((seed, television, pureBlack) != _themeKey) {
-      _themeKey = (seed, television, pureBlack);
+    final androidDesign =
+        defaultTargetPlatform == TargetPlatform.android && !television;
+    final highContrast =
+        androidDesign && (MediaQuery.maybeHighContrastOf(context) ?? false);
+    GlassTier? glassTierFor({required bool pureBlack}) => androidDesign
+        ? resolveGlassTier(
+            highContrast: highContrast,
+            glassEffectMode: store?.glassEffectMode ?? 'auto',
+            compatibleRendering: widget.compatibleRendering,
+            lowPower: widget.lowPower,
+            pureBlack: pureBlack,
+          )
+        : null;
+    final lightGlassTier = glassTierFor(pureBlack: false);
+    final darkGlassTier = glassTierFor(pureBlack: pureBlack);
+    final themeKey = (
+      seed,
+      television,
+      pureBlack,
+      lightGlassTier,
+      darkGlassTier,
+    );
+    if (themeKey != _themeKey) {
+      _themeKey = themeKey;
       _themes = (
-        AppTheme.build(seed, Brightness.light, television: television),
+        AppTheme.build(
+          seed,
+          Brightness.light,
+          television: television,
+          androidDesign: androidDesign,
+          glassTier: lightGlassTier ?? GlassTier.tintedGlass,
+        ),
         AppTheme.build(
           seed,
           Brightness.dark,
           television: television,
           pureBlack: pureBlack,
+          androidDesign: androidDesign,
+          glassTier: darkGlassTier ?? GlassTier.tintedGlass,
         ),
       );
     }
@@ -445,6 +483,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               formFactor: formFactor,
               systemColorAvailable: _systemColor != null,
               version: widget.version,
+              compatibleRendering: widget.compatibleRendering,
+              lowPower: widget.lowPower,
               child: CoverBlurScope(
                 mode: coverBlur,
                 enabled: !television && (store?.blurCoversButton ?? false),
@@ -479,7 +519,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      themeAnimationDuration: Motion.long,
+      themeAnimationDuration: androidDesign
+          ? Motion.of(context, Motion.long)
+          : Motion.long,
       themeAnimationCurve: Motion.standard,
       home: switch (store) {
         null => _BootScreen(
@@ -503,25 +545,27 @@ class _BootScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 24,
-          children: [
-            if (error == null) const CircularProgressIndicator(),
-            Text(
-              error ?? tr('正在打开{0}', [appName]),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? AndroidBootScreen(error: error, onRetry: onRetry)
+      : Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 24,
+                children: [
+                  if (error == null) const CircularProgressIndicator(),
+                  Text(
+                    error ?? tr('正在打开{0}', [appName]),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  if (error != null && onRetry != null)
+                    FilledButton(onPressed: onRetry, child: Text(tr('重新打开'))),
+                ],
+              ),
             ),
-            if (error != null && onRetry != null)
-              FilledButton(onPressed: onRetry, child: Text(tr('重新打开'))),
-          ],
-        ),
-      ),
-    ),
-  );
+          ),
+        );
 }

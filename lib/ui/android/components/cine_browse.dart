@@ -1,0 +1,416 @@
+import 'package:flutter/material.dart';
+
+import '../../../app_language.dart';
+import '../../shell/app_shell.dart' show ShellBars, ShellForeground;
+import '../../theme/android_design.dart';
+import '../../theme/motion.dart';
+import '../../widgets/translated_text.dart';
+import '../shell/android_shell_metrics.dart';
+import 'cine_cards.dart';
+import 'cine_pressable.dart';
+import 'glass_surface.dart';
+
+const cinePillRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
+
+double cinePageInset(BuildContext context) =>
+    isAndroidPadUi(context) ? CineSpace.spaceXL : CineSpace.spaceMD;
+
+GlassTier? cinePageGlassTier(BuildContext context) {
+  final shell = AndroidShellMetrics.maybeOf(context);
+  final shellUsesTwoLayers =
+      shell != null &&
+      shell.hasDockedBar &&
+      (isAndroidPadUi(context) ||
+          (shell.hasNavDock && ShellBars.shown(context)));
+  return !ShellForeground.of(context) || shellUsesTwoLayers
+      ? GlassTier.tintedGlass
+      : null;
+}
+
+class CineRoundAction extends StatelessWidget {
+  const CineRoundAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.selected,
+    this.haptic = CineHaptic.light,
+    this.glow = false,
+    this.optical = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool? selected;
+  final CineHaptic haptic;
+  final bool glow;
+  final bool optical;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final active = selected == true;
+    final ink = onPressed == null
+        ? design.textSecondary.withValues(alpha: .5)
+        : active
+        ? colors.onPrimaryContainer
+        : design.textPrimary;
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: CinePressable(
+        onTap: onPressed,
+        selected: selected,
+        haptic: haptic,
+        semanticLabel: label,
+        borderRadius: cinePillRadius,
+        child: AnimatedContainer(
+          duration: Motion.of(context, Motion.short),
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: active ? colors.primaryContainer : design.surfaceElevated,
+            gradient:
+                optical &&
+                    !active &&
+                    design.glassTier != GlassTier.accessibleSolid
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [design.glassFillStrong, design.surfaceElevated],
+                  )
+                : null,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: active ? colors.primary : design.hairline,
+            ),
+            boxShadow: [
+              if (glow)
+                BoxShadow(
+                  color: colors.primary.withValues(alpha: .24),
+                  blurRadius: 9,
+                ),
+            ],
+          ),
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: Motion.of(context, Motion.short),
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween(begin: .82, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: Icon(icon, key: ValueKey(icon), size: 20, color: ink),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CineSearchInput extends StatelessWidget {
+  const CineSearchInput({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+    this.onSubmitted,
+    this.focusNode,
+    this.autofocus = false,
+    this.enabled = true,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return TextField(
+      controller: controller,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      enabled: enabled,
+      textInputAction: TextInputAction.search,
+      style: design.cardTitle,
+      onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      decoration: InputDecoration(
+        hintText: hint,
+        hintMaxLines: 1,
+        hintStyle: design.meta.copyWith(color: design.textSecondary),
+        filled: true,
+        fillColor: design.surfaceElevated,
+        constraints: const BoxConstraints(minHeight: 48),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 42,
+          minHeight: 48,
+        ),
+        suffixIcon: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) => value.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  tooltip: tr('清除输入'),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: !enabled
+                      ? null
+                      : () {
+                          controller.clear();
+                          onChanged('');
+                          focusNode?.requestFocus();
+                        },
+                ),
+        ),
+        suffixIconConstraints: const BoxConstraints(minHeight: 48),
+        border: OutlineInputBorder(
+          borderRadius: cinePillRadius,
+          borderSide: BorderSide(color: design.hairline),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: cinePillRadius,
+          borderSide: BorderSide(color: design.hairline),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: cinePillRadius,
+          borderSide: BorderSide(color: colors.primary, width: 1.5),
+        ),
+      ),
+    );
+  }
+}
+
+class CineNotice extends StatelessWidget {
+  const CineNotice({
+    super.key,
+    required this.message,
+    this.icon = Icons.info_outline_rounded,
+    this.warning = false,
+  });
+
+  final String message;
+  final IconData icon;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final design = AndroidDesign.of(context);
+    final ink = warning ? colors.onErrorContainer : colors.onSecondaryContainer;
+    return CineGroupedCard(
+      color: warning ? colors.errorContainer : colors.secondaryContainer,
+      padding: const EdgeInsets.all(CineSpace.spaceSM),
+      child: Row(
+        spacing: CineSpace.spaceXS,
+        children: [
+          ExcludeSemantics(child: Icon(icon, color: ink, size: 19)),
+          Expanded(
+            child: Text(message, style: design.meta.copyWith(color: ink)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CineChoice<T> {
+  const CineChoice(this.value, this.label, {this.translate = false});
+
+  final T value;
+  final String label;
+  final bool translate;
+}
+
+Future<T?> showCineChoices<T>(
+  BuildContext context, {
+  required String title,
+  required List<CineChoice<T>> choices,
+  required T selected,
+}) => showGlassBottomSheet<T>(
+  context: context,
+  useRootNavigator: true,
+  constraints: const BoxConstraints(maxWidth: 680),
+  builder: (panel) {
+    final design = AndroidDesign.of(panel);
+    final colors = Theme.of(panel).colorScheme;
+    final cellHeight = (MediaQuery.textScalerOf(panel).scale(14) * 2.64 + 14)
+        .clamp(52.0, double.infinity);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: CineSpace.spaceXS,
+        children: [
+          CineSectionHeader(title: title),
+          Flexible(
+            child: LayoutBuilder(
+              builder: (context, constraints) => GridView.builder(
+                primary: false,
+                shrinkWrap: true,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: (constraints.maxWidth / 118).floor().clamp(
+                    1,
+                    5,
+                  ),
+                  mainAxisExtent: cellHeight,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                ),
+                itemCount: choices.length,
+                itemBuilder: (context, index) {
+                  final choice = choices[index];
+                  final active = choice.value == selected;
+                  final style = design.cardTitle.copyWith(
+                    color: active
+                        ? colors.onPrimaryContainer
+                        : design.textPrimary,
+                  );
+                  Widget label(String text) => Text(
+                    text,
+                    style: style,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  );
+                  return CinePressable(
+                    expand: true,
+                    selected: active,
+                    mutuallyExclusive: true,
+                    haptic: CineHaptic.selection,
+                    onTap: () => Navigator.pop(panel, choice.value),
+                    borderRadius: cinePillRadius,
+                    child: Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: CineSpace.spaceXS,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: cinePillRadius,
+                        border: Border.all(
+                          color: active ? colors.primary : design.hairline,
+                        ),
+                        color: active
+                            ? colors.primaryContainer
+                            : design.surfaceElevated,
+                      ),
+                      child: choice.translate
+                          ? TranslatedText(
+                              choice.label,
+                              placeholder: label(choice.label),
+                              builder: (text) =>
+                                  label('${choice.label} · $text'),
+                            )
+                          : label(choice.label),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  },
+);
+
+class CineMenuItem extends StatelessWidget {
+  const CineMenuItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final ink = onPressed == null
+        ? design.textSecondary.withValues(alpha: .55)
+        : destructive
+        ? colors.error
+        : design.textPrimary;
+    return CinePressable(
+      expand: true,
+      onTap: onPressed,
+      semanticLabel: label,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        child: Row(
+          spacing: CineSpace.spaceSM,
+          children: [
+            Icon(icon, color: ink, size: 21),
+            Expanded(
+              child: Text(label, style: design.cardTitle.copyWith(color: ink)),
+            ),
+            Icon(Icons.chevron_right_rounded, color: ink, size: 17),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class CineMenuPanel extends StatelessWidget {
+  const CineMenuPanel({
+    super.key,
+    required this.title,
+    required this.header,
+    required this.items,
+  });
+
+  final String title;
+  final Widget header;
+  final List<Widget> items;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: title,
+    container: true,
+    explicitChildNodes: true,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          header,
+          CineGroupedCard(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: items,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

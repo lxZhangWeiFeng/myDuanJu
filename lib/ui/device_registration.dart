@@ -4,8 +4,11 @@ import '../app_language.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import '../models.dart';
+import 'android/pages/android_entry.dart';
 import 'app_scope.dart';
 import 'settings/settings_page.dart';
+import 'theme/android_design.dart';
+import 'theme/motion.dart';
 import 'update_prompt.dart';
 import 'widgets/focus_ring.dart';
 
@@ -49,6 +52,9 @@ class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
           await showDialog<bool>(
             context: context,
             barrierDismissible: false,
+            animationStyle: isAndroidUi(context) && Motion.reduced(context)
+                ? AnimationStyle.noAnimation
+                : null,
             builder: (_) => _RegistrationDialog(
               repository: repository,
               store: widget.store,
@@ -118,28 +124,59 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
   @override
   Widget build(BuildContext context) {
     final error = _error;
+    final title = error == null ? tr('正在注册设备...') : tr('设备注册失败');
+    final content = error == null
+        ? Row(
+            spacing: 16,
+            children: [
+              const SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 3),
+              ),
+              Flexible(
+                child: Text(
+                  tr('正在注册{0}的设备，完成后自动进入', [
+                    widget.sources.map((site) => site.name).join(tr('、')),
+                  ]),
+                ),
+              ),
+            ],
+          )
+        : Text(tr('{0}\n\n可以直接重试，或在网络设置中修改代理后重试。', [error]));
+    if (isAndroidUi(context)) {
+      return PopScope(
+        canPop: false,
+        child: AndroidEntryDialog(
+          icon: error == null
+              ? Icons.devices_rounded
+              : Icons.warning_amber_rounded,
+          title: title,
+          body: content,
+          warning: error != null,
+          actions: [
+            if (error != null)
+              OutlinedButton(
+                style: androidEntryButtonStyle,
+                onPressed: _openProxy,
+                child: Text(tr('网络设置')),
+              ),
+          ],
+          primaryAction: error == null
+              ? null
+              : FilledButton(
+                  autofocus: true,
+                  style: androidEntryButtonStyle,
+                  onPressed: _register,
+                  child: Text(tr('重试')),
+                ),
+        ),
+      );
+    }
     return PopScope(
       canPop: false,
       child: AlertDialog(
-        title: Text(error == null ? tr('正在注册设备...') : tr('设备注册失败')),
-        content: error == null
-            ? Row(
-                spacing: 16,
-                children: [
-                  const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 3),
-                  ),
-                  Flexible(
-                    child: Text(
-                      tr('正在注册{0}的设备，完成后自动进入', [
-                        widget.sources.map((site) => site.name).join(tr('、')),
-                      ]),
-                    ),
-                  ),
-                ],
-              )
-            : Text(tr('{0}\n\n可以直接重试，或在网络设置中修改代理后重试。', [error])),
+        title: Text(title),
+        content: content,
         actions: error == null
             ? null
             : [

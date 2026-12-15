@@ -7,7 +7,10 @@ import '../../app_language.dart';
 import '../../background_playback.dart';
 import '../../local_store.dart';
 import '../../playback_session.dart';
+import '../android/shell/android_docked_bar.dart';
+import '../android/shell/android_shell_metrics.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -19,10 +22,14 @@ class DockedPlaybackBar extends StatelessWidget {
     super.key,
     required this.store,
     this.bottomInset = false,
+    this.inAndroidShell = false,
+    this.androidTierOverride,
   });
 
   final LocalStore store;
   final bool bottomInset;
+  final bool inAndroidShell;
+  final GlassTier? androidTierOverride;
 
   void _restore(BuildContext context, BackgroundPlaybackController background) {
     final handle = background.take();
@@ -41,12 +48,45 @@ class DockedPlaybackBar extends StatelessWidget {
     if (AppScope.formFactorOf(context) == FormFactor.television) {
       return const SizedBox.shrink();
     }
+    final android = isAndroidUi(context);
+    if (android &&
+        !inAndroidShell &&
+        AndroidShellMetrics.maybeOf(context) != null) {
+      return const SizedBox.shrink();
+    }
     final background = AppScope.of(context).backgroundPlayback;
     if (background == null) return const SizedBox.shrink();
+    void close() {
+      unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
+      background.stop();
+    }
+
     return ListenableBuilder(
       listenable: background,
       builder: (context, _) {
         final session = background.session;
+        if (android) {
+          final bar = session == null || !session.usable
+              ? const SizedBox.shrink()
+              : AndroidDockedBar(
+                  key: ValueKey(session.detail.drama.id),
+                  session: session,
+                  bottomInset: bottomInset,
+                  inShell: inAndroidShell,
+                  tierOverride: androidTierOverride,
+                  onRestore: () => _restore(context, background),
+                  onClose: close,
+                );
+          return inAndroidShell
+              ? bar
+              : AnimatedSize(
+                  duration: Motion.of(context, Motion.medium),
+                  curve: Motion.standard,
+                  alignment: Alignment.topCenter,
+                  clipBehavior: Clip.none,
+                  child: bar,
+                );
+        }
         return AnimatedSize(
           duration: Motion.of(context, Motion.medium),
           curve: Motion.standard,
@@ -58,12 +98,7 @@ class DockedPlaybackBar extends StatelessWidget {
                   session: session,
                   bottomInset: bottomInset,
                   onRestore: () => _restore(context, background),
-                  onClose: () {
-                    unawaited(
-                      HapticFeedback.lightImpact().catchError((Object _) {}),
-                    );
-                    background.stop();
-                  },
+                  onClose: close,
                 ),
         );
       },

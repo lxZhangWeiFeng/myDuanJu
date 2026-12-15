@@ -31,6 +31,7 @@ const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
+const _glassEffectModes = {'auto', 'on', 'off'};
 const _languages = {'system', 'zh', 'en'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
@@ -486,6 +487,8 @@ class LocalStore extends ChangeNotifier {
   bool get adminProtected =>
       _profiles.firstWhere((profile) => profile.admin).protected;
 
+  DateTime get passwordRetryAfter => _retryAfter;
+
   Future<void> verifyAdmin(String pin) => _queue(
     () => _checkPin(_profiles.firstWhere((profile) => profile.admin), pin),
   );
@@ -704,6 +707,12 @@ class LocalStore extends ChangeNotifier {
       _phoneListLayouts[_settings['phoneListLayout']] ??
       PhoneListLayout.threeColumns;
   bool get pureBlack => _backupFlag('pureBlack');
+  String get glassEffectMode {
+    if (preferences.get('glassEffectMode') is! String) return 'auto';
+    final mode = preferences.getString('glassEffectMode');
+    return _glassEffectModes.contains(mode) ? mode! : 'auto';
+  }
+
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
   String get blurCoversLaunch => switch (_settings['blurCoversLaunch']) {
@@ -1010,6 +1019,13 @@ class LocalStore extends ChangeNotifier {
   Future<void> setPhoneListLayout(PhoneListLayout value) =>
       _setting('phoneListLayout', value.name);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
+  Future<void> setGlassEffectMode(String mode) =>
+      _glassEffectModes.contains(mode)
+      ? _queue(() async {
+          await preferences.setString('glassEffectMode', mode);
+          _notify();
+        })
+      : Future.value();
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
   Future<void> setBlurCoversButton(bool value) =>

@@ -8,8 +8,11 @@ import '../app_language.dart';
 import '../app_update.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
+import 'android/pages/android_entry.dart';
 import 'app_scope.dart';
 import 'modules/module_update_prompt.dart';
+import 'theme/android_design.dart';
+import 'theme/motion.dart';
 import 'widgets/focus_ring.dart';
 
 var _backgroundStarted = false;
@@ -130,40 +133,77 @@ Future<_UpdateChoice?> _askUpdate(
   final hasDirect = update.downloadUrl.isNotEmpty;
   return showDialog<_UpdateChoice>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(tr('发现新版本 {0}', [update.version])),
-      content: Text(
+    animationStyle: isAndroidUi(context) && Motion.reduced(context)
+        ? AnimationStyle.noAnimation
+        : null,
+    builder: (dialogContext) {
+      final title = tr('发现新版本 {0}', [update.version]);
+      final content = Text(
         manual
             ? tr('当前版本 {0}。', [current])
             : tr('当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。', [current]),
-      ),
-      actions: [
-        for (final (choice, label) in [
-          if (!manual) (_UpdateChoice.mute, tr('不再提醒')),
-          if (!manual) (_UpdateChoice.skip, tr('忽略此版本')),
-          (_UpdateChoice.dismiss, tr('忽略')),
-          if (hasDirect) (_UpdateChoice.download, tr('GitHub 发布页')),
-        ])
+      );
+      final actions = [
+        if (!manual) (_UpdateChoice.mute, tr('不再提醒')),
+        if (!manual) (_UpdateChoice.skip, tr('忽略此版本')),
+        (_UpdateChoice.dismiss, tr('忽略')),
+        if (hasDirect) (_UpdateChoice.download, tr('GitHub 发布页')),
+      ];
+      final primary = hasDirect
+          ? _UpdateChoice.mirrorDownload
+          : _UpdateChoice.download;
+      void choose(_UpdateChoice choice) => Navigator.pop(dialogContext, choice);
+      if (isAndroidUi(dialogContext)) {
+        return AndroidEntryDialog(
+          icon: Icons.system_update_alt_rounded,
+          title: title,
+          body: content,
+          actions: [
+            for (final (choice, label) in actions)
+              if (choice == _UpdateChoice.download)
+                OutlinedButton(
+                  style: androidEntryButtonStyle,
+                  onPressed: () => choose(choice),
+                  child: Text(label),
+                )
+              else
+                TextButton(
+                  style: androidEntryButtonStyle,
+                  onPressed: () => choose(choice),
+                  child: Text(label),
+                ),
+          ],
+          primaryAction: FilledButton(
+            autofocus: true,
+            style: androidEntryButtonStyle,
+            onPressed: () => choose(primary),
+            child: Text(hasDirect ? tr('加速下载') : tr('GitHub 发布页')),
+          ),
+        );
+      }
+      return AlertDialog(
+        title: Text(title),
+        content: content,
+        actions: [
+          for (final (choice, label) in actions)
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () => choose(choice),
+                child: Text(label),
+              ),
+            ),
           FocusRing(
             radius: 20,
-            child: TextButton(
-              onPressed: () => Navigator.pop(dialogContext, choice),
-              child: Text(label),
+            child: FilledButton(
+              autofocus: true,
+              onPressed: () => choose(primary),
+              child: Text(hasDirect ? tr('加速下载') : tr('更新')),
             ),
           ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              hasDirect ? _UpdateChoice.mirrorDownload : _UpdateChoice.download,
-            ),
-            child: Text(hasDirect ? tr('加速下载') : tr('更新')),
-          ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
 }
 

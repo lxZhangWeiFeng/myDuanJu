@@ -25,6 +25,8 @@ class AppScope extends InheritedWidget {
     this.formFactor,
     this.systemColorAvailable = false,
     this.version = '',
+    this.compatibleRendering = false,
+    this.lowPower = false,
     required super.child,
   });
   final AppRepository repository;
@@ -33,11 +35,15 @@ class AppScope extends InheritedWidget {
   final FormFactor? formFactor;
   final bool systemColorAvailable;
   final String version;
+  final bool compatibleRendering;
+  final bool lowPower;
 
   bool get television => formFactor == FormFactor.television;
 
-  static AppScope of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<AppScope>()!;
+  static AppScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>();
+
+  static AppScope of(BuildContext context) => maybeOf(context)!;
 
   static bool isMobilePhone(BuildContext context) =>
       (defaultTargetPlatform == TargetPlatform.android ||
@@ -45,7 +51,7 @@ class AppScope extends InheritedWidget {
       formFactorOf(context) == FormFactor.phone;
 
   static FormFactor formFactorOf(BuildContext context) {
-    if (of(context).formFactor case final form?) return form;
+    if (maybeOf(context)?.formFactor case final form?) return form;
     final size = MediaQuery.sizeOf(context);
     if (desktopPlatform) {
       return size.width >= 600 ? FormFactor.window : FormFactor.phone;
@@ -60,5 +66,7 @@ class AppScope extends InheritedWidget {
       backgroundPlayback != oldWidget.backgroundPlayback ||
       formFactor != oldWidget.formFactor ||
       systemColorAvailable != oldWidget.systemColorAvailable ||
-      version != oldWidget.version;
+      version != oldWidget.version ||
+      compatibleRendering != oldWidget.compatibleRendering ||
+      lowPower != oldWidget.lowPower;
 }

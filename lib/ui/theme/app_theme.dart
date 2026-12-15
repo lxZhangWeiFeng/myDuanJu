@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'android_design.dart';
 import 'motion.dart';
 
 abstract final class AppTheme {
@@ -50,6 +51,8 @@ abstract final class AppTheme {
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
+    bool androidDesign = false,
+    GlassTier glassTier = GlassTier.tintedGlass,
   }) {
     final white = seed == Colors.white;
     var seeded = ColorScheme.fromSeed(
@@ -62,7 +65,29 @@ abstract final class AppTheme {
     if (white && brightness == Brightness.light) {
       seeded = seeded.copyWith(surface: Colors.white);
     }
-    final scheme = pureBlack && brightness == Brightness.dark
+    final design = androidDesign && !television
+        ? AndroidDesignExtension.forBrightness(
+            brightness,
+            pureBlack: pureBlack,
+            glassTier: glassTier,
+          )
+        : null;
+    final scheme = design != null
+        ? seeded.copyWith(
+            surface: design.canvas,
+            surfaceDim: design.canvas,
+            surfaceBright: design.surfaceElevated,
+            surfaceContainerLowest: design.canvas,
+            surfaceContainerLow: design.surfaceCard,
+            surfaceContainer: design.surfaceCard,
+            surfaceContainerHigh: design.surfaceElevated,
+            surfaceContainerHighest: design.surfaceElevated,
+            onSurface: design.textPrimary,
+            onSurfaceVariant: design.textSecondary,
+            outline: design.textSecondary,
+            outlineVariant: design.hairline,
+          )
+        : pureBlack && brightness == Brightness.dark
         ? seeded.copyWith(
             surface: Colors.black,
             surfaceDim: Colors.black,
@@ -130,7 +155,77 @@ abstract final class AppTheme {
         }),
       ),
     );
-    return television ? _television(titled) : titled;
+    if (television) return _television(titled);
+    return design == null ? titled : _cineGlass(titled, design);
+  }
+
+  static ThemeData _cineGlass(ThemeData theme, AndroidDesignExtension design) {
+    final colors = theme.colorScheme;
+    const sheetShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(CineRadius.radiusXL),
+      ),
+    );
+    const dialogShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusLG)),
+    );
+    final outlined = WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.disabled) ||
+          states.contains(WidgetState.selected)) {
+        return Colors.transparent;
+      }
+      return colors.outline;
+    });
+    return theme.copyWith(
+      extensions: [design],
+      bottomSheetTheme: theme.bottomSheetTheme.copyWith(
+        backgroundColor: design.surfaceCard,
+        dragHandleColor: design.textSecondary,
+        shape: sheetShape,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: design.surfaceCard,
+        surfaceTintColor: Colors.transparent,
+        shape: dialogShape,
+        titleTextStyle: design.pageTitle,
+        contentTextStyle: design.body,
+      ),
+      snackBarTheme: theme.snackBarTheme.copyWith(
+        backgroundColor: design.textPrimary,
+        contentTextStyle: design.body.copyWith(color: design.canvas),
+        actionTextColor: colors.inversePrimary,
+        closeIconColor: design.canvas,
+      ),
+      dividerTheme: theme.dividerTheme.copyWith(color: design.hairline),
+      switchTheme: SwitchThemeData(
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        trackOutlineColor: outlined,
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return design.textPrimary.withValues(alpha: 0.12);
+          }
+          return states.contains(WidgetState.selected)
+              ? colors.primary
+              : design.surfaceElevated;
+        }),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return design.textPrimary.withValues(alpha: 0.38);
+          }
+          return states.contains(WidgetState.selected)
+              ? colors.onPrimary
+              : design.textSecondary;
+        }),
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: colors.primary,
+        inactiveTrackColor: colors.outline,
+        thumbColor: colors.primary,
+        overlayColor: colors.primary.withValues(alpha: 0.12),
+        valueIndicatorColor: colors.primary,
+        valueIndicatorTextStyle: design.meta.copyWith(color: colors.onPrimary),
+      ),
+    );
   }
 
   static ThemeData _television(ThemeData theme) {

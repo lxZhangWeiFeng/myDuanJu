@@ -71,15 +71,28 @@ Future<void> main() async {
     if (Platform.isWindows) await restoreMiniEdgeSnap();
   }
   if (!Platform.isAndroid) ensureMediaKitInitialized();
-  final device = await AppDevice.detect();
-  final rendering = Platform.isAndroid
-      ? ', 渲染: ${await AppDevice.compatibleRendering() ? 'skia' : 'impeller'}'
+  final android = Platform.isAndroid;
+  final (device, compatibleRendering, power) = await (
+    AppDevice.detect(),
+    android ? AppDevice.compatibleRendering() : Future.value(false),
+    android
+        ? AppDevice.playbackPower()
+        : Future.value((lowMemory: false, batterySaver: false)),
+  ).wait;
+  final rendering = android
+      ? ', 渲染: ${compatibleRendering ? 'skia' : 'impeller'}'
       : '';
   DiaryService.add(
     '[App] 应用启动，版本: ${device.version}, '
     '平台: ${Platform.operatingSystem}$rendering',
   );
-  runApp(AppBootstrap(device: device));
+  runApp(
+    AppBootstrap(
+      device: device,
+      compatibleRendering: compatibleRendering,
+      lowPower: power.lowMemory || power.batterySaver,
+    ),
+  );
 }
 
 Future<void> _installLinuxExitGuard() async {
@@ -106,8 +119,15 @@ class _LinuxExitGuard with WindowListener {
 }
 
 class AppBootstrap extends StatefulWidget {
-  const AppBootstrap({super.key, this.device = const AppDevice()});
+  const AppBootstrap({
+    super.key,
+    this.device = const AppDevice(),
+    this.compatibleRendering = false,
+    this.lowPower = false,
+  });
   final AppDevice device;
+  final bool compatibleRendering;
+  final bool lowPower;
   @override
   State<AppBootstrap> createState() => _AppBootstrapState();
 }
@@ -118,12 +138,23 @@ class _AppBootstrapState extends State<AppBootstrap>
   LocalStore? store;
   Object? error;
   late AppDevice device = widget.device;
+  late bool _lowPower = widget.lowPower;
+  int _powerProbe = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initialize();
+  }
+
+  @override
+  void didUpdateWidget(AppBootstrap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lowPower != widget.lowPower) {
+      _powerProbe++;
+      _lowPower = widget.lowPower;
+    }
   }
 
   @override
@@ -139,6 +170,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (state == AppLifecycleState.resumed) {
       if (Platform.isAndroid) {
         unawaited(_refreshDevice());
+        unawaited(_refreshLowPower());
       }
       if (Platform.isAndroid || Platform.isIOS) {
         unawaited(repository.resetNetwork().catchError((Object _) {}));
@@ -163,6 +195,15 @@ class _AppBootstrapState extends State<AppBootstrap>
       return;
     }
     setState(() => device = detected);
+  }
+
+  Future<void> _refreshLowPower() async {
+    final probe = ++_powerProbe;
+    final (:lowMemory, :batterySaver) = await AppDevice.playbackPower();
+    final lowPower = lowMemory || batterySaver;
+    if (mounted && probe == _powerProbe && lowPower != _lowPower) {
+      setState(() => _lowPower = lowPower);
+    }
   }
 
   Future<void> _initialize() async {
@@ -199,5 +240,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     onRetry: _initialize,
     television: device.television,
     version: device.version,
+    compatibleRendering: widget.compatibleRendering,
+    lowPower: _lowPower,
   );
 }

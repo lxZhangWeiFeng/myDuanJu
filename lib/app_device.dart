@@ -59,6 +59,24 @@ class AppDevice {
     }
   }
 
+  static Future<({bool lowMemory, bool batterySaver})> playbackPower() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return (lowMemory: false, batterySaver: false);
+    }
+    try {
+      final data = await channel
+          .invokeMapMethod<String, dynamic>('playbackPower')
+          .timeout(const Duration(seconds: 2));
+      if (data case {
+        'lowMemory': final bool lowMemory,
+        'batterySaver': final bool batterySaver,
+      }) {
+        return (lowMemory: lowMemory, batterySaver: batterySaver);
+      }
+    } catch (_) {}
+    return (lowMemory: true, batterySaver: false);
+  }
+
   static Future<bool> setCompatibleRendering(bool enabled) async {
     if (defaultTargetPlatform != TargetPlatform.android) return false;
     try {

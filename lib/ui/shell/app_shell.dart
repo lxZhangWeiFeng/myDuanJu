@@ -11,6 +11,7 @@ import '../../download_overview.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/shell/android_shell.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
@@ -21,23 +22,14 @@ import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../modules/module_install.dart';
 import '../widgets/bar_button.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/source_bar.dart';
+import 'app_tab.dart';
 
-enum AppTab {
-  explore('发现', Icons.explore_outlined, Icons.explore),
-  follow('追剧', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
-  history('历史', Icons.history_rounded, Icons.history_rounded),
-  mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
-
-  const AppTab(this._label, this.icon, this.selectedIcon);
-  final String _label;
-  String get label => tr(_label);
-  final IconData icon;
-  final IconData selectedIcon;
-}
+export 'app_tab.dart';
 
 Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
     Navigator.of(
@@ -233,7 +225,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     setState(() => _tab = tab);
   }
 
-  bool _scrolled(ScrollNotification notification) {
+  bool _scrolled(
+    ScrollNotification notification, {
+    bool revealImmediately = false,
+  }) {
     final metrics = notification.metrics;
     if (metrics.axis != Axis.vertical) return false;
     if (notification is ScrollStartNotification) {
@@ -263,7 +258,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : _scrollAccumulated + delta;
         final velocity =
             _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
-        if (-_scrollAccumulated >= _revealThreshold ||
+        if (revealImmediately ||
+            -_scrollAccumulated >= _revealThreshold ||
             -velocity >= _revealVelocity) {
           _barsShown.value = true;
         }
@@ -369,6 +365,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final tabs = _tabs;
     final home = tabs.first;
     if (!tabs.contains(_tab)) _tab = home;
+    final foreground = ModalRoute.of(context)?.isCurrent ?? true;
+    final android = isAndroidUi(context);
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
         setState(() {});
@@ -383,6 +381,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             else
               _TabFade(
                 selected: tab == _tab,
+                foreground: android ? foreground && tab == _tab : null,
                 child: Navigator(
                   key: _navigators[tab.index],
                   routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -401,10 +400,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ],
       ),
     );
-    final pages = ShellForeground(
-      foreground: ModalRoute.of(context)?.isCurrent ?? true,
-      child: stack,
-    );
+    final pages = ShellForeground(foreground: foreground, child: stack);
     final covered = _navigator?.canPop() ?? false;
     return PopScope(
       canPop:
@@ -416,6 +412,25 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
+        FormFactor.phone when isAndroidPhoneUi(context) => ShellBars(
+          notifier: _barsShown,
+          child: _androidShell(
+            phone: true,
+            foreground: foreground,
+            hasNavDock: !covered,
+            pages: NotificationListener<ScrollNotification>(
+              onNotification: (notification) =>
+                  _scrolled(notification, revealImmediately: true),
+              child: pages,
+            ),
+          ),
+        ),
+        FormFactor.pad when isAndroidPadUi(context) => _androidShell(
+          phone: false,
+          foreground: foreground,
+          hasNavDock: false,
+          pages: pages,
+        ),
         FormFactor.phone => ShellBars(
           notifier: _barsShown,
           child: Scaffold(
@@ -521,6 +536,24 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       },
     );
   }
+
+  Widget _androidShell({
+    required bool phone,
+    required bool foreground,
+    required bool hasNavDock,
+    required Widget pages,
+  }) => AndroidShell(
+    store: widget.store,
+    phone: phone,
+    foreground: foreground,
+    hasNavDock: hasNavDock,
+    barsShown: _barsShown,
+    tabs: _tabs,
+    selected: _tab,
+    onSelect: _tap,
+    downloads: _downloads!,
+    child: pages,
+  );
 
   Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
       ? _DownloadBadge(downloads: _downloads!, child: icon)
@@ -633,8 +666,13 @@ _SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
       );
 
 class _TabFade extends StatelessWidget {
-  const _TabFade({required this.selected, required this.child});
+  const _TabFade({
+    required this.selected,
+    required this.foreground,
+    required this.child,
+  });
   final bool selected;
+  final bool? foreground;
   final Widget child;
 
   @override
@@ -642,7 +680,9 @@ class _TabFade extends StatelessWidget {
     opacity: selected ? 1 : 0,
     duration: selected ? Motion.of(context, Motion.medium) : Duration.zero,
     curve: Motion.enter,
-    child: child,
+    child: foreground == null
+        ? child
+        : ShellForeground(foreground: foreground!, child: child),
   );
 }
 

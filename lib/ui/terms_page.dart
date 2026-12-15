@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import '../app_build.dart';
 import '../app_language.dart';
 import '../local_store.dart';
+import 'android/components/cine_cards.dart';
+import 'android/components/cine_settings.dart';
+import 'android/pages/android_terms_page.dart';
 import 'app_scope.dart';
+import 'theme/android_design.dart';
 import 'widgets/focus_ring.dart';
 
 const termsVersion = 2;
@@ -29,6 +33,42 @@ List<String> get _clauses => [
   tr('本应用按「现状」提供，不对可用性、稳定性或适用性作任何保证，**作者不承担由此造成的任何直接或间接损失**。'),
   tr('如不同意本条款，**请立即停止使用并卸载本应用**。'),
 ];
+
+class AndroidTermsDocument extends StatelessWidget {
+  const AndroidTermsDocument({super.key});
+
+  @override
+  Widget build(BuildContext context) => CineSettingsPane(
+    title: tr('使用条款'),
+    content: (context) {
+      final design = AndroidDesign.of(context);
+      final emphasis = TextStyle(
+        color: Theme.of(context).colorScheme.error,
+        fontWeight: FontWeight.w700,
+      );
+      return CineGroupedCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            CineSectionHeader(title: tr('{0} 使用条款', [appName])),
+            for (final (index, clause) in _clauses.indexed)
+              Text.rich(
+                TextSpan(
+                  text: '${index + 1}. ',
+                  children: [
+                    for (final (part, text) in clause.split('**').indexed)
+                      TextSpan(text: text, style: part.isOdd ? emphasis : null),
+                  ],
+                ),
+                style: design.body,
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
 
 class TermsPage extends StatefulWidget {
   const TermsPage({super.key, required this.store});
@@ -80,6 +120,15 @@ class _TermsPageState extends State<TermsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) {
+      return AndroidTermsPage(
+        clauses: _clauses,
+        checked: _checked,
+        remaining: _remaining,
+        onToggle: _busy ? null : _toggle,
+        onAccept: !_reading && _allChecked && !_busy ? _accept : null,
+      );
+    }
     final theme = Theme.of(context);
     final television = AppScope.of(context).television;
     final body = theme.textTheme.bodyMedium?.copyWith(height: 1.6);
