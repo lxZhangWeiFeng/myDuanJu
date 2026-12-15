@@ -43,8 +43,8 @@ class AndroidExplorePage extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final VoidCallback? onManage;
   final Widget Function(double) content;
-  static const _toolbarHeight = 58.0;
-  static const _ribbonHeight = 54.0;
+  static const _toolbarHeight = 48.0;
+  static const _ribbonHeight = 40.0;
 
   @override
   Widget build(BuildContext context) {
@@ -54,8 +54,8 @@ class AndroidExplorePage extends StatelessWidget {
     final blur = store.blurCoversButton ? CoverBlurScope.of(context) : null;
     final tier = cinePageGlassTier(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final toolbar = math.max(_toolbarHeight, scaler.scale(22) * 1.22 + 16);
-    final ribbonHeight = math.max(_ribbonHeight, scaler.scale(12) * 1.3 + 18);
+    final toolbar = math.max(_toolbarHeight, scaler.scale(16) * 1.22 + 16);
+    final ribbonHeight = math.max(_ribbonHeight, scaler.scale(12.5) * 1.3 + 18);
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +
@@ -194,23 +194,24 @@ class _SourceCapsule extends StatelessWidget {
       name,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: design.pageTitle,
+      style: design.pageTitle.copyWith(fontSize: 16),
     );
     if (onTap == null) return Semantics(header: true, child: title);
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: CinePressable(
-        borderRadius: cinePillRadius,
+        minHeight: 40,
         onTap: onTap,
         onLongPress: onLongPress,
         semanticLabel: '${tr('切换站源')} · $name',
         semanticHint: onLongPress == null ? null : tr('长按或右键查看更多操作'),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
             color: design.surfaceElevated,
             border: Border.all(color: design.hairline),
-            borderRadius: cinePillRadius,
+            borderRadius: BorderRadius.circular(CineRadius.radiusSM),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -219,7 +220,7 @@ class _SourceCapsule extends StatelessWidget {
               Flexible(child: title),
               Icon(
                 Icons.expand_more_rounded,
-                size: 18,
+                size: 16,
                 color: design.textSecondary,
               ),
             ],
@@ -331,13 +332,15 @@ class _CategoryRibbonState extends State<_CategoryRibbon> {
             padding: EdgeInsetsDirectional.only(end: widget.horizontalInset),
             child:
                 constraints.maxWidth >= 356 &&
-                    MediaQuery.textScalerOf(context).scale(14) < 22
+                    MediaQuery.textScalerOf(context).scale(12.5) < 22
                 ? CineFilterPill(
                     label: label,
+                    maxLines: 1,
                     icon: Icons.apps_rounded,
                     onPressed: _pick,
                   )
                 : CineRoundAction(
+                    compact: true,
                     icon: Icons.apps_rounded,
                     label: label,
                     onPressed: _pick,
@@ -353,6 +356,7 @@ class _CategoryRibbonState extends State<_CategoryRibbon> {
       constraints: const BoxConstraints(maxWidth: 240),
       child: CineFilterPill(
         label: text,
+        maxLines: 1,
         selected: choice.value == widget.selected,
         onPressed: () => widget.onSelect(choice.value),
       ),

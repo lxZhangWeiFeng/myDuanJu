@@ -9,6 +9,7 @@ import '../../local_store.dart';
 import '../../theme_color.dart';
 import '../android/components/cine_cards.dart';
 import '../android/components/cine_pressable.dart';
+import '../android/components/cine_settings.dart';
 import '../app_scope.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
@@ -42,9 +43,20 @@ String platformDisplayMode(String mode) =>
 
 Map<String, String> get _glassEffectModes => {
   'auto': tr('自动'),
-  'on': tr('开启'),
+  'on': tr('液态玻璃'),
+  'frosted': tr('毛玻璃'),
   'off': tr('关闭'),
 };
+
+Map<String, String> get _glassEffectDescriptions => {
+  'auto': tr('按渲染、功耗和主题调整'),
+  'on': tr('清透背景，边缘明亮'),
+  'frosted': tr('柔化背景，叠加细腻颗粒'),
+  'off': tr('使用高对比实色表面'),
+};
+
+String glassEffectLabel(LocalStore store) =>
+    _glassEffectModes[store.glassEffectMode]!;
 
 String glassEffectSummary(BuildContext context, LocalStore store) {
   final mode = store.glassEffectMode;
@@ -60,7 +72,10 @@ String glassEffectSummary(BuildContext context, LocalStore store) {
     glassEffectMode: mode,
   );
   final state = switch (tier) {
-    GlassTier.fullFrost => tr('液态玻璃已启用'),
+    GlassTier.fullFrost when mode == 'auto' => tr('液态玻璃已启用'),
+    GlassTier.fullFrost => _glassEffectDescriptions[mode]!,
+    GlassTier.tintedGlass when scope.compatibleRendering && mode == 'frosted' =>
+      tr('兼容渲染：保留磨砂纹理，不模糊背景'),
     GlassTier.tintedGlass when scope.compatibleRendering => tr(
       '兼容渲染：已降级为无模糊玻璃',
     ),
@@ -69,7 +84,7 @@ String glassEffectSummary(BuildContext context, LocalStore store) {
     GlassTier.accessibleSolid when highContrast && mode != 'off' => tr(
       '系统高对比度：已改用实色表面',
     ),
-    GlassTier.accessibleSolid => tr('使用高对比实色表面'),
+    GlassTier.accessibleSolid => _glassEffectDescriptions['off']!,
   };
   return '${_glassEffectModes[mode]} · $state';
 }
@@ -154,18 +169,15 @@ class AppearanceSettings extends StatelessWidget {
             if (android) ...[
               const Divider(height: 1, indent: 12, endIndent: 12),
               SettingsTile(
-                title: tr('液态玻璃效果'),
+                title: tr('玻璃效果'),
                 icon: Icons.blur_on_rounded,
                 subtitle: glassEffectSummary(context, store),
                 onTap: () async {
-                  final mode = await showOptionDialog<String>(
+                  final mode = await showCineOptions<String>(
                     context,
-                    title: tr('液态玻璃效果'),
-                    options: {
-                      'auto': tr('自动 · 按渲染、功耗和主题调整'),
-                      'on': tr('开启 · 兼容渲染与高对比度下仍降级'),
-                      'off': tr('关闭 · 使用高对比实色表面'),
-                    },
+                    title: tr('玻璃效果'),
+                    options: _glassEffectModes,
+                    subtitles: _glassEffectDescriptions,
                     selected: store.glassEffectMode,
                   );
                   if (mode != null && context.mounted) {
@@ -480,10 +492,10 @@ class _CineSwatch extends StatelessWidget {
           spacing: 4,
           children: [
             SizedBox.square(
-              dimension: 36,
+              dimension: 32,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(9),
                   gradient: SweepGradient(
                     colors: [
                       scheme.primary,
@@ -501,7 +513,7 @@ class _CineSwatch extends StatelessWidget {
                       color: monochrome
                           ? Colors.white
                           : scheme.primaryContainer,
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(5),
                     ),
                     child: selected
                         ? Icon(

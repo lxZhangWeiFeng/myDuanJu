@@ -65,7 +65,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool, GlassTier?, GlassTier?)? _themeKey;
+  (Color, bool, bool, GlassTier?, GlassTier?, GlassStyle)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
@@ -408,10 +408,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         defaultTargetPlatform == TargetPlatform.android && !television;
     final highContrast =
         androidDesign && (MediaQuery.maybeHighContrastOf(context) ?? false);
+    final glassMode = androidDesign ? store?.glassEffectMode ?? 'auto' : 'auto';
+    final glassStyle = resolveGlassStyle(glassMode);
     GlassTier? glassTierFor({required bool pureBlack}) => androidDesign
         ? resolveGlassTier(
             highContrast: highContrast,
-            glassEffectMode: store?.glassEffectMode ?? 'auto',
+            glassEffectMode: glassMode,
             compatibleRendering: widget.compatibleRendering,
             lowPower: widget.lowPower,
             pureBlack: pureBlack,
@@ -425,6 +427,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       pureBlack,
       lightGlassTier,
       darkGlassTier,
+      glassStyle,
     );
     if (themeKey != _themeKey) {
       _themeKey = themeKey;
@@ -434,6 +437,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           Brightness.light,
           television: television,
           androidDesign: androidDesign,
+          glassStyle: glassStyle,
           glassTier: lightGlassTier ?? GlassTier.tintedGlass,
         ),
         AppTheme.build(
@@ -442,6 +446,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           television: television,
           pureBlack: pureBlack,
           androidDesign: androidDesign,
+          glassStyle: glassStyle,
           glassTier: darkGlassTier ?? GlassTier.tintedGlass,
         ),
       );

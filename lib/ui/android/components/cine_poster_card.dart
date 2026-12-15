@@ -12,7 +12,7 @@ import 'cine_cards.dart';
 import 'cine_pressable.dart';
 
 const _posterRadius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
-const _magazineRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
+const _magazineRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
 
 String _episodeCaption(Drama drama, {bool preferBadge = true}) {
   final badge = drama.badge.trim();
@@ -381,12 +381,14 @@ class CineMagazineCard extends StatelessWidget {
   Widget _followButton(BuildContext context) {
     final design = AndroidDesign.of(context);
     final colors = Theme.of(context).colorScheme;
-    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
     return Tooltip(
       message: following ? tr('取消追剧') : tr('追剧'),
       excludeFromSemantics: true,
       child: CinePressable(
         onTap: onToggleFollow,
+        minWidth: 40,
+        minHeight: 40,
         borderRadius: radius,
         selected: following,
         haptic: CineHaptic.selection,
@@ -394,8 +396,8 @@ class CineMagazineCard extends StatelessWidget {
             ? tr('取消追剧「{0}」', [drama.title])
             : tr('追剧「{0}」', [drama.title]),
         child: Container(
-          width: 40,
-          height: 40,
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
             color: following ? colors.primaryContainer : design.surfaceElevated,
             borderRadius: radius,
@@ -403,7 +405,7 @@ class CineMagazineCard extends StatelessWidget {
           child: Icon(
             following ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
             color: following ? colors.onPrimaryContainer : design.textPrimary,
-            size: 20,
+            size: 18.5,
           ),
         ),
       ),

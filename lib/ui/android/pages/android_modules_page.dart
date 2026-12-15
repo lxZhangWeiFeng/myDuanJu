@@ -177,7 +177,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
             child: Tooltip(
               message: tr('拖动调整顺序'),
               child: const SizedBox.square(
-                dimension: 48,
+                dimension: 44,
                 child: Icon(Icons.drag_handle_rounded),
               ),
             ),
@@ -493,13 +493,13 @@ class _AndroidModuleAction extends StatelessWidget {
           spacing: 8,
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
                 color: colors.secondaryContainer,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(9),
               ),
-              child: Icon(icon, size: 20, color: colors.onSecondaryContainer),
+              child: Icon(icon, size: 18, color: colors.onSecondaryContainer),
             ),
             Expanded(
               child: Column(

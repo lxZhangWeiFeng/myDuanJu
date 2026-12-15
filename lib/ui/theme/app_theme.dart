@@ -53,6 +53,7 @@ abstract final class AppTheme {
     bool pureBlack = false,
     bool androidDesign = false,
     GlassTier glassTier = GlassTier.tintedGlass,
+    GlassStyle glassStyle = GlassStyle.liquid,
   }) {
     final white = seed == Colors.white;
     var seeded = ColorScheme.fromSeed(
@@ -70,6 +71,7 @@ abstract final class AppTheme {
             brightness,
             pureBlack: pureBlack,
             glassTier: glassTier,
+            glassStyle: glassStyle,
           )
         : null;
     final scheme = design != null
@@ -169,6 +171,13 @@ abstract final class AppTheme {
     const dialogShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusLG)),
     );
+    const buttonStyle = ButtonStyle(
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(11)),
+        ),
+      ),
+    );
     final outlined = WidgetStateProperty.resolveWith<Color?>((states) {
       if (states.contains(WidgetState.disabled) ||
           states.contains(WidgetState.selected)) {
@@ -178,6 +187,10 @@ abstract final class AppTheme {
     });
     return theme.copyWith(
       extensions: [design],
+      filledButtonTheme: const FilledButtonThemeData(style: buttonStyle),
+      elevatedButtonTheme: const ElevatedButtonThemeData(style: buttonStyle),
+      outlinedButtonTheme: const OutlinedButtonThemeData(style: buttonStyle),
+      textButtonTheme: const TextButtonThemeData(style: buttonStyle),
       bottomSheetTheme: theme.bottomSheetTheme.copyWith(
         backgroundColor: design.surfaceCard,
         dragHandleColor: design.textSecondary,

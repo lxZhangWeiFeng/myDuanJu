@@ -13,6 +13,7 @@ import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../android/components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
+import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../theme/android_design.dart';
@@ -34,6 +35,9 @@ import 'player_video.dart';
 import 'swipe_controls.dart';
 
 const _maskHeight = 68.0;
+const _episodeActionInset =
+    (AndroidPlayerAction.defaultHitSize - AndroidPlayerAction.compactFaceSize) /
+    2;
 
 String _status(Drama drama) =>
     drama.releaseLabel == tr('状态未知') ? '' : '${drama.releaseLabel} · ';
@@ -513,29 +517,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     }
   }
 
-  Future<void> _openSynopsis(String description) => _sheet(
-    (context) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AndroidPlayerHeader(
-          title: tr('简介'),
-          subtitle: _session.detail.drama.title,
-          onClose: () => Navigator.pop(context),
-        ),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            child: SelectableText(
-              description,
-              style: AndroidDesign.of(context).body,
-            ),
-          ),
-        ),
-      ],
-    ),
-    fitContent: true,
-  );
-
   Future<void> _playSeason(DramaSeason season) async {
     if (_session.switchingSeason) return;
     if (!await _session.playSeason(season) && mounted) {
@@ -800,15 +781,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 duration: Motion.of(context, Motion.short),
                 curve: Motion.enter,
                 child: cine
-                    ? const SizedBox.square(
-                        dimension: 72,
-                        child: AndroidPlayerGlass(
-                          radius: playerPillRadius,
-                          child: Center(
-                            child: Icon(Icons.play_arrow_rounded, size: 44),
-                          ),
-                        ),
-                      )
+                    ? const AndroidPlayerPauseMark()
                     : Container(
                         width: 72,
                         height: 72,
@@ -843,8 +816,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               cine
                   ? Padding(
                       padding: EdgeInsets.only(
-                        top: padding.top + 60,
-                        bottom: bottom + 186,
+                        top: padding.top + 56,
+                        bottom: bottom + 144,
                       ),
                       child: AndroidPlayerFailure(
                         session: session,
@@ -870,21 +843,27 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ),
         Positioned(
           key: const ValueKey('header'),
-          left: left + (cine ? 12 : 4),
-          right: right + 12,
+          left: left + (cine ? 8 : 4),
+          right: right + (cine ? 8 : 12),
           top: padding.top + (cine ? 4 : 0),
-          height: 56,
+          height: cine ? null : 56,
           child: _chrome(cine ? _androidHeader() : _header()),
         ),
         Positioned(
           left: left,
           right: right,
-          bottom: bottom + (cine ? 140 : 148),
+          top: cine ? padding.top : null,
+          bottom: cine ? bottom : bottom + 148,
           child: FadePresence(
             scaleFrom: .9,
             child: _dragging
                 ? IgnorePointer(
-                    child: Center(child: _seekBubble(_seekValue ?? 0)),
+                    child: Align(
+                      alignment: cine
+                          ? const Alignment(0, -.36)
+                          : Alignment.center,
+                      child: _seekBubble(_seekValue ?? 0),
+                    ),
                   )
                 : null,
           ),
@@ -893,8 +872,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           Positioned(
             key: const ValueKey('android-dock'),
             left: left + 12,
-            right: right + 12,
-            bottom: bottom + 12,
+            right: right + 8,
+            bottom: bottom + 8 - _episodeActionInset,
             child: _chrome(_androidDock(compact: compact)),
           )
         else
@@ -1096,75 +1075,61 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
-  Widget _androidHeader() => AndroidPlayerGlass(
-    radius: playerPillRadius,
-    padding: const EdgeInsets.symmetric(horizontal: 4),
-    child: Row(
-      spacing: 2,
-      children: [
-        AndroidPlayerAction(
-          icon: Icons.arrow_back_rounded,
-          label: tr('返回'),
-          glass: false,
-          onPressed: () => unawaited(Navigator.maybePop(context)),
+  Widget _androidHeader() => Row(
+    spacing: 2,
+    children: [
+      AndroidPlayerAction(
+        icon: Icons.arrow_back_rounded,
+        label: tr('返回'),
+        glass: false,
+        onPressed: () => unawaited(Navigator.maybePop(context)),
+      ),
+      if (PlayerHomeButton.available(context))
+        const PlayerHomeButton(glass: false),
+      Expanded(
+        child: AndroidPlayerTitle(
+          title: _session.detail.drama.title,
+          episode: _session.episode.label,
         ),
-        if (PlayerHomeButton.available(context)) const PlayerHomeButton(),
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  _session.detail.drama.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AndroidDesign.of(context).cardTitle,
-                ),
-              ),
-              Text(
-                _session.episode.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AndroidDesign.of(
-                  context,
-                ).meta.copyWith(color: playerMuted),
-              ),
-            ],
-          ),
-        ),
-        AndroidPlayerAction(
-          icon: Icons.more_vert_rounded,
-          label: tr('播放设置'),
-          glass: false,
-          onPressed: _openSettings,
-        ),
-      ],
-    ),
+      ),
+      AndroidPlayerAction(
+        icon: Icons.more_vert_rounded,
+        label: tr('播放设置'),
+        glass: false,
+        onPressed: _openSettings,
+      ),
+    ],
   );
 
-  Widget _androidDock({required bool compact}) {
+  Widget _androidDock({required bool compact}) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Align(alignment: Alignment.centerRight, child: _androidRail(compact)),
+      const SizedBox(height: 8),
+      Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: _progress(context),
+      ),
+      const SizedBox(height: 6 - _episodeActionInset),
+      _androidEpisodeActions(),
+    ],
+  );
+
+  Widget _androidRail(bool compact) {
     final session = _session;
-    final drama = session.detail.drama;
-    final description = drama.description.trim();
-    final rail = [
+    final speed = '${session.speed}x';
+    final actions = [
       AndroidPlayerFollowAction(
         store: widget.store,
-        drama: drama,
+        drama: session.detail.drama,
         glass: false,
+        showCaption: true,
       ),
-      if (!compact)
-        AndroidPlayerAction(
-          icon: Icons.view_list_rounded,
-          label: tr('选集'),
-          glass: false,
-          onPressed: _openEpisodes,
-        ),
       AndroidPlayerAction(
-        icon: Icons.speed_rounded,
-        label: tr('倍速'),
+        label: tr('倍速：{0}', [speed]),
+        text: speed,
         glass: false,
+        selected: session.speed != 1,
         onPressed: _openSpeed,
       ),
       if (session.danmakuSupported)
@@ -1174,106 +1139,69 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               : Icons.subtitles_off_rounded,
           label: session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
           glass: false,
-          selected: session.danmakuEnabled,
           haptic: CineHaptic.selection,
           onPressed: _toggleDanmaku,
         ),
-      PlayerLockButton(locked: false, onPressed: _lock, cineGlass: true),
+      PlayerLockButton(
+        locked: false,
+        onPressed: _lock,
+        cineGlass: true,
+        glass: false,
+      ),
     ];
-    final synopsis = description.isEmpty
-        ? null
-        : AndroidPlayerAction(
-            icon: Icons.notes_rounded,
-            label: tr('简介'),
-            text: tr('简介'),
-            onPressed: () => _openSynopsis(description),
-          );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 8,
-      children: [
-        if (compact)
-          Align(
-            alignment: Alignment.centerRight,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: AndroidPlayerGlass(
-                radius: playerPillRadius,
-                child: Row(children: [?synopsis, ...rail]),
-              ),
-            ),
+    return compact
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(spacing: 4, children: actions),
           )
-        else
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            spacing: 12,
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 6,
-                  children: [
-                    if (synopsis != null) ...[
-                      IgnorePointer(
-                        child: Text(
-                          description,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            shadows: [
-                              Shadow(color: Colors.black, blurRadius: 8),
-                            ],
-                          ),
-                        ),
-                      ),
-                      synopsis,
-                    ],
-                  ],
-                ),
-              ),
-              AndroidPlayerGlass(
-                radius: playerPillRadius,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(mainAxisSize: MainAxisSize.min, children: rail),
-              ),
-            ],
-          ),
-        AndroidPlayerGlass(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: _progress(context),
-        ),
-        Row(
-          spacing: 6,
-          children: [
-            Expanded(
-              child: AndroidPlayerAction(
-                icon: Icons.view_list_rounded,
-                label:
-                    '${tr('选集')} · ${tr('共 {0} 集', [session.detail.episodes.length])}',
-                text: tr('共 {0} 集', [session.detail.episodes.length]),
-                onPressed: _openEpisodes,
-              ),
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 10,
+            children: actions,
+          );
+  }
+
+  Widget _androidEpisodeActions() {
+    final session = _session;
+    final label = tr('选集 · 第 {0} / {1} 集', [
+      session.index + 1,
+      session.detail.episodes.length,
+    ]);
+    return Row(
+      spacing: 4,
+      children: [
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AndroidPlayerAction(
+              icon: Icons.view_list_rounded,
+              iconSize: 16,
+              label: label,
+              text: label,
+              compactFace: true,
+              onPressed: _openEpisodes,
             ),
-            if (session.detail.seasons.isNotEmpty)
-              AndroidPlayerAction(
-                icon: Icons.layers_rounded,
-                label: tr('选择季'),
-                onPressed: () => _openSeasons(reopenEpisodes: false),
-              ),
-            if (widget.onFullscreen case final onFullscreen?)
-              AndroidPlayerAction(
-                icon: Icons.fullscreen_rounded,
-                label: tr('全屏'),
-                onPressed: () {
-                  setState(_wake);
-                  onFullscreen();
-                },
-              ),
-          ],
+          ),
         ),
+        if (session.detail.seasons.isNotEmpty)
+          AndroidPlayerAction(
+            icon: Icons.layers_rounded,
+            label: tr('选择季'),
+            iconSize: 18,
+            compactFace: true,
+            onPressed: () => _openSeasons(reopenEpisodes: false),
+          ),
+        if (widget.onFullscreen case final onFullscreen?)
+          AndroidPlayerAction(
+            icon: Icons.fullscreen_rounded,
+            label: tr('全屏'),
+            iconSize: 18,
+            compactFace: true,
+            onPressed: () {
+              setState(_wake);
+              onFullscreen();
+            },
+          ),
       ],
     );
   }
@@ -1390,7 +1318,58 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final slider = Slider(
+      value: position,
+      max: max,
+      secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
+        0.0,
+        max,
+      ),
+      semanticFormatterCallback: (value) =>
+          formatClock(Duration(milliseconds: value.round())),
+      onChangeStart: seekable
+          ? (value) {
+              _seekTimer?.cancel();
+              _seekTarget = null;
+              unawaited(
+                HapticFeedback.selectionClick().catchError((Object _) {}),
+              );
+              setState(() {
+                _dragging = true;
+                _seekValue = value;
+              });
+            }
+          : null,
+      onChanged: seekable
+          ? (value) => setState(() => _seekValue = value)
+          : null,
+      onChangeEnd: (value) {
+        _dragging = false;
+        _wake();
+        if (seekable) {
+          _seekTarget = value;
+          _seekTimer?.cancel();
+          _seekTimer = Timer(const Duration(seconds: 2), () {
+            if (mounted) setState(_endSeek);
+          });
+          unawaited(session.seekTo(Duration(milliseconds: value.round())));
+          setState(() {});
+        } else {
+          setState(_endSeek);
+        }
+      },
+    );
+    final elapsed = formatClock(Duration(milliseconds: position.round()));
+    final total = formatClock(duration);
     final dragging = _dragging;
+    if (isAndroidUi(context)) {
+      return AndroidPlayerProgress(
+        slider: slider,
+        elapsed: elapsed,
+        total: total,
+        dragging: dragging,
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     final timeStyle = TextStyle(
       color: Colors.white.withValues(alpha: .82),
@@ -1410,12 +1389,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                Text(elapsed, style: timeStyle),
                 Text(
-                  formatClock(Duration(milliseconds: position.round())),
-                  style: timeStyle,
-                ),
-                Text(
-                  formatClock(duration),
+                  total,
                   style: timeStyle.copyWith(
                     color: Colors.white.withValues(alpha: .65),
                   ),
@@ -1425,7 +1401,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ),
         ),
         SizedBox(
-          height: isAndroidUi(context) ? 48 : 30,
+          height: 30,
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: dragging ? 6 : 3,
@@ -1440,52 +1416,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               overlayShape: SliderComponentShape.noOverlay,
               trackShape: const RoundedRectSliderTrackShape(),
             ),
-            child: ContainedSlider(
-              slider: Slider(
-                value: position,
-                max: max,
-                secondaryTrackValue: state.buffer.inMilliseconds
-                    .toDouble()
-                    .clamp(0.0, max),
-                semanticFormatterCallback: (value) =>
-                    formatClock(Duration(milliseconds: value.round())),
-                onChangeStart: seekable
-                    ? (value) {
-                        _seekTimer?.cancel();
-                        _seekTarget = null;
-                        unawaited(
-                          HapticFeedback.selectionClick().catchError(
-                            (Object _) {},
-                          ),
-                        );
-                        setState(() {
-                          _dragging = true;
-                          _seekValue = value;
-                        });
-                      }
-                    : null,
-                onChanged: seekable
-                    ? (value) => setState(() => _seekValue = value)
-                    : null,
-                onChangeEnd: (value) {
-                  _dragging = false;
-                  _wake();
-                  if (seekable) {
-                    _seekTarget = value;
-                    _seekTimer?.cancel();
-                    _seekTimer = Timer(const Duration(seconds: 2), () {
-                      if (mounted) setState(_endSeek);
-                    });
-                    unawaited(
-                      session.seekTo(Duration(milliseconds: value.round())),
-                    );
-                    setState(() {});
-                  } else {
-                    setState(_endSeek);
-                  }
-                },
-              ),
-            ),
+            child: ContainedSlider(slider: slider),
           ),
         ),
       ],

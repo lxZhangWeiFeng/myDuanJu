@@ -361,6 +361,8 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
 
   Widget _footer({bool includeManage = true}) {
     final colors = Theme.of(context).colorScheme;
+    final android = isAndroidUi(context);
+    final buttonSize = android ? const Size(44, 36) : const Size(48, 48);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -387,9 +389,9 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
             overflowSpacing: 4,
             children: [
               FocusRing(
-                radius: 999,
+                radius: android ? 11 : 999,
                 child: TextButton(
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  style: TextButton.styleFrom(minimumSize: buttonSize),
                   onPressed: _busy || _selected.isEmpty
                       ? null
                       : () => setState(_selected.clear),
@@ -397,10 +399,10 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
                 ),
               ),
               FocusRing(
-                radius: 999,
+                radius: android ? 11 : 999,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size(48, 48),
+                    minimumSize: buttonSize,
                     backgroundColor: colors.error,
                     foregroundColor: colors.onError,
                   ),

@@ -151,11 +151,7 @@ class AndroidMinePage extends StatelessWidget {
 
   Widget _dashboard(BuildContext context) {
     final theme = themeModes[store.themeMode] ?? themeModes['system']!;
-    final glass = switch (store.glassEffectMode) {
-      'on' => tr('开启'),
-      'off' => tr('关闭'),
-      _ => tr('自动'),
-    };
+    final glass = glassEffectLabel(store);
     final cards = [
       if (store.canDownload)
         ListenableBuilder(
@@ -326,15 +322,15 @@ class _MineEntry extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Container(
-                    width: 34,
-                    height: 34,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
                       color: colors.secondaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(9),
                     ),
                     child: Icon(
                       icon,
-                      size: 20,
+                      size: 18,
                       color: colors.onSecondaryContainer,
                     ),
                   ),

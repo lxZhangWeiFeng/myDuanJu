@@ -59,7 +59,7 @@ Future<void> showDramaQuickActions(
             listenable: store,
             builder: (context, _) => !allowed()
                 ? Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: Text(tr('当前用户没有此操作权限')),
                   )
                 : AndroidDramaSheet(

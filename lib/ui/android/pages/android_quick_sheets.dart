@@ -23,12 +23,13 @@ class AndroidDramaSheet extends StatelessWidget {
   Widget build(BuildContext context) => CineMenuPanel(
     title: title,
     header: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       spacing: CineSpace.spaceSM,
       children: [
         ExcludeSemantics(
           child: SizedBox(
-            width: 52,
-            height: 70,
+            width: 46,
+            height: 62,
             child: DramaCover(
               drama: drama,
               radius: CineRadius.radiusXS,
@@ -106,7 +107,7 @@ class _QuickHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: CineSpace.spaceXS,
+    spacing: 6,
     children: [
       Semantics(
         header: true,

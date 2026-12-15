@@ -95,7 +95,7 @@ class AndroidExploreFeed extends StatelessWidget {
                     inset,
                     0,
                     inset,
-                    CineSpace.spaceMD,
+                    CineSpace.spaceSM,
                   ),
                   sliver: SliverToBoxAdapter(child: _hero()),
                 ),
@@ -174,7 +174,16 @@ class AndroidExploreFeed extends StatelessWidget {
                 footerAction: FilledButton.icon(
                   onPressed: () => onPlay(drama),
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size(48, 48),
+                    minimumSize: const Size(44, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    iconSize: 18,
+                    textStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(tr('立即观看')),
@@ -211,7 +220,7 @@ class AndroidExploreFeed extends StatelessWidget {
         if (error && uninstall != null)
           TextButton.icon(
             onPressed: uninstall,
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            style: TextButton.styleFrom(minimumSize: const Size(44, 36)),
             icon: const Icon(Icons.delete_outline_rounded),
             label: Text(tr('卸载此站源')),
           ),
@@ -252,11 +261,11 @@ class _ResumeHero extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final scaler = MediaQuery.textScalerOf(context);
-        final metaLine = scaler.scale(12) * 1.3;
+        final metaLine = scaler.scale(11.5) * 1.3;
         final minimum =
             36 +
-            scaler.scale(10.5) * 1.2 +
-            2 * scaler.scale(22) * 1.22 +
+            scaler.scale(10) * 1.2 +
+            2 * scaler.scale(18.5) * 1.22 +
             metaLine +
             math.max(48.0, 2 * metaLine + 11);
         final height = math.max(width * 9.5 / 16, minimum);
@@ -330,7 +339,7 @@ class _ResumeHero extends StatelessWidget {
                         ),
                       ),
                       Row(
-                        spacing: CineSpace.spaceMD,
+                        spacing: CineSpace.spaceSM,
                         children: [
                           Expanded(
                             child: IgnorePointer(
@@ -377,7 +386,11 @@ class _ResumeHero extends StatelessWidget {
                             constraints: BoxConstraints(maxWidth: width * .42),
                             child: FilledButton.icon(
                               style: FilledButton.styleFrom(
-                                minimumSize: const Size(48, 48),
+                                minimumSize: const Size(44, 36),
+                                iconSize: 18,
+                                textStyle: design.cardTitle.copyWith(
+                                  fontSize: 13,
+                                ),
                                 backgroundColor: colors.primaryContainer,
                                 foregroundColor: colors.onPrimaryContainer,
                                 padding: const EdgeInsets.symmetric(

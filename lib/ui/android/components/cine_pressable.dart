@@ -38,10 +38,13 @@ class CinePressable extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.expand = false,
+    this.minWidth = 44,
+    this.minHeight = 44,
     this.borderRadius = const BorderRadius.all(
       Radius.circular(CineRadius.radiusSM),
     ),
-  });
+  }) : assert(minWidth >= 0),
+       assert(minHeight >= 0);
 
   final Widget child;
   final VoidCallback? onTap;
@@ -56,6 +59,8 @@ class CinePressable extends StatefulWidget {
   final FocusNode? focusNode;
   final bool autofocus;
   final bool expand;
+  final double minWidth;
+  final double minHeight;
   final BorderRadius borderRadius;
 
   @override
@@ -123,9 +128,9 @@ class _CinePressableState extends State<CinePressable> {
             onHighlightChanged: (value) => setState(() => _pressed = value),
             onFocusChange: (value) => setState(() => _focused = value),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minWidth: kMinInteractiveDimension,
-                minHeight: kMinInteractiveDimension,
+              constraints: BoxConstraints(
+                minWidth: widget.minWidth,
+                minHeight: widget.minHeight,
               ),
               child: AnimatedScale(
                 scale: pressed && !reduced ? 0.97 : 1,

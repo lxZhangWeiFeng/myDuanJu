@@ -589,7 +589,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                                     session.episode.label,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: design.pageTitle,
+                                    style: design.pageTitle.copyWith(
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                                 Text(
@@ -640,18 +642,23 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             AndroidPlayerAction(
               icon: Icons.skip_previous_rounded,
               label: tr('上一集'),
-              iconSize: 28,
+              iconSize: 22,
               onPressed: session.hasPrevious
                   ? () => unawaited(session.previous())
                   : null,
             ),
             if (busy)
               const SizedBox.square(
-                dimension: 68,
-                child: AndroidPlayerGlass(
-                  radius: playerPillRadius,
-                  padding: EdgeInsets.all(20),
-                  child: CircularProgressIndicator(strokeWidth: 3),
+                dimension: 48,
+                child: Center(
+                  child: SizedBox.square(
+                    dimension: 38,
+                    child: AndroidPlayerGlass(
+                      radius: playerPillRadius,
+                      padding: EdgeInsets.all(9),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
                 ),
               )
             else
@@ -660,15 +667,15 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                     ? Icons.play_arrow_rounded
                     : Icons.pause_rounded,
                 label: session.paused ? tr('播放') : tr('暂停'),
-                size: 68,
-                iconSize: 36,
+                size: 48,
+                iconSize: 26,
                 emphasized: true,
                 onPressed: session.togglePlayback,
               ),
             AndroidPlayerAction(
               icon: Icons.skip_next_rounded,
               label: tr('下一集'),
-              iconSize: 28,
+              iconSize: 22,
               onPressed: session.hasNext
                   ? () => unawaited(session.next())
                   : null,

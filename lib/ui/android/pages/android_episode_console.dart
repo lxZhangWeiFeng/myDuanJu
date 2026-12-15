@@ -248,12 +248,10 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     );
     final scaler = MediaQuery.textScalerOf(context);
     final cellHeight = named
-        ? math.max(56.0, scaler.scale(14) * 2.64 + 14)
+        ? math.max(48.0, scaler.scale(13.5) * 2.64 + 12)
         : math.max(
-            54.0,
-            scaler.scale(15) * 1.3 +
-                math.max(15, scaler.scale(10.5) * 1.2) +
-                10,
+            46.0,
+            scaler.scale(14) * 1.32 + math.max(15, scaler.scale(10) * 1.2) + 10,
           );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -498,8 +496,8 @@ class _EpisodeTile extends StatelessWidget {
                         child: Text(
                           '${episode.number}',
                           style: tabular(design.cardTitle).copyWith(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
                             color: ink,
                           ),
                         ),
@@ -537,7 +535,7 @@ class AndroidEpisodePlaceholder extends StatelessWidget {
                       for (var cell = 0; cell < 5; cell++)
                         Expanded(
                           child: Container(
-                            height: 52,
+                            height: 46,
                             decoration: BoxDecoration(
                               color: design.shimmerBase,
                               borderRadius: BorderRadius.circular(

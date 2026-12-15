@@ -102,7 +102,7 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
                       children: [
                         for (final (position, group) in groups.indexed) ...[
                           if (position > 0)
-                            const Divider(height: 1, indent: 60, endIndent: 12),
+                            const Divider(height: 1, indent: 54, endIndent: 12),
                           CineSettingRow(
                             key: ValueKey('android-settings-${group.name}'),
                             icon: group.icon,
@@ -132,7 +132,7 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
         scope.systemColorAvailable && store.followSystemColor
             ? tr('系统取色')
             : store.themeColor.label,
-        glassEffectSummary(context, store),
+        tr('玻璃效果：{0}', [glassEffectLabel(store)]),
       ].join(' · '),
       SettingsGroup.playback => [
         playback.androidEngine == AndroidPlayerEngine.mpv ? 'mpv' : 'ExoPlayer',

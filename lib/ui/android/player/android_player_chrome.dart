@@ -15,13 +15,12 @@ import '../../widgets/follow_button.dart';
 import '../components/cine_pressable.dart';
 import '../components/glass_surface.dart';
 
-const playerPillRadius = BorderRadius.all(
-  Radius.circular(CineRadius.radiusPill),
-);
+const playerPillRadius = BorderRadius.all(Radius.circular(11));
 const playerPanelRadius = BorderRadius.all(
   Radius.circular(CineRadius.radiusLG),
 );
 const playerMuted = Color(0xFFC5CAD5);
+const playerOverlayShadows = [Shadow(color: Color(0x88000000), blurRadius: 6)];
 const playerStatusStyle = TextStyle(
   color: Colors.white,
   fontSize: 13,
@@ -29,18 +28,20 @@ const playerStatusStyle = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
-(Color, GlassTier, ThemeData)? _darkTheme;
+(Color, GlassTier, GlassStyle, ThemeData)? _darkTheme;
 
 ThemeData androidPlayerTheme(BuildContext context) {
   final theme = Theme.of(context);
   if (theme.brightness == Brightness.dark) return theme;
   final seed = theme.colorScheme.primary;
-  final tier = AndroidDesign.of(context).glassTier;
+  final design = AndroidDesign.of(context);
+  final tier = design.glassTier;
   if (_darkTheme case (
     final color,
     final glass,
+    final style,
     final dark,
-  ) when color == seed && glass == tier) {
+  ) when color == seed && glass == tier && style == design.glassStyle) {
     return dark;
   }
   final dark = AppTheme.build(
@@ -49,8 +50,9 @@ ThemeData androidPlayerTheme(BuildContext context) {
     television: false,
     androidDesign: true,
     glassTier: tier,
+    glassStyle: design.glassStyle,
   );
-  _darkTheme = (seed, tier, dark);
+  _darkTheme = (seed, tier, design.glassStyle, dark);
   return dark;
 }
 
@@ -62,13 +64,10 @@ Future<T?> showAndroidPlayerSheet<T>({
 }) {
   final screenHeight = MediaQuery.sizeOf(context).height;
   final height = screenHeight * (screenHeight < 500 ? .9 : .6);
-  final theme = androidPlayerTheme(context);
   return showGlassBottomSheet<T>(
     context: context,
-    builder: (_) => Theme(
-      data: theme,
-      child: Builder(builder: builder),
-    ),
+    builder: builder,
+    theme: androidPlayerTheme(context),
     playerStyle: true,
     useRootNavigator: true,
     barrierColor: barrierColor,
@@ -101,6 +100,78 @@ class AndroidPlayerGlass extends StatelessWidget {
   );
 }
 
+class AndroidPlayerTitle extends StatelessWidget {
+  const AndroidPlayerTitle({
+    super.key,
+    required this.title,
+    required this.episode,
+  });
+
+  final String title;
+  final String episode;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.35,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 1,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              height: 1.12,
+              shadows: playerOverlayShadows,
+            ),
+          ),
+        ),
+        Text(
+          episode,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: playerMuted,
+            fontSize: 11.5,
+            height: 1.12,
+            shadows: playerOverlayShadows,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class AndroidPlayerPauseMark extends StatelessWidget {
+  const AndroidPlayerPauseMark({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+    dimension: 54,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: Color(0x66000000),
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+      ),
+      child: Center(
+        child: Icon(
+          Icons.play_arrow_rounded,
+          color: Colors.white,
+          size: 28,
+          shadows: playerOverlayShadows,
+        ),
+      ),
+    ),
+  );
+}
+
 class AndroidPlayerAction extends StatelessWidget {
   const AndroidPlayerAction({
     super.key,
@@ -108,23 +179,30 @@ class AndroidPlayerAction extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.text,
+    this.caption,
     this.selected,
     this.emphasized = false,
     this.glass = true,
-    this.size = 48,
-    this.iconSize = 22,
+    this.compactFace = false,
+    this.size = defaultHitSize,
+    this.iconSize = 20,
     this.haptic = CineHaptic.light,
     this.focusNode,
   }) : assert(icon != null || text != null),
-       assert(size >= 48);
+       assert(size >= defaultHitSize && size <= 48);
+
+  static const defaultHitSize = 44.0;
+  static const compactFaceSize = 34.0;
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final String? text;
+  final String? caption;
   final bool? selected;
   final bool emphasized;
   final bool glass;
+  final bool compactFace;
   final double size;
   final double iconSize;
   final CineHaptic haptic;
@@ -134,59 +212,108 @@ class AndroidPlayerAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final active = selected == true;
+    final filled = glass && emphasized;
     final color = onPressed == null
         ? playerMuted
-        : emphasized
+        : filled
         ? colors.onPrimaryContainer
-        : active
+        : active || emphasized
         ? colors.primaryFixedDim
         : Colors.white;
+    final shadows = glass ? null : playerOverlayShadows;
+    final textStyle = playerStatusStyle.copyWith(
+      color: color,
+      shadows: shadows,
+    );
+    final radius = compactFace
+        ? const BorderRadius.all(Radius.circular(CineRadius.radiusSM))
+        : playerPillRadius;
+    final faceSize = compactFace ? compactFaceSize : 38.0;
+    final caption = this.caption;
+    final faceContent = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      spacing: compactFace ? 5 : 6,
+      children: [
+        if (icon case final icon?)
+          Icon(icon, size: iconSize, color: color, shadows: shadows),
+        if (text case final text?)
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: compactFace ? textStyle.copyWith(fontSize: 12) : textStyle,
+            ),
+          ),
+      ],
+    );
     final content = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: size, minWidth: size),
+      constraints: BoxConstraints(minHeight: faceSize, minWidth: faceSize),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: text == null ? 0 : 14),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: [
-            if (icon case final icon?) Icon(icon, size: iconSize, color: color),
-            if (text case final text?)
-              Flexible(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: playerStatusStyle.copyWith(color: color),
-                ),
-              ),
-          ],
+        padding: EdgeInsets.symmetric(
+          horizontal: text == null ? 0 : (compactFace ? 8 : 10),
         ),
+        child: caption != null
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                spacing: 2,
+                children: [
+                  faceContent,
+                  Text(
+                    caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textStyle.copyWith(fontSize: 10, height: 1.1),
+                  ),
+                ],
+              )
+            : faceContent,
       ),
     );
-    final face = emphasized || active
-        ? DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: playerPillRadius,
-              color: emphasized
-                  ? colors.primaryContainer
-                  : colors.primaryFixedDim.withValues(alpha: .13),
-              border: active && !emphasized
-                  ? Border.all(color: colors.primaryFixedDim)
-                  : null,
-            ),
-            child: content,
-          )
-        : content;
+    final face = switch ((glass, compactFace, filled, active)) {
+      (false, _, _, _) => content,
+      (true, true, _, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: const Color(0x66000000),
+          border: Border.all(color: const Color(0x24FFFFFF), width: .75),
+        ),
+        child: content,
+      ),
+      (true, false, true, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: colors.primaryContainer,
+        ),
+        child: content,
+      ),
+      (true, false, false, _) => AndroidPlayerGlass(
+        radius: radius,
+        child: active
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  color: colors.primaryFixedDim.withValues(alpha: .13),
+                  border: Border.all(color: colors.primaryFixedDim),
+                ),
+                child: content,
+              )
+            : content,
+      ),
+    };
     final control = CinePressable(
+      minWidth: size,
+      minHeight: size,
       onTap: onPressed,
       semanticLabel: label,
       selected: selected,
       focusNode: focusNode,
       haptic: haptic,
-      borderRadius: playerPillRadius,
-      child: glass && !emphasized
-          ? AndroidPlayerGlass(radius: playerPillRadius, child: face)
+      borderRadius: radius,
+      child: compactFace || caption != null
+          ? MediaQuery.withClampedTextScaling(maxScaleFactor: 1.35, child: face)
           : face,
     );
     return text == null || text != label
@@ -201,12 +328,14 @@ class AndroidPlayerFollowAction extends StatelessWidget {
     required this.store,
     required this.drama,
     this.glass = true,
+    this.showCaption = false,
     this.onToggled,
   });
 
   final LocalStore store;
   final Drama drama;
   final bool glass;
+  final bool showCaption;
   final VoidCallback? onToggled;
 
   @override
@@ -218,6 +347,7 @@ class AndroidPlayerFollowAction extends StatelessWidget {
         key: const ValueKey('follow-toggle'),
         icon: followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
         label: followed ? tr('已追剧，轻点取消') : tr('追剧'),
+        caption: showCaption ? (followed ? tr('已追') : tr('追剧')) : null,
         selected: followed,
         glass: glass,
         haptic: CineHaptic.none,
@@ -300,9 +430,9 @@ class AndroidPlayerHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+    padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         spacing: 4,
         children: [
@@ -372,7 +502,7 @@ class AndroidPlayerChoices<T> extends StatelessWidget {
         label: title,
         text: title,
         selected: value == selected,
-        glass: false,
+        glass: value == selected,
         haptic: CineHaptic.selection,
         onPressed: () => onSelected(value),
       );
@@ -384,66 +514,48 @@ class AndroidPlayerTransportDock extends StatelessWidget {
   const AndroidPlayerTransportDock({
     super.key,
     required this.progress,
-    required this.clock,
     required this.leading,
     required this.trailing,
     this.pinned,
   });
 
   final Widget progress;
-  final Widget clock;
   final List<Widget> leading;
   final List<Widget> trailing;
   final Widget? pinned;
 
   @override
-  Widget build(BuildContext context) => AndroidPlayerGlass(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: 48,
-          child: LayoutBuilder(
-            builder: (context, box) => Row(
-              children: [
-                Expanded(child: progress),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: box.maxWidth * .4),
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: FittedBox(fit: BoxFit.scaleDown, child: clock),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, box) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: box.maxWidth),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(mainAxisSize: MainAxisSize.min, children: leading),
-                        Row(mainAxisSize: MainAxisSize.min, children: trailing),
-                      ],
-                    ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: progress,
+      ),
+      Row(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: box.maxWidth),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(mainAxisSize: MainAxisSize.min, children: leading),
+                      Row(mainAxisSize: MainAxisSize.min, children: trailing),
+                    ],
                   ),
                 ),
               ),
             ),
-            ?pinned,
-          ],
-        ),
-      ],
-    ),
+          ),
+          ?pinned,
+        ],
+      ),
+    ],
   );
 }
 
@@ -538,7 +650,7 @@ class AndroidPlayerShade extends StatelessWidget {
           gradient: LinearGradient(
             begin: top ? Alignment.bottomCenter : Alignment.topCenter,
             end: top ? Alignment.topCenter : Alignment.bottomCenter,
-            stops: const [0, .45, .82],
+            stops: top ? const [0, .45, .82] : const [0, .4, .72],
             colors: [Colors.transparent, design.scrimTop, design.scrimBottom],
           ),
         ),

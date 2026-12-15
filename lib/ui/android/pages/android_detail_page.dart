@@ -61,7 +61,7 @@ class AndroidDetailPage extends StatefulWidget {
 
 class _AndroidDetailPageState extends State<AndroidDetailPage> {
   final _scroll = ScrollController();
-  static const _toolbarHeight = 58.0;
+  static const _toolbarHeight = 48.0;
 
   @override
   void dispose() {
@@ -85,7 +85,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               mounted && details.allowed && details.drama.id == drama.id;
           if (!allowed) {
             return Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Text(tr('当前用户没有此操作权限')),
             );
           }
@@ -144,7 +144,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     final inset = cinePageInset(context);
     final toolbar = math.max(
       _toolbarHeight,
-      MediaQuery.textScalerOf(context).scale(22) * 1.22 + 12,
+      MediaQuery.textScalerOf(context).scale(18.5) * 1.22 + 12,
     );
     final top = MediaQuery.paddingOf(context).top + toolbar;
     final inShell = AndroidShellMetrics.maybeOf(context) != null;

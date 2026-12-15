@@ -13,7 +13,7 @@ import '../../widgets/motion/motion_widgets.dart';
 import '../components/cine_pressable.dart';
 import '../components/glass_surface.dart';
 
-const _radius = BorderRadius.all(Radius.circular(CineSpace.spaceLG));
+const _radius = BorderRadius.all(Radius.circular(15));
 const _actionRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
 
 class AndroidDockedBar extends StatefulWidget {
@@ -65,17 +65,13 @@ class _AndroidDockedBarState extends State<AndroidDockedBar> {
         ? CineDockSizes.bottomGap + MediaQuery.paddingOf(context).bottom
         : CineDockSizes.betweenGap;
     final pad = isAndroidPadUi(context);
+    final inset = cinePageInset(context);
     final offstage = ModalRoute.isCurrentOf(context) == false;
     return SafeArea(
       top: false,
       bottom: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          CineSpace.spaceMD,
-          0,
-          CineSpace.spaceMD,
-          bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(inset, 0, inset, bottom),
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: pad ? 520 : double.infinity),
@@ -194,8 +190,8 @@ class _RestoreArea extends StatelessWidget {
           children: [
             if (constraints.maxWidth >= 86)
               SizedBox(
-                width: 36,
-                height: 46,
+                width: 32,
+                height: 42,
                 child: IgnorePointer(
                   child: DramaCover(
                     drama: drama,

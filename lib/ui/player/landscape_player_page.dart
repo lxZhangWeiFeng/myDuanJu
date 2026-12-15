@@ -16,6 +16,7 @@ import '../android/components/cine_cards.dart';
 import '../android/components/cine_pressable.dart';
 import '../android/pages/android_season_strip.dart';
 import '../android/player/android_player_chrome.dart';
+import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
@@ -799,19 +800,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     return Stack(
       fit: StackFit.expand,
       children: [
-        const Positioned(
+        Positioned(
           left: 0,
           right: 0,
           top: 0,
-          height: 110,
-          child: AndroidPlayerShade(top: true),
+          height: top + 96,
+          child: const AndroidPlayerShade(top: true),
         ),
-        const Positioned(
+        Positioned(
           left: 0,
           right: 0,
           bottom: 0,
-          height: 148,
-          child: AndroidPlayerShade(),
+          height: bottom + 144,
+          child: const AndroidPlayerShade(),
         ),
         if (full)
           Align(
@@ -822,6 +823,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 locked: false,
                 onPressed: _lock,
                 cineGlass: true,
+                glass: false,
               ),
             ),
           ),
@@ -829,81 +831,77 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           left: left,
           right: right,
           top: top,
-          height: 48,
-          child: AndroidPlayerGlass(
-            radius: playerPillRadius,
-            child: Row(
-              children: [
-                AndroidPlayerAction(
-                  icon: Icons.arrow_back_rounded,
-                  label: full ? tr('退出全屏') : tr('返回'),
-                  glass: false,
-                  onPressed: full
-                      ? () => _rotate(true)
-                      : () => unawaited(Navigator.maybePop(context)),
+          child: Row(
+            children: [
+              AndroidPlayerAction(
+                icon: Icons.arrow_back_rounded,
+                label: full ? tr('退出全屏') : tr('返回'),
+                glass: false,
+                onPressed: full
+                    ? () => _rotate(true)
+                    : () => unawaited(Navigator.maybePop(context)),
+              ),
+              if (PlayerHomeButton.available(context))
+                const PlayerHomeButton(glass: false),
+              Expanded(
+                flex: 3,
+                child: AndroidPlayerTitle(
+                  title: session.detail.drama.title,
+                  episode: session.episode.label,
                 ),
-                if (PlayerHomeButton.available(context))
-                  const PlayerHomeButton(),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    '${session.detail.drama.title} · ${session.episode.label}',
-                    maxLines: full ? 2 : 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: playerStatusStyle,
-                  ),
-                ),
-                if (full)
-                  Flexible(
-                    flex: 2,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: 8,
-                          children: [
-                            if (preferences.showNetworkSpeed)
-                              NetworkSpeedText(
-                                session: session,
-                                active: visible,
-                                style: playerStatusStyle,
-                              ),
-                            _FullSystemStatus(
+              ),
+              if (full)
+                Flexible(
+                  flex: 2,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 8,
+                        children: [
+                          if (preferences.showNetworkSpeed)
+                            NetworkSpeedText(
+                              session: session,
                               active: visible,
-                              showClock: preferences.showClock,
+                              style: playerStatusStyle.copyWith(
+                                shadows: playerOverlayShadows,
+                              ),
                             ),
-                          ],
-                        ),
+                          _FullSystemStatus(
+                            active: visible,
+                            showClock: preferences.showClock,
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                if (full)
-                  AndroidPlayerFollowAction(
-                    store: widget.store,
-                    drama: session.detail.drama,
-                    glass: false,
-                  ),
-                if (widget.onMiniWindow case final onMiniWindow?)
-                  AndroidPlayerAction(
-                    icon: Icons.picture_in_picture_alt_rounded,
-                    label: tr('小窗'),
-                    glass: false,
-                    onPressed: onMiniWindow,
-                  ),
-                if (!full && session.error != null) fullscreen,
-                AndroidPlayerAction(
-                  icon: Icons.settings_rounded,
-                  label: tr('播放设置'),
-                  glass: false,
-                  onPressed: full
-                      ? () => _openPanel(_Panel.settings)
-                      : _openSettings,
                 ),
-              ],
-            ),
+              if (full)
+                AndroidPlayerFollowAction(
+                  store: widget.store,
+                  drama: session.detail.drama,
+                  glass: false,
+                ),
+              if (widget.onMiniWindow case final onMiniWindow?)
+                AndroidPlayerAction(
+                  icon: Icons.picture_in_picture_alt_rounded,
+                  label: tr('小窗'),
+                  glass: false,
+                  onPressed: onMiniWindow,
+                ),
+              if (!full && session.error != null) fullscreen,
+              AndroidPlayerAction(
+                icon: Icons.settings_rounded,
+                label: tr('播放设置'),
+                glass: false,
+                onPressed: full
+                    ? () => _openPanel(_Panel.settings)
+                    : _openSettings,
+              ),
+            ],
           ),
         ),
         if (full || session.error == null)
@@ -912,12 +910,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             right: right,
             bottom: bottom,
             child: AndroidPlayerTransportDock(
-              progress: _progress(
-                context,
-                thumb: full ? 8 : 6,
-                active: visible,
-              ),
-              clock: _clock(13, active: visible),
+              progress: _progress(context, active: visible),
               pinned: fullscreen,
               leading: [
                 if (full)
@@ -1436,7 +1429,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   Widget _progress(
     BuildContext context, {
-    required double thumb,
+    double thumb = 6,
     required bool active,
   }) => RepaintBoundary(
     child: PlaybackProgressBuilder(
@@ -1456,7 +1449,57 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final slider = Slider(
+      value: position,
+      max: max,
+      secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
+        0.0,
+        max,
+      ),
+      semanticFormatterCallback: (value) =>
+          formatClock(Duration(milliseconds: value.round())),
+      onChangeStart: seekable
+          ? (value) {
+              _seekTimer?.cancel();
+              _seekTarget = null;
+              _hideTimer?.cancel();
+              unawaited(
+                HapticFeedback.selectionClick().catchError((Object _) {}),
+              );
+              setState(() {
+                _dragging = true;
+                _seekValue = value;
+              });
+            }
+          : null,
+      onChanged: seekable
+          ? (value) => setState(() => _seekValue = value)
+          : null,
+      onChangeEnd: (value) {
+        _dragging = false;
+        if (seekable) {
+          _seekTarget = value;
+          _seekTimer?.cancel();
+          _seekTimer = Timer(const Duration(seconds: 2), () {
+            if (mounted) setState(_endSeek);
+          });
+          unawaited(session.seekTo(Duration(milliseconds: value.round())));
+          setState(() {});
+        } else {
+          setState(_endSeek);
+        }
+        _scheduleHide();
+      },
+    );
     final dragging = _dragging;
+    if (isAndroidUi(context)) {
+      return AndroidPlayerProgress(
+        slider: slider,
+        elapsed: formatClock(Duration(milliseconds: position.round())),
+        total: formatClock(duration),
+        dragging: dragging,
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
@@ -1472,50 +1515,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         overlayShape: SliderComponentShape.noOverlay,
         trackShape: const RoundedRectSliderTrackShape(),
       ),
-      child: ContainedSlider(
-        slider: Slider(
-          value: position,
-          max: max,
-          secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
-            0.0,
-            max,
-          ),
-          semanticFormatterCallback: (value) =>
-              formatClock(Duration(milliseconds: value.round())),
-          onChangeStart: seekable
-              ? (value) {
-                  _seekTimer?.cancel();
-                  _seekTarget = null;
-                  _hideTimer?.cancel();
-                  unawaited(
-                    HapticFeedback.selectionClick().catchError((Object _) {}),
-                  );
-                  setState(() {
-                    _dragging = true;
-                    _seekValue = value;
-                  });
-                }
-              : null,
-          onChanged: seekable
-              ? (value) => setState(() => _seekValue = value)
-              : null,
-          onChangeEnd: (value) {
-            _dragging = false;
-            if (seekable) {
-              _seekTarget = value;
-              _seekTimer?.cancel();
-              _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
-              });
-              unawaited(session.seekTo(Duration(milliseconds: value.round())));
-              setState(() {});
-            } else {
-              setState(_endSeek);
-            }
-            _scheduleHide();
-          },
-        ),
-      ),
+      child: ContainedSlider(slider: slider),
     );
   }
 

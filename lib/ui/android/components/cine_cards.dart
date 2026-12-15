@@ -9,13 +9,16 @@ import '../../theme/motion.dart';
 import 'cine_pressable.dart';
 import 'glass_surface.dart';
 
-const _pillRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
+const _segmentRadius = BorderRadius.all(Radius.circular(8));
+
+TextStyle _compactLabel(AndroidDesignExtension design) =>
+    design.meta.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600);
 
 class CineGroupedCard extends StatelessWidget {
   const CineGroupedCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(CineSpace.spaceMD),
+    this.padding = const EdgeInsets.all(CineSpace.spaceSM),
     this.color,
     this.borderColor,
     this.borderRadius = const BorderRadius.all(
@@ -161,9 +164,9 @@ class CineBadge extends StatelessWidget {
     };
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: metallic
-            ? const BorderRadius.all(Radius.circular(CineRadius.radiusXS))
-            : _pillRadius,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(CineRadius.radiusXS),
+        ),
         color: background,
         gradient: metallic
             ? LinearGradient(
@@ -177,10 +180,7 @@ class CineBadge extends StatelessWidget {
             : null,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CineSpace.spaceXS,
-          vertical: CineSpace.spaceXXS,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: CineSpace.spaceXXS,
@@ -237,12 +237,12 @@ class CineSegmentedControl<T> extends StatelessWidget {
     final design = AndroidDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final selected = segments.indexWhere((segment) => segment.value == value);
-    final style = design.meta.copyWith(fontWeight: FontWeight.w700);
+    final style = _compactLabel(design);
     final inheritedStyle = DefaultTextStyle.of(context).style.merge(style);
     final direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
     final scaler = MediaQuery.textScalerOf(context);
-    var segmentWidth = kMinInteractiveDimension;
+    var segmentWidth = 38.0;
     for (final segment in segments) {
       final width = TextPainter.computeWidth(
         text: TextSpan(text: segment.label, style: inheritedStyle),
@@ -253,13 +253,10 @@ class CineSegmentedControl<T> extends StatelessWidget {
       );
       segmentWidth = math.max(
         segmentWidth,
-        width.ceilToDouble() +
-            2 * CineSpace.spaceSM +
-            (segment.icon == null ? 0 : 20),
+        width.ceilToDouble() + 20 + (segment.icon == null ? 0 : 19),
       );
     }
-    final minimumWidth =
-        segmentWidth * segments.length + 2 * CineSpace.spaceXXS;
+    final minimumWidth = segmentWidth * segments.length + 6;
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -274,11 +271,11 @@ class CineSegmentedControl<T> extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: design.surfaceElevated,
-                borderRadius: _pillRadius,
+                borderRadius: BorderRadius.circular(11),
                 border: Border.all(color: design.hairline),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(CineSpace.spaceXXS),
+                padding: const EdgeInsets.all(3),
                 child: Stack(
                   children: [
                     if (selected >= 0)
@@ -299,7 +296,7 @@ class CineSegmentedControl<T> extends StatelessWidget {
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: colors.primaryContainer,
-                                  borderRadius: _pillRadius,
+                                  borderRadius: _segmentRadius,
                                 ),
                               ),
                             ),
@@ -345,18 +342,18 @@ class CineSegmentedControl<T> extends StatelessWidget {
     final enabled = segment.enabled && onChanged != null;
     final ink = selected ? colors.onPrimaryContainer : colors.onSurfaceVariant;
     return CinePressable(
-      borderRadius: _pillRadius,
+      borderRadius: _segmentRadius,
+      minHeight: 31,
+      minWidth: 38,
       selected: selected,
       mutuallyExclusive: true,
       haptic: CineHaptic.selection,
       onTap: enabled ? () => onChanged(segment.value) : null,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CineSpace.spaceSM,
-          vertical: CineSpace.spaceXS,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         child: _PillLabel(
           label: segment.label,
+          maxLines: 1,
           icon: segment.icon,
           style: style.copyWith(
             color: enabled ? ink : ink.withValues(alpha: 0.55),
@@ -371,6 +368,7 @@ class CineFilterPill extends StatelessWidget {
   const CineFilterPill({
     super.key,
     required this.label,
+    this.maxLines = 2,
     this.onPressed,
     this.selected,
     this.icon,
@@ -388,6 +386,7 @@ class CineFilterPill extends StatelessWidget {
   final IconData? trailingIcon;
   final String? semanticLabel;
   final String? semanticHint;
+  final int maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -403,16 +402,14 @@ class CineFilterPill extends StatelessWidget {
       onLongPress: onLongPress,
       icon: icon,
       trailingIcon: trailingIcon,
+      maxLines: maxLines,
       semanticLabel: semanticLabel,
       semanticHint: semanticHint,
       color: active ? colors.primaryContainer : design.surfaceElevated,
       border: active ? null : Border.all(color: design.hairline),
-      style: design.meta.copyWith(
-        color: onPressed == null && onLongPress == null
-            ? ink.withValues(alpha: 0.55)
-            : ink,
-        fontWeight: FontWeight.w700,
-      ),
+      foreground: onPressed == null && onLongPress == null
+          ? ink.withValues(alpha: 0.55)
+          : ink,
     );
   }
 }
@@ -500,9 +497,7 @@ class CineEmptyState extends StatelessWidget {
                         icon: action.icon,
                         onPressed: action.onPressed,
                         color: colors.primary,
-                        style: design.cardTitle.copyWith(
-                          color: colors.onPrimary,
-                        ),
+                        foreground: colors.onPrimary,
                       ),
                     if (secondaryAction case final action?)
                       _CinePill(
@@ -511,7 +506,7 @@ class CineEmptyState extends StatelessWidget {
                         onPressed: action.onPressed,
                         color: design.surfaceElevated,
                         border: Border.all(color: design.hairline),
-                        style: design.cardTitle,
+                        foreground: design.textPrimary,
                       ),
                   ],
                 ),
@@ -529,7 +524,8 @@ class _CinePill extends StatelessWidget {
     required this.label,
     required this.onPressed,
     required this.color,
-    required this.style,
+    required this.foreground,
+    this.maxLines = 2,
     this.haptic = CineHaptic.light,
     this.selected,
     this.icon,
@@ -544,7 +540,8 @@ class _CinePill extends StatelessWidget {
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
   final Color color;
-  final TextStyle style;
+  final Color foreground;
+  final int maxLines;
   final CineHaptic haptic;
   final bool? selected;
   final IconData? icon;
@@ -555,7 +552,8 @@ class _CinePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CinePressable(
-    borderRadius: _pillRadius,
+    minWidth: 36,
+    minHeight: 38,
     onTap: onPressed,
     onLongPress: onLongPress,
     haptic: haptic,
@@ -563,22 +561,22 @@ class _CinePill extends StatelessWidget {
     semanticLabel: semanticLabel,
     semanticHint: semanticHint,
     child: Container(
-      constraints: const BoxConstraints(minHeight: 40),
+      constraints: const BoxConstraints(minHeight: 30),
       decoration: BoxDecoration(
         color: color,
         border: border,
-        borderRadius: _pillRadius,
+        borderRadius: BorderRadius.circular(CineRadius.radiusSM),
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: CineSpace.spaceSM,
-        vertical: CineSpace.spaceXS,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       child: Align(
         widthFactor: 1,
         heightFactor: 1,
         child: _PillLabel(
           label: label,
-          style: style,
+          style: _compactLabel(
+            AndroidDesign.of(context),
+          ).copyWith(color: foreground),
+          maxLines: maxLines,
           icon: icon,
           trailingIcon: trailingIcon,
         ),
@@ -591,12 +589,14 @@ class _PillLabel extends StatelessWidget {
   const _PillLabel({
     required this.label,
     required this.style,
+    required this.maxLines,
     this.icon,
     this.trailingIcon,
   });
 
   final String label;
   final TextStyle style;
+  final int maxLines;
   final IconData? icon;
   final IconData? trailingIcon;
 
@@ -606,18 +606,18 @@ class _PillLabel extends StatelessWidget {
     spacing: CineSpace.spaceXXS,
     children: [
       if (icon case final icon?)
-        ExcludeSemantics(child: Icon(icon, size: 16, color: style.color)),
+        ExcludeSemantics(child: Icon(icon, size: 14.5, color: style.color)),
       Flexible(
         child: Text(
           label,
           style: style,
           textAlign: TextAlign.center,
-          maxLines: 2,
+          maxLines: maxLines,
           overflow: TextOverflow.ellipsis,
         ),
       ),
       if (trailingIcon case final icon?)
-        ExcludeSemantics(child: Icon(icon, size: 16, color: style.color)),
+        ExcludeSemantics(child: Icon(icon, size: 14.5, color: style.color)),
     ],
   );
 }
@@ -630,12 +630,12 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const [],
     this.scrollOffset = 0,
     this.transitionExtent = 36,
-    this.toolbarHeight = kToolbarHeight,
+    this.toolbarHeight = 48,
     this.includeTopInset = true,
     this.tierOverride,
     this.backdropKey,
     this.bottom,
-    this.horizontalPadding = CineSpace.spaceMD,
+    this.horizontalPadding,
   }) : assert(transitionExtent > 0);
 
   final Widget title;
@@ -648,7 +648,7 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final GlassTier? tierOverride;
   final BackdropKey? backdropKey;
   final Widget? bottom;
-  final double horizontalPadding;
+  final double? horizontalPadding;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
@@ -682,7 +682,9 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                padding: EdgeInsets.symmetric(
+                  horizontal: horizontalPadding ?? cinePageInset(context),
+                ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: toolbarHeight),
                   child: Row(

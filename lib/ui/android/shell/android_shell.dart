@@ -17,11 +17,8 @@ import 'android_shell_metrics.dart';
 
 export 'android_shell_metrics.dart';
 
-const _navDockRadius = BorderRadius.all(Radius.circular(31));
-const _railRadius = BorderRadius.all(Radius.circular(CineSpace.spaceXL));
-const _selectionRadius = BorderRadius.all(
-  Radius.circular(CineRadius.radiusPill),
-);
+const _navDockRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
+const _selectionRadius = BorderRadius.all(Radius.circular(14));
 
 class AndroidShell extends StatefulWidget {
   const AndroidShell({
@@ -277,7 +274,7 @@ class GlassNavDock extends StatelessWidget {
     top: false,
     bottom: false,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: CineSpace.spaceMD),
+      padding: EdgeInsets.symmetric(horizontal: cinePageInset(context)),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -385,7 +382,7 @@ class GlassNavRail extends StatelessWidget {
           duration: Motion.of(context, Motion.medium),
           curve: Motion.standard,
           child: GlassSurface(
-            borderRadius: _railRadius,
+            borderRadius: _navDockRadius,
             tierOverride: tierOverride,
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(CineSpace.spaceXS),
@@ -416,7 +413,7 @@ class GlassNavRail extends StatelessWidget {
                     ),
                   for (final tab in tabs)
                     SizedBox(
-                      height: 54,
+                      height: 48,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -515,7 +512,7 @@ class _NavItem extends StatelessWidget {
         ? Icons.history_toggle_off_rounded
         : tab.icon;
     final symbol = SizedBox.square(
-      dimension: 24,
+      dimension: 22,
       child: Badge(
         isLabelVisible: count > 0,
         backgroundColor: colors.primary,
@@ -529,7 +526,7 @@ class _NavItem extends StatelessWidget {
           ),
         ),
         child: ToggleIconSwitcher(
-          child: Icon(icon, key: ValueKey(icon), size: 22, color: ink),
+          child: Icon(icon, key: ValueKey(icon), size: 20, color: ink),
         ),
       ),
     );

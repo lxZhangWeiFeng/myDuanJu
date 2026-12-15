@@ -69,7 +69,10 @@ extension _AndroidHistoryPresentation on _HistoryPageState {
           final pad = isAndroidPadUi(context) && box.maxWidth >= 600;
           final scaler = MediaQuery.textScalerOf(context);
           final cardHeight =
-              32 + scaler.scale(14) * 2.64 + scaler.scale(12) * 2.6;
+              40 +
+              scaler.scale(13.5) * 2.64 +
+              scaler.scale(10) * 1.2 +
+              scaler.scale(11.5) * 1.3;
           Widget block(Widget child) => SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),

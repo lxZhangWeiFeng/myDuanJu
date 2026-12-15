@@ -86,8 +86,8 @@ class _AndroidSeasonStripState extends State<AndroidSeasonStrip> {
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
     final height = math.max(
-      88.0,
-      39 + scaler.scale(14) * 1.32 + scaler.scale(12) * 2.6,
+      84.0,
+      39 + scaler.scale(13.5) * 1.32 + scaler.scale(11.5) * 2.6,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -244,13 +244,13 @@ class AndroidDetailStage extends StatelessWidget {
       key: const ValueKey('detail-play'),
       onPressed: onPlay,
       style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 56),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        minimumSize: const Size(44, 38),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       ),
       child: Row(
         spacing: 8,
         children: [
-          const Icon(Icons.play_arrow_rounded, size: 23),
+          const Icon(Icons.play_arrow_rounded, size: 20),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -283,9 +283,9 @@ class AndroidDetailStage extends StatelessWidget {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final textSize = MediaQuery.textScalerOf(context).scale(14);
+        final textSize = MediaQuery.textScalerOf(context).scale(13.5);
         const gap = 6.0;
-        final playWidth = constraints.maxWidth - actions.length * (48 + gap);
+        final playWidth = constraints.maxWidth - actions.length * (40 + gap);
         if (playWidth >= 48 + textSize * 8) {
           return Row(
             spacing: gap,

@@ -9,7 +9,7 @@ import 'cine_pressable.dart';
 import 'glass_surface.dart';
 
 class CineSettingIcon extends StatelessWidget {
-  const CineSettingIcon(this.icon, {super.key, this.accent, this.size = 38});
+  const CineSettingIcon(this.icon, {super.key, this.accent, this.size = 32});
   final IconData icon;
   final Color? accent;
   final double size;
@@ -29,7 +29,7 @@ class CineSettingIcon extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: fill,
-          borderRadius: BorderRadius.circular(size * .33),
+          borderRadius: BorderRadius.circular(size * 9 / 32),
           border: Border.all(color: design.hairline),
           gradient: solid
               ? null
@@ -89,20 +89,15 @@ class CineSettingRow extends StatelessWidget {
         ? design.textPrimary
         : design.textSecondary;
     final selectedColor = colors.primaryContainer;
-    final radius = BorderRadius.circular(CineRadius.radiusMD);
+    final radius = BorderRadius.circular(11);
     final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
+      constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           spacing: 10,
           children: [
-            if (icon case final icon?)
-              CineSettingIcon(
-                icon,
-                accent: accent,
-                size: selected == null ? 38 : 32,
-              ),
+            if (icon case final icon?) CineSettingIcon(icon, accent: accent),
             Expanded(
               flex: 3,
               child: Column(
@@ -307,6 +302,7 @@ Future<T?> showCineOptions<T>(
   BuildContext context, {
   required String title,
   required Map<T, String> options,
+  Map<T, String>? subtitles,
   required T? selected,
 }) => showGlassBottomSheet<T>(
   context: context,
@@ -338,6 +334,7 @@ Future<T?> showCineOptions<T>(
                     .elementAt(index);
                 return CineSettingRow(
                   title: label,
+                  subtitle: subtitles?[value],
                   selected: value == selected,
                   onTap: () => Navigator.pop(context, value),
                 );

@@ -95,7 +95,7 @@ class AndroidSourcePicker extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 3,
+                  spacing: 2,
                   children: [
                     Semantics(
                       header: true,
@@ -179,11 +179,10 @@ class AndroidSourcePicker extends StatelessWidget {
       (sections[key] ??= []).add(site);
     }
     final scaler = MediaQuery.textScalerOf(context);
-    final columns = (width / (scaler.scale(14) > 22 ? 180 : 120)).floor().clamp(
-      1,
-      5,
-    );
-    final extent = 18 + scaler.scale(14) * 1.32 + scaler.scale(10.5) * 1.2;
+    final columns = (width / (scaler.scale(13.5) > 22 ? 180 : 120))
+        .floor()
+        .clamp(1, 5);
+    final extent = 14 + scaler.scale(13.5) * 1.32;
     return [
       if (sources.isEmpty)
         SliverToBoxAdapter(
@@ -205,8 +204,8 @@ class AndroidSourcePicker extends StatelessWidget {
             SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
-                mainAxisExtent: extent.clamp(52.0, double.infinity),
-                mainAxisSpacing: 8,
+                mainAxisExtent: extent.clamp(42.0, double.infinity),
+                mainAxisSpacing: 6,
                 crossAxisSpacing: 8,
               ),
               itemCount: entry.value.length,
@@ -264,9 +263,10 @@ class _SourceChip extends StatelessWidget {
       if (site.adult) tr('限制级'),
       if (current) tr('当前站源'),
     ];
-    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
     return CinePressable(
       expand: true,
+      minHeight: 42,
       borderRadius: radius,
       selected: checked == null ? current : null,
       checked: checked,
@@ -277,9 +277,11 @@ class _SourceChip extends StatelessWidget {
       haptic: CineHaptic.none,
       child: AnimatedContainer(
         duration: Motion.of(context, Motion.short),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? colors.primaryContainer : design.surfaceCard,
+          color: active
+              ? Color.lerp(design.surfaceCard, colors.primaryContainer, .68)
+              : design.surfaceCard,
           borderRadius: radius,
           border: Border.all(
             color: current || active ? colors.primary : design.hairline,
@@ -297,41 +299,24 @@ class _SourceChip extends StatelessWidget {
                 color: ink,
               )
             else if (current)
-              Icon(Icons.circle, size: 8, color: colors.primary),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  shape: BoxShape.circle,
+                ),
+              ),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 2,
-                children: [
-                  Text(
-                    site.name,
-                    style: design.cardTitle.copyWith(color: ink),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (site.adult)
-                    Row(
-                      spacing: 3,
-                      children: [
-                        Icon(
-                          Icons.lock_outline_rounded,
-                          size: 12,
-                          color: colors.error,
-                        ),
-                        Flexible(
-                          child: Text(
-                            tr('限制级'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: design.micro.copyWith(color: colors.error),
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
+              child: Text(
+                site.name,
+                style: design.cardTitle.copyWith(color: ink),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (site.adult)
+              Icon(Icons.lock_outline_rounded, size: 12, color: colors.error),
           ],
         ),
       ),

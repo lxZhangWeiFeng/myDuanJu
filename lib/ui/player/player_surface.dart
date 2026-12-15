@@ -13,6 +13,7 @@ import '../../playback_session.dart';
 import '../../source_account.dart';
 import '../android/components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
+import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../settings/source_account_view.dart';
 import '../theme/android_design.dart';
@@ -638,15 +639,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           duration: Motion.of(context, Motion.short),
           curve: shown ? Motion.enter : Motion.exit,
           child: isAndroidPadUi(context)
-              ? const SizedBox.square(
-                  dimension: 68,
-                  child: AndroidPlayerGlass(
-                    radius: playerPillRadius,
-                    child: Center(
-                      child: Icon(Icons.play_arrow_rounded, size: 42),
-                    ),
-                  ),
-                )
+              ? const AndroidPlayerPauseMark()
               : Container(
                   width: 68,
                   height: 68,
@@ -712,8 +705,53 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final slider = Slider(
+      value: position,
+      max: max,
+      secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
+        0.0,
+        max,
+      ),
+      semanticFormatterCallback: (value) =>
+          formatClock(Duration(milliseconds: value.round())),
+      onChangeStart: _session.ready && duration > Duration.zero
+          ? (_) {
+              _hideTimer?.cancel();
+              _seekTimer?.cancel();
+              _seekTarget = null;
+            }
+          : null,
+      onChanged: _session.ready && duration > Duration.zero
+          ? (value) => setState(() => _seekValue = value)
+          : null,
+      onChangeEnd: (value) {
+        if (_session.ready && duration > Duration.zero) {
+          _seekTarget = value;
+          _seekTimer?.cancel();
+          _seekTimer = Timer(const Duration(seconds: 2), () {
+            if (mounted) setState(_endSeek);
+          });
+          unawaited(_session.seekTo(Duration(milliseconds: value.round())));
+        } else {
+          setState(_endSeek);
+        }
+        widget.onSurface();
+        _scheduleHide();
+      },
+    );
+    if (isAndroidPadUi(context)) {
+      return _tabletControls(
+        visible: visible,
+        progress: AndroidPlayerProgress(
+          slider: slider,
+          elapsed: formatClock(Duration(milliseconds: position.round())),
+          total: formatClock(duration),
+          dragging: _seekValue != null && _seekTarget == null,
+        ),
+      );
+    }
     final colors = Theme.of(context).colorScheme;
-    final slider = SliderTheme(
+    final themedSlider = SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 4,
         activeTrackColor: colors.primary,
@@ -723,51 +761,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
       ),
-      child: ContainedSlider(
-        slider: Slider(
-          value: position,
-          max: max,
-          secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
-            0.0,
-            max,
-          ),
-          semanticFormatterCallback: (value) =>
-              formatClock(Duration(milliseconds: value.round())),
-          onChangeStart: _session.ready && duration > Duration.zero
-              ? (_) {
-                  _hideTimer?.cancel();
-                  _seekTimer?.cancel();
-                  _seekTarget = null;
-                }
-              : null,
-          onChanged: _session.ready && duration > Duration.zero
-              ? (value) => setState(() => _seekValue = value)
-              : null,
-          onChangeEnd: (value) {
-            if (_session.ready && duration > Duration.zero) {
-              _seekTarget = value;
-              _seekTimer?.cancel();
-              _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
-              });
-              unawaited(_session.seekTo(Duration(milliseconds: value.round())));
-            } else {
-              setState(_endSeek);
-            }
-            widget.onSurface();
-            _scheduleHide();
-          },
-        ),
-      ),
+      child: ContainedSlider(slider: slider),
     );
-    if (isAndroidPadUi(context)) {
-      return _tabletControls(
-        context,
-        visible: visible,
-        position: position,
-        slider: slider,
-      );
-    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -797,7 +792,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               child: PlayerLockButton(locked: false, onPressed: _lock),
             ),
           ),
-        Positioned(left: 6, right: 6, bottom: 52, height: 28, child: slider),
+        Positioned(
+          left: 6,
+          right: 6,
+          bottom: 52,
+          height: 28,
+          child: themedSlider,
+        ),
         Positioned(
           left: 12,
           right: 12,
@@ -834,12 +835,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     );
   }
 
-  Widget _tabletControls(
-    BuildContext context, {
-    required bool visible,
-    required double position,
-    required Widget slider,
-  }) {
+  Widget _tabletControls({required bool visible, required Widget progress}) {
     final session = _session;
     final playing = session.player.state.playing;
     final ready = session.ready;
@@ -862,6 +858,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 locked: false,
                 onPressed: _lock,
                 cineGlass: true,
+                glass: false,
               ),
             ),
           ),
@@ -872,26 +869,19 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             top: 12,
             right: 12,
             child: IgnorePointer(
-              child: AndroidPlayerGlass(
-                radius: playerPillRadius,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    if (session.preferences.showNetworkSpeed)
-                      NetworkSpeedText(
-                        session: session,
-                        style: playerStatusStyle,
-                        active: visible,
-                      ),
-                    if (session.preferences.showClock)
-                      ClockText(style: playerStatusStyle, active: visible),
-                  ],
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (session.preferences.showNetworkSpeed)
+                    NetworkSpeedText(
+                      session: session,
+                      style: _statusStyle,
+                      active: visible,
+                    ),
+                  if (session.preferences.showClock)
+                    ClockText(style: _statusStyle, active: visible),
+                ],
               ),
             ),
           ),
@@ -900,11 +890,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           right: 12,
           bottom: 12,
           child: AndroidPlayerTransportDock(
-            progress: slider,
-            clock: Text(
-              '${formatClock(Duration(milliseconds: position.round()))} / ${formatClock(session.player.state.duration)}',
-              style: playerStatusStyle,
-            ),
+            progress: progress,
             pinned: AndroidPlayerAction(
               icon: widget.fullscreen
                   ? Icons.fullscreen_exit_rounded

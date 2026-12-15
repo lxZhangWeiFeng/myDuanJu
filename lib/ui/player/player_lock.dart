@@ -16,11 +16,13 @@ class PlayerLockButton extends StatelessWidget {
     required this.onPressed,
     this.size = 44,
     this.cineGlass = false,
+    this.glass = true,
   });
   final bool locked;
   final VoidCallback onPressed;
   final double size;
   final bool cineGlass;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +31,7 @@ class PlayerLockButton extends StatelessWidget {
       return AndroidPlayerAction(
         icon: locked ? Icons.lock_rounded : Icons.lock_open_rounded,
         label: label,
+        glass: glass,
         size: size < 48 ? 48 : size,
         haptic: CineHaptic.none,
         onPressed: onPressed,

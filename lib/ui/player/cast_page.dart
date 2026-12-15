@@ -667,7 +667,7 @@ class _CastPageState extends State<CastPage> {
                             AndroidPlayerAction(
                               icon: Icons.skip_previous_rounded,
                               label: tr('上一集'),
-                              iconSize: 28,
+                              iconSize: 22,
                               onPressed: !_busy && !_leaving && _index > 0
                                   ? () => _play(_index - 1)
                                   : null,
@@ -678,8 +678,8 @@ class _CastPageState extends State<CastPage> {
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
                                 label: playing ? tr('暂停') : tr('播放'),
-                                size: 64,
-                                iconSize: 36,
+                                size: 48,
+                                iconSize: 26,
                                 emphasized: active,
                                 onPressed: active
                                     ? () => _setPlaying(!playing)
@@ -689,8 +689,8 @@ class _CastPageState extends State<CastPage> {
                               AndroidPlayerAction(
                                 icon: Icons.refresh_rounded,
                                 label: tr('重试'),
-                                size: 64,
-                                iconSize: 30,
+                                size: 48,
+                                iconSize: 23,
                                 emphasized: !_leaving,
                                 onPressed: _leaving
                                     ? null
@@ -699,7 +699,7 @@ class _CastPageState extends State<CastPage> {
                             AndroidPlayerAction(
                               icon: Icons.skip_next_rounded,
                               label: tr('下一集'),
-                              iconSize: 28,
+                              iconSize: 22,
                               onPressed:
                                   !_busy &&
                                       !_leaving &&

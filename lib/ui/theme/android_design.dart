@@ -5,6 +5,11 @@ import '../app_scope.dart';
 
 enum GlassTier { fullFrost, tintedGlass, accessibleSolid }
 
+enum GlassStyle { liquid, frosted }
+
+GlassStyle resolveGlassStyle(String glassEffectMode) =>
+    glassEffectMode == 'frosted' ? GlassStyle.frosted : GlassStyle.liquid;
+
 GlassTier resolveGlassTier({
   bool television = false,
   bool highContrast = false,
@@ -16,11 +21,11 @@ GlassTier resolveGlassTier({
   if (television || highContrast || glassEffectMode == 'off') {
     return GlassTier.accessibleSolid;
   }
-  if (compatibleRendering ||
-      (glassEffectMode != 'on' && (lowPower || pureBlack))) {
-    return GlassTier.tintedGlass;
+  if (compatibleRendering) return GlassTier.tintedGlass;
+  if (glassEffectMode == 'on' || glassEffectMode == 'frosted') {
+    return GlassTier.fullFrost;
   }
-  return GlassTier.fullFrost;
+  return lowPower || pureBlack ? GlassTier.tintedGlass : GlassTier.fullFrost;
 }
 
 abstract final class CineSpace {
@@ -34,17 +39,18 @@ abstract final class CineSpace {
 }
 
 abstract final class CineRadius {
-  static const radiusXS = 8.0;
-  static const radiusSM = 12.0;
-  static const radiusMD = 16.0;
-  static const radiusLG = 22.0;
-  static const radiusXL = 28.0;
+  static const radiusXS = 6.0;
+  static const radiusSM = 10.0;
+  static const radiusMD = 13.0;
+  static const radiusLG = 18.0;
+  static const radiusXL = 22.0;
   static const radiusPill = 999.0;
 }
 
 class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
   const AndroidDesignExtension({
     required this.glassTier,
+    required this.glassStyle,
     required this.canvas,
     required this.surfaceCard,
     required this.surfaceElevated,
@@ -73,9 +79,11 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
     Brightness brightness, {
     bool pureBlack = false,
     GlassTier glassTier = GlassTier.tintedGlass,
+    GlassStyle glassStyle = GlassStyle.liquid,
   }) {
     final dark = brightness == Brightness.dark;
     final oled = dark && pureBlack;
+    final frosted = glassStyle == GlassStyle.frosted;
     Color neutral(int light, int cinema, int black) => Color(
       oled
           ? black
@@ -85,13 +93,22 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
     );
     return AndroidDesignExtension(
       glassTier: glassTier,
+      glassStyle: glassStyle,
       canvas: neutral(0xFFF4F6FA, 0xFF0B0D12, 0xFF000000),
       surfaceCard: neutral(0xFFFFFFFF, 0xFF141821, 0xFF0C0E12),
       surfaceElevated: neutral(0xFFECEFF5, 0xFF1B212E, 0xFF14171E),
-      glassFill: neutral(0xC7FFFFFF, 0xB8181D29, 0xE0111319),
-      glassFillStrong: neutral(0xF0FFFFFF, 0xE0181D29, 0xE0111319),
-      glassRimTop: neutral(0xEBFFFFFF, 0x2EFFFFFF, 0x24FFFFFF),
-      glassRimBottom: neutral(0x140F172A, 0x0DFFFFFF, 0x0FFFFFFF),
+      glassFill: frosted
+          ? neutral(0xBAFAFBFD, 0xB8171C28, 0xD612151C)
+          : neutral(0xA8FFFFFF, 0xA3141926, 0xE0111319),
+      glassFillStrong: frosted
+          ? neutral(0xF0FAFBFD, 0xE6171C28, 0xED12151C)
+          : neutral(0xF0FFFFFF, 0xE0181D29, 0xE0111319),
+      glassRimTop: frosted
+          ? neutral(0xCCFFFFFF, 0x28FFFFFF, 0x28FFFFFF)
+          : neutral(0xF2FFFFFF, 0x3DFFFFFF, 0x3DFFFFFF),
+      glassRimBottom: frosted
+          ? neutral(0x160F172A, 0x0AFFFFFF, 0x0AFFFFFF)
+          : neutral(0x140F172A, 0x0DFFFFFF, 0x0FFFFFFF),
       playerGlassFill: oled ? const Color(0xD60A0C10) : const Color(0xC710131A),
       playerGlassRim: const Color(0x38FFFFFF),
       textPrimary: neutral(0xFF0F172A, 0xFFF4F6FA, 0xFFF7F8FA),
@@ -111,6 +128,7 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
   }
 
   final GlassTier glassTier;
+  final GlassStyle glassStyle;
   final Color canvas;
   final Color surfaceCard;
   final Color surfaceElevated;
@@ -139,42 +157,42 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
       : textPrimary.withValues(alpha: 0.12);
 
   TextStyle get displayTitle => const TextStyle(
-    fontSize: 26,
-    fontWeight: FontWeight.w800,
-    height: 1.18,
-    letterSpacing: -0.4,
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+    letterSpacing: -0.3,
   ).copyWith(color: textPrimary);
 
   TextStyle get pageTitle => const TextStyle(
-    fontSize: 22,
+    fontSize: 18.5,
     fontWeight: FontWeight.w700,
     height: 1.22,
     letterSpacing: -0.2,
   ).copyWith(color: textPrimary);
 
   TextStyle get sectionTitle => const TextStyle(
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: FontWeight.w700,
     height: 1.25,
     letterSpacing: -0.1,
   ).copyWith(color: textPrimary);
 
   TextStyle get cardTitle => const TextStyle(
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: FontWeight.w600,
     height: 1.32,
     letterSpacing: 0,
   ).copyWith(color: textPrimary);
 
   TextStyle get body => const TextStyle(
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: FontWeight.w400,
-    height: 1.55,
+    height: 1.5,
     letterSpacing: 0,
   ).copyWith(color: textPrimary);
 
   TextStyle get meta => const TextStyle(
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: FontWeight.w500,
     height: 1.30,
     letterSpacing: 0,
@@ -182,8 +200,8 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
   ).copyWith(color: textSecondary);
 
   TextStyle get micro => const TextStyle(
-    fontSize: 10.5,
-    fontWeight: FontWeight.w700,
+    fontSize: 10,
+    fontWeight: FontWeight.w600,
     height: 1.20,
     letterSpacing: 0.2,
     fontFeatures: [FontFeature.tabularFigures()],
@@ -192,6 +210,7 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
   @override
   AndroidDesignExtension copyWith({
     GlassTier? glassTier,
+    GlassStyle? glassStyle,
     Color? canvas,
     Color? surfaceCard,
     Color? surfaceElevated,
@@ -216,6 +235,7 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
     Color? rankBronze,
   }) => AndroidDesignExtension(
     glassTier: glassTier ?? this.glassTier,
+    glassStyle: glassStyle ?? this.glassStyle,
     canvas: canvas ?? this.canvas,
     surfaceCard: surfaceCard ?? this.surfaceCard,
     surfaceElevated: surfaceElevated ?? this.surfaceElevated,
@@ -249,6 +269,7 @@ class AndroidDesignExtension extends ThemeExtension<AndroidDesignExtension> {
     Color blend(Color a, Color b) => Color.lerp(a, b, t)!;
     return AndroidDesignExtension(
       glassTier: t < 0.5 ? glassTier : other.glassTier,
+      glassStyle: t < 0.5 ? glassStyle : other.glassStyle,
       canvas: blend(canvas, other.canvas),
       surfaceCard: blend(surfaceCard, other.surfaceCard),
       surfaceElevated: blend(surfaceElevated, other.surfaceElevated),
@@ -294,6 +315,8 @@ bool isAndroidPhoneUi(BuildContext context) =>
 bool isAndroidPadUi(BuildContext context) =>
     isAndroidUi(context) && AppScope.formFactorOf(context) == FormFactor.pad;
 
+double cinePageInset(BuildContext context) => isAndroidPadUi(context) ? 20 : 14;
+
 abstract final class AndroidDesign {
   static AndroidDesignExtension of(BuildContext context) {
     final theme = Theme.of(context);
@@ -309,10 +332,10 @@ abstract final class AndroidDesign {
 }
 
 abstract final class CineDockSizes {
-  static const navHeight = 62.0;
-  static const playerHeight = 56.0;
-  static const bottomGap = 10.0;
-  static const betweenGap = 8.0;
+  static const navHeight = 56.0;
+  static const playerHeight = 52.0;
+  static const bottomGap = 8.0;
+  static const betweenGap = 6.0;
 
   static double occupiedHeight({
     required bool hasNavDock,

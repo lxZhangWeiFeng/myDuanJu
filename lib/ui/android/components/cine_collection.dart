@@ -102,15 +102,15 @@ class _CinePageFrameState extends State<CinePageFrame> {
     final design = AndroidDesign.of(context);
     final scale = MediaQuery.textScalerOf(context);
     final inset = cinePageInset(context);
-    final toolbar = math.max(56.0, scale.scale(22) * 1.22 + 12);
+    final toolbar = math.max(48.0, scale.scale(18.5) * 1.22 + 12);
     final ribbon = widget.ribbon;
     final ribbonHeight = ribbon == null
         ? 0.0
-        : math.max(56.0, scale.scale(12) * 1.3 + 30);
+        : math.max(42.0, scale.scale(12.5) * 1.3 + 20);
     final search = widget.search;
     final searchHeight = !_searching || search == null
         ? 0.0
-        : math.max(60.0, scale.scale(14) * 1.4 + 30);
+        : math.max(48.0, scale.scale(13.5) * 1.5 + 26);
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +
@@ -413,12 +413,14 @@ class CineActionPill extends StatelessWidget {
     return CinePressable(
       onTap: onPressed,
       semanticLabel: label,
-      borderRadius: cinePillRadius,
+      minWidth: 36,
+      minHeight: 38,
+      borderRadius: const BorderRadius.all(Radius.circular(11)),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        constraints: const BoxConstraints(minHeight: 36),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          borderRadius: cinePillRadius,
+          borderRadius: BorderRadius.circular(11),
           color: !enabled
               ? colors.surfaceContainerHigh
               : danger
@@ -429,13 +431,15 @@ class CineActionPill extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 6,
           children: [
-            if (icon case final icon?) Icon(icon, size: 18, color: ink),
+            if (icon case final icon?) Icon(icon, size: 14.5, color: ink),
             Flexible(
               child: Text(
                 label,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: AndroidDesign.of(context).cardTitle.copyWith(color: ink),
+                style: AndroidDesign.of(
+                  context,
+                ).cardTitle.copyWith(fontSize: 13, color: ink),
               ),
             ),
           ],
@@ -452,8 +456,8 @@ class CineBatchBar extends StatelessWidget {
 
   static double heightOf(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context);
-    return (scale.scale(12) * 1.3 +
-            math.max(48.0, scale.scale(14) * 1.32 + 20) +
+    return (scale.scale(11.5) * 1.3 +
+            math.max(38.0, scale.scale(13) * 1.32 + 12) +
             20)
         .ceilToDouble();
   }
@@ -463,7 +467,7 @@ class CineBatchBar extends StatelessWidget {
     height: heightOf(context),
     child: GlassSurface(
       borderRadius: const BorderRadius.all(
-        Radius.circular(CineRadius.radiusXL),
+        Radius.circular(CineRadius.radiusLG),
       ),
       tierOverride: GlassTier.tintedGlass,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
@@ -535,7 +539,6 @@ class CineDialogPanel extends StatelessWidget {
     return GlassDialog(
       semanticLabel: title,
       playerStyle: playerStyle,
-      padding: const EdgeInsets.all(16),
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       child: scrollActions ? SingleChildScrollView(child: content) : content,
     );
@@ -550,7 +553,7 @@ InputDecoration cineFieldDecoration(
 }) {
   final design = AndroidDesign.of(context);
   final colors = Theme.of(context).colorScheme;
-  final radius = BorderRadius.circular(CineRadius.radiusMD);
+  final radius = BorderRadius.circular(11);
   OutlineInputBorder outline(Color color, [double width = 1]) =>
       OutlineInputBorder(
         borderRadius: radius,

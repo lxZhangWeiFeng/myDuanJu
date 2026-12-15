@@ -401,14 +401,16 @@ class _DanmakuChoice extends StatelessWidget {
       );
     }
     return CinePressable(
+      minWidth: 36,
+      minHeight: 38,
       selected: selected,
       semanticLabel: label,
       borderRadius: playerPillRadius,
       haptic: CineHaptic.selection,
       onTap: onSelected,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        constraints: const BoxConstraints(minHeight: 30),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: selected
               ? colors.primaryContainer
@@ -426,7 +428,9 @@ class _DanmakuChoice extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                style: TextStyle(
+                style: AndroidDesign.of(context).meta.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
                   color: selected
                       ? colors.onPrimaryContainer
                       : colors.onSurface,
@@ -596,19 +600,11 @@ class _WordsDialogState extends State<_WordsDialog> {
                               onPressed: () => _remove(word),
                             )
                           else if (cine)
-                            CinePressable(
+                            CineFilterPill(
+                              label: word,
+                              trailingIcon: Icons.close_rounded,
                               semanticLabel: '${tr('删除')} · $word',
-                              borderRadius: playerPillRadius,
-                              onTap: () => _remove(word),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                child: Text(
-                                  '$word ×',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
+                              onPressed: () => _remove(word),
                             )
                           else
                             InputChip(

@@ -7,14 +7,16 @@ import '../components/cine_cards.dart';
 import '../components/glass_surface.dart';
 
 const androidEntryButtonStyle = ButtonStyle(
-  minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+  minimumSize: WidgetStatePropertyAll(Size(44, 38)),
   padding: WidgetStatePropertyAll(
     EdgeInsets.symmetric(
-      horizontal: CineSpace.spaceLG,
-      vertical: CineSpace.spaceSM,
+      horizontal: CineSpace.spaceMD,
+      vertical: CineSpace.spaceXS,
     ),
   ),
-  shape: WidgetStatePropertyAll(StadiumBorder()),
+  shape: WidgetStatePropertyAll(
+    RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(11))),
+  ),
   tapTargetSize: MaterialTapTargetSize.padded,
 );
 

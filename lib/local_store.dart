@@ -31,7 +31,7 @@ const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
-const _glassEffectModes = {'auto', 'on', 'off'};
+const _glassEffectModes = {'auto', 'on', 'frosted', 'off'};
 const _languages = {'system', 'zh', 'en'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
