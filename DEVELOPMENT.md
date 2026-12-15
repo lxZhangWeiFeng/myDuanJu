@@ -14,7 +14,7 @@ Flutter `3.47.9`、Dart `3.12+`、Go `1.24.1+`、Python `3.10+`。
 
 ## 调试运行
 
-本仓库不含任何站源代码。站源是运行时加载的 JS 模块，调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；仓库里的 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
+本仓库不含任何站源代码。仓库站源是运行时加载的 JS 模块，调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；仓库里的 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
 
 Flutter 运行前必须先编译对应平台 / 架构的 Go 核心：
 
@@ -95,6 +95,9 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - 位置：数据目录下的 `modules/<模块标识>/`，应用启动时加载。Windows 的数据目录是 `%APPDATA%\<包名>`，便携版是程序旁的 `userdata`。
 - 文件：`manifest.json` 与 `main.js`，写法参照 `native/module_example/jsexample`。
 - 安装包：zip，`manifest.json` 和 `main.js` 放在根目录或唯一的一层文件夹里，其余文件忽略，整包不超过 8 MB。在「模块」页里从文件或地址安装，同一标识覆盖旧版本，标识或别名与其他站源重复时拒绝安装；安装和卸载不用重启。
+- Python Spider（Android、Windows、macOS、Linux）从「手动 › 导入 Python 站源」单独导入。数据目录中的 `python-runtime.zip` 为 [CPython WASI 3.15.2](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2)，首次确认后下载并核对固定 SHA-256。只有 JS 站源时启动不探测运行包；有 Python 站源时只读清单和文件信息，执行前核对运行包摘要、脚本版本和域名。Python 域名不占用 JS 站源的动态域名。
+- `wazero` 只挂载只读运行包，站源不能访问主机目录。预览结束即释放解释器。连续浏览同一站源时复用会话，发现页切换站源后异步释放旧会话，空闲 30 秒自动释放。Android 冷启动解释器可能耗时较长。
+- `native/core/python_spider.py` 使用语法树预览单文件 `Spider`，只读取常量 `getName()`，否则使用文件名。安装到 `modules/<id>/main.py`，同名覆盖需确认。支持 `homeContent`、`categoryContent`、`detailContent`、直连 `playerContent` 和可选 `searchContent`。`base.spider`、`requests.Session` 只提供基础兼容接口。请求由 Go 代理，仅允许脚本中明确出现的公网域名和标准端口。不支持任意第三方包、本地代理和二次解析。
 - 多源 ZIP：用「模块 › 手动 › 导入多源 ZIP」选择，支持同包内的模块文件夹和一层单模块 ZIP，外包最多 64 MiB、400 个候选站源。预览时校验各候选，重复标识不允许勾选，未选中的模块不会安装。
 - 模块商店：读取 GitHub 组织 guoapp-modules 的 `index` 仓库里的 `index.json`（先 raw.githubusercontent.com，失败依次切换 jsDelivr 与 GitHub 代理镜像），按其中的仓库和标签下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。模块的发版和上架方式见该组织的 `template` 与 `index` 仓库。
 - 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。私有 Android / Windows 自测工作流也默认内置红果；需要在私有仓库配置对此模块仓库有读取权限的同名 Secret。仅测试外观时，可以手动运行工作流并关闭 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。
