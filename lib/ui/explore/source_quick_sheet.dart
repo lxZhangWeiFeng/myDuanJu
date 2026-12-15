@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/glass_surface.dart';
+import '../android/pages/android_quick_sheets.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 
@@ -39,6 +43,43 @@ Future<SourceQuickAction?> showSourceQuickActions(
     },
   );
 
+  if (isAndroidUi(context)) {
+    return showGlassBottomSheet<SourceQuickAction>(
+      context: context,
+      useRootNavigator: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (panel) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final pinned = store.isSourcePinned(source.id);
+          final customGroup = store.sourceGroupOf(source.id).trim();
+          return AndroidSourceSheet(
+            source: source,
+            current: store.source == source.id,
+            pinned: pinned,
+            group: customGroup.isNotEmpty ? customGroup : source.groupLabel,
+            items: [
+              CineMenuItem(
+                icon: pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                label: pinned ? tr('取消置顶') : tr('置顶站源'),
+                onPressed: allowed()
+                    ? () => Navigator.pop(panel, SourceQuickAction.pin)
+                    : null,
+              ),
+              CineMenuItem(
+                icon: Icons.delete_outline_rounded,
+                label: tr('卸载站源'),
+                destructive: true,
+                onPressed: allowed()
+                    ? () => Navigator.pop(panel, SourceQuickAction.uninstall)
+                    : null,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
   if (form == FormFactor.phone && !desktopPlatform) {
     return showModalBottomSheet<SourceQuickAction>(
       context: context,

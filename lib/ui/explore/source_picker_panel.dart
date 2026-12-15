@@ -8,7 +8,9 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_organization.dart';
+import '../android/pages/android_source_picker.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../modules/module_uninstall.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
@@ -357,13 +359,13 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
     );
   }
 
-  Widget _footer() {
+  Widget _footer({bool includeManage = true}) {
     final colors = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!_searchable && _canManage)
+        if (includeManage && !_searchable && _canManage)
           Align(
             alignment: Alignment.centerLeft,
             child: FocusRing(
@@ -460,6 +462,26 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
               ))
                 source,
           ];
+    if (isAndroidUi(context)) {
+      return AndroidSourcePicker(
+        sources: filtered,
+        current: widget.store.source,
+        selected: _selected,
+        pinned: widget.store.pinnedSources,
+        groupOf: widget.store.sourceGroupOf,
+        query: _query,
+        searchable: sources.length >= 8,
+        organizing: _organizing,
+        busy: _busy,
+        onQueryChanged: (_) => setState(() {}),
+        onSelect: _select,
+        onClose: _close,
+        onManage: _canManage ? _manage : null,
+        onOrganize: _canManage ? () => _setOrganizing(!_organizing) : null,
+        onQuickActions: _canManage ? _showQuickActions : null,
+        footer: _footer(includeManage: false),
+      );
+    }
     final header = _header(filtered.length);
     final footer = _footer();
     final search = _searchable

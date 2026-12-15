@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/glass_surface.dart';
+import '../android/pages/android_quick_sheets.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import 'copy_feedback.dart';
 import 'cover_image.dart';
@@ -46,7 +50,34 @@ Future<void> showDramaQuickActions(
   );
 
   final phone = form == FormFactor.phone && !desktopPlatform;
-  final action = phone
+  final action = isAndroidUi(context)
+      ? await showGlassBottomSheet<_QuickAction>(
+          context: context,
+          useRootNavigator: true,
+          constraints: const BoxConstraints(maxWidth: 560),
+          builder: (panel) => ListenableBuilder(
+            listenable: store,
+            builder: (context, _) => !allowed()
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(tr('当前用户没有此操作权限')),
+                  )
+                : AndroidDramaSheet(
+                    title: tr('剧集快捷操作'),
+                    drama: drama,
+                    items: [
+                      for (final option in _QuickAction.values)
+                        if (option != _QuickAction.aggregate || canSearch())
+                          _androidAction(
+                            option,
+                            store.isFavorite(drama.id),
+                            () => Navigator.pop(panel, option),
+                          ),
+                    ],
+                  ),
+          ),
+        )
+      : phone
       ? await showModalBottomSheet<_QuickAction>(
           context: context,
           useRootNavigator: true,
@@ -104,6 +135,26 @@ Future<void> showDramaQuickActions(
   }
 }
 
+Widget _androidAction(
+  _QuickAction action,
+  bool followed,
+  VoidCallback onPressed,
+) {
+  final (icon, label) = _item(action, followed);
+  return CineMenuItem(icon: icon, label: label, onPressed: onPressed);
+}
+
+(IconData, String) _item(_QuickAction action, bool followed) =>
+    switch (action) {
+      _QuickAction.follow =>
+        followed
+            ? (Icons.bookmark_remove_rounded, tr('取消追剧'))
+            : (Icons.bookmark_add_rounded, tr('追剧')),
+      _QuickAction.cover => (Icons.fullscreen_rounded, tr('查看高清封面')),
+      _QuickAction.copy => (Icons.copy_rounded, tr('复制剧名')),
+      _QuickAction.aggregate => (Icons.travel_explore_rounded, tr('跨站源搜索此剧')),
+    };
+
 class _QuickMenu extends StatelessWidget {
   const _QuickMenu({
     required this.drama,
@@ -118,16 +169,6 @@ class _QuickMenu extends StatelessWidget {
   final bool canSearch;
   final bool television;
   final ValueChanged<_QuickAction> onSelect;
-
-  (IconData, String) _item(_QuickAction action) => switch (action) {
-    _QuickAction.follow =>
-      followed
-          ? (Icons.bookmark_remove_rounded, tr('取消追剧'))
-          : (Icons.bookmark_add_rounded, tr('追剧')),
-    _QuickAction.cover => (Icons.fullscreen_rounded, tr('查看高清封面')),
-    _QuickAction.copy => (Icons.copy_rounded, tr('复制剧名')),
-    _QuickAction.aggregate => (Icons.travel_explore_rounded, tr('跨站源搜索此剧')),
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +232,7 @@ class _QuickMenu extends StatelessWidget {
   }
 
   Widget _tile(_QuickAction action) {
-    final (icon, label) = _item(action);
+    final (icon, label) = _item(action, followed);
     return FocusRing(
       radius: 12,
       child: ListTile(

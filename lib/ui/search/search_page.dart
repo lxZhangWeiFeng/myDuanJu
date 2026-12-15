@@ -12,9 +12,12 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../search_clipboard.dart';
 import '../../source_catalog.dart';
+import '../android/components/cine_cards.dart';
+import '../android/pages/android_search_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_quick_sheet.dart';
@@ -32,14 +35,20 @@ Future<void> showSearchDramaActions(
   context,
   store,
   drama,
-  onAggregateSearch: () => openPage<void>(
-    context,
-    (_) => SearchPage(
-      store: store,
-      source: SourceSite.byId(drama.source),
-      query: drama.title,
-      initialAggregate: true,
-    ),
+  onAggregateSearch: () => openAggregateSearchForDrama(context, store, drama),
+);
+
+Future<void> openAggregateSearchForDrama(
+  BuildContext context,
+  LocalStore store,
+  Drama drama,
+) => openPage<void>(
+  context,
+  (_) => SearchPage(
+    store: store,
+    source: SourceSite.byId(drama.source),
+    query: drama.title,
+    initialAggregate: true,
   ),
 );
 
@@ -91,6 +100,7 @@ class _SearchPageState extends State<SearchPage> {
   final _shownSuggestions = <Object>{};
   late final AppLifecycleListener _lifecycle;
   String? _clipboardQuery;
+  String? _dismissedClipboard;
   bool _readingClipboard = false;
   bool _ready = false;
 
@@ -269,6 +279,7 @@ class _SearchPageState extends State<SearchPage> {
       _scope = _SearchScope.current;
       _accessRevision++;
       _clipboardQuery = null;
+      _dismissedClipboard = null;
       _controller.clear();
       _focus.unfocus();
       _startSearch('');
@@ -403,8 +414,69 @@ class _SearchPageState extends State<SearchPage> {
     onSelect: _selectScope,
   );
 
+  void _androidChanged(String text) {
+    if (text.trim().isEmpty && _submitted.isNotEmpty) {
+      _startSearch('');
+      return;
+    }
+    if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+    _changed(text);
+  }
+
+  void _androidFill(String text) {
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+    _androidChanged(text);
+  }
+
+  Widget _androidPage() => AndroidSearchPage<_SearchScope>(
+    key: ValueKey(_accessRevision),
+    store: widget.store,
+    source: _access.current ?? widget.source,
+    controller: _controller,
+    focus: _focus,
+    hint: _hint,
+    autofocus: widget.query.isEmpty,
+    available: _targets.isNotEmpty,
+    scopes: [
+      for (final scope in _scopeOptions)
+        CineSegment(
+          value: scope,
+          label: switch (scope) {
+            _SearchScope.current => tr('当前站源'),
+            _SearchScope.all => tr('全站聚合'),
+            _SearchScope.pinned => tr('置顶源'),
+          },
+        ),
+    ],
+    scope: _scope,
+    protectedScope: _scope != _SearchScope.current && _protectsAdult,
+    submitted: _submitted,
+    clipboard: _dismissedClipboard == _clipboardQuery ? null : _clipboardQuery,
+    suggestions: _suggestions,
+    results: _results,
+    aggregate: _aggregateProgress,
+    resultSource: _resultSource,
+    onScope: _selectScope,
+    onChanged: _androidChanged,
+    onSubmit: _submit,
+    onFill: _androidFill,
+    onForget: _forget,
+    onClearRecent: _confirmClearRecent,
+    onDismissClipboard: () =>
+        setState(() => _dismissedClipboard = _clipboardQuery),
+    onRetryFailed: _aggregate.retryFailed,
+    onFilter: (source) => setState(() => _resultSource = source),
+    onOpen: _open,
+    onMore: (drama) => showSearchDramaActions(context, widget.store, drama),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) return _androidPage();
     final field = _targets.isEmpty
         ? Text(tr('搜索'))
         : SearchField(
@@ -478,7 +550,9 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    final bottomPad = television ? 27.0 : 16.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomPad = television
+        ? 27.0
+        : 16.0 + MediaQuery.paddingOf(context).bottom;
     if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
       final keyword = _controller.text.trim();
       return ListView(
@@ -589,12 +663,7 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  8,
-                  inset,
-                  bottomPad,
-                ),
+                padding: EdgeInsets.fromLTRB(inset, 8, inset, bottomPad),
                 sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
               ),
             ],
@@ -620,7 +689,9 @@ class _SearchPageState extends State<SearchPage> {
           ]);
     final failed = progress.failedSources;
     final theme = Theme.of(context);
-    final bottomPad = television ? 27.0 : 24.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomPad = television
+        ? 27.0
+        : 24.0 + MediaQuery.paddingOf(context).bottom;
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
       listenable: widget.store,

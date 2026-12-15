@@ -1,0 +1,662 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../../aggregate_search.dart';
+import '../../../app_language.dart';
+import '../../../drama_feed.dart';
+import '../../../local_store.dart';
+import '../../../models.dart';
+import '../../../search_clipboard.dart';
+import '../../theme/android_design.dart';
+import '../../widgets/drama_grid.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_drama_sliver.dart';
+import '../components/cine_pressable.dart';
+import '../shell/android_shell_metrics.dart';
+
+class AndroidSearchPage<T> extends StatefulWidget {
+  const AndroidSearchPage({
+    super.key,
+    required this.store,
+    required this.source,
+    required this.controller,
+    required this.focus,
+    required this.hint,
+    required this.autofocus,
+    required this.available,
+    required this.scopes,
+    required this.scope,
+    required this.protectedScope,
+    required this.submitted,
+    required this.clipboard,
+    required this.suggestions,
+    required this.results,
+    required this.aggregate,
+    required this.resultSource,
+    required this.onScope,
+    required this.onChanged,
+    required this.onSubmit,
+    required this.onFill,
+    required this.onForget,
+    required this.onClearRecent,
+    required this.onDismissClipboard,
+    required this.onRetryFailed,
+    required this.onFilter,
+    required this.onOpen,
+    required this.onMore,
+  });
+
+  final LocalStore store;
+  final SourceSite source;
+  final TextEditingController controller;
+  final FocusNode focus;
+  final String hint;
+  final bool autofocus;
+  final bool available;
+  final List<CineSegment<T>> scopes;
+  final T scope;
+  final bool protectedScope;
+  final String submitted;
+  final String? clipboard;
+  final List<String> suggestions;
+  final DramaFeed? results;
+  final AggregateSearchProgress? aggregate;
+  final String resultSource;
+  final ValueChanged<T> onScope;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmit;
+  final ValueChanged<String> onFill;
+  final ValueChanged<String> onForget;
+  final VoidCallback onClearRecent;
+  final VoidCallback onDismissClipboard;
+  final VoidCallback onRetryFailed;
+  final ValueChanged<String> onFilter;
+  final ValueChanged<Drama> onOpen;
+  final ValueChanged<Drama> onMore;
+
+  @override
+  State<AndroidSearchPage<T>> createState() => _AndroidSearchPageState<T>();
+}
+
+class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(covariant AndroidSearchPage<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope ||
+        oldWidget.submitted != widget.submitted ||
+        oldWidget.resultSource != widget.resultSource) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients && _scroll.offset != 0) {
+          _scroll.jumpTo(0);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final inset = cinePageInset(context);
+    final bottom = AndroidShellMetrics.bottomClearanceOf(context);
+    final toolbar = math.max(
+      62.0,
+      MediaQuery.textScalerOf(context).scale(14) * 1.32 + 28,
+    );
+    final top = MediaQuery.paddingOf(context).top + toolbar;
+    final title = widget.available
+        ? CineSearchInput(
+            controller: widget.controller,
+            focusNode: widget.focus,
+            autofocus: widget.autofocus,
+            hint: widget.hint,
+            onChanged: widget.onChanged,
+            onSubmitted: widget.onSubmit,
+          )
+        : Semantics(header: true, child: Text(tr('搜索')));
+    final back = CineRoundAction(
+      icon: Icons.arrow_back_rounded,
+      label: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: () => Navigator.maybePop(context),
+    );
+    return Scaffold(
+      backgroundColor: design.canvas,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          SafeArea(
+            top: false,
+            bottom: false,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([widget.controller, widget.store]),
+              builder: (context, _) {
+                final feed = widget.results;
+                final query = widget.controller.text.trim();
+                final suggestions =
+                    widget.available &&
+                    query.isNotEmpty &&
+                    query != widget.submitted &&
+                    widget.suggestions.isNotEmpty;
+                final clipboard = widget.available
+                    ? clipboardSearchQuery(
+                        widget.clipboard,
+                        current: query,
+                        submitted: widget.submitted,
+                      )
+                    : null;
+                final scroll = CustomScrollView(
+                  controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    SliverToBoxAdapter(child: SizedBox(height: top + 8)),
+                    if (widget.available && widget.scopes.length > 1)
+                      _block(
+                        inset,
+                        CineSegmentedControl<T>(
+                          segments: widget.scopes,
+                          value: widget.scope,
+                          semanticLabel: tr('搜索范围'),
+                          onChanged: widget.onScope,
+                        ),
+                      ),
+                    if (widget.available && widget.protectedScope)
+                      _block(
+                        inset,
+                        CineNotice(
+                          message: tr('当前仅搜索非限制级站源'),
+                          icon: Icons.shield_outlined,
+                        ),
+                      ),
+                    if (clipboard != null)
+                      _block(
+                        inset,
+                        _ClipboardSuggestion(
+                          query: clipboard,
+                          onSearch: () => widget.onSubmit(clipboard),
+                          onDismiss: widget.onDismissClipboard,
+                        ),
+                      ),
+                    if (!widget.available)
+                      _empty(
+                        inset,
+                        CineEmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: widget.store.canBrowse
+                              ? tr('当前用户没有此站源权限')
+                              : tr('当前用户没有此操作权限'),
+                          description: tr('请返回剧库后重新选择。'),
+                        ),
+                      )
+                    else if (suggestions)
+                      _block(inset, _suggestions(query))
+                    else if (widget.aggregate case final progress?)
+                      ..._aggregateSlivers(progress, inset)
+                    else if (feed != null)
+                      ..._resultSlivers(feed, inset)
+                    else
+                      ..._recentSlivers(
+                        inset,
+                        query: query,
+                        hasClipboard: clipboard != null,
+                      ),
+                    SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                  ],
+                );
+                return feed != null && !suggestions
+                    ? AutoLoadMore(feed: feed, child: scroll)
+                    : scroll;
+              },
+            ),
+          ),
+          PositionedDirectional(
+            top: 0,
+            start: 0,
+            end: 0,
+            child: ListenableBuilder(
+              listenable: _scroll,
+              builder: (context, _) => CineGlassAppBar(
+                leading: back,
+                title: title,
+                scrollOffset: _scroll.hasClients ? _scroll.offset : 0,
+                tierOverride: cinePageGlassTier(context),
+                toolbarHeight: toolbar,
+                horizontalPadding: inset,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _block(double inset, Widget child) => SliverPadding(
+    padding: EdgeInsets.fromLTRB(inset, 0, inset, CineSpace.spaceSM),
+    sliver: SliverToBoxAdapter(child: child),
+  );
+
+  Widget _empty(double inset, Widget child) => _block(
+    inset,
+    Padding(
+      padding: const EdgeInsets.symmetric(vertical: CineSpace.spaceSM),
+      child: child,
+    ),
+  );
+
+  Widget _suggestions(String query) => CineGroupedCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, word) in widget.suggestions.indexed) ...[
+          if (index != 0) const Divider(height: 1, indent: 12, endIndent: 12),
+          _SearchSuggestion(
+            word: word,
+            query: query,
+            onSearch: () => widget.onSubmit(word),
+            onFill: () => widget.onFill(word),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  List<Widget> _recentSlivers(
+    double inset, {
+    required String query,
+    required bool hasClipboard,
+  }) {
+    final incognito = widget.store.isIncognito(widget.source.id);
+    final searches = widget.store.recentSearches;
+    return [
+      if (incognito)
+        _block(
+          inset,
+          CineNotice(
+            message: tr('无痕浏览：不记录本次搜索'),
+            icon: Icons.visibility_off_outlined,
+          ),
+        ),
+      if (query.isEmpty && searches.isNotEmpty)
+        _block(
+          inset,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              CineSectionHeader(
+                title: tr('最近搜索'),
+                actionLabel: tr('清空'),
+                actionIcon: Icons.delete_outline_rounded,
+                onAction: widget.onClearRecent,
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final term in searches)
+                    CineFilterPill(
+                      label: term,
+                      icon: Icons.history_rounded,
+                      semanticHint: tr('长按删除记录'),
+                      onPressed: () => widget.onSubmit(term),
+                      onLongPress: () => widget.onForget(term),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        )
+      else if (!hasClipboard)
+        _empty(
+          inset,
+          CineEmptyState(
+            icon: Icons.search_rounded,
+            title: tr('搜索'),
+            description: tr('输入剧名或关键词'),
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _resultSlivers(DramaFeed feed, double inset) => [
+    if (feed.items.isEmpty && !feed.loading)
+      _empty(
+        inset,
+        _emptyResult(
+          failed: feed.error.isNotEmpty,
+          message: feed.error.isNotEmpty ? feed.error : null,
+          onRetry: feed.error.isNotEmpty ? feed.reload : null,
+        ),
+      )
+    else ...[
+      if (feed.warning.isNotEmpty)
+        _block(
+          inset,
+          CineNotice(
+            message: feed.warning,
+            warning: true,
+            icon: Icons.warning_amber_rounded,
+          ),
+        ),
+      _grid(
+        inset,
+        items: feed.items,
+        loading: feed.loading && feed.items.isEmpty,
+        sourceId: widget.source.id,
+      ),
+      if (feed.items.isNotEmpty) _block(inset, CineFeedFooter(feed: feed)),
+    ],
+  ];
+
+  List<Widget> _aggregateSlivers(
+    AggregateSearchProgress progress,
+    double inset,
+  ) {
+    final sources = progress.matches;
+    final current = sources.containsKey(widget.resultSource)
+        ? widget.resultSource
+        : '';
+    final items = progress.resultsFor(current);
+    return [
+      _block(
+        inset,
+        _AggregateProgress(progress: progress, onRetry: widget.onRetryFailed),
+      ),
+      if (sources.length > 1 || current.isNotEmpty)
+        SliverToBoxAdapter(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+            child: Row(
+              spacing: 8,
+              children: [
+                CineFilterPill(
+                  label: tr('{0}（{1}）', [tr('全部'), progress.totalResults]),
+                  selected: current.isEmpty,
+                  onPressed: () => widget.onFilter(''),
+                ),
+                for (final source in sources.entries)
+                  CineFilterPill(
+                    label: tr('{0}（{1}）', [
+                      SourceSite.byId(source.key).name,
+                      source.value.length,
+                    ]),
+                    selected: source.key == current,
+                    onPressed: () => widget.onFilter(source.key),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      if (items.isNotEmpty || !progress.complete)
+        _grid(
+          inset,
+          items: items,
+          loading: items.isEmpty,
+          labelSources: progress.totalSources > 1,
+          sourceId: current.isEmpty ? null : current,
+        )
+      else
+        _empty(
+          inset,
+          _emptyResult(failed: progress.failedSources == progress.totalSources),
+        ),
+    ];
+  }
+
+  Widget _grid(
+    double inset, {
+    required List<Drama> items,
+    required bool loading,
+    String? sourceId,
+    bool labelSources = false,
+  }) => SliverPadding(
+    padding: EdgeInsets.symmetric(horizontal: inset),
+    sliver: CineDramaSliver(
+      store: widget.store,
+      items: items,
+      onOpen: widget.onOpen,
+      onMore: widget.onMore,
+      sourceId: sourceId,
+      labelSources: labelSources,
+      loading: loading,
+      gridOnly: true,
+    ),
+  );
+
+  Widget _emptyResult({
+    required bool failed,
+    String? message,
+    VoidCallback? onRetry,
+  }) => CineEmptyState(
+    icon: failed ? Icons.cloud_off_rounded : Icons.search_off_rounded,
+    title: failed ? tr('搜索失败') : tr('没有找到「{0}」', [widget.submitted]),
+    description: message ?? (failed ? tr('暂时无法加载') : tr('换个关键词试试')),
+    primaryAction: onRetry == null
+        ? null
+        : CineEmptyAction(
+            label: tr('重试'),
+            onPressed: onRetry,
+            icon: Icons.refresh_rounded,
+          ),
+  );
+}
+
+class _ClipboardSuggestion extends StatelessWidget {
+  const _ClipboardSuggestion({
+    required this.query,
+    required this.onSearch,
+    required this.onDismiss,
+  });
+
+  final String query;
+  final VoidCallback onSearch;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final design = AndroidDesign.of(context);
+    final label = tr('粘贴并搜索：「{0}」', [query]);
+    return CineGroupedCard(
+      color: colors.primaryContainer,
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 2, 4, 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: CinePressable(
+              expand: true,
+              semanticLabel: label,
+              onTap: onSearch,
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      Icons.content_paste_go_rounded,
+                      color: colors.onPrimaryContainer,
+                      size: 20,
+                    ),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: design.cardTitle.copyWith(
+                          color: colors.onPrimaryContainer,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          CineRoundAction(
+            icon: Icons.close_rounded,
+            label: tr('关闭剪贴板提示'),
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchSuggestion extends StatelessWidget {
+  const _SearchSuggestion({
+    required this.word,
+    required this.query,
+    required this.onSearch,
+    required this.onFill,
+  });
+
+  final String word;
+  final String query;
+  final VoidCallback onSearch;
+  final VoidCallback onFill;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final match = RegExp(
+      RegExp.escape(query),
+      caseSensitive: false,
+    ).firstMatch(word);
+    final label = match == null
+        ? Text(
+            word,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: design.cardTitle,
+          )
+        : Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: word.substring(0, match.start)),
+                TextSpan(
+                  text: word.substring(match.start, match.end),
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                TextSpan(text: word.substring(match.end)),
+              ],
+            ),
+            style: design.cardTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          );
+    return Row(
+      children: [
+        Expanded(
+          child: CinePressable(
+            expand: true,
+            onTap: onSearch,
+            semanticLabel: word,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Icon(
+                    Icons.search_rounded,
+                    size: 19,
+                    color: design.textSecondary,
+                  ),
+                  Expanded(child: label),
+                ],
+              ),
+            ),
+          ),
+        ),
+        CineRoundAction(
+          icon: Icons.north_west_rounded,
+          label: tr('填入搜索框'),
+          onPressed: onFill,
+          haptic: CineHaptic.selection,
+        ),
+      ],
+    );
+  }
+}
+
+class _AggregateProgress extends StatelessWidget {
+  const _AggregateProgress({required this.progress, required this.onRetry});
+
+  final AggregateSearchProgress progress;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AndroidDesign.of(context);
+    final failed = progress.failedSources;
+    final status = progress.complete
+        ? tr('在 {0} 个站源中找到 {1} 个结果', [
+            progress.matches.length,
+            progress.totalResults,
+          ])
+        : tr('正在搜索 {0}/{1} 个站源…', [
+            progress.searchedSources,
+            progress.totalSources,
+          ]);
+    return CineGroupedCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Semantics(
+            liveRegion: progress.complete,
+            child: Text(status, style: tabular(design.cardTitle)),
+          ),
+          LinearProgressIndicator(
+            value: progress.totalSources == 0
+                ? 1
+                : progress.searchedSources / progress.totalSources,
+            semanticsLabel: tr('搜索进度'),
+            borderRadius: cinePillRadius,
+            stopIndicatorColor: Colors.transparent,
+          ),
+          Text(
+            tr('已完成 {0}/{1} 个站源', [
+              progress.searchedSources,
+              progress.totalSources,
+            ]),
+            style: tabular(design.meta),
+          ),
+          if (failed > 0)
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  tr('{0} 个站源未能完成搜索', [failed]),
+                  style: tabular(design.meta),
+                ),
+                if (progress.complete)
+                  CineFilterPill(
+                    label: tr('重试失败'),
+                    icon: Icons.refresh_rounded,
+                    onPressed: onRetry,
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

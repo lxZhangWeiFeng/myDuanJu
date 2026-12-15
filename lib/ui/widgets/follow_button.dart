@@ -10,7 +10,7 @@ import '../theme/motion.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
 
-Future<void> _toggle(BuildContext context, LocalStore store, Drama drama) {
+Future<void> toggleFollow(BuildContext context, LocalStore store, Drama drama) {
   unawaited(HapticFeedback.selectionClick());
   return store.toggleFavorite(drama).catchError((Object failure) {
     if (context.mounted) {
@@ -98,7 +98,7 @@ class FollowPill extends StatelessWidget {
           key: const ValueKey('follow-toggle'),
           focusNode: focusNode,
           onPressed: () {
-            _toggle(context, store, drama);
+            toggleFollow(context, store, drama);
             onToggled?.call();
           },
           style: FilledButton.styleFrom(
@@ -170,11 +170,11 @@ class FollowIcon extends StatelessWidget {
         label: followed ? tr('已追剧，轻点取消') : tr('追剧'),
         button: true,
         toggled: followed,
-        onTap: () => _toggle(context, store, drama),
+        onTap: () => toggleFollow(context, store, drama),
         excludeSemantics: true,
         child: IconButton(
           key: const ValueKey('follow-toggle'),
-          onPressed: () => _toggle(context, store, drama),
+          onPressed: () => toggleFollow(context, store, drama),
           style: IconButton.styleFrom(fixedSize: Size.square(extent)),
           icon: ToggleIconSwitcher(
             child: Icon(

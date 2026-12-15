@@ -10,11 +10,15 @@ import '../../drama_feed.dart';
 import '../../explore_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/pages/android_explore_feed.dart';
+import '../android/pages/android_explore_page.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../modules/module_uninstall.dart';
 import '../search/search_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
 import '../widgets/bar_button.dart';
@@ -41,6 +45,7 @@ class ExplorePage extends StatefulWidget {
 class ExplorePageState extends State<ExplorePage> {
   ExploreFeed? _explore;
   final _scroll = ScrollController();
+  final _androidOffset = ValueNotifier(0.0);
   final _search = TextEditingController();
   final _tabsKey = GlobalKey();
   final _refreshKey = GlobalKey<PullRefreshState>();
@@ -64,6 +69,7 @@ class ExplorePageState extends State<ExplorePage> {
     _explore?.dispose();
     _pager?.dispose();
     _scroll.dispose();
+    _androidOffset.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -87,13 +93,7 @@ class ExplorePageState extends State<ExplorePage> {
       unawaited(_activeRefresh?.currentState?.show());
       return;
     }
-    unawaited(
-      scroll.animateTo(
-        0,
-        duration: Motion.of(context, Motion.long),
-        curve: Motion.enter,
-      ),
-    );
+    _returnToTop(scroll);
   }
 
   void _selectTab(String id) {
@@ -103,6 +103,14 @@ class ExplorePageState extends State<ExplorePage> {
     }
     final scroll = _activeScroll;
     if (scroll == null || !scroll.hasClients || scroll.offset <= 0) return;
+    _returnToTop(scroll);
+  }
+
+  void _returnToTop(ScrollController scroll) {
+    if (isAndroidUi(context) && Motion.reduced(context)) {
+      scroll.jumpTo(0);
+      return;
+    }
     unawaited(
       scroll.animateTo(
         0,
@@ -212,6 +220,10 @@ class ExplorePageState extends State<ExplorePage> {
       final form = AppScope.formFactorOf(context);
       final television = form == FormFactor.television;
       final desktop = form == FormFactor.window;
+      if (isAndroidUi(context)) {
+        _paged = true;
+        return _androidPage(explore);
+      }
       _paged = _swipes(form);
       if (!_paged) _resetScroll(explore, deferred: false);
       if (source == null) {
@@ -336,6 +348,43 @@ class ExplorePageState extends State<ExplorePage> {
     },
   );
 
+  Widget _androidPage(ExploreFeed explore) {
+    final source = explore.source;
+    final store = widget.store;
+    final tab = explore.tab.id;
+    final inset = cinePageInset(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || explore.source != source || explore.tab.id != tab) return;
+      final scroll = _activeScroll;
+      _androidOffset.value = scroll != null && scroll.hasClients
+          ? scroll.offset
+          : 0;
+    });
+    return AndroidExplorePage(
+      store: store,
+      source: source,
+      categories: [
+        for (final category in explore.tabs)
+          CineChoice(category.id, _tabName(category), translate: true),
+      ],
+      selected: tab,
+      scrollOffset: _androidOffset,
+      onPickSource: () => pickSource(context, store),
+      onSourceActions: source != null && store.profile.admin && !store.locked
+          ? () => openSourceQuickActions(context, store, source)
+          : null,
+      onOpenSearch: source == null
+          ? null
+          : () => openSearch(context, store, source),
+      onLayoutChanged: _cyclePhoneLayout,
+      onSelect: _selectTab,
+      onManage: store.profile.admin && !store.locked
+          ? () => openSourceManager(context, store)
+          : null,
+      content: (top) => _pagerView(explore, inset, null, androidTop: top),
+    );
+  }
+
   bool _swipes(FormFactor form) =>
       form == FormFactor.phone || form == FormFactor.pad;
 
@@ -353,7 +402,12 @@ class ExplorePageState extends State<ExplorePage> {
     return _pager = PageController(initialPage: math.max(index, 0));
   }
 
-  Widget _pagerView(ExploreFeed explore, double inset, Widget tabs) {
+  Widget _pagerView(
+    ExploreFeed explore,
+    double inset,
+    Widget? tabs, {
+    double? androidTop,
+  }) {
     final pager = _pagerFor(explore);
     final pages = explore.tabs;
     final index = pages.indexWhere((tab) => tab.id == explore.tab.id);
@@ -374,6 +428,9 @@ class ExplorePageState extends State<ExplorePage> {
             pages: _pages,
             builder: (context, page) {
               final feed = explore.feedOf(tab);
+              if (androidTop != null) {
+                return _androidFeed(explore, tab, feed, page, androidTop);
+              }
               final warm = page.warm ??= feed.items.isNotEmpty;
               return _content(
                 explore,
@@ -381,7 +438,7 @@ class ExplorePageState extends State<ExplorePage> {
                 feed,
                 inset,
                 false,
-                tabs,
+                tabs!,
                 page.scroll,
                 page.refresh,
                 fade: !warm,
@@ -390,6 +447,46 @@ class ExplorePageState extends State<ExplorePage> {
           );
         },
       ),
+    );
+  }
+
+  Widget _androidFeed(
+    ExploreFeed explore,
+    CatalogCategory tab,
+    DramaFeed feed,
+    _CategoryPageState page,
+    double top,
+  ) {
+    final source = explore.source!;
+    final store = widget.store;
+    return AndroidExploreFeed(
+      scrollKey: PageStorageKey((source.id, tab.id)),
+      store: store,
+      source: source,
+      top: top,
+      controller: page.scroll,
+      refreshKey: page.refresh,
+      feed: feed,
+      items: explore.itemsIn(tab),
+      selected: explore.tab.id == tab.id,
+      rankOf: (drama) => explore.rankIn(tab, drama),
+      resume: explore.resumeIn(tab),
+      featured: explore.featuredIn(tab),
+      onRefresh: explore.refresh,
+      onOpen: _open,
+      onPlay: (drama) => _open(drama, autoplay: true),
+      onMore: (drama) => showSearchDramaActions(context, store, drama),
+      onScroll: (offset) {
+        if (explore.tab.id == tab.id && explore.source == source) {
+          _androidOffset.value = offset;
+        }
+      },
+      onSwitchSource: !_uninstallingSource && store.sources.length > 1
+          ? () => pickSource(context, store)
+          : null,
+      onUninstall: !_uninstallingSource && store.profile.admin && !store.locked
+          ? () => _uninstallSource(source)
+          : null,
     );
   }
 
@@ -420,6 +517,10 @@ class ExplorePageState extends State<ExplorePage> {
     final page = pager.page;
     if (page == null || _pagerTarget == index) return;
     if ((page - index).abs() < .01) return;
+    if (isAndroidUi(context) && Motion.reduced(context)) {
+      pager.jumpToPage(index);
+      return;
+    }
     final from = page.round();
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);

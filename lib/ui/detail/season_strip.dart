@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/pages/android_season_strip.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
@@ -21,8 +23,10 @@ class SeasonStrip extends StatefulWidget {
     required this.currentStatus,
     required this.collapsed,
     required this.onSelected,
+    this.cineGlass = false,
   });
   final bool collapsed;
+  final bool cineGlass;
   final List<DramaSeason> seasons;
   final String current;
   final LocalStore store;
@@ -119,6 +123,14 @@ class _SeasonStripState extends State<SeasonStrip> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.cineGlass && isAndroidUi(context)) {
+      return AndroidSeasonStrip(
+        seasons: widget.seasons,
+        current: widget.current,
+        store: widget.store,
+        onSelected: widget.onSelected,
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     final background = colors.surfaceContainerHighest.withValues(alpha: .55);
     final currentLabel = widget.seasons

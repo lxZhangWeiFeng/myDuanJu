@@ -10,13 +10,17 @@ import '../../drama_details.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../source_account.dart';
+import '../android/pages/android_detail_page.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../search/search_page.dart';
+import '../settings/source_account_view.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/copy_feedback.dart';
@@ -542,6 +546,10 @@ class _DetailPageState extends State<DetailPage> {
     builder: (context, _) {
       final details = _details!;
       _renewKeys(details.drama.id);
+      if (isAndroidUi(context)) {
+        if (details.allowed && _curtain) return _transition(widget.drama);
+        return _androidPage(details);
+      }
       if (!details.allowed) {
         return Scaffold(
           appBar: AppBar(),
@@ -561,6 +569,58 @@ class _DetailPageState extends State<DetailPage> {
       return _widePage(details, desktop: form == FormFactor.window);
     },
   );
+
+  Widget _androidPage(DramaDetails details) {
+    final drama = details.drama;
+    final store = widget.store;
+    final ready = details.allowed && _ready;
+    final canDownload = _canDownload;
+    return AndroidDetailPage(
+      details: details,
+      store: store,
+      canDownload: canDownload,
+      canSearchTags: _canSearchTag(SourceSite.byId(drama.source)),
+      onRefresh: _refresh,
+      onEpisode: (index) {
+        if (details.allowed && index >= 0 && index < details.episodes.length) {
+          unawaited(_play(index));
+        }
+      },
+      onSeason: (season) => unawaited(_selectSeason(season)),
+      onSearchTag: (tag) => _searchTag(drama, tag),
+      onPlay: ready ? () => _play(details.resumeIndex, resume: true) : null,
+      onDownload: canDownload && ready ? _download : null,
+      onManageFollows: store.canManageOtherFollows
+          ? () => _manageOtherFollows(drama)
+          : null,
+      onAggregateSearch:
+          details.allowed &&
+              store.canBrowse &&
+              store.sources.length > 1 &&
+              drama.title.trim().isNotEmpty
+          ? () => openAggregateSearchForDrama(context, store, drama)
+          : null,
+      onLogin:
+          details.allowed &&
+              store.profile.admin &&
+              !store.locked &&
+              details.errorCode == 'source_login' &&
+              sourceAccountAvailable(drama.source)
+          ? () => _loginForDetails(details)
+          : null,
+    );
+  }
+
+  Future<void> _loginForDetails(DramaDetails details) async {
+    final drama = details.drama;
+    final account = await showSourceAccountLogin(context, source: drama.source);
+    if (account != null &&
+        mounted &&
+        details.allowed &&
+        details.drama.id == drama.id) {
+      await _refresh();
+    }
+  }
 
   PreferredSizeWidget _appBar(DramaDetails details, double height) {
     final colors = Theme.of(context).colorScheme;
@@ -1700,10 +1760,8 @@ class _DetailPageState extends State<DetailPage> {
                     ),
                     child: TranslatedText(
                       tag,
-                      builder: (translation) => Text(
-                        [tag, translation].join(' · '),
-                        style: style,
-                      ),
+                      builder: (translation) =>
+                          Text([tag, translation].join(' · '), style: style),
                       placeholder: Text(tag, style: style),
                     ),
                   ),
@@ -1736,7 +1794,11 @@ class _DetailPageState extends State<DetailPage> {
       setState(() => _expanded = !_expanded);
     }
 
-    bool exceedsThreeLines(String content, TextStyle textStyle, double maxWidth) {
+    bool exceedsThreeLines(
+      String content,
+      TextStyle textStyle,
+      double maxWidth,
+    ) {
       final painter = TextPainter(
         text: TextSpan(text: content, style: textStyle),
         maxLines: 3,
@@ -1947,8 +2009,8 @@ class _DetailPageState extends State<DetailPage> {
       FadeSwitcher(
         child: details.loading
             ? AppScope.formFactorOf(context) == FormFactor.phone
-                ? const _EpisodeGridSkeleton(key: ValueKey('loading'))
-                : StatusView.loading(key: const ValueKey('loading'))
+                  ? const _EpisodeGridSkeleton(key: ValueKey('loading'))
+                  : StatusView.loading(key: const ValueKey('loading'))
             : _episodeError(details, autofocus),
       );
 
