@@ -84,6 +84,7 @@ type ModuleManifest struct {
 }
 
 type jsModule struct {
+	pythonRuntime  *pythonRuntime
 	manifest       ModuleManifest
 	directory      string
 	entryInfo      os.FileInfo
@@ -100,6 +101,9 @@ type jsModule struct {
 }
 
 func (module *jsModule) loadError() error {
+	if module.pythonRuntime != nil && !module.pythonRuntime.ready.Load() {
+		return errPythonMissing
+	}
 	if module.compileFailed.Load() {
 		return module.compileErr
 	}
@@ -160,50 +164,60 @@ var loadedModules = struct {
 }{ids: map[string]bool{}}
 
 func readModuleManifest(directory string) (*jsModule, error) {
+	return readModuleFiles(directory, false)
+}
+
+func readModule(directory string) (*jsModule, error) {
+	return readModuleFiles(directory, true)
+}
+
+func readModuleFiles(directory string, compileJS bool) (*jsModule, error) {
 	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(filepath.Join(directory, moduleEntry))
+	manifest, capabilities, err := parseModuleManifest(raw, true)
+	if err != nil {
+		return nil, err
+	}
+	entry := manifest.entryName()
+	info, err := os.Stat(filepath.Join(directory, entry))
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s 不是常规文件", moduleEntry)
+		return nil, fmt.Errorf("%s 不是常规文件", entry)
+	}
+	if entry == pythonEntry && (info.Size() == 0 || info.Size() > pythonScriptLimit) {
+		return nil, errPythonScript
 	}
 	if info.Size() > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
-	manifest, capabilities, err := parseModuleManifest(raw)
-	if err != nil {
-		return nil, err
+	if compileJS && entry == moduleEntry {
+		code, err := os.ReadFile(filepath.Join(directory, moduleEntry))
+		if err != nil {
+			return nil, err
+		}
+		return compileJSModule(manifest, capabilities, code)
 	}
 	return &jsModule{manifest: manifest, directory: directory, entryInfo: info, capabilities: capabilities}, nil
 }
 
-func readModule(directory string) (*jsModule, error) {
-	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
-	if err != nil {
-		return nil, err
+func (manifest *ModuleManifest) entryName() string {
+	if manifest.Runtime == moduleRuntimePython {
+		return pythonEntry
 	}
-	info, err := os.Stat(filepath.Join(directory, moduleEntry))
-	if err != nil {
-		return nil, err
-	}
-	if info.Size() > moduleEntryBytes {
-		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
-	}
-	code, err := os.ReadFile(filepath.Join(directory, moduleEntry))
-	if err != nil {
-		return nil, err
-	}
-	return parseModule(raw, code)
+	return moduleEntry
 }
 
-func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, error) {
+func parseModuleManifest(raw []byte, installed bool) (ModuleManifest, map[reflect.Type]bool, error) {
 	var manifest ModuleManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return manifest, nil, fmt.Errorf("%s 无法解析：%w", moduleManifest, err)
+	}
+	if installed && manifest.Runtime == moduleRuntimePython {
+		return parsePythonManifest(manifest)
 	}
 	if !moduleIDPattern.MatchString(manifest.ID) {
 		return manifest, nil, errors.New("模块标识只能用小写字母、数字、下划线和连字符，最长 32 个字符")
@@ -252,10 +266,28 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 }
 
 func parseModule(raw, code []byte) (*jsModule, error) {
-	manifest, capabilities, err := parseModuleManifest(raw)
+	manifest, capabilities, err := parseModuleManifest(raw, false)
 	if err != nil {
 		return nil, err
 	}
+	return compileJSModule(manifest, capabilities, code)
+}
+
+func parseInstalledModule(raw, code []byte) (*jsModule, error) {
+	manifest, capabilities, err := parseModuleManifest(raw, true)
+	if err != nil {
+		return nil, err
+	}
+	if manifest.Runtime == moduleRuntimePython {
+		if err := verifyPythonScript(manifest, code); err != nil {
+			return nil, err
+		}
+		return &jsModule{manifest: manifest, capabilities: capabilities}, nil
+	}
+	return compileJSModule(manifest, capabilities, code)
+}
+
+func compileJSModule(manifest ModuleManifest, capabilities map[reflect.Type]bool, code []byte) (*jsModule, error) {
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
@@ -275,6 +307,10 @@ func (module *jsModule) descriptor() SourceDescriptor {
 	if module.manifest.DynamicHosts != nil {
 		matchesHost = module.allowsDynamicHost
 	}
+	staticHosts := module.manifest.Hosts
+	if module.manifest.Runtime == moduleRuntimePython {
+		staticHosts = nil
+	}
 	return SourceDescriptor{
 		Rankings:          rankings,
 		ID:                module.manifest.ID,
@@ -291,7 +327,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		SkipVIPPrompt:      module.manifest.SkipVIPPrompt,
 		Aliases:            module.manifest.Aliases,
 		HostSuffixes:       module.manifest.HostSuffixes,
-		StaticHosts:        module.manifest.Hosts,
+		StaticHosts:        staticHosts,
 		MatchesHost:        matchesHost,
 		BaseURL:            module.manifest.BaseURL,
 		NoHostRotation:     module.manifest.NoHostRotation,
@@ -375,6 +411,9 @@ func (d *Downloader) replaceModuleLocked(module *jsModule) {
 	if len(carriedDiscovered) > 0 {
 		module.recordDiscoveredHosts(carriedDiscovered...)
 	}
+	if module.manifest.Runtime == moduleRuntimePython {
+		module.pythonRuntime = d.pythonRuntime()
+	}
 	Replace(module.descriptor(), module.provider)
 	loadedModules.ids[id] = true
 	if len(state) > 0 {
@@ -400,6 +439,9 @@ func (d *Downloader) registerModuleLocked(name string) {
 	}
 	module.onCompileError = func(err error) { d.recordModuleFailure(name, err) }
 	d.loadModuleDynamicHosts(module)
+	if module.manifest.Runtime == moduleRuntimePython {
+		module.pythonRuntime = d.pythonRuntime()
+	}
 	Register(module.descriptor(), module.provider)
 	loadedModules.ids[module.manifest.ID] = true
 }

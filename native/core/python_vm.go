@@ -1,0 +1,308 @@
+//go:build !ios
+
+package core
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+)
+
+//go:embed python_spider.py
+var pythonBridge string
+
+type pythonVM struct {
+	once    sync.Once
+	gate    chan struct{}
+	active  atomic.Pointer[jsProvider]
+	runtime wazero.Runtime
+	program wazero.CompiledModule
+	archive *zip.Reader
+	session *pythonSession
+	idle    *time.Timer
+}
+
+type pythonSession struct {
+	owner  *jsProvider
+	input  *io.PipeWriter
+	output *io.PipeReader
+	lines  *bufio.Scanner
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (vm *pythonVM) acquire(ctx context.Context) error {
+	vm.once.Do(func() { vm.gate = make(chan struct{}, 1) })
+	select {
+	case vm.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (vm *pythonVM) unlock() { <-vm.gate }
+
+func (vm *pythonVM) close() {
+	vm.acquire(context.Background())
+	defer vm.unlock()
+	vm.release()
+}
+
+func (vm *pythonVM) releaseOtherSource(source string) {
+	owner := vm.active.Load()
+	if owner == nil || owner.module.manifest.ID == source || !vm.active.CompareAndSwap(owner, nil) {
+		return
+	}
+	go func() {
+		vm.acquire(context.Background())
+		defer vm.unlock()
+		if vm.active.Load() == nil {
+			vm.release()
+		}
+	}()
+}
+
+func (vm *pythonVM) release() {
+	vm.active.Store(nil)
+	if vm.idle != nil {
+		vm.idle.Stop()
+		vm.idle = nil
+	}
+	vm.stopSession()
+	if vm.runtime != nil {
+		vm.runtime.Close(context.Background())
+		vm.runtime, vm.program, vm.archive = nil, nil, nil
+	}
+}
+
+func (vm *pythonVM) stopSession() {
+	if s := vm.session; s != nil {
+		s.stop()
+		<-s.done
+		vm.session = nil
+	}
+}
+
+func (s *pythonSession) stop() {
+	s.cancel()
+	s.input.Close()
+	s.output.Close()
+}
+
+func pythonWasm(archive *zip.Reader) ([]byte, error) {
+	file, err := archive.Open("python.wasm")
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	reader := bufio.NewReader(file)
+	var code bytes.Buffer
+	code.Grow(8 << 20)
+	if _, err := io.CopyN(&code, reader, 8); err != nil {
+		return nil, err
+	}
+	for {
+		section, err := reader.ReadByte()
+		if err == io.EOF {
+			return code.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		size, err := binary.ReadUvarint(reader)
+		if err != nil {
+			return nil, err
+		}
+		var dst io.Writer = io.Discard
+		if section != 0 {
+			code.WriteByte(section)
+			code.Write(binary.AppendUvarint(nil, size))
+			dst = &code
+		}
+		if _, err := io.CopyN(dst, reader, int64(size)); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (vm *pythonVM) compile(ctx context.Context, d *Downloader) error {
+	raw, err := d.readPython()
+	if err != nil {
+		d.python.ready.Store(false)
+		return err
+	}
+	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return err
+	}
+	code, err := pythonWasm(archive)
+	if err != nil {
+		return err
+	}
+	config := wazero.NewRuntimeConfig().WithMemoryLimitPages(1536).WithCloseOnContextDone(true).WithDebugInfoEnabled(false)
+	r := wazero.NewRuntimeWithConfig(ctx, config)
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
+		r.Close(ctx)
+		return err
+	}
+	program, err := r.CompileModule(ctx, code)
+	if err != nil {
+		r.Close(ctx)
+		return fmt.Errorf("无法加载 Python 运行环境：%w", err)
+	}
+	vm.runtime, vm.program, vm.archive = r, program, archive
+	return nil
+}
+
+func (vm *pythonVM) start() *pythonSession {
+	ctx, cancel := context.WithCancel(context.Background())
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	lines := bufio.NewScanner(output)
+	lines.Buffer(nil, 8<<20)
+	s := &pythonSession{input: input, output: output, lines: lines, cancel: cancel, done: make(chan struct{})}
+	config := wazero.NewModuleConfig().WithName("").WithFS(vm.archive).
+		WithArgs("python", "-B", "-S", "-u", "-c", pythonBridge).WithEnv("PYTHONHOME", "/").
+		WithRandSource(rand.Reader).WithSysWalltime().WithSysNanotime().WithStdin(in).WithStdout(out)
+	go func() {
+		module, err := vm.runtime.InstantiateModule(ctx, vm.program, config)
+		if module != nil {
+			module.Close(ctx)
+		}
+		in.CloseWithError(err)
+		out.CloseWithError(err)
+		close(s.done)
+	}()
+	return s
+}
+
+func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script []byte, method string, args []any, result any) error {
+	vm := &d.python.pythonVM
+	if err := vm.acquire(ctx); err != nil {
+		return err
+	}
+	defer vm.unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !d.pythonRuntime().ready.Load() {
+		return errPythonMissing
+	}
+	if owner != nil && (vm.session == nil || vm.session.owner != owner) {
+		module := owner.module
+		if module.compileFailed.Load() {
+			return errModuleLoad
+		}
+		var err error
+		script, err = module.readPythonScript()
+		if err != nil {
+			module.compileErr = err
+			module.compileFailed.Store(true)
+			if module.onCompileError != nil {
+				module.onCompileError(err)
+			}
+			return errModuleLoad
+		}
+	}
+	vm.active.Store(owner)
+	if vm.runtime == nil {
+		if err := vm.compile(ctx, d); err != nil {
+			vm.active.Store(nil)
+			return err
+		}
+	}
+	if vm.idle != nil {
+		vm.idle.Stop()
+	}
+	defer func() {
+		if owner == nil || vm.session == nil || vm.active.Load() == nil {
+			vm.release()
+			return
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(30*time.Second, func() {
+			vm.acquire(context.Background())
+			defer vm.unlock()
+			if vm.idle == timer {
+				vm.release()
+			}
+		})
+		vm.idle = timer
+	}()
+	request := map[string]any{"method": method, "args": args}
+	if owner != nil {
+		request["source"] = owner.module.manifest.ID
+	}
+	if vm.session != nil && vm.session.owner != nil && vm.session.owner != owner {
+		vm.stopSession()
+	}
+	if vm.session == nil {
+		vm.session = vm.start()
+	}
+	if vm.session.owner == nil {
+		vm.session.owner = owner
+		request["script"] = string(script)
+	}
+	s := vm.session
+	stop := context.AfterFunc(ctx, s.stop)
+	err := s.exchange(ctx, request, result)
+	if !stop() || err != nil {
+		vm.stopSession()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (s *pythonSession) exchange(ctx context.Context, request any, result any) error {
+	encoder := json.NewEncoder(s.input)
+	for n := 0; n <= 32; n++ {
+		if err := encoder.Encode(request); err != nil {
+			return fmt.Errorf("无法发送 Python 站源请求：%w", err)
+		}
+		if !s.lines.Scan() {
+			if err := s.lines.Err(); err != nil {
+				return fmt.Errorf("Python 运行异常：%w", err)
+			}
+			return errors.New("Python 站源意外退出")
+		}
+		var response struct {
+			Fetch  *pythonRequest  `json:"fetch"`
+			Result json.RawMessage `json:"result"`
+			Error  string          `json:"error"`
+		}
+		if err := json.Unmarshal(s.lines.Bytes(), &response); err != nil {
+			return errors.New("Python 站源返回格式无效")
+		}
+		if response.Error != "" {
+			return fmt.Errorf("Python 站源：%s", Truncate(response.Error, 512))
+		}
+		if response.Fetch == nil {
+			return json.Unmarshal(response.Result, result)
+		}
+		if s.owner == nil {
+			return errors.New("预览时不允许站源访问网络")
+		}
+		if n == 32 {
+			break
+		}
+		request = s.owner.pythonFetch(ctx, *response.Fetch)
+	}
+	return errors.New("Python 站源单次请求次数过多")
+}

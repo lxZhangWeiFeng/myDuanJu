@@ -264,6 +264,12 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
+  Future<PythonRuntimeInfo> pythonRuntime({String command = 'status'}) async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<SourceModule> preparePythonModule(
+    String file,
+    String filename,
+  ) async => throw AppFailure(tr('当前环境不支持 Python 站源'));
   Future<ModuleStore> moduleIndex() async =>
       throw AppFailure(tr('当前环境不支持模块商店'));
   Future<SourceModule> prepareModule({
@@ -1188,6 +1194,33 @@ class NativeRepository extends AppRepository {
         'source': indexed,
         'bundled': bundled,
       }),
+    );
+  }
+
+  @override
+  Future<PythonRuntimeInfo> pythonRuntime({String command = 'status'}) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'pythonRuntime',
+      'command': command,
+    }, timeout: const Duration(seconds: 190));
+    if (command != 'status') _installSources(result['sources']);
+    return PythonRuntimeInfo(
+      installed: result['installed'] == true,
+      version: result['version'] as String,
+      bytes: intValue(result['bytes']),
+    );
+  }
+
+  @override
+  Future<SourceModule> preparePythonModule(String file, String filename) async {
+    _adminPermission();
+    return SourceModule.fromJson(
+      await _call({
+        'action': 'preparePythonModule',
+        'file': file,
+        'filename': filename,
+      }, timeout: const Duration(seconds: 190)),
     );
   }
 

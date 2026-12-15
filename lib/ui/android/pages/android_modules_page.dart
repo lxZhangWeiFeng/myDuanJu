@@ -64,6 +64,18 @@ extension _AndroidModulePresentation on _ModulesPageState {
           onTap: enabled ? _installBundle : null,
         ),
         _AndroidModuleAction(
+          icon: Icons.code_rounded,
+          title: tr('导入 Python 站源'),
+          subtitle: _pythonImportProgress ?? tr('选择本地 .py 文件'),
+          onTap: enabled ? _installPython : null,
+        ),
+        _AndroidModuleAction(
+          icon: Icons.memory_rounded,
+          title: tr('Python 运行环境'),
+          subtitle: _pythonRuntimeProgress ?? tr('下载或删除共享运行环境'),
+          onTap: enabled ? _managePython : null,
+        ),
+        _AndroidModuleAction(
           icon: Icons.link_rounded,
           title: tr('输入下载地址'),
           onTap: enabled ? _installAddress : null,

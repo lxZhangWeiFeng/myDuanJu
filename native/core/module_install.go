@@ -111,7 +111,9 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
 		}
-		if !nativeSourceAvailable(module.manifest.ID) {
+		if module.manifest.Runtime == moduleRuntimePython && !engine.downloader.python.ready.Load() {
+			info.Error = errPythonMissing.Error()
+		} else if !nativeSourceAvailable(module.manifest.ID) {
 			info.Error = "模块未能加载，详见诊断日志"
 		}
 		items = append(items, info)
@@ -193,19 +195,29 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	module, err := parseModule(manifest, code)
+	module, err := parseInstalledModule(manifest, code)
 	if err != nil {
 		return nil, err
 	}
 	d := engine.downloader
+	if module.manifest.Runtime == moduleRuntimePython && !d.pythonRuntime().ready.Load() {
+		return nil, errPythonMissing
+	}
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
 	if err := moduleConflict(module.manifest); err != nil {
 		return nil, err
 	}
 	id := module.manifest.ID
-	if err := d.writeModuleLocked(id, manifest, code); err != nil {
+	if err := d.writeModuleEntryLocked(id, module.manifest.entryName(), manifest, code); err != nil {
 		return nil, err
+	}
+	if module.manifest.Runtime == moduleRuntimePython {
+		module.directory = filepath.Join(d.moduleRoot(), id)
+		module.entryInfo, err = os.Stat(filepath.Join(module.directory, pythonEntry))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := d.markBundledRemoved(id, false); err != nil {
 		return nil, err
@@ -237,6 +249,10 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 }
 
 func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
+	return d.writeModuleEntryLocked(id, moduleEntry, manifest, code)
+}
+
+func (d *Downloader) writeModuleEntryLocked(id, entry string, manifest, code []byte) error {
 	root := d.moduleRoot()
 	temporary := filepath.Join(root, "."+id+".installing")
 	if err := os.RemoveAll(temporary); err != nil {
@@ -249,7 +265,7 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 	if err := os.WriteFile(filepath.Join(temporary, moduleManifest), manifest, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(temporary, moduleEntry), code, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(temporary, entry), code, 0o600); err != nil {
 		return err
 	}
 	target := filepath.Join(root, id)

@@ -39,6 +39,7 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	if !ok {
 		return nil, errors.New("请选择有效站源")
 	}
+	engine.downloader.python.releaseOtherSource(source)
 	version := providerModuleVersion(p)
 	engine.mu.Lock()
 	cached := append([]Category{}, engine.categoryOptions[source]...)

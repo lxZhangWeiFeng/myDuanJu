@@ -33,6 +33,18 @@ class DynamicHostPolicy {
   bool get isDiscovered => mode == 'discovered';
 }
 
+class PythonRuntimeInfo {
+  const PythonRuntimeInfo({
+    required this.installed,
+    required this.version,
+    required this.bytes,
+  });
+
+  final bool installed;
+  final String version;
+  final int bytes;
+}
+
 class SourceModule {
   const SourceModule({
     required this.id,

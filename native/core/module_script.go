@@ -188,6 +188,9 @@ func (module *jsModule) provider(host Host) Provider {
 }
 
 func (module *jsModule) validCategory(category string) bool {
+	if module.manifest.Runtime == moduleRuntimePython {
+		return true
+	}
 	p := module.active.Load()
 	if p == nil {
 		return false
@@ -270,6 +273,9 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) error {
 	ctx, cancel := context.WithTimeout(withProxySource(ctx, p.module.manifest.ID), moduleCallTimeout)
 	defer cancel()
+	if p.module.manifest.Runtime == moduleRuntimePython {
+		return p.callSpider(ctx, function, result, arguments)
+	}
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
 		return err

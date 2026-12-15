@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -38,6 +39,7 @@ import 'module_install.dart';
 import 'module_uninstall.dart';
 
 part '../android/pages/android_modules_page.dart';
+part 'python_module_install.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -142,6 +144,17 @@ class _ModulesPageState extends State<ModulesPage>
   ModuleStore? _index;
   String? _indexError;
   bool _busy = false;
+  String? _pythonImportProgress;
+  String? _pythonRuntimeProgress;
+
+  void _showPythonProgress({String? importing, String? runtime}) {
+    if (!mounted) return;
+    setState(() {
+      _pythonImportProgress = importing;
+      _pythonRuntimeProgress = runtime;
+    });
+  }
+
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
@@ -1054,6 +1067,23 @@ class _ModulesPageState extends State<ModulesPage>
           ),
         ],
       ),
+      if (!Platform.isIOS)
+        GroupCard(
+          children: [
+            SettingsTile(
+              title: tr('导入 Python 站源'),
+              subtitle: _pythonImportProgress ?? tr('选择本地 .py 文件'),
+              enabled: enabled,
+              onTap: enabled ? _installPython : null,
+            ),
+            SettingsTile(
+              title: tr('Python 运行环境'),
+              subtitle: _pythonRuntimeProgress ?? tr('下载或删除共享运行环境'),
+              enabled: enabled,
+              onTap: enabled ? _managePython : null,
+            ),
+          ],
+        ),
       GroupCard(
         children: [
           SettingsTile(

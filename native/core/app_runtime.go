@@ -24,6 +24,7 @@ type Config struct {
 }
 
 type Downloader struct {
+	python             pythonRuntime
 	rankings           rankingCache
 	cfg                Config
 	client             *http.Client
@@ -103,6 +104,7 @@ type nativeInput struct {
 	Account         json.RawMessage         `json:"account"`
 	Device          string                  `json:"device"`
 	File            string                  `json:"file"`
+	Filename        string                  `json:"filename"`
 	URL             string                  `json:"url"`
 	Token           string                  `json:"token"`
 	Tokens          []string                `json:"tokens"`
@@ -382,6 +384,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
+	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" {
+		duration = 3 * time.Minute
 	} else if input.Action == "cacheDownloadDanmaku" {
 		duration = 2 * time.Minute
 	} else if input.Action == "danmaku" {
@@ -436,6 +440,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]any{"items": items}, err
 	case "moduleIndex":
 		return engine.moduleStore(ctx)
+	case "pythonRuntime":
+		return engine.managePythonRuntime(ctx, input.Command)
+	case "preparePythonModule":
+		return engine.preparePythonModule(ctx, input.File, input.Filename)
 	case "prepareModule":
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
 	case "prepareModuleBundle":
