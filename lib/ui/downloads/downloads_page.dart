@@ -11,9 +11,16 @@ import '../../local_store.dart';
 import '../../merge_queue.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_library_poster.dart';
+import '../android/components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
+import '../player/player_status.dart' show formatNetworkSpeed;
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/copy_feedback.dart';
 import '../widgets/cover_image.dart';
@@ -25,6 +32,8 @@ import '../widgets/status_view.dart';
 import 'download_actions.dart';
 import 'downloaded_drama_page.dart';
 import 'merge_actions.dart';
+
+part '../android/pages/android_downloads_page.dart';
 
 typedef _View = ({
   List<DownloadJob> pending,
@@ -90,6 +99,10 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (_tabs.indexIsChanging) return;
     setState(() => _selection = null);
   }
+
+  void _setSelection(Set<String>? ids) => setState(() => _selection = ids);
+  void _setSource(int index, String source) =>
+      setState(() => _sources[index] = source);
 
   void _toggle(String id) => setState(() {
     final selection = {...?_selection};
@@ -204,6 +217,9 @@ class _DownloadsPageState extends State<DownloadsPage>
     builder: (context, _) {
       final index = _tabs.index;
       final view = _viewFor(index);
+      if (isAndroidUi(context)) {
+        return _guardEdit(_androidDownloads(context, index, view));
+      }
       final body = !widget.downloads.available
           ? StatusView(
               title: tr('当前用户没有下载权限'),
@@ -226,16 +242,20 @@ class _DownloadsPageState extends State<DownloadsPage>
               ],
             )
           : body;
-      return PopScope(
-        canPop: _selection == null,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) setState(() => _selection = null);
-        },
-        child: AppScope.formFactorOf(context) == FormFactor.phone
+      return _guardEdit(
+        AppScope.formFactorOf(context) == FormFactor.phone
             ? _phone(context, view, swiped)
             : _wide(context, view, swiped),
       );
     },
+  );
+
+  Widget _guardEdit(Widget child) => PopScope(
+    canPop: _selection == null,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _setSelection(null);
+    },
+    child: child,
   );
 
   Widget _textButton(String label, VoidCallback? onPressed, {IconData? icon}) =>
@@ -742,6 +762,10 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   void _openJob(DownloadJob job) {
     if (job.state == 'failed' && job.error.isNotEmpty) {
+      if (isAndroidUi(context)) {
+        _androidJobError(job);
+        return;
+      }
       unawaited(
         showDialog<void>(
           context: context,

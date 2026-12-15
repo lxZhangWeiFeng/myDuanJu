@@ -8,11 +8,18 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
 import '../../watch_history.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_library_poster.dart';
+import '../android/components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
+import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
@@ -20,6 +27,8 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+
+part '../android/pages/android_history_page.dart';
 
 typedef _View = ({
   List<WatchEntry> history,
@@ -91,41 +100,53 @@ class _HistoryPageState extends State<HistoryPage> {
     _selection = selection;
   });
 
+  void _setAndroidSelection(Set<String> ids) =>
+      setState(() => _selection = ids);
+  void _setAndroidSource(String id) => setState(() => _source = id);
+
   Future<void> _remove(Set<String> ids, {required bool clear}) async {
     if (ids.isEmpty) return;
     final colors = Theme.of(context).colorScheme;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(clear ? tr('清空观看记录？') : tr('删除 {0} 条观看记录？', [ids.length])),
-        content: Text(
-          clear
-              ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
-              : tr('追剧不受影响。'),
-        ),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
+    final title = clear ? tr('清空观看记录？') : tr('删除 {0} 条观看记录？', [ids.length]);
+    final message = clear
+        ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
+        : tr('追剧不受影响。');
+    final confirmed = isAndroidUi(context)
+        ? await showCineConfirm(
+            context,
+            title: title,
+            message: message,
+            action: clear ? tr('清空') : tr('删除'),
+            danger: true,
+          )
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(title),
+              content: Text(message),
+              actions: [
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(tr('取消')),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.error,
+                      foregroundColor: colors.onError,
+                    ),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(clear ? tr('清空') : tr('删除')),
+                  ),
+                ),
+              ],
             ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(clear ? tr('清空') : tr('删除')),
-            ),
-          ),
-        ],
-      ),
-    );
+          );
     if (confirmed != true || !mounted) return;
     await saveSetting(context, () => widget.store.removeHistory(ids));
     if (!mounted) return;
@@ -160,11 +181,13 @@ class _HistoryPageState extends State<HistoryPage> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _finishEditing();
         },
-        child: switch (AppScope.formFactorOf(context)) {
-          FormFactor.phone => _phone(context, view),
-          FormFactor.pad || FormFactor.window => _wide(context, view),
-          FormFactor.television => _television(context, view),
-        },
+        child: isAndroidUi(context)
+            ? _androidHistory(context, view)
+            : switch (AppScope.formFactorOf(context)) {
+                FormFactor.phone => _phone(context, view),
+                FormFactor.pad || FormFactor.window => _wide(context, view),
+                FormFactor.television => _television(context, view),
+              },
       );
     },
   );

@@ -7,6 +7,8 @@ import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/pages/android_mine_page.dart';
+import '../android/shell/android_shell_metrics.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
@@ -14,6 +16,7 @@ import '../history/history_page.dart';
 import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
+import '../theme/android_design.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
@@ -37,19 +40,35 @@ class MinePage extends StatelessWidget {
   final VoidCallback onExitUp;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      bottom: false,
-      child: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) => switch (AppScope.formFactorOf(context)) {
-          FormFactor.phone => _phone(context),
-          FormFactor.pad || FormFactor.window => _wide(context),
-          FormFactor.television => _television(context),
-        },
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => isAndroidUi(context)
+      ? AndroidMinePage(
+          store: store,
+          downloads: downloads,
+          converter: converter,
+          merges: merges,
+          onUsers: () => openUsers(context, store),
+          onHistory: () => _openHistory(context),
+          onDownloads: () => _openDownloads(context),
+          onModules: () => _openModules(context),
+          onSettings: () => _openSettings(context),
+          onDrama: (drama) => openPage<void>(
+            context,
+            (_) => DetailPage(store: store, drama: drama),
+          ),
+        )
+      : Scaffold(
+          body: SafeArea(
+            bottom: false,
+            child: ListenableBuilder(
+              listenable: store,
+              builder: (context, _) => switch (AppScope.formFactorOf(context)) {
+                FormFactor.phone => _phone(context),
+                FormFactor.pad || FormFactor.window => _wide(context),
+                FormFactor.television => _television(context),
+              },
+            ),
+          ),
+        );
 
   void _openHistory(BuildContext context) =>
       openPage<void>(context, (_) => HistoryPage(store: store));
@@ -127,7 +146,11 @@ class MinePage extends StatelessWidget {
     const width = 100.0;
     final history = store.history.take(20).toList();
     return ListView(
-      padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
+      padding: EdgeInsets.only(
+        bottom:
+            AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+            24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         PageHeader(title: tr('我的')),
         Padding(
@@ -201,7 +224,9 @@ class MinePage extends StatelessWidget {
           ],
         );
         return ListView(
-          padding: const EdgeInsets.only(bottom: 32),
+          padding: EdgeInsets.only(
+            bottom: AndroidShellMetrics.maybeOf(context)?.bottomClearance ?? 32,
+          ),
           children: [
             PageHeader(title: tr('我的')),
             Padding(

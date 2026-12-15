@@ -4,8 +4,12 @@ import '../../app_language.dart';
 import '../../download_collections.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
 import '../player/episode_grid.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -187,8 +191,86 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
     onPick: (_) {},
   );
 
+  Widget _androidPicker(BuildContext context) {
+    final hasVip = _episodes.any((episode) => episode.vip);
+    return CinePageFrame(
+      title: tr('下载选集'),
+      back: true,
+      actions: [
+        CineRoundAction(
+          icon: _all ? Icons.deselect_rounded : Icons.select_all_rounded,
+          label: _all ? tr('取消全选') : tr('全选'),
+          selected: _all,
+          onPressed: _submitting || _selectable.isEmpty ? null : _toggleAll,
+        ),
+      ],
+      batch: CineBatchBar(
+        label: tr('已选择 {0} 集', [_selected.length]),
+        actions: [
+          CineActionPill(
+            label: _submitting ? tr('正在加入下载…') : tr('开始下载'),
+            icon: Icons.download_rounded,
+            onPressed: _selected.isEmpty || _submitting ? null : _submit,
+          ),
+        ],
+      ),
+      body: (context, top, bottom, inset) => EpisodeGrid(
+        episodes: _episodes,
+        current: -1,
+        selecting: !_submitting,
+        selected: _selected,
+        downloaded: _downloaded,
+        downloading: _downloading,
+        minCellWidth: isAndroidPadUi(context) ? 76 : 60,
+        inset: inset,
+        bottomPadding: bottom,
+        touch: true,
+        cineGlass: true,
+        header: Padding(
+          padding: EdgeInsets.fromLTRB(inset, top + 8, inset, 0),
+          child: CineGroupedCard(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                Text(
+                  widget.detail.drama.title,
+                  style: AndroidDesign.of(context).cardTitle,
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    CineBadge(label: tr('已下载'), icon: Icons.check_rounded),
+                    CineBadge(label: tr('下载中'), icon: Icons.download_rounded),
+                    CineBadge(
+                      label: tr('已选'),
+                      icon: Icons.check_circle_outline_rounded,
+                      tone: CineBadgeTone.accent,
+                    ),
+                    if (hasVip)
+                      const CineBadge(label: 'VIP', tone: CineBadgeTone.vip),
+                  ],
+                ),
+                if (hasVip)
+                  Text(
+                    tr('VIP 集可能只包含试看内容'),
+                    style: AndroidDesign.of(context).meta,
+                  ),
+              ],
+            ),
+          ),
+        ),
+        onSelectionChanged: () => setState(() {}),
+        onPick: (_) {},
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isAndroidUi(context)) return _androidPicker(context);
     final form = AppScope.formFactorOf(context);
     if (form == FormFactor.phone) {
       return Scaffold(

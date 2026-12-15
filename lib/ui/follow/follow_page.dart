@@ -8,10 +8,15 @@ import '../../follow_list.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_library_poster.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/filter_pills.dart';
@@ -20,6 +25,8 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+
+part '../android/pages/android_follow_page.dart';
 
 typedef _View = ({
   List<Drama> follows,
@@ -88,6 +95,12 @@ class _FollowPageState extends State<FollowPage> {
     _selection = selection;
   });
 
+  void _setAndroidSelection(Set<String> ids) =>
+      setState(() => _selection = ids);
+  void _setAndroidSource(String id) => setState(() => _source = id);
+  void _setAndroidStatus(FollowStatus status) =>
+      setState(() => _status = status);
+
   void _open(FollowEntry entry) {
     if (entry.hasUpdates) {
       saveSetting(
@@ -112,34 +125,42 @@ class _FollowPageState extends State<FollowPage> {
         : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
     final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
     final colors = Theme.of(context).colorScheme;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(content),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
+    final confirmed = isAndroidUi(context)
+        ? await showCineConfirm(
+            context,
+            title: title,
+            message: content,
+            action: tr('取消追剧'),
+            danger: true,
+          )
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(title),
+              content: Text(content),
+              actions: [
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(tr('取消')),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.error,
+                      foregroundColor: colors.onError,
+                    ),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(tr('取消追剧')),
+                  ),
+                ),
+              ],
             ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('取消追剧')),
-            ),
-          ),
-        ],
-      ),
-    );
+          );
     if (confirmed != true || !mounted) return;
     await saveSetting(context, () => widget.store.removeFavorites(ids));
     if (!mounted) return;
@@ -180,11 +201,13 @@ class _FollowPageState extends State<FollowPage> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _finishEditing();
         },
-        child: switch (AppScope.formFactorOf(context)) {
-          FormFactor.phone => _phone(context, view),
-          FormFactor.pad || FormFactor.window => _wide(context, view),
-          FormFactor.television => _television(context, view),
-        },
+        child: isAndroidUi(context)
+            ? _androidFollow(context, view)
+            : switch (AppScope.formFactorOf(context)) {
+                FormFactor.phone => _phone(context, view),
+                FormFactor.pad || FormFactor.window => _wide(context, view),
+                FormFactor.television => _television(context, view),
+              },
       );
     },
   );

@@ -4,7 +4,9 @@ import '../../app_language.dart';
 import '../../download_collections.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 
 String formatBytes(int bytes) => bytes >= 1 << 30
@@ -51,6 +53,16 @@ Future<bool> confirmRemoval(
   required String message,
   required String action,
 }) async {
+  if (isAndroidUi(context)) {
+    return showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: action,
+      danger: true,
+      cancelLabel: tr('保留'),
+    );
+  }
   final colors = Theme.of(context).colorScheme;
   final confirmed = await showDialog<bool>(
     context: context,

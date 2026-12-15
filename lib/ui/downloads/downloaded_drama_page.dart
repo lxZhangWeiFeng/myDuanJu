@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,12 +18,17 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../media_pipeline.dart';
 import '../../models.dart';
+import '../android/components/cine_browse.dart';
+import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
+import '../android/components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
@@ -30,6 +36,8 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import 'download_actions.dart';
 import 'merge_actions.dart';
+
+part '../android/pages/android_downloaded_drama_page.dart';
 
 class DownloadedDramaPage extends StatefulWidget {
   const DownloadedDramaPage({
@@ -69,11 +77,15 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     super.dispose();
   }
 
+  void _setAndroidSelection(Set<String>? ids) =>
+      setState(() => _selection = ids);
+
   Future<void> _fill(Drama drama) async {
     final updater = _updater!;
     final inspection = updater.inspect(drama, widget.downloads.jobs)..ignore();
     final plan = await showDialog<DownloadFill>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (context) => _FillDialog(inspection: inspection),
     );
     if (plan == null || !mounted) return;
@@ -150,23 +162,13 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          title: Text(tr('导出到 Movies')),
-          content: ValueListenableBuilder(
-            valueListenable: exported,
-            builder: (context, count, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 16,
-              children: [
-                Text(tr('已导出 {0} / {1} 集', [count, jobs.length])),
-                LinearProgressIndicator(value: count / jobs.length),
-              ],
-            ),
-          ),
-        ),
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => _downloadProgressDialog(
+        context,
+        title: tr('导出到 Movies'),
+        count: exported,
+        total: jobs.length,
+        label: (count) => tr('已导出 {0} / {1} 集', [count, jobs.length]),
       ),
     );
     final failures = <String>[];
@@ -250,40 +252,37 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          title: Text(tr('缓存弹幕')),
-          content: ValueListenableBuilder(
-            valueListenable: progress,
-            builder: (context, count, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 16,
-              children: [
-                Text(tr('已处理 {0} / {1} 集', [count, jobs.length])),
-                LinearProgressIndicator(value: count / jobs.length),
-              ],
-            ),
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => _downloadProgressDialog(
+        context,
+        title: tr('缓存弹幕'),
+        count: progress,
+        total: jobs.length,
+        label: (count) => tr('已处理 {0} / {1} 集', [count, jobs.length]),
+        actions: [
+          ValueListenableBuilder<bool>(
+            valueListenable: stopping,
+            builder: (context, isStopping, _) {
+              final label = isStopping ? tr('正在停止…') : tr('停止');
+              final stop = isStopping
+                  ? null
+                  : () {
+                      stopped = true;
+                      stopping.value = true;
+                    };
+              return isAndroidUi(context)
+                  ? CineFilterPill(
+                      label: label,
+                      icon: Icons.stop_rounded,
+                      onPressed: stop,
+                    )
+                  : FocusRing(
+                      radius: 20,
+                      child: TextButton(onPressed: stop, child: Text(label)),
+                    );
+            },
           ),
-          actions: [
-            ValueListenableBuilder<bool>(
-              valueListenable: stopping,
-              builder: (context, isStopping, _) => FocusRing(
-                radius: 20,
-                child: TextButton(
-                  onPressed: isStopping
-                      ? null
-                      : () {
-                          stopped = true;
-                          stopping.value = true;
-                        },
-                  child: Text(isStopping ? tr('正在停止…') : tr('停止')),
-                ),
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
     var succeeded = 0;
@@ -393,7 +392,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) setState(() => _selection = null);
         },
-        child: phone
+        child: isAndroidUi(context)
+            ? _androidOfflineDrama(context, item, selection)
+            : phone
             ? _phone(context, item, selection)
             : _wide(context, item, selection),
       );
@@ -577,10 +578,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                 icon: const Icon(Icons.close_rounded),
               ),
               title: Text(tr('已选择 {0} 集', [selection.length])),
-              actions: [
-                _selectAll(item, selection),
-                const SizedBox(width: 8),
-              ],
+              actions: [_selectAll(item, selection), const SizedBox(width: 8)],
             ),
       body: SafeArea(
         top: false,
@@ -894,6 +892,8 @@ class _EpisodeList extends StatefulWidget {
     required this.touch,
     required this.onSelect,
     required this.onPlay,
+    this.cineGlass = false,
+    this.bottomPadding,
   });
   final List<Widget> header;
   final List<DownloadJob> episodes;
@@ -903,6 +903,8 @@ class _EpisodeList extends StatefulWidget {
   final bool touch;
   final ValueChanged<Set<String>> onSelect;
   final ValueChanged<int> onPlay;
+  final bool cineGlass;
+  final double? bottomPadding;
 
   @override
   State<_EpisodeList> createState() => _EpisodeListState();
@@ -1043,10 +1045,13 @@ class _EpisodeListState extends State<_EpisodeList> {
 
   double _edgeSpeed(double y) {
     const zone = 64.0;
+    final bottomEdge = widget.bottomPadding == null
+        ? _height - zone
+        : max(zone, _height - widget.bottomPadding! - zone);
     final depth = y < zone
         ? y - zone
-        : y > _height - zone
-        ? y - (_height - zone)
+        : y > bottomEdge
+        ? y - bottomEdge
         : 0.0;
     if (depth == 0) return 0;
     final t = (depth.abs() / zone).clamp(0.0, 2.0) / 2;
@@ -1077,8 +1082,10 @@ class _EpisodeListState extends State<_EpisodeList> {
     builder: (context, constraints) {
       _width = constraints.maxWidth;
       _height = constraints.maxHeight;
+      final cineGlass = widget.cineGlass && isAndroidUi(context);
       final scaledText = MediaQuery.textScalerOf(context).scale(1.0);
-      _itemHeight = (_cardHeight * max(1.0, scaledText)).ceilToDouble();
+      _itemHeight = ((cineGlass ? 72 : _cardHeight) * max(1.0, scaledText))
+          .ceilToDouble();
       _columns =
           ((_width - widget.inset * 2 + _cardGap) /
                   ((widget.inset == 16 ? 160 : 220) + _cardGap))
@@ -1103,7 +1110,8 @@ class _EpisodeListState extends State<_EpisodeList> {
               widget.inset,
               _gridTop,
               widget.inset,
-              32 + MediaQuery.paddingOf(context).bottom,
+              widget.bottomPadding ??
+                  (32 + MediaQuery.paddingOf(context).bottom),
             ),
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1115,6 +1123,19 @@ class _EpisodeListState extends State<_EpisodeList> {
               itemCount: _episodes.length,
               itemBuilder: (context, index) {
                 final job = _episodes[index];
+                if (cineGlass) {
+                  return _AndroidOfflineEpisodeCard(
+                    key: ValueKey(job.id),
+                    job: job,
+                    watching:
+                        !selecting && job.episode.number == widget.watched,
+                    selected: selection?.contains(job.id),
+                    onTap: selecting
+                        ? () => _toggle(index)
+                        : () => widget.onPlay(index),
+                    onSelect: () => _toggle(index),
+                  );
+                }
                 return _EpisodeCard(
                   key: ValueKey(job.id),
                   job: job,
@@ -1174,25 +1195,34 @@ class _FillDialog extends StatelessWidget {
     String label, {
     DownloadFill? result,
     bool primary = false,
-  }) => FocusRing(
-    radius: 20,
-    child: primary
-        ? FilledButton(
-            onPressed: () => Navigator.pop(context, result),
-            child: Text(label),
-          )
-        : TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, result),
-            child: Text(label),
-          ),
-  );
+  }) {
+    if (isAndroidUi(context)) {
+      void close() => Navigator.pop(context, result);
+      return primary
+          ? CineActionPill(label: label, onPressed: close)
+          : CineFilterPill(label: label, onPressed: close);
+    }
+    return FocusRing(
+      radius: 20,
+      child: primary
+          ? FilledButton(
+              onPressed: () => Navigator.pop(context, result),
+              child: Text(label),
+            )
+          : TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, result),
+              child: Text(label),
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<DownloadFill>(
     future: inspection,
     builder: (context, snapshot) {
       final plan = snapshot.data;
+      final android = isAndroidUi(context);
       final Widget content;
       final List<Widget> actions;
       if (snapshot.hasError) {
@@ -1206,7 +1236,10 @@ class _FillDialog extends StatelessWidget {
               dimension: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            Text(tr('正在读取最新分集…')),
+            if (android)
+              Flexible(child: Text(tr('正在读取最新分集…')))
+            else
+              Text(tr('正在读取最新分集…')),
           ],
         );
         actions = [_button(context, tr('取消'))];
@@ -1232,20 +1265,20 @@ class _FillDialog extends StatelessWidget {
               ];
       }
       final state = snapshot.hasError ? 2 : (plan == null ? 0 : 1);
-      return AlertDialog(
-        title: Text(tr('补齐缺集')),
-        content: AnimatedSize(
-          duration: Motion.of(context, Motion.medium),
-          curve: Motion.standard,
-          alignment: Alignment.topLeft,
-          child: FadeSwitcher(
-            duration: Motion.short,
-            alignment: AlignmentDirectional.topStart,
-            child: KeyedSubtree(key: ValueKey(state), child: content),
-          ),
+      final title = tr('补齐缺集');
+      final body = AnimatedSize(
+        duration: Motion.of(context, Motion.medium),
+        curve: Motion.standard,
+        alignment: Alignment.topLeft,
+        child: FadeSwitcher(
+          duration: Motion.short,
+          alignment: AlignmentDirectional.topStart,
+          child: KeyedSubtree(key: ValueKey(state), child: content),
         ),
-        actions: actions,
       );
+      return android
+          ? CineDialogPanel(title: title, body: body, actions: actions)
+          : AlertDialog(title: Text(title), content: body, actions: actions);
     },
   );
 }
