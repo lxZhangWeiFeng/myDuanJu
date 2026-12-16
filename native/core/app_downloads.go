@@ -163,8 +163,11 @@ func currentProviderRegistryStamp() providerRegistryStamp {
 		hash ^= 0xff
 		hash *= prime64
 		var active uint64
-		if _, ok := providerRegistry.descriptors[id]; ok {
+		if descriptor, ok := providerRegistry.descriptors[id]; ok {
 			active = 1
+			if descriptor.offlineOnly() {
+				active = 2
+			}
 		}
 		hash ^= active
 		hash *= prime64
@@ -718,7 +721,11 @@ func (manager *nativeDownloads) recordSnapshot(drama string, index int) (nativeD
 }
 
 func (manager *nativeDownloads) localPlan(drama string, index int) (nativePlan, bool, error) {
-	if !nativeDramaAvailable(LibraryDrama{ID: drama}) {
+	return manager.localChapterPlan(drama, index, "")
+}
+
+func (manager *nativeDownloads) localChapterPlan(drama string, index int, chapterID string) (nativePlan, bool, error) {
+	if !nativeDramaAvailable(LibraryDrama{ID: drama}) && !nativeOfflineDrama(LibraryDrama{ID: drama}) {
 		return nativePlan{}, false, errNativeBuildSource
 	}
 	manager.mu.Lock()
@@ -729,6 +736,11 @@ func (manager *nativeDownloads) localPlan(drama string, index int) (nativePlan, 
 	}
 	if !nativeDownloadAvailable(record.nativeDownloadJob) {
 		return nativePlan{}, false, errNativeBuildSource
+	}
+	if chapterID != "" && record.Chapter.ID != "" && record.Chapter.ID != chapterID {
+		if descriptor, ok := registeredDescriptor(SourceFromDramaID(drama)); ok && descriptor.python {
+			return nativePlan{}, false, nil
+		}
 	}
 	if record.State != "completed" {
 		if (record.File != "" || record.Output != "") && record.State != "converting" {

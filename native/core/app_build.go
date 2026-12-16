@@ -35,6 +35,10 @@ func nativeChapterAvailable(drama LibraryDrama, chapter Chapter) bool {
 	if !nativeDramaAvailable(drama) {
 		return false
 	}
+	return nativeChapterMatches(drama, chapter)
+}
+
+func nativeChapterMatches(drama LibraryDrama, chapter Chapter) bool {
 	source, _, _ := SplitProviderDramaID(drama.ID)
 	if chapter.Source != "" && canonicalProviderSource(chapter.Source) != source {
 		return false
@@ -45,8 +49,22 @@ func nativeChapterAvailable(drama LibraryDrama, chapter Chapter) bool {
 	return true
 }
 
+func (descriptor SourceDescriptor) offlineOnly() bool {
+	return descriptor.python && descriptor.loadError != nil && errors.Is(descriptor.loadError(), errPythonMissing)
+}
+
+func nativeOfflineDrama(drama LibraryDrama) bool {
+	source, _, valid := SplitProviderDramaID(drama.ID)
+	if !valid || drama.Source != "" && canonicalProviderSource(drama.Source) != source {
+		return false
+	}
+	descriptor, ok := registeredDescriptor(source)
+	return ok && descriptor.offlineOnly()
+}
+
 func nativeDownloadAvailable(job nativeDownloadJob) bool {
-	return nativeChapterAvailable(job.Drama, job.Chapter)
+	return nativeChapterAvailable(job.Drama, job.Chapter) || job.State == "completed" &&
+		nativeOfflineDrama(job.Drama) && nativeChapterMatches(job.Drama, job.Chapter)
 }
 
 func nativeActionSource(input nativeInput) string {
@@ -80,6 +98,10 @@ func nativeAuthorizeInput(input nativeInput) error {
 		}
 	case "cover", "prepareCover", "detail", "seasons", "metadata", "followCheck", "followSeasons", "resolve", "preload", "enqueueDownloads", "localPlayback":
 		if err := nativeDramaSourceError(input.Drama); err != nil {
+			local := input.Action == "localPlayback" || (input.Action == "resolve" || input.Action == "preload") && !input.Force
+			if local && nativeOfflineDrama(input.Drama) && nativeChapterMatches(input.Drama, input.Chapter) {
+				return nil
+			}
 			return err
 		}
 		if (input.Action == "resolve" || input.Action == "preload") && !nativeChapterAvailable(input.Drama, input.Chapter) {

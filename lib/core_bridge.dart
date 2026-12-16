@@ -398,8 +398,9 @@ class NativeRepository extends AppRepository {
   static final _memoryCovers = <String, CoverAsset>{};
   static var _coverGeneration = 0;
   final _coverRequests = <(_CoverScope, String, String), Future<CoverAsset>>{};
-  NativeRepository({this.background = false});
+  NativeRepository({this.background = false, this.lowMemory = false});
   final bool background;
+  final bool lowMemory;
   LocalStore? access;
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
@@ -658,13 +659,21 @@ class NativeRepository extends AppRepository {
     );
   }
 
-  void _authorize(String source, {bool download = false, bool browse = false}) {
-    if (!SourceSite.isAvailable(source)) {
+  void _authorize(
+    String source, {
+    bool download = false,
+    bool browse = false,
+    bool playback = false,
+  }) {
+    if (!SourceSite.isAvailable(source) &&
+        !(playback && SourceSite.byId(source).offlineOnly)) {
       throw AppFailure(tr('当前版本不包含此站源'));
     }
     if (access == null) return;
     if (access!.locked ||
-        !access!.allowsSource(source) ||
+        !(playback
+            ? access!.allowsPlaybackSource(source)
+            : access!.allowsSource(source)) ||
         download && !access!.canDownload ||
         browse && !access!.canBrowse) {
       throw AppFailure(tr('当前用户没有此操作权限'));
@@ -989,6 +998,7 @@ class NativeRepository extends AppRepository {
             'cancelRead',
             'updateSystemProxy',
             'resetNetwork',
+            'releasePythonMemory',
             'recordVideoDiagnostic',
             'setIncognito',
           }.contains(action) ||
@@ -1031,6 +1041,10 @@ class NativeRepository extends AppRepository {
         _authorize(
           (input['drama'] as Map)['source'] as String,
           download: action == 'enqueueDownloads' || action == 'localPlayback',
+          playback:
+              action == 'localPlayback' ||
+              (action == 'resolve' || action == 'preload') &&
+                  input['force'] != true,
         );
       }
       if (!unrestricted &&
@@ -1271,7 +1285,8 @@ class NativeRepository extends AppRepository {
     final counts = <String, int>{};
     for (final job in _downloadCache.$2) {
       final source = job.drama.source;
-      if (!SourceSite.isAvailable(source)) {
+      if (!SourceSite.isAvailable(source) &&
+          !(job.completed && SourceSite.byId(source).offlineOnly)) {
         counts[source] = (counts[source] ?? 0) + 1;
       }
     }
@@ -1304,6 +1319,11 @@ class NativeRepository extends AppRepository {
     }
   }
 
+  Future<void> releasePythonMemory() async {
+    if (!_initialized || Platform.isIOS) return;
+    await _call({'action': 'releasePythonMemory'});
+  }
+
   @override
   Future<void> initialize() async {
     final (directory, cache, external) = await (
@@ -1320,6 +1340,7 @@ class NativeRepository extends AppRepository {
       'action': 'initialize',
       'directory': directory.path,
       'cache': cache.path,
+      if (lowMemory) 'lowMemory': true,
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _initialized = true;
@@ -1586,13 +1607,15 @@ class NativeRepository extends AppRepository {
             .toList(),
       );
     }
-    final visible = _downloadCache.$2
-        .where(
-          (job) =>
-              SourceSite.isAvailable(job.drama.source) &&
-              (access == null || access!.allowsSource(job.drama.source)),
-        )
-        .toList();
+    final visible = _downloadCache.$2.where((job) {
+      final source = job.drama.source;
+      if (SourceSite.isAvailable(source)) {
+        return access?.allowsSource(source) ?? true;
+      }
+      return job.completed &&
+          SourceSite.byId(source).offlineOnly &&
+          (access?.allowsPlaybackSource(source) ?? true);
+    }).toList();
     final previous = _visibleDownloads;
     if (visible.length == previous.length &&
         visible.indexed.every(

@@ -15,6 +15,7 @@ class SourceSite {
     this.groupLabel = '',
     this.entryLabel = '',
     this.available = true,
+    this.offlineOnly = false,
     this.pagedSearch = false,
     this.searchSuggestions = false,
     this.recommends = false,
@@ -34,6 +35,7 @@ class SourceSite {
     groupLabel: json['groupName'] as String? ?? '',
     entryLabel: json['entryName'] as String? ?? '',
     available: json['available'] == true,
+    offlineOnly: json['offlineOnly'] == true,
     pagedSearch: json['search'] == true,
     searchSuggestions: json['suggestions'] == true,
     recommends: json['recommendations'] == true,
@@ -52,6 +54,7 @@ class SourceSite {
   final String groupLabel;
   final String entryLabel;
   final bool available;
+  final bool offlineOnly;
   final bool pagedSearch;
   final bool searchSuggestions;
   final bool recommends;

@@ -74,6 +74,7 @@ type Chapter struct {
 	CurrentEpisode json.RawMessage `json:"currentEpisode"`
 	MediaSize      int64           `json:"mediaSize"`
 	PageURL        string          `json:"pageUrl,omitempty"`
+	Python         *pythonEpisode  `json:"python,omitempty"`
 	Referer        string          `json:"referer,omitempty"`
 	Vertical       *bool           `json:"vertical,omitempty"`
 	MediaType      string          `json:"mediaType,omitempty"`

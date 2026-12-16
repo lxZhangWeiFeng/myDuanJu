@@ -509,6 +509,13 @@ class LocalStore extends ChangeNotifier {
       SourceSite.isAvailable(source) &&
       profile.allows(source) &&
       sourceEnabled(source);
+  bool allowsPlaybackSource(String source) =>
+      allowsSource(source) ||
+      (!locked &&
+          canDownload &&
+          SourceSite.byId(source).offlineOnly &&
+          profile.allows(source) &&
+          sourceEnabled(source));
   List<SourceSite> get sources =>
       SourceSite.values.where((site) => allowsSource(site.id)).toList();
   List<SourceSite> get permittedSources => [
@@ -654,7 +661,9 @@ class LocalStore extends ChangeNotifier {
       .toList();
   WatchEntry? watched(String id) {
     final entry = _history[id];
-    return entry != null && allowsSource(entry.drama.source) ? entry : null;
+    return entry != null && allowsPlaybackSource(entry.drama.source)
+        ? entry
+        : null;
   }
 
   bool isFavorite(String id) =>
@@ -1353,7 +1362,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> saveWatch(WatchEntry entry, {bool quiet = false}) {
     final epoch = _epoch;
     return _queue(() async {
-      if (!allowsSource(entry.drama.source) ||
+      if (!allowsPlaybackSource(entry.drama.source) ||
           isIncognito(entry.drama.source) ||
           epoch != _epoch) {
         return;

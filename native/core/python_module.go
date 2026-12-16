@@ -193,14 +193,69 @@ func validateSpiderCover(drama *Drama) {
 	}
 }
 
+type pythonRoute struct {
+	Flag  string `json:"flag"`
+	Token string `json:"token"`
+}
+
+type pythonEpisode struct {
+	Backups []pythonRoute `json:"backups"`
+}
+
+type pythonPlayback struct {
+	owner  *jsProvider
+	key    string
+	routes []pythonRoute
+	index  int
+}
+
+func (p *jsProvider) pythonPlayback(task Task) pythonPlayback {
+	_, key, _ := SplitProviderDramaID(task.DramaID)
+	chapter := task.Chapter
+	routes := []pythonRoute{{Flag: chapter.PageURL, Token: chapter.VideoURL}}
+	if chapter.Python != nil {
+		routes = append(routes, chapter.Python.Backups...)
+	}
+	return pythonPlayback{owner: p, key: key, routes: routes}
+}
+
+func (play pythonPlayback) resolve(ctx context.Context, start int) (ProviderMedia, error) {
+	if err := play.owner.module.loadError(); err != nil {
+		return ProviderMedia{}, err
+	}
+	last := errors.New("该集没有其他可用的播放线路")
+	for i := start; i < len(play.routes); i++ {
+		if err := ctx.Err(); err != nil {
+			return ProviderMedia{}, err
+		}
+		route := play.routes[i]
+		var result jsMedia
+		if err := play.owner.call(ctx, "resolveMedia", &result, play.key, route.Flag, route.Token); err != nil {
+			if errors.Is(err, errPythonMissing) || errors.Is(err, errModuleLoad) {
+				return ProviderMedia{}, err
+			}
+			last = err
+			continue
+		}
+		media := result.providerMedia()
+		if credentials := media.Credentials; credentials != nil {
+			if origin, err := url.Parse(credentials.Origin); err == nil && IsProviderHTTPMediaURL(credentials.Origin) {
+				credentials.requestOrigin = ProviderMediaOrigin(origin)
+			}
+			address, _ := url.Parse(media.URL)
+			credentials.Origin = ProviderMediaOrigin(address)
+		}
+		play.index = i
+		media.python = &play
+		return media, nil
+	}
+	return ProviderMedia{}, last
+}
+
 func (p *jsProvider) callSpider(ctx context.Context, method string, result any, args []any) error {
 	d, ok := p.host.(*Downloader)
 	if !ok {
 		return errPythonMissing
-	}
-	if method == "resolveMedia" {
-		chapter := args[0].(Task).Chapter
-		args = []any{chapter.PageURL, chapter.VideoURL}
 	}
 	if err := d.callPython(ctx, p, nil, method, args, result); err != nil {
 		return err

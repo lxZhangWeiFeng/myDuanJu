@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,10 +29,15 @@ var pythonBridge string
 type pythonVM struct {
 	once    sync.Once
 	gate    chan struct{}
+	queueMu sync.Mutex
+	waiting int
+	resume  chan struct{}
 	active  atomic.Pointer[jsProvider]
 	runtime wazero.Runtime
 	program wazero.CompiledModule
 	archive *zip.Reader
+	file    *os.File
+	cache   wazero.CompilationCache
 	session *pythonSession
 	idle    *time.Timer
 }
@@ -56,6 +62,43 @@ func (vm *pythonVM) acquire(ctx context.Context) error {
 }
 
 func (vm *pythonVM) unlock() { <-vm.gate }
+
+func (vm *pythonVM) acquireCall(ctx context.Context, playback bool) error {
+	if playback {
+		vm.queueMu.Lock()
+		if vm.waiting == 0 {
+			vm.resume = make(chan struct{})
+		}
+		vm.waiting++
+		vm.queueMu.Unlock()
+		err := vm.acquire(ctx)
+		vm.queueMu.Lock()
+		vm.waiting--
+		if vm.waiting == 0 {
+			close(vm.resume)
+			vm.resume = nil
+		}
+		vm.queueMu.Unlock()
+		return err
+	}
+	for {
+		if err := vm.acquire(ctx); err != nil {
+			return err
+		}
+		vm.queueMu.Lock()
+		resume := vm.resume
+		vm.queueMu.Unlock()
+		if resume == nil {
+			return nil
+		}
+		vm.unlock()
+		select {
+		case <-resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
 
 func (vm *pythonVM) close() {
 	vm.acquire(context.Background())
@@ -88,6 +131,33 @@ func (vm *pythonVM) release() {
 		vm.runtime.Close(context.Background())
 		vm.runtime, vm.program, vm.archive = nil, nil, nil
 	}
+	if vm.cache != nil {
+		vm.cache.Close(context.Background())
+		vm.cache = nil
+	}
+	if vm.file != nil {
+		vm.file.Close()
+		vm.file = nil
+	}
+}
+
+func (vm *pythonVM) scheduleIdleLocked() {
+	const delay = 30 * time.Second
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		vm.acquire(context.Background())
+		defer vm.unlock()
+		if vm.idle != timer {
+			return
+		}
+		if owner := vm.active.Load(); owner != nil && owner.module.pythonPlaying.Load() > 0 &&
+			owner.module.pythonRuntime != nil && !owner.module.pythonRuntime.lowMemory.Load() {
+			timer.Reset(delay)
+			return
+		}
+		vm.release()
+	})
+	vm.idle = timer
 }
 
 func (vm *pythonVM) stopSession() {
@@ -141,12 +211,18 @@ func pythonWasm(archive *zip.Reader) ([]byte, error) {
 }
 
 func (vm *pythonVM) compile(ctx context.Context, d *Downloader) error {
-	raw, err := d.readPython()
+	file, err := d.openPython()
 	if err != nil {
 		d.python.ready.Store(false)
 		return err
 	}
-	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	vm.file = file
+	defer func() {
+		if vm.runtime == nil {
+			vm.release()
+		}
+	}()
+	archive, err := zip.NewReader(file, pythonBytes)
 	if err != nil {
 		return err
 	}
@@ -154,7 +230,29 @@ func (vm *pythonVM) compile(ctx context.Context, d *Downloader) error {
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dir := d.pythonCacheDir(); dir != "" && os.MkdirAll(dir, 0700) == nil {
+		vm.cache, _ = wazero.NewCompilationCacheWithDir(dir)
+	}
+	err = vm.compileModule(ctx, code)
+	if err != nil && vm.cache != nil && ctx.Err() == nil {
+		vm.cache.Close(context.Background())
+		vm.cache = nil
+		err = vm.compileModule(ctx, code)
+	}
+	if err == nil {
+		vm.archive = archive
+	}
+	return err
+}
+
+func (vm *pythonVM) compileModule(ctx context.Context, code []byte) error {
 	config := wazero.NewRuntimeConfig().WithMemoryLimitPages(1536).WithCloseOnContextDone(true).WithDebugInfoEnabled(false)
+	if vm.cache != nil {
+		config = config.WithCompilationCache(vm.cache)
+	}
 	r := wazero.NewRuntimeWithConfig(ctx, config)
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
 		r.Close(ctx)
@@ -165,7 +263,7 @@ func (vm *pythonVM) compile(ctx context.Context, d *Downloader) error {
 		r.Close(ctx)
 		return fmt.Errorf("无法加载 Python 运行环境：%w", err)
 	}
-	vm.runtime, vm.program, vm.archive = r, program, archive
+	vm.runtime, vm.program = r, program
 	return nil
 }
 
@@ -193,7 +291,7 @@ func (vm *pythonVM) start() *pythonSession {
 
 func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script []byte, method string, args []any, result any) error {
 	vm := &d.python.pythonVM
-	if err := vm.acquire(ctx); err != nil {
+	if err := vm.acquireCall(ctx, method == "resolveMedia"); err != nil {
 		return err
 	}
 	defer vm.unlock()
@@ -234,15 +332,7 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 			vm.release()
 			return
 		}
-		var timer *time.Timer
-		timer = time.AfterFunc(30*time.Second, func() {
-			vm.acquire(context.Background())
-			defer vm.unlock()
-			if vm.idle == timer {
-				vm.release()
-			}
-		})
-		vm.idle = timer
+		vm.scheduleIdleLocked()
 	}()
 	request := map[string]any{"method": method, "args": args}
 	if owner != nil {

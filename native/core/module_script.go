@@ -263,6 +263,9 @@ func (p *jsProvider) Account(ctx context.Context, command string, payload json.R
 }
 
 func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia, error) {
+	if p.module.manifest.Runtime == moduleRuntimePython {
+		return p.pythonPlayback(task).resolve(ctx, 0)
+	}
 	var media jsMedia
 	if err := p.call(ctx, "resolveMedia", &media, task); err != nil {
 		return ProviderMedia{}, err

@@ -23,6 +23,19 @@ type nativePlaybackChoice struct {
 	created       time.Time
 }
 
+func (choice nativePlaybackChoice) pythonPlayback() *pythonPlayback {
+	if choice.index < 0 || choice.index >= len(choice.media) {
+		return nil
+	}
+	return choice.media[choice.index].python
+}
+
+func (choice nativePlaybackChoice) trackPython(delta int32) {
+	if play := choice.pythonPlayback(); play != nil {
+		play.owner.module.pythonPlaying.Add(delta)
+	}
+}
+
 func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoice {
 	choice := nativePlaybackChoice{qualities: []int{}}
 	seen := map[string]bool{}
@@ -93,6 +106,9 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		Key: hex.EncodeToString(media.CENCKey), Quality: media.Quality, Qualities: choice.qualities,
 		RouteIndex: choice.index, RouteCount: len(choice.media), Session: hex.EncodeToString(tokenBytes),
 	}
+	if play := media.python; play != nil {
+		plan.RouteIndex, plan.RouteCount = play.index, len(play.routes)
+	}
 	if media.Credentials != nil && !media.Credentials.Expires.IsZero() {
 		if !time.Now().Before(media.Credentials.Expires) {
 			return nativePlan{}, errors.New("播放凭证已过期，请重新解析播放")
@@ -127,6 +143,7 @@ func (engine *nativeEngine) registerPlayback(session string, choice nativePlayba
 	var expired []string
 	for token, old := range engine.playbacks {
 		if time.Since(old.created) > 12*time.Hour {
+			old.trackPython(-1)
 			expired = append(expired, old.streamSession)
 			delete(engine.playbacks, token)
 		}
@@ -139,8 +156,10 @@ func (engine *nativeEngine) registerPlayback(session string, choice nativePlayba
 			}
 		}
 		expired = append(expired, engine.playbacks[oldest].streamSession)
+		engine.playbacks[oldest].trackPython(-1)
 		delete(engine.playbacks, oldest)
 	}
+	choice.trackPython(1)
 	engine.playbacks[session] = choice
 	activeStream := stream
 	if activeStream == nil {
@@ -258,6 +277,17 @@ func (engine *nativeEngine) nativeNextPlayback(ctx context.Context, session stri
 	if !exists {
 		return nativePlan{}, errors.New("播放线路已失效，请重新解析播放")
 	}
+	if play := choice.pythonPlayback(); play != nil {
+		if current, ok := engine.downloader.provider(choice.source); !ok || current != play.owner {
+			return nativePlan{}, errors.New("站源模块已更换，请重新解析播放")
+		}
+		media, err := play.resolve(ctx, play.index+1)
+		if err != nil {
+			return nativePlan{}, err
+		}
+		choice.media = []ProviderMedia{media}
+		return engine.nativeOpenPlayback(ctx, choice)
+	}
 	choice.index++
 	return engine.nativeOpenPlayback(ctx, choice)
 }
@@ -266,6 +296,7 @@ func (engine *nativeEngine) nativeReleasePlayback(session string) {
 	engine.mu.Lock()
 	choice, exists := engine.playbacks[session]
 	delete(engine.playbacks, session)
+	choice.trackPython(-1)
 	stream := engine.stream
 	engine.mu.Unlock()
 	if exists && stream != nil && choice.streamSession != "" {

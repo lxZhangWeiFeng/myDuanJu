@@ -96,7 +96,9 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - 文件：`manifest.json` 与 `main.js`，写法参照 `native/module_example/jsexample`。
 - 安装包：zip，`manifest.json` 和 `main.js` 放在根目录或唯一的一层文件夹里，其余文件忽略，整包不超过 8 MB。在「模块」页里从文件或地址安装，同一标识覆盖旧版本，标识或别名与其他站源重复时拒绝安装；安装和卸载不用重启。
 - Python Spider（Android、Windows、macOS、Linux）从「手动 › 导入 Python 站源」单独导入。数据目录中的 `python-runtime.zip` 为 [CPython WASI 3.15.2](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2)，首次确认后下载并核对固定 SHA-256。只有 JS 站源时启动不探测运行包；有 Python 站源时只读清单和文件信息，执行前核对运行包摘要、脚本版本和域名。Python 域名不占用 JS 站源的动态域名。
-- `wazero` 只挂载只读运行包，站源不能访问主机目录。预览结束即释放解释器。连续浏览同一站源时复用会话，发现页切换站源后异步释放旧会话，空闲 30 秒自动释放。Android 冷启动解释器可能耗时较长。
+- `wazero` 只挂载已校验的只读运行包，站源不能访问主机目录。应用缓存目录 `python-wasm` 仅复用运行环境编译结果，删除运行包时一并清理。首次编译仍有较高内存峰值，需在低内存 Android 设备实测。
+- 预览结束即释放解释器。播放解析优先于排队中的普通请求；同源播放会话通常保留解释器，低内存或省电模式下仍按空闲 30 秒回收。切源、内存告警会异步释放旧会话。回收后解析失败时可重新获取详情再试一次。
+- Python 多线路按分集标题或集号合并，备用地址按需解析。删除运行包后仅允许有下载权限的用户播放已完成的本地文件，仍检查用户的站源权限和启用状态。
 - `native/core/python_spider.py` 使用语法树预览单文件 `Spider`，只读取常量 `getName()`，否则使用文件名。安装到 `modules/<id>/main.py`，同名覆盖需确认。支持 `homeContent`、`categoryContent`、`detailContent`、直连 `playerContent` 和可选 `searchContent`。`base.spider`、`requests.Session` 只提供基础兼容接口。请求由 Go 代理，仅允许脚本中明确出现的公网域名和标准端口。不支持任意第三方包、本地代理和二次解析。
 - 多源 ZIP：用「模块 › 手动 › 导入多源 ZIP」选择，支持同包内的模块文件夹和一层单模块 ZIP，外包最多 64 MiB、400 个候选站源。预览时校验各候选，重复标识不允许勾选，未选中的模块不会安装。
 - 模块商店：读取 GitHub 组织 guoapp-modules 的 `index` 仓库里的 `index.json`（先 raw.githubusercontent.com，失败依次切换 jsDelivr 与 GitHub 代理镜像），按其中的仓库和标签下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。模块的发版和上架方式见该组织的 `template` 与 `index` 仓库。

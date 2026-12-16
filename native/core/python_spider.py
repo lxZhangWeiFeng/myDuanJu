@@ -142,7 +142,17 @@ def categories():
     return category_list
 
 
+def episode_key(label):
+    name = label.casefold().strip()
+    number = name.removeprefix("第").removeprefix("ep").removesuffix("集").strip()
+    if number.isdecimal():
+        return number.lstrip("0") or "0"
+    return name
+
+
 def detail(key):
+    global detail_key
+    detail_key = None
     videos = spider.detailContent([key]).get("list", [])
     if not videos:
         raise ValueError("未返回影片详情")
@@ -151,23 +161,45 @@ def detail(key):
     flags = text(item.get("vod_play_from")).split("$$$")
     groups = text(item.get("vod_play_url")).split("$$$")
     chapters = []
+    by_label = {}
     for group, entries in enumerate(groups):
         flag = flags[group] if group < len(flags) else ""
+        occurrences = {}
         for index, entry in enumerate(entries.split("#")):
             label, _, token = entry.partition("$") if "$" in entry else ("", "", entry)
             if not token.strip():
                 continue
             label = label.strip() or f"第 {index + 1} 集"
-            if len(groups) > 1:
-                label = f"{flag or group + 1} · {label}"
-            chapters.append({"id": f"{source}:{key}:{group}-{index}", "source": source, "title": label,
-                             "currentEpisode": len(chapters) + 1, "videoUrl": token.strip(), "pageUrl": flag})
+            name = episode_key(label)
+            occurrences[name] = occurrences.get(name, 0) + 1
+            identity = (name, occurrences[name])
+            if identity in by_label:
+                chapter = by_label[identity]
+                route = {"flag": flag, "token": token.strip()}
+                if (chapter["pageUrl"], chapter["videoUrl"]) != (flag, token.strip()):
+                    backups = chapter.setdefault("python", {"backups": []})["backups"]
+                    if route not in backups:
+                        backups.append(route)
+                continue
+            chapter = {"id": f"{source}:{key}:{group}-{index}", "source": source, "title": label,
+                       "currentEpisode": len(chapters) + 1, "videoUrl": token.strip(), "pageUrl": flag}
+            chapters.append(chapter)
+            by_label[identity] = chapter
+    detail_key = key
     video["totalEpisode"] = len(chapters)
     return {"drama": video, "chapters": chapters}
 
 
-def media(flag, token):
-    result = spider.playerContent(flag, token, [])
+def media(key, flag, token):
+    try:
+        result = spider.playerContent(flag, token, [])
+        if not result or not text(result.get("url")):
+            raise ValueError("未返回播放地址")
+    except Exception:
+        if not key or detail_key == key:
+            raise
+        detail(key)
+        result = spider.playerContent(flag, token, [])
     if text(result.get("parse", 0)) not in ("0", "False") or result.get("playUrl"):
         raise ValueError("暂不支持二次解析播放")
     headers = result.get("header") or result.get("headers") or {}
@@ -180,12 +212,12 @@ def media(flag, token):
 
 
 def invoke(request):
-    global spider, source, category_list
+    global spider, source, category_list, detail_key
     method, args = request["method"], request["args"]
     if method == "inspect":
         return inspect_script(request["script"])
     if "script" in request:
-        source, category_list = request["source"], []
+        source, category_list, detail_key = request["source"], [], None
         spider = load_spider(request["script"])
     if method == "categories":
         return categories()

@@ -31,6 +31,7 @@ type SourceDescriptor struct {
 	KeepDetailEpisodes bool
 	ContinuousFeed     bool
 	BrowserFingerprint bool
+	python             bool
 	ValidCategory      func(category string) bool
 	loadError          func() error
 	Rankings           []RankingBoard
@@ -188,6 +189,7 @@ var providerRegistry = struct {
 	aliases     map[string]string
 	revisions   map[string]uint64
 	order       []string
+	network     []SourceDescriptor
 }{factories: map[string]ProviderFactory{}, descriptors: map[string]SourceDescriptor{}, aliases: map[string]string{}, revisions: map[string]uint64{}}
 
 func Unregister(source string) {
@@ -197,10 +199,14 @@ func Unregister(source string) {
 	if _, ok := providerRegistry.factories[id]; !ok {
 		return
 	}
+	wasPython := providerRegistry.descriptors[id].python
 	delete(providerRegistry.factories, id)
 	delete(providerRegistry.descriptors, id)
 	maps.DeleteFunc(providerRegistry.aliases, func(_, target string) bool { return target == id })
 	providerRegistry.revisions[id]++
+	if !wasPython {
+		rebuildNetworkDescriptorsLocked()
+	}
 }
 
 func Register(descriptor SourceDescriptor, factory ProviderFactory) {
@@ -233,15 +239,37 @@ func Replace(descriptor SourceDescriptor, factory ProviderFactory) {
 }
 
 func registerProviderLocked(id string, descriptor SourceDescriptor, factory ProviderFactory) {
+	previous, existed := providerRegistry.descriptors[id]
 	providerRegistry.factories[id] = factory
 	providerRegistry.descriptors[id] = descriptor
 	if !slices.Contains(providerRegistry.order, id) {
 		providerRegistry.order = append(providerRegistry.order, id)
+		if !descriptor.python {
+			providerRegistry.network = append(providerRegistry.network, descriptor)
+		}
+	} else if !descriptor.python || existed && !previous.python {
+		rebuildNetworkDescriptorsLocked()
 	}
 	providerRegistry.aliases[id] = id
 	for _, alias := range descriptor.Aliases {
 		providerRegistry.aliases[strings.ToLower(strings.TrimSpace(alias))] = id
 	}
+}
+
+func rebuildNetworkDescriptorsLocked() {
+	var network []SourceDescriptor
+	for _, id := range providerRegistry.order {
+		if descriptor, ok := providerRegistry.descriptors[id]; ok && !descriptor.python {
+			network = append(network, descriptor)
+		}
+	}
+	providerRegistry.network = network
+}
+
+func networkDescriptors() []SourceDescriptor {
+	providerRegistry.RLock()
+	defer providerRegistry.RUnlock()
+	return providerRegistry.network
 }
 
 func registeredStaticSource(alias string) (string, bool) {
@@ -251,14 +279,10 @@ func registeredStaticSource(alias string) (string, bool) {
 	if id, ok := providerRegistry.aliases[alias]; ok {
 		return id, true
 	}
-	for _, id := range providerRegistry.order {
-		descriptor, ok := providerRegistry.descriptors[id]
-		if !ok {
-			continue
-		}
+	for _, descriptor := range providerRegistry.network {
 		for _, suffix := range descriptor.HostSuffixes {
 			if strings.HasSuffix(alias, suffix) {
-				return id, true
+				return descriptor.ID, true
 			}
 		}
 	}
@@ -272,13 +296,9 @@ func registeredSource(alias string) (string, bool) {
 	providerRegistry.RLock()
 	defer providerRegistry.RUnlock()
 	alias = strings.ToLower(strings.TrimSpace(alias))
-	for _, id := range providerRegistry.order {
-		descriptor, ok := providerRegistry.descriptors[id]
-		if !ok {
-			continue
-		}
+	for _, descriptor := range providerRegistry.network {
 		if descriptor.MatchesHost != nil && descriptor.MatchesHost(alias) {
-			return id, true
+			return descriptor.ID, true
 		}
 	}
 	return "", false
@@ -294,12 +314,9 @@ func staticOwnerForHost(host, excludeID string) (string, bool) {
 	if id, ok := providerRegistry.aliases[host]; ok && id != excludeID {
 		return id, true
 	}
-	for _, id := range providerRegistry.order {
+	for _, descriptor := range providerRegistry.network {
+		id := descriptor.ID
 		if id == excludeID {
-			continue
-		}
-		descriptor, ok := providerRegistry.descriptors[id]
-		if !ok {
 			continue
 		}
 		for _, suffix := range descriptor.HostSuffixes {

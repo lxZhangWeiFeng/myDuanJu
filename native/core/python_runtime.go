@@ -29,12 +29,13 @@ const (
 var errPythonMissing = errors.New("请在「站源模块 → 手动」下载 Python 运行环境")
 
 type pythonRuntime struct {
-	manage  sync.Mutex
-	state   sync.Mutex
-	checked bool
-	closed  bool
-	cancel  context.CancelFunc
-	ready   atomic.Bool
+	manage    sync.Mutex
+	state     sync.Mutex
+	checked   bool
+	closed    bool
+	cancel    context.CancelFunc
+	ready     atomic.Bool
+	lowMemory atomic.Bool
 	pythonVM
 }
 
@@ -98,7 +99,14 @@ func readPythonArchive(reader io.Reader) ([]byte, error) {
 	return data.Bytes(), nil
 }
 
-func (d *Downloader) readPython() ([]byte, error) {
+func (d *Downloader) pythonCacheDir() string {
+	if !filepath.IsAbs(d.cfg.cacheDir) {
+		return ""
+	}
+	return filepath.Join(d.cfg.cacheDir, "python-wasm")
+}
+
+func (d *Downloader) openPython() (*os.File, error) {
 	file, err := os.Open(d.pythonPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errPythonMissing
@@ -106,8 +114,11 @@ func (d *Downloader) readPython() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	return readPythonArchive(file)
+	if err := verifyPython(file); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 func (d *Downloader) downloadPython(ctx context.Context) ([]byte, error) {
@@ -176,10 +187,6 @@ func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command str
 	case "status", "install":
 		r.ready.Store(d.pythonInstalled())
 	case "remove":
-		if err := os.Remove(d.pythonPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			r.state.Unlock()
-			return nil, err
-		}
 		r.ready.Store(false)
 	default:
 		r.state.Unlock()
@@ -189,6 +196,17 @@ func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command str
 	r.state.Unlock()
 	if !r.ready.Load() {
 		r.close()
+		if command == "remove" {
+			if err := os.Remove(d.pythonPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+				r.state.Lock()
+				r.ready.Store(!r.closed && d.pythonInstalled())
+				r.state.Unlock()
+				return nil, err
+			}
+			if dir := d.pythonCacheDir(); dir != "" {
+				_ = os.RemoveAll(dir)
+			}
+		}
 		if command == "install" {
 			if err := d.installPython(ctx); err != nil {
 				return nil, err

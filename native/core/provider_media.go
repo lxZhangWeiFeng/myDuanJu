@@ -13,6 +13,7 @@ import (
 )
 
 type ProviderMedia struct {
+	python      *pythonPlayback
 	Credentials *MediaCredentials
 	URL         string
 	Referer     string
@@ -285,7 +286,7 @@ func (d *Downloader) repairCover(drama LibraryDrama) string {
 }
 
 func (d *Downloader) mediaAuthorizer(address *url.URL) MediaAuthorizer {
-	for _, descriptor := range registeredDescriptors() {
+	for _, descriptor := range networkDescriptors() {
 		if p, ok := d.provider(descriptor.ID); ok {
 			if authorizer, ok := providerAs[MediaAuthorizer](p); ok && authorizer.AuthorizesMedia(address) {
 				return authorizer

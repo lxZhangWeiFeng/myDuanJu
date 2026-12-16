@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -63,6 +64,121 @@ func TestPythonQueuedCallCancellation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("请求已取消，仍在等待其他站源释放解释器")
+	}
+}
+
+func TestPythonPlaybackPriority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		vm := &pythonVM{}
+		if err := vm.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		order := make(chan bool, 2)
+		for _, playback := range []bool{false, true} {
+			go func() {
+				if err := vm.acquireCall(t.Context(), playback); err != nil {
+					t.Error(err)
+					return
+				}
+				order <- playback
+				vm.unlock()
+			}()
+			synctest.Wait()
+		}
+		vm.unlock()
+		if !<-order || <-order {
+			t.Fatal("播放解析未优先于已排队的普通请求")
+		}
+	})
+}
+
+func TestPythonPlaybackIdleAndEviction(t *testing.T) {
+	for _, low := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			d := &Downloader{}
+			d.python.lowMemory.Store(low)
+			vm := &d.python.pythonVM
+			p := &jsProvider{module: &jsModule{pythonRuntime: &d.python}}
+			vm.active.Store(p)
+			if err := vm.acquire(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			vm.scheduleIdleLocked()
+			vm.unlock()
+			e := &nativeEngine{downloader: d}
+			choice := nativePlaybackChoice{created: time.Now(), media: []ProviderMedia{{python: &pythonPlayback{owner: p}}}}
+			e.registerPlayback("first", choice, nil)
+			e.registerPlayback("next", choice, nil)
+			e.nativeReleasePlayback("first")
+			e.nativeReleasePlayback("first")
+			time.Sleep(31 * time.Second)
+			if (vm.active.Load() == nil) != low || p.module.pythonPlaying.Load() != 1 {
+				t.Fatal("播放中的回收策略或会话计数不正确")
+			}
+			for i := range 8 {
+				e.registerPlayback(string(rune('a'+i)), nativePlaybackChoice{created: time.Now()}, nil)
+			}
+			time.Sleep(31 * time.Second)
+			if vm.active.Load() != nil || p.module.pythonPlaying.Load() != 0 {
+				t.Fatal("被淘汰的播放会话仍占用解释器")
+			}
+		})
+	}
+}
+
+func TestPythonOfflinePlayback(t *testing.T) {
+	d := &Downloader{cfg: Config{dataDir: t.TempDir()}}
+	code := []byte(testPythonSpider)
+	manifest := pythonManifest("离线播放", code, true)
+	id := manifest.ID
+	raw, _ := json.Marshal(manifest)
+	if err := d.writeModuleEntryLocked(id, pythonEntry, raw, code); err != nil {
+		t.Fatal(err)
+	}
+	d.loadModules()
+	e := &nativeEngine{downloader: d}
+	defer e.uninstallModule(id)
+	if nativeSourceAvailable(id) || slices.ContainsFunc(networkDescriptors(), func(s SourceDescriptor) bool { return s.ID == id }) {
+		t.Fatal("缺少运行包的 Python 站源不应参与在线播放")
+	}
+	if !slices.ContainsFunc(e.sourceList(), func(s nativeSourceInfo) bool { return s.ID == id && s.OfflineOnly && !s.Available }) {
+		t.Fatal("未标记仅离线可用的站源")
+	}
+	drama := LibraryDrama{ID: id + ":9", Source: id}
+	chapter := Chapter{ID: id + ":9:0-0", Source: id}
+	jobID := nativeDownloadID(drama.ID, 1)
+	job := nativeDownloadJob{ID: jobID, Drama: drama, Chapter: chapter, Index: 1, State: "completed"}
+	root := t.TempDir()
+	writeDataFile(t, filepath.Join(root, jobID, "media.mp4"))
+	e.downloads = &nativeDownloads{root: root, engine: e, jobs: map[string]*nativeDownloadRecord{jobID: {nativeDownloadJob: job, File: "media.mp4"}}}
+	if jobs, err := e.downloads.snapshot(); err != nil || len(jobs) != 1 {
+		t.Fatalf("本地下载不可见：%v %v", jobs, err)
+	}
+	in := nativeInput{Drama: drama, Chapter: chapter, Index: 1}
+	for _, action := range []string{"localPlayback", "resolve", "preload"} {
+		in.Action = action
+		if err := nativeAuthorizeInput(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plan, err := e.nativePreload(t.Context(), in); err != nil || !plan.Local || d.python.gate != nil {
+		t.Fatalf("本地播放启动了解释器或未读取文件：%v %v", plan, err)
+	}
+	if _, found, err := e.downloads.localChapterPlan(drama.ID, 1, id+":9:1-2"); err != nil || found {
+		t.Fatal("线路合并后错误复用了不同分集的本地文件")
+	}
+	in.Force = true
+	if nativeAuthorizeInput(in) == nil {
+		t.Fatal("缺少运行包仍允许在线预加载")
+	}
+	in.Force = false
+	in.Chapter.Source = "other"
+	if nativeAuthorizeInput(in) == nil {
+		t.Fatal("错误的分集来源未被拦截")
+	}
+	job.State = "queued"
+	if nativeDownloadAvailable(job) {
+		t.Fatal("未完成的下载不应视为可用")
 	}
 }
 
@@ -125,6 +241,104 @@ func TestPythonPackageChecks(t *testing.T) {
 			t.Fatalf("unexpected fetch for %q", address)
 		}
 	}
+}
+
+func TestPythonPlaybackRoutes(t *testing.T) {
+	path := os.Getenv("GUO_PYTHON_TEST_ZIP")
+	if path == "" {
+		t.Skip("GUO_PYTHON_TEST_ZIP 未指定")
+	}
+	d := &Downloader{cfg: Config{dataDir: t.TempDir(), cacheDir: t.TempDir()}}
+	archive, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.pythonPath(), archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := &nativeEngine{downloader: d}
+	code := []byte(testPythonSpider + `
+    def detailContent(self, ids):
+        self.ready = ids[0]
+        return {'list':[{'vod_id':ids[0], 'vod_name':'样片', 'vod_play_from':'A$$$B', 'vod_play_url':'第1集$one#第2集$two$$$02$other#01$alt#花絮$extra'}]}
+    def playerContent(self, flag, id, vipFlags=None):
+        if self.ready != '9': raise ValueError('详情未恢复')
+        if id == 'two': return {'parse':1}
+        return {'url':'https://cdn.example.com/'+id+'.mp4', 'header':{'User-Agent':flag,'Referer':'https://video.example.com/watch','Origin':'https://player.example.com','Cookie':'sample=ok'}}
+`)
+	m := pythonManifest("多线路测试", code, true)
+	raw, _ := json.Marshal(m)
+	if err := d.writeModuleEntryLocked(m.ID, pythonEntry, raw, code); err != nil {
+		t.Fatal(err)
+	}
+	d.loadModules()
+	defer e.uninstallModule(m.ID)
+	defer d.python.close()
+	defer func() {
+		if e.stream != nil {
+			e.stream.server.Close()
+		}
+	}()
+	ctx := t.Context()
+	drama := LibraryDrama{ID: m.ID + ":9", Source: m.ID}
+	detail, err := e.nativeDetail(ctx, drama)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Chapters []Chapter
+		Drama    LibraryDrama
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Chapters) != 3 || result.Drama.Episodes != 3 || result.Chapters[2].Title != "花絮" || result.Chapters[0].Python == nil || !slices.Equal(result.Chapters[0].Python.Backups, []pythonRoute{{Flag: "B", Token: "alt"}}) {
+		t.Fatalf("线路分组错误：%s", data)
+	}
+	in := nativeInput{Drama: drama, Chapter: result.Chapters[0], Index: 1}
+	first, err := e.nativeResolve(ctx, in)
+	if err != nil || first.RouteCount != 2 || first.RouteIndex != 0 {
+		t.Fatalf("首条线路：%+v %v", first, err)
+	}
+	defer e.nativeReleasePlayback(first.Session)
+	d.python.close()
+	second, err := e.nativeNextPlayback(ctx, first.Session)
+	if err != nil || second.RouteIndex != 1 {
+		t.Fatalf("回收后切换线路：%+v %v", second, err)
+	}
+	defer e.nativeReleasePlayback(second.Session)
+	media := e.playbacks[second.Session].media[0]
+	if media.URL != "https://cdn.example.com/alt.mp4" || media.Credentials == nil {
+		t.Fatalf("备用地址：%+v", media)
+	}
+	for _, address := range []string{media.URL, "https://other.example.com/sub.ts"} {
+		req, _ := http.NewRequest("GET", address, nil)
+		if err := media.Credentials.apply(req); err != nil {
+			t.Fatal(err)
+		}
+		if req.Header.Get("Origin") != "https://player.example.com" || req.Referer() != "https://video.example.com/watch" || req.UserAgent() != "B" || (req.Header.Get("Cookie") == "sample=ok") != (address == media.URL) {
+			t.Fatalf("请求头不符合预期：%v", req.Header)
+		}
+	}
+	in.Index, in.Chapter = 2, result.Chapters[1]
+	d.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Context().Value(proxySourceKey{}) != m.ID || req.Header.Get("Origin") != "https://player.example.com" {
+			t.Error("预加载未使用站源网络配置或指定的 Origin")
+		}
+		return testHTTPResponse(req, 200, map[string]string{"Content-Type": "video/mp4"}, "clip"), nil
+	})}
+	next, err := e.nativePreload(ctx, in)
+	if next.PrefetchedBytes != 4 {
+		t.Errorf("下一集预取失败：%v", err)
+	}
+	if err != nil || next.RouteIndex != 1 || e.playbacks[next.Session].media[0].URL != "https://cdn.example.com/other.mp4" {
+		t.Fatalf("无效主线路未切换：%+v %v", next, err)
+	}
+	e.nativeReleasePlayback(next.Session)
 }
 
 func TestPythonDoesNotClaimJSDynamicHosts(t *testing.T) {
@@ -261,8 +475,8 @@ func TestPythonSpiderLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &Downloader{cfg: Config{dataDir: t.TempDir()}}
-	engine := &nativeEngine{downloader: d, cacheDirectory: t.TempDir()}
+	d := &Downloader{cfg: Config{dataDir: t.TempDir(), cacheDir: t.TempDir()}}
+	engine := &nativeEngine{downloader: d, cacheDirectory: d.cfg.cacheDir}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	defer d.python.close()

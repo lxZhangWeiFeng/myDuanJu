@@ -29,6 +29,9 @@ func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput
 	stream := engine.stream
 	engine.mu.Unlock()
 	if exists && stream != nil && choice.streamSession != "" {
+		if choice.pythonPlayback() != nil {
+			ctx = withProxySource(ctx, choice.source)
+		}
 		warming, cancel := context.WithTimeout(ctx, 6*time.Second)
 		plan.PrefetchedBytes = stream.nativePrefetch(warming, choice.streamSession, plan.URL, input.Quality)
 		cancel()

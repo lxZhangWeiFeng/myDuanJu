@@ -50,7 +50,7 @@ func (transport *huangguoBrowserTransport) matches(request *http.Request) bool {
 
 func (transport *huangguoBrowserTransport) source(address *url.URL) string {
 	host, hostname := strings.ToLower(address.Host), strings.ToLower(address.Hostname())
-	for _, descriptor := range registeredDescriptors() {
+	for _, descriptor := range networkDescriptors() {
 		if !descriptor.BrowserFingerprint {
 			continue
 		}

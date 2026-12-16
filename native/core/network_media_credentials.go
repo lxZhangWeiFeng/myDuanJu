@@ -10,11 +10,12 @@ import (
 )
 
 type MediaCredentials struct {
-	Cookie    string
-	Origin    string
-	Referer   string
-	UserAgent string
-	Expires   time.Time
+	requestOrigin string
+	Cookie        string
+	Origin        string
+	Referer       string
+	UserAgent     string
+	Expires       time.Time
 
 	OmitFetchMetadata bool
 }
@@ -51,6 +52,9 @@ func (credentials *MediaCredentials) apply(request *http.Request) error {
 		if address, err := url.Parse(credentials.Referer); err == nil {
 			request.Header.Set("Origin", ProviderMediaOrigin(address))
 		}
+	}
+	if credentials.requestOrigin != "" {
+		request.Header.Set("Origin", credentials.requestOrigin)
 	}
 	if ProviderMediaOrigin(request.URL) == credentials.Origin {
 		if !credentials.Expires.IsZero() && !time.Now().Before(credentials.Expires) {

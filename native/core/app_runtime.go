@@ -98,6 +98,7 @@ type nativeInput struct {
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`
+	LowMemory       bool                    `json:"lowMemory"`
 	Bundled         bool                    `json:"bundled"`
 	Version         string                  `json:"version"`
 	Since           string                  `json:"since"`
@@ -362,6 +363,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 			nativeState.engine = engine
 		}
 		engine := nativeState.engine
+		if input.LowMemory {
+			engine.downloader.python.lowMemory.Store(true)
+		}
 		nativeState.Unlock()
 		return map[string]any{"version": "0.2.17", "standalone": true, "sources": engine.sourceList()}, nil
 	}
@@ -417,6 +421,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resetNetwork":
 		engine.resetNetwork()
+		return true, nil
+	case "releasePythonMemory":
+		engine.downloader.python.releaseOtherSource("")
 		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil
@@ -733,7 +740,7 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 		return nativePlan{}, errors.New("剧集信息无效")
 	}
 	if !input.Force && engine.downloads != nil {
-		if plan, found, err := engine.downloads.localPlan(input.Drama.ID, input.Index); found || err != nil {
+		if plan, found, err := engine.downloads.localChapterPlan(input.Drama.ID, input.Index, input.Chapter.ID); found || err != nil {
 			if err == nil {
 				plan = engine.attachLocalPlayback(ctx, plan, input.Drama.ID, input.Index)
 			}

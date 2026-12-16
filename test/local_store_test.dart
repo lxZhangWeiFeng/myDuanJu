@@ -469,6 +469,35 @@ void main() {
       expect(restarted.preferences.getString('plugin_secret'), 'stays-local');
     });
 
+    test('缺少运行包只允许启用站源的离线播放', () async {
+      installSourceFixture();
+      final previous = SourceSite.allValues;
+      addTearDown(() => SourceSite.install(previous));
+      final store = await _open();
+      await store.setSourceEnabled('hongguo', false);
+      SourceSite.install([
+        SourceSite.fromJson({
+          'id': 'py_test',
+          'offlineOnly': true,
+          'adult': true,
+        }),
+        const SourceSite(
+          'hongguo',
+          '已停用',
+          '',
+          available: false,
+          offlineOnly: true,
+        ),
+        const SourceSite('unavailable', '不可用', '', available: false),
+      ]);
+      expect(store.allowsSource('py_test'), isFalse);
+      expect(store.allowsPlaybackSource('py_test'), isTrue);
+      expect(store.allowsPlaybackSource('hongguo'), isFalse);
+      expect(store.allowsPlaybackSource('unavailable'), isFalse);
+      expect(store.allowsPlaybackSource('uninstalled'), isFalse);
+      expect(store.sources, isEmpty);
+    });
+
     test('source switches survive a round trip', () async {
       installSourceFixture();
       final store = await _open();

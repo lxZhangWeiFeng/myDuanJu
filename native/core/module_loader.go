@@ -85,6 +85,7 @@ type ModuleManifest struct {
 
 type jsModule struct {
 	pythonRuntime  *pythonRuntime
+	pythonPlaying  atomic.Int32
 	manifest       ModuleManifest
 	directory      string
 	entryInfo      os.FileInfo
@@ -101,11 +102,11 @@ type jsModule struct {
 }
 
 func (module *jsModule) loadError() error {
-	if module.pythonRuntime != nil && !module.pythonRuntime.ready.Load() {
-		return errPythonMissing
-	}
 	if module.compileFailed.Load() {
 		return module.compileErr
+	}
+	if module.pythonRuntime != nil && !module.pythonRuntime.ready.Load() {
+		return errPythonMissing
 	}
 	return nil
 }
@@ -334,6 +335,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		KeepDetailEpisodes: module.manifest.KeepDetailEpisodes,
 		ContinuousFeed:     module.manifest.ContinuousFeed,
 		BrowserFingerprint: module.manifest.BrowserFingerprint,
+		python:             module.manifest.Runtime == moduleRuntimePython,
 	}
 }
 
