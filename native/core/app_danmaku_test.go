@@ -12,9 +12,10 @@ import (
 
 type danmakuTestProvider struct {
 	registryTestProvider
-	calls   int
-	fail    bool
-	batches func(startMS, durationMS int64) DanmakuPage
+	calls      int
+	background []bool
+	fail       bool
+	batches    func(startMS, durationMS int64) DanmakuPage
 }
 
 func (p *danmakuTestProvider) DanmakuIDs(task Task) (string, string, bool) {
@@ -24,8 +25,10 @@ func (p *danmakuTestProvider) DanmakuIDs(task Task) (string, string, bool) {
 	return "series-" + task.DramaID, "video-" + task.Chapter.ID, true
 }
 
-func (p *danmakuTestProvider) Danmaku(_ context.Context, _, _ string, startMS, durationMS int64) (DanmakuPage, error) {
+func (p *danmakuTestProvider) Danmaku(ctx context.Context, _, _ string, startMS, durationMS int64) (DanmakuPage, error) {
 	p.calls++
+	background, _ := ctx.Value(BackgroundCatalogKey{}).(bool)
+	p.background = append(p.background, background)
 	if p.fail {
 		return DanmakuPage{}, errors.New("network unavailable")
 	}
@@ -104,6 +107,14 @@ func TestCacheDownloadDanmakuAndOfflinePlayback(t *testing.T) {
 	}
 	if result["count"] != 3 || result["cached"] != true {
 		t.Fatalf("unexpected cache result: %#v", result)
+	}
+	if len(provider.background) == 0 || len(provider.background) != provider.calls {
+		t.Fatalf("unexpected background request flags: %v", provider.background)
+	}
+	for _, background := range provider.background {
+		if !background {
+			t.Fatalf("offline danmaku cache request was not background priority: %v", provider.background)
+		}
 	}
 	if !record.DanmakuCached || record.DanmakuCount != 3 {
 		t.Fatalf("record not updated: cached=%v count=%d", record.DanmakuCached, record.DanmakuCount)

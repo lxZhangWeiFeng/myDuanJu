@@ -12,6 +12,20 @@ import (
 	"time"
 )
 
+func TestDownloadMediaResolutionUsesBackgroundPriority(t *testing.T) {
+	var observed bool
+	manager := &nativeDownloads{resolve: func(ctx context.Context, _ nativeDownloadJob) (ProviderMedia, error) {
+		observed, _ = ctx.Value(BackgroundCatalogKey{}).(bool)
+		return ProviderMedia{}, nil
+	}}
+	if _, err := manager.transfer(context.Background(), nativeDownloadJob{}); err == nil {
+		t.Fatal("empty media resolution unexpectedly succeeded")
+	}
+	if !observed {
+		t.Fatal("download media resolution did not use background priority")
+	}
+}
+
 func newTestDownloadManager(t *testing.T, source string) *nativeDownloads {
 	t.Helper()
 	descriptor := SourceDescriptor{ID: source, Name: "测试源"}

@@ -202,6 +202,9 @@ func (stream *nativeStreamServer) nativeServePrefix(ctx context.Context, writer 
 			end = min(end, asset.total-1)
 		}
 	}
+	if ranged && end >= int64(len(asset.data)) {
+		end = int64(len(asset.data)) - 1
+	}
 	validator := asset.etag
 	if validator == "" || strings.HasPrefix(validator, "W/") {
 		validator = asset.modified

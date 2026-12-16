@@ -67,6 +67,32 @@ void main() {
   final first = drama('1', title: '旧资料');
   final second = drama('2', title: '新资料');
 
+  test('history reflects installed source availability immediately', () async {
+    final original = SourceSite.allValues;
+    addTearDown(() => SourceSite.install(original));
+    const source = SourceSite('history-plugin', '历史站源', '');
+    final other = drama('1', source: source.id);
+    SourceSite.install([...original, source]);
+    final store = await _open();
+    await store.saveWatch(watching(first));
+    await store.saveWatch(watching(other));
+    final cached = store.history;
+    expect(
+      cached.map((entry) => entry.drama.id),
+      unorderedEquals([first.id, other.id]),
+    );
+    expect(store.history, same(cached));
+
+    SourceSite.install(original);
+    expect(store.history.single.drama.id, first.id);
+
+    SourceSite.install([...original, source]);
+    expect(
+      store.history.map((entry) => entry.drama.id),
+      unorderedEquals([first.id, other.id]),
+    );
+  });
+
   group('migration', () {
     test('a v1 snapshot and standalone settings move into files', () async {
       final store = await _open({
@@ -786,6 +812,44 @@ void main() {
   });
 
   group('history', () {
+    test(
+      'visible history sorting is cached and invalidated on changes',
+      () async {
+        final store = await openStore();
+        final first = WatchEntry(
+          drama: drama('first'),
+          episode: 1,
+          position: 10,
+          duration: 100,
+          updatedAt: DateTime(2026, 1),
+        );
+        await store.saveWatch(first);
+        final cached = store.history;
+        expect(store.history, same(cached));
+
+        await store.saveWatch(
+          WatchEntry(
+            drama: drama('second'),
+            episode: 2,
+            position: 10,
+            duration: 100,
+            updatedAt: DateTime(2026, 2),
+          ),
+        );
+        expect(store.history, isNot(same(cached)));
+        final afterSave = store.history;
+        expect(store.history, same(afterSave));
+
+        await store.setSourceEnabled('hongguo', false);
+        expect(store.history, isEmpty);
+        await store.setSourceEnabled('hongguo', true);
+        expect(store.history.map((entry) => entry.drama.id), [
+          'hongguo:second',
+          'hongguo:first',
+        ]);
+      },
+    );
+
     test(
       'removing entries skips switched-off sources and keeps them',
       () async {

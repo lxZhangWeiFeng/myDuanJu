@@ -192,7 +192,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 		request.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 		request.Header.Set("If-Range", old.Validator)
 	}
-	client := *manager.engine.downloader.client
+	client := *manager.engine.downloader.clientForContext(requestCtx)
 	client.Timeout = 0
 	response, err := manager.engine.downloader.doMediaRequestWithClient(request, &client)
 	if err != nil {
@@ -200,7 +200,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 			return 0, false, ctx.Err()
 		}
 		if requestCtx.Err() != nil {
-			manager.engine.downloader.resetClientConnections(&client)
+			client.CloseIdleConnections()
 			return 0, false, errors.New("下载连接 30 秒没有响应，请检查网络后继续")
 		}
 		var transport *url.Error
@@ -277,7 +277,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 		if readErr != nil {
 			if readErr != io.EOF {
 				if ctx.Err() == nil {
-					manager.engine.downloader.resetClientConnections(&client)
+					client.CloseIdleConnections()
 				}
 				err = errors.New("媒体文件未接收完整，点击继续下载")
 			}

@@ -240,10 +240,19 @@ abstract class AppRepository {
     required int durationMs,
   }) async => throw AppFailure(tr('当前环境不支持弹幕'));
   Future<void> cancelCatalog() async {}
+  Future<void> cancelCatalogPrefetch({
+    String keepSource = '',
+    String keepLane = '',
+  }) async {}
   Future<void> cancelSuggestions() async {}
   Future<void> cancelRecommendations() async {}
+  Future<void> cancelDetail({String scope = ''}) async {}
   Future<Drama?> supplementMetadata(Drama drama) async => null;
-  Future<List<DramaSeason>> seasons(Drama drama) async => const [];
+  Future<List<DramaSeason>> seasons(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async => const [];
   Future<Drama> followCheck(Drama drama) async => (await detail(drama)).drama;
   Future<List<DramaSeason>> followSeasons(Drama drama) async => seasons(drama);
   Future<CatalogPage> recommendations(
@@ -252,6 +261,10 @@ abstract class AppRepository {
     bool more = false,
     bool force = false,
   }) async => throw AppFailure(tr('当前环境不支持推荐'));
+  Future<CatalogPage> cachedRecommendations(
+    String source,
+    String genre,
+  ) async => CatalogPage(const []);
   Future<List<RankingBoard>> rankingBoards() async => const [];
   Future<RankingPage> rankings(
     RankingBoard board, {
@@ -378,7 +391,11 @@ abstract class AppRepository {
   bool coverCached(Drama drama) => false;
   String? knownCover(Drama drama) => null;
   CoverAsset? cachedCover(Drama drama) => null;
-  Future<DramaDetail> detail(Drama drama);
+  Future<DramaDetail> detail(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  });
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> fallback(PlaybackPlan current);
   Future<void> cancelPlayback();
@@ -453,9 +470,14 @@ class NativeRepository extends AppRepository {
   }
 
   Future<void> _cancelReads(String prefix) async {
-    final reads = _activeReads.entries
-        .where((entry) => entry.key.startsWith(prefix))
-        .toList();
+    await _cancelReadEntries(
+      _activeReads.entries
+          .where((entry) => entry.key.startsWith(prefix))
+          .toList(),
+    );
+  }
+
+  Future<void> _cancelReadEntries(List<MapEntry<String, int>> reads) async {
     await Future.wait(
       reads.map((entry) async {
         try {
@@ -564,10 +586,57 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> cancelCatalog() => _cancelReads('catalog-');
+
+  @override
+  Future<void> cancelCatalogPrefetch({
+    String keepSource = '',
+    String keepLane = '',
+  }) async {
+    final keep = keepSource.isNotEmpty && keepLane.isNotEmpty
+        ? 'catalog-$keepSource-$keepLane'
+        : '';
+    await _cancelReadEntries(
+      _activeReads.entries
+          .where(
+            (entry) =>
+                (entry.key.endsWith('-ahead') ||
+                    entry.key.endsWith('-behind')) &&
+                entry.key != keep,
+          )
+          .toList(),
+    );
+  }
+
   @override
   Future<void> cancelSuggestions() => _cancelReads('suggestions');
   @override
   Future<void> cancelRecommendations() => _cancelReads('recommendations-');
+  @override
+  Future<void> cancelDetail({String scope = ''}) async {
+    final detailKey = scope.isEmpty ? 'detail' : 'detail-$scope';
+    final seasonsKey = scope.isEmpty ? 'seasons' : 'seasons-$scope';
+    await _cancelReadEntries(
+      _activeReads.entries
+          .where((entry) => entry.key == detailKey || entry.key == seasonsKey)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<CatalogPage> cachedRecommendations(String source, String genre) async {
+    _authorize(source, browse: true);
+    try {
+      return CatalogPage.fromJson(
+        await _call({
+          'action': 'cachedRecommendations',
+          'source': source,
+          'category': genre,
+        }),
+      );
+    } catch (_) {
+      return CatalogPage(const []);
+    }
+  }
 
   @override
   Future<CatalogPage> recommendations(
@@ -1114,6 +1183,8 @@ class NativeRepository extends AppRepository {
             'suggestions',
             'recommendations',
             'metadata',
+            'detail',
+            'seasons',
             'danmaku',
             'preload',
           }.contains(input['action'])) {
@@ -1545,13 +1616,30 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<DramaDetail> detail(Drama drama) async => DramaDetail.fromJson(
-    await _call({'action': 'detail', 'drama': drama.toJson()}),
+  Future<DramaDetail> detail(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async => DramaDetail.fromJson(
+    await _read(scope.isEmpty ? 'detail' : 'detail-$scope', {
+      'action': 'detail',
+      'drama': drama.toJson(),
+      'force': force,
+    }),
   );
 
   @override
-  Future<List<DramaSeason>> seasons(Drama drama) async {
-    final result = await _call({'action': 'seasons', 'drama': drama.toJson()});
+  Future<List<DramaSeason>> seasons(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async {
+    if (!SourceSite.byId(drama.source).seasons) return const [];
+    final result = await _read(scope.isEmpty ? 'seasons' : 'seasons-$scope', {
+      'action': 'seasons',
+      'drama': drama.toJson(),
+      'force': force,
+    });
     return [
       for (final row in result['items'] as List? ?? const [])
         DramaSeason.fromJson(Map<String, dynamic>.from(row as Map)),

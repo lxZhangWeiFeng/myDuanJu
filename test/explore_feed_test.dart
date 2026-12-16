@@ -1,10 +1,39 @@
+import 'dart:async';
+
 import 'package:duanju_app/explore_feed.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ranking_models.dart';
+import 'package:duanju_app/source_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'support/source_fixture.dart';
+
+class _PendingPrefetchRepository extends FakeRepository {
+  final pending = Completer<CatalogPage>();
+
+  @override
+  Future<CatalogPage> catalog(
+    String source, {
+    int page = 1,
+    String query = '',
+    String category = '',
+    String lane = '',
+    bool force = false,
+    Duration? timeout,
+  }) => category.isEmpty && lane == 'ahead'
+      ? pending.future
+      : super.catalog(
+          source,
+          page: page,
+          query: query,
+          category: category,
+          lane: lane,
+          force: force,
+          timeout: timeout,
+        );
+}
 
 Future<ExploreFeed> _open(
   FakeRepository repository, [
@@ -37,6 +66,34 @@ void main() {
     expect(_titles(explore), ['推荐剧二', '推荐剧三']);
   });
 
+  test('recommendations hydrate from cache and fetch fresh data', () async {
+    final repository = FakeRepository()
+      ..cachedRecommendationPages['hongguo|find_drama'] = CatalogPage([
+        drama('cached', title: '缓存推荐'),
+      ]);
+    final explore = await _open(repository);
+
+    expect(repository.cachedRecommendationRequests, [
+      (source: 'hongguo', genre: SourceCatalog.recommendGenre),
+    ]);
+    expect(repository.recommendRequests, [(more: false, force: false)]);
+    expect(explore.featured?.title, '推荐剧一');
+  });
+
+  test('switching tabs cancels abandoned catalog prefetch reads', () async {
+    final repository = FakeRepository();
+    final explore = await _open(repository);
+
+    explore.select('');
+    await pumpEventQueue();
+    explore.select('short_play');
+    expect(repository.catalogPrefetchCancels, isNotEmpty);
+    expect(repository.catalogPrefetchCancels.last, (
+      keepSource: '',
+      keepLane: '',
+    ));
+  });
+
   test('recent watching takes the lead on the first tab only', () async {
     final explore = await _open(
       FakeRepository(),
@@ -53,13 +110,10 @@ void main() {
   });
 
   test('disabling explore banner hides resume and featured cards', () async {
-    final explore = await _open(
-      FakeRepository(),
-      (store) async {
-        await store.setExploreBanner(false);
-        await store.saveWatch(watching(drama('w'), episode: 4));
-      },
-    );
+    final explore = await _open(FakeRepository(), (store) async {
+      await store.setExploreBanner(false);
+      await store.saveWatch(watching(drama('w'), episode: 4));
+    });
     expect(explore.resume, isNull);
     expect(explore.featured, isNull);
     expect(_titles(explore), ['推荐剧一', '推荐剧二', '推荐剧三']);
@@ -129,6 +183,22 @@ void main() {
       expect(repository.catalogLanes, ['ahead', 'ahead']);
     },
   );
+
+  test('switching to a pending target preserves its prefetch read', () async {
+    final repository = _PendingPrefetchRepository();
+    final explore = await _open(repository);
+
+    explore.select('');
+    expect(repository.catalogPrefetchCancels.last, (
+      keepSource: 'hongguo',
+      keepLane: 'ahead',
+    ));
+    repository.pending.complete(
+      CatalogPage([drama('all', title: '全部分类')], fresh: true),
+    );
+    await pumpEventQueue();
+    expect(explore.items.single.title, '全部分类');
+  });
 
   test('ranking boards of this source follow all, with their ranks', () async {
     final repository = FakeRepository()

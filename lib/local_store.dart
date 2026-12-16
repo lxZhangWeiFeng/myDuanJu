@@ -148,6 +148,7 @@ class LocalStore extends ChangeNotifier {
   final LocalFiles files;
   final Future<String> Function(String pin, String salt) _pinHasher;
   final Map<String, WatchEntry> _history = {};
+  ({int sourceRevision, List<WatchEntry> entries})? _historyCache;
   Map<String, Drama> _favorites = {};
   Map<String, FollowState> _followStates = {};
   Map<String, FollowCheck> _followChecks = {};
@@ -325,6 +326,7 @@ class LocalStore extends ChangeNotifier {
   }
 
   Future<void> _loadUser() async {
+    _historyCache = null;
     _history.clear();
     _favorites.clear();
     _followStates.clear();
@@ -357,6 +359,7 @@ class LocalStore extends ChangeNotifier {
         _history[entry.drama.id] = entry;
       } catch (_) {}
     }
+    _historyCache = null;
     final collection =
         loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
     for (final row in _rows(collection.favorites)) {
@@ -416,9 +419,11 @@ class LocalStore extends ChangeNotifier {
     _incognitoSource = null;
     _lastNonAdultSource = null;
     _epoch++;
+    _historyCache = null;
   }
 
   void _notify() {
+    _historyCache = null;
     if (!_disposed) notifyListeners();
   }
 
@@ -649,11 +654,22 @@ class LocalStore extends ChangeNotifier {
     _followChecks = kept;
   });
 
-  List<WatchEntry> get history =>
-      _history.values
-          .where((entry) => allowsSource(entry.drama.source))
-          .toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  List<WatchEntry> get history {
+    final revision = SourceSite.revision;
+    final cached = _historyCache;
+    if (cached != null && cached.sourceRevision == revision) {
+      return cached.entries;
+    }
+    final entries =
+        _history.values
+            .where((entry) => allowsSource(entry.drama.source))
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final sorted = List<WatchEntry>.unmodifiable(entries);
+    _historyCache = (sourceRevision: revision, entries: sorted);
+    return sorted;
+  }
+
   List<Drama> get favorites => _favorites.values
       .where((drama) => allowsSource(drama.source))
       .toList()
@@ -1088,6 +1104,7 @@ class LocalStore extends ChangeNotifier {
     await _write(_userFile(_current, 'history'), [
       for (final entry in rows) entry.toJson(),
     ], flush: flush);
+    _historyCache = null;
     _history
       ..clear()
       ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));
@@ -1587,6 +1604,7 @@ class LocalStore extends ChangeNotifier {
       _favorites
         ..clear()
         ..addAll(favorites);
+      _historyCache = null;
       _history
         ..clear()
         ..addEntries(

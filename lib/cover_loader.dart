@@ -33,30 +33,28 @@ class CoverRequest {
 abstract final class CoverLoader {
   static const _limit = 6;
   static const _delay = Duration(milliseconds: 150);
-  static const _idleGap = Duration(milliseconds: 200);
-  static final _clock = Stopwatch()..start();
-  static Duration? _lastScheduled;
   static final _waiting = <CoverRequest>[];
   static var _running = 0;
 
   static Future<CoverAsset>? cached(AppRepository repository, Drama drama) =>
       repository.coverCached(drama) ? repository.cover(drama) : null;
 
-  static CoverRequest request(AppRepository repository, Drama drama) {
+  static CoverRequest request(
+    AppRepository repository,
+    Drama drama, {
+    bool defer = false,
+  }) {
     final request = CoverRequest._(() => repository.cover(drama));
-    final now = _clock.elapsed;
-    final last = _lastScheduled;
-    _lastScheduled = now;
     void enqueue() {
       if (request._cancelled) return;
       _waiting.add(request);
       _drain();
     }
 
-    if (last == null || now - last >= _idleGap && _running == 0) {
-      enqueue();
-    } else {
+    if (defer) {
       request._delay = Timer(_delay, enqueue);
+    } else {
+      enqueue();
     }
     return request;
   }

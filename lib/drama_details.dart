@@ -16,11 +16,17 @@ class DramaDetails extends ChangeNotifier {
     store.addListener(_onStoreChanged);
     load();
   }
+
+  static int _requestScopeSequence = 0;
+  final String _requestScope = '${++_requestScopeSequence}';
   final AppRepository repository;
   final LocalStore store;
   final int _epoch;
   Drama _drama;
   List<Episode> _episodes = const [];
+  final _episodeIndices = <int, int>{};
+  bool _namedEpisodes = false;
+  bool _hasNamedEpisodeTitles = false;
   List<DramaSeason> _seasons = const [];
   String _warning = '';
   String? _error;
@@ -32,6 +38,8 @@ class DramaDetails extends ChangeNotifier {
 
   Drama get drama => _drama;
   List<Episode> get episodes => _episodes;
+  bool get namedEpisodes => _namedEpisodes;
+  bool get hasNamedEpisodeTitles => _hasNamedEpisodeTitles;
   List<DramaSeason> get seasons => _seasons;
   String get warning => _warning;
   String? get error => _error;
@@ -41,11 +49,7 @@ class DramaDetails extends ChangeNotifier {
       store.profileEpoch == _epoch && store.allowsSource(_drama.source);
   WatchEntry? get watch => allowed ? store.watched(_drama.id) : null;
   int get resumeIndex => resumeEpisodeIndex(_episodes, watch);
-  int? get currentIndex {
-    final number = watch?.episode;
-    final index = _episodes.indexWhere((episode) => episode.number == number);
-    return index < 0 ? null : index;
-  }
+  int? get currentIndex => _episodeIndices[watch?.episode];
 
   int get groupCount => (_episodes.length / episodeGroupSize).ceil();
   int get group => _group;
@@ -84,25 +88,29 @@ class DramaDetails extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> load() async {
+  Future<void> load({bool force = false}) async {
     if (!allowed) return;
     final generation = ++_generation;
     _loading = true;
     _error = null;
     _errorCode = '';
     _notify();
-    if (!_seasons.any((season) => season.drama.id == _drama.id)) {
-      unawaited(_loadSeasons(generation));
-    }
     try {
-      final detail = await repository.detail(_drama);
+      final detail = await repository.detail(
+        _drama,
+        force: force,
+        scope: _requestScope,
+      );
       if (!_current(generation)) return;
       _drama = repository.catalogUpdates.current(_drama).merge(detail.drama);
-      _episodes = detail.episodes;
+      _setEpisodes(detail.episodes);
       _warning = detail.warning;
       _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
       _loading = false;
       _notify();
+      if (force || !_seasons.any((season) => season.drama.id == _drama.id)) {
+        unawaited(_loadSeasons(generation, force: force));
+      }
       repository.catalogUpdates.publish(_drama, retryCover: true);
       unawaited(store.refreshDrama(_drama).catchError((Object _) {}));
       unawaited(_supplement(generation));
@@ -116,9 +124,25 @@ class DramaDetails extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadSeasons(int generation) async {
+  void _setEpisodes(List<Episode> episodes) {
+    _episodes = episodes;
+    _episodeIndices.clear();
+    for (var index = 0; index < episodes.length; index++) {
+      _episodeIndices.putIfAbsent(episodes[index].number, () => index);
+    }
+    _namedEpisodes = episodesNamed(episodes);
+    _hasNamedEpisodeTitles = episodes.any(
+      (episode) => episode.named || episode.audio,
+    );
+  }
+
+  Future<void> _loadSeasons(int generation, {bool force = false}) async {
     try {
-      final seasons = await repository.seasons(_drama);
+      final seasons = await repository.seasons(
+        _drama,
+        force: force,
+        scope: _requestScope,
+      );
       if (!_current(generation)) return;
       _seasons = seasons;
       _notify();
@@ -156,8 +180,9 @@ class DramaDetails extends ChangeNotifier {
 
   Future<void> selectSeason(DramaSeason season) async {
     if (!allowed || season.drama.id == _drama.id) return;
+    unawaited(repository.cancelDetail(scope: _requestScope));
     _drama = repository.catalogUpdates.current(season.drama);
-    _episodes = const [];
+    _setEpisodes(const []);
     _warning = '';
     _group = 0;
     _notify();
@@ -184,7 +209,9 @@ class DramaDetails extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
+    unawaited(repository.cancelDetail(scope: _requestScope));
     store.removeListener(_onStoreChanged);
     super.dispose();
   }

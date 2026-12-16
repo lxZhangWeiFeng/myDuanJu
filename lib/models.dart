@@ -74,10 +74,14 @@ class SourceSite {
   static List<String> _order = const [];
   static List<SourceSite> _all = const [];
   static List<SourceSite> _available = const [];
+  static int _revision = 0;
+
+  static int get revision => _revision;
 
   static void install(Iterable<SourceSite> sites) {
     _installed = List.unmodifiable(sites.where((site) => site.id.isNotEmpty));
     _arrange();
+    _revision++;
   }
 
   static void arrange(Iterable<String> order) {

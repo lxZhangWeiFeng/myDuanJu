@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show VoidCallback;
+
 import 'core_bridge.dart';
 import 'models.dart';
 import 'ranking_models.dart';
@@ -61,10 +63,19 @@ class SourceCatalog {
     ]);
   }
 
-  Future<void> loadCategories({bool force = false}) async {
+  Future<void> loadCategories({
+    bool force = false,
+    VoidCallback? onUpdated,
+  }) async {
+    void notifyUpdated() {
+      try {
+        onUpdated?.call();
+      } catch (_) {}
+    }
+
     await Future.wait([
-      _loadLibrary(),
-      _loadBoards(),
+      _loadLibrary().whenComplete(notifyUpdated),
+      _loadBoards().whenComplete(notifyUpdated),
       _loadRemoteCategories(force: force),
     ]);
   }
@@ -136,6 +147,10 @@ class SourceCatalog {
     remember(result.items);
     return _within(category, result);
   }
+
+  Future<CatalogPage> cachedRecommendations() => source.recommends
+      ? repository.cachedRecommendations(source.id, recommendGenre)
+      : Future.value(CatalogPage(const []));
 
   Future<CatalogPage> recommendations({
     bool more = false,

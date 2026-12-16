@@ -116,7 +116,14 @@ class ExploreFeed extends ChangeNotifier {
     bool force = false,
   }) async {
     try {
-      await catalog.loadCategories(force: force);
+      await catalog.loadCategories(
+        force: force,
+        onUpdated: () {
+          if (_disposed || catalog != _catalog) return;
+          _tabInputs = null;
+          _notify();
+        },
+      );
     } catch (_) {}
     if (_disposed || catalog != _catalog) return;
     _prefetch();
@@ -125,6 +132,17 @@ class ExploreFeed extends ChangeNotifier {
 
   void _select(CatalogCategory tab) {
     if (recommending) unawaited(repository.cancelRecommendations());
+    final catalog = _catalog;
+    final target = _feeds[tab.id];
+    final keepLane = target != null && (target.loading || target.loadingMore)
+        ? _lane(tab)
+        : '';
+    unawaited(
+      repository.cancelCatalogPrefetch(
+        keepSource: keepLane.isEmpty ? '' : catalog?.source.id ?? '',
+        keepLane: keepLane,
+      ),
+    );
     _tab = tab;
     final kept = _feeds[tab.id];
     final feed = _feed = kept ?? _create(tab);
@@ -142,6 +160,7 @@ class ExploreFeed extends ChangeNotifier {
     final feed = _feeds[tab.id] = tab.id == recommendTab.id
         ? DramaFeed(
             cumulative: true,
+            cached: catalog.cachedRecommendations,
             load: (page, force) =>
                 _saved(catalog.recommendations(more: page > 1, force: force)),
           )
@@ -157,7 +176,7 @@ class ExploreFeed extends ChangeNotifier {
             ),
           );
     unawaited(feed.reload());
-    feed.addListener(_feedChanged);
+    feed.addListener(() => _feedChanged(feed));
     return feed;
   }
 
@@ -169,7 +188,8 @@ class ExploreFeed extends ChangeNotifier {
     return index < current ? 'behind' : 'ahead';
   }
 
-  void _feedChanged() {
+  void _feedChanged(DramaFeed feed) {
+    if (!identical(feed, _feed)) return;
     _prefetch();
     _notify();
   }

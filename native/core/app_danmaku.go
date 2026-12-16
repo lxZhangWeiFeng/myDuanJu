@@ -175,7 +175,7 @@ func (engine *nativeEngine) cacheDownloadDanmaku(ctx context.Context, jobID stri
 		return nil, errors.New("本集暂不支持弹幕")
 	}
 
-	fetchCtx := withProxySource(ctx, job.Drama.Source)
+	fetchCtx := withProxySource(context.WithValue(ctx, BackgroundCatalogKey{}, true), job.Drama.Source)
 	items := make([]DanmakuItem, 0, 128)
 	seen := map[string]bool{}
 	var start int64

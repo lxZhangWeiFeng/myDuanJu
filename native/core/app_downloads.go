@@ -685,6 +685,7 @@ func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) 
 }
 
 func (manager *nativeDownloads) transfer(ctx context.Context, job nativeDownloadJob) (nativeDownloadResult, error) {
+	ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
 	media, err := manager.resolve(ctx, job)
 	if err != nil {
 		return nativeDownloadResult{}, err

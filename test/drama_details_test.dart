@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/drama_details.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/local_store.dart';
@@ -9,6 +12,31 @@ DramaDetails _open(FakeRepository repository, LocalStore store, Drama drama) {
   final details = DramaDetails(repository, store, drama);
   addTearDown(details.dispose);
   return details;
+}
+
+class _DeferredDetailsRepository extends FakeRepository {
+  final pending = <String, Completer<DramaDetail>>{};
+
+  @override
+  Future<DramaDetail> detail(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async {
+    final completer = Completer<DramaDetail>();
+    pending[scope] = completer;
+    try {
+      return await completer.future;
+    } finally {
+      if (identical(pending[scope], completer)) pending.remove(scope);
+    }
+  }
+
+  @override
+  Future<void> cancelDetail({String scope = ''}) async {
+    pending[scope]?.completeError(AppFailure('请求已取消'));
+    await super.cancelDetail(scope: scope);
+  }
 }
 
 void main() {
@@ -96,6 +124,78 @@ void main() {
     await details.load();
     expect(details.error, isNull);
     expect(details.episodes, hasLength(3));
+  });
+
+  test('detail loads before seasons and indexes are reused', () async {
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(first, count: 80)
+      ..seasonLists[first.id] = [DramaSeason(number: 1, drama: first)];
+    final details = _open(repository, await openStore(), first);
+    await pumpEventQueue();
+
+    expect(repository.detailOrder, ['detail', 'seasons']);
+    expect(details.currentIndex, isNull);
+    expect(details.namedEpisodes, isFalse);
+  });
+
+  test('forced refresh reloads an already populated seasons list', () async {
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(first)
+      ..seasonLists[first.id] = [DramaSeason(number: 1, drama: first)];
+    final details = _open(repository, await openStore(), first);
+    await pumpEventQueue();
+    expect(details.seasons.single.drama.id, first.id);
+
+    repository.seasonLists[first.id] = [
+      DramaSeason(number: 1, drama: first),
+      DramaSeason(number: 2, drama: drama('b')),
+    ];
+    await details.load(force: true);
+    await pumpEventQueue();
+    expect(repository.detailForces, [false, true]);
+    expect(repository.seasonForces, [false, true]);
+    expect(details.seasons, hasLength(2));
+  });
+
+  test('disposing old details does not cancel the new pending read', () async {
+    final second = drama('b', title: '剧乙');
+    final repository = _DeferredDetailsRepository();
+    final store = await openStore();
+    final oldDetails = _open(repository, store, first);
+    final oldScope = repository.pending.keys.single;
+    final newDetails = _open(repository, store, second);
+    final newScope = repository.pending.keys.last;
+    expect(newScope, isNot(oldScope));
+
+    oldDetails.dispose();
+    await pumpEventQueue();
+    expect(repository.detailCancelScopes, [oldScope]);
+    expect(repository.pending.keys, [newScope]);
+    expect(newDetails.loading, isTrue);
+
+    repository.pending[newScope]!.complete(dramaDetail(second, count: 2));
+    await pumpEventQueue();
+    expect(newDetails.error, isNull);
+    expect(newDetails.episodes, hasLength(2));
+    expect(repository.seasonScopes, [newScope]);
+  });
+
+  test('season changes and disposal cancel pending detail reads', () async {
+    final second = drama('b', title: '剧乙');
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(first, count: 3)
+      ..details[second.id] = dramaDetail(second, count: 2)
+      ..seasonLists[first.id] = [
+        DramaSeason(number: 1, drama: first),
+        DramaSeason(number: 2, drama: second),
+      ];
+    final details = _open(repository, await openStore(), first);
+    await pumpEventQueue();
+
+    await details.selectSeason(repository.seasonLists[first.id]!.last);
+    expect(repository.detailCancels, 1);
+    details.dispose();
+    expect(repository.detailCancels, 2);
   });
 
   test('sources outside the profile are never requested', () async {

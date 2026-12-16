@@ -166,6 +166,15 @@ class FakeRepository extends AppRepository {
   final catalogLanes = <String>[];
   final rankingRequests = <String>[];
   final recommendRequests = <({bool more, bool force})>[];
+  final cachedRecommendationRequests = <({String source, String genre})>[];
+  final cachedRecommendationPages = <String, CatalogPage>{};
+  final catalogPrefetchCancels = <({String keepSource, String keepLane})>[];
+  final detailForces = <bool>[];
+  final seasonForces = <bool>[];
+  final detailOrder = <String>[];
+  int detailCancels = 0;
+  final detailCancelScopes = <String>[];
+  final seasonScopes = <String>[];
   String failure = '';
   List<DownloadJob>? jobs;
   int downloadRequests = 0;
@@ -244,6 +253,20 @@ class FakeRepository extends AppRepository {
   }
 
   @override
+  Future<CatalogPage> cachedRecommendations(String source, String genre) async {
+    cachedRecommendationRequests.add((source: source, genre: genre));
+    return cachedRecommendationPages['$source|$genre'] ?? CatalogPage(const []);
+  }
+
+  @override
+  Future<void> cancelCatalogPrefetch({
+    String keepSource = '',
+    String keepLane = '',
+  }) async {
+    catalogPrefetchCancels.add((keepSource: keepSource, keepLane: keepLane));
+  }
+
+  @override
   Future<List<RankingBoard>> rankingBoards() async => boardList;
 
   @override
@@ -302,17 +325,36 @@ class FakeRepository extends AppRepository {
   int seasonRequests = 0;
 
   @override
-  Future<DramaDetail> detail(Drama drama) async {
+  Future<DramaDetail> detail(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async {
     detailRequests++;
+    detailForces.add(force);
+    detailOrder.add('detail');
     if (detailFailure.isNotEmpty) throw AppFailure(detailFailure);
     return details[drama.id] ?? DramaDetail(drama, const []);
   }
 
   @override
-  Future<List<DramaSeason>> seasons(Drama drama) async {
+  Future<List<DramaSeason>> seasons(
+    Drama drama, {
+    bool force = false,
+    String scope = '',
+  }) async {
     seasonRequests++;
+    seasonScopes.add(scope);
+    seasonForces.add(force);
+    detailOrder.add('seasons');
     if (seasonFailure.isNotEmpty) throw AppFailure(seasonFailure);
     return seasonLists[drama.id] ?? const [];
+  }
+
+  @override
+  Future<void> cancelDetail({String scope = ''}) async {
+    detailCancels++;
+    detailCancelScopes.add(scope);
   }
 
   @override

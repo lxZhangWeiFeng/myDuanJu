@@ -124,6 +124,16 @@ void main() {
     await expectLater(repository.catalog('hongguo'), _failure('请先解锁当前用户'));
   });
 
+  test('unsupported seasons are skipped before the native request', () async {
+    final previous = SourceSite.allValues;
+    addTearDown(() => SourceSite.install(previous));
+    SourceSite.install([
+      const SourceSite('hongguo', '红果', '', available: true, seasons: false),
+    ]);
+
+    expect(await NativeRepository().seasons(drama('1')), isEmpty);
+  });
+
   test('a user without browse permission cannot explore or search', () async {
     final store = await openStore({
       'profiles': jsonEncode([
@@ -153,6 +163,7 @@ void main() {
       () => repository.cached('hongguo'),
       () => repository.categories('hongguo'),
       () => repository.recommendations('hongguo', '全部'),
+      () => repository.cachedRecommendations('hongguo', 'find_drama'),
       () => repository.suggestions('hongguo', '测试'),
       () => repository.rankings(board),
     ]) {

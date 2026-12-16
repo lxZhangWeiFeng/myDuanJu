@@ -42,7 +42,44 @@ class _LoadingCatalogRepository extends FakeRepository {
   }
 }
 
+class _ProgressiveCatalogRepository extends _LoadingCatalogRepository {
+  final remoteCategories = Completer<List<CatalogCategory>>();
+
+  @override
+  Future<List<CatalogCategory>> categories(
+    String source, {
+    bool force = false,
+  }) {
+    requestedCategories = true;
+    return remoteCategories.future;
+  }
+}
+
 void main() {
+  test(
+    'local categories and boards notify before remote categories finish',
+    () async {
+      final repository = _ProgressiveCatalogRepository();
+      final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+      var updates = 0;
+      final categories = catalog.loadCategories(onUpdated: () => updates++);
+
+      repository.library.complete(
+        CatalogPage([drama('local', category: '都市')], fresh: true),
+      );
+      await pumpEventQueue();
+      expect(updates, 1);
+      expect(catalog.categories.map((item) => item.id), ['', 'local:都市']);
+
+      repository.boards.complete(const []);
+      await pumpEventQueue();
+      expect(updates, 2);
+      repository.remoteCategories.complete(const [CatalogCategory.all]);
+      await categories;
+      expect(updates, 2);
+    },
+  );
+
   test(
     'the first feed and categories share the pending library read',
     () async {

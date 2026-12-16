@@ -20,56 +20,71 @@ class _CoverRepository extends FakeRepository {
 
 String _id(int index) => 'hongguo:$index';
 
-void main() {
-  testWidgets('first cover starts promptly, remaining covers stay queued', (
-    tester,
-  ) async {
-    final repository = _CoverRepository();
-    CoverRequest request(int index) =>
-        CoverLoader.request(repository, drama('$index'));
-    final requests = {
-      for (var index = 0; index < 8; index++) index: request(index),
-    };
+void _complete(_CoverRepository repository, Iterable<int> indices) {
+  for (final index in indices) {
+    final pending = repository.pending[_id(index)];
+    if (pending != null && !pending.isCompleted) {
+      pending.complete(CoverAsset.file('/covers/$index.jpg'));
+    }
+  }
+}
 
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(repository.started, [_id(0)]);
-    requests[7]!.cancel();
-    await tester.pump(const Duration(milliseconds: 60));
+void main() {
+  testWidgets('静止首屏立即填满六个并发槽位', (tester) async {
+    final repository = _CoverRepository();
+    final requests = [
+      for (var index = 0; index < 8; index++)
+        CoverLoader.request(repository, drama('$index'), defer: false),
+    ];
+
     expect(repository.started, [
       for (var index = 0; index < 6; index++) _id(index),
     ]);
-
-    requests[8] = request(8);
-    requests[9] = request(9);
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(repository.started, hasLength(6));
-
-    repository.pending[_id(0)]!.complete(
-      const CoverAsset.file('/covers/0.jpg'),
-    );
-    expect((await requests[0]!.asset).path, '/covers/0.jpg');
+    _complete(repository, [0]);
     await tester.pump();
-    expect(repository.started.last, _id(9));
+    expect(repository.started.last, _id(7));
 
-    requests[8]!.cancel();
-    repository.pending[_id(1)]!.completeError(StateError('失败'));
-    await expectLater(requests[1]!.asset, throwsStateError);
-    await tester.pump();
-    expect(repository.started.last, _id(6));
-
-    repository.pending[_id(2)]!.complete(
-      const CoverAsset.file('/covers/2.jpg'),
-    );
+    _complete(repository, [1, 2, 3, 4, 5, 7]);
     await tester.pump();
     expect(repository.started, hasLength(8));
-    expect(repository.started, isNot(contains(_id(7))));
-    expect(repository.started, isNot(contains(_id(8))));
-
-    for (final completer in repository.pending.values) {
-      if (!completer.isCompleted) {
-        completer.complete(const CoverAsset.file(''));
-      }
-    }
+    _complete(repository, [6]);
     await tester.pump();
+    for (final request in requests) {
+      await request.asset;
+    }
+  });
+
+  testWidgets('快速滚动防抖、取消与满槽 LIFO 调度', (tester) async {
+    final repository = _CoverRepository();
+    final active = [
+      for (var index = 10; index < 16; index++)
+        CoverLoader.request(repository, drama('$index'), defer: false),
+    ];
+    final deferred = [
+      for (var index = 16; index < 19; index++)
+        CoverLoader.request(repository, drama('$index'), defer: true),
+    ];
+
+    expect(repository.started, [
+      for (var index = 10; index < 16; index++) _id(index),
+    ]);
+    deferred[1].cancel();
+    await tester.pump(const Duration(milliseconds: 149));
+    expect(repository.started, hasLength(6));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(repository.started, hasLength(6));
+
+    _complete(repository, [10]);
+    await tester.pump();
+    expect(repository.started.last, _id(18));
+    _complete(repository, [11]);
+    await tester.pump();
+    expect(repository.started.last, _id(16));
+
+    _complete(repository, [12, 13, 14, 15, 16, 18]);
+    await tester.pump();
+    for (final request in [...active, deferred[0], deferred[2]]) {
+      await request.asset;
+    }
   });
 }
