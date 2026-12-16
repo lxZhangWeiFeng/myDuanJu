@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -141,8 +142,22 @@ func (vm *pythonVM) release() {
 	}
 }
 
+type pythonBusinessError struct {
+	message string
+}
+
+func (err *pythonBusinessError) Error() string { return err.message }
+
+func pythonSessionShouldStop(ctx context.Context, afterFuncStopped bool, err error) bool {
+	var businessErr *pythonBusinessError
+	return !afterFuncStopped || ctx.Err() != nil || err != nil && !errors.As(err, &businessErr)
+}
+
 func (vm *pythonVM) scheduleIdleLocked() {
-	const delay = 30 * time.Second
+	delay := 3 * time.Minute
+	if owner := vm.active.Load(); owner != nil && owner.module.pythonRuntime != nil && owner.module.pythonRuntime.lowMemory.Load() {
+		delay = 30 * time.Second
+	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
 		vm.acquire(context.Background())
@@ -152,7 +167,7 @@ func (vm *pythonVM) scheduleIdleLocked() {
 		}
 		if owner := vm.active.Load(); owner != nil && owner.module.pythonPlaying.Load() > 0 &&
 			owner.module.pythonRuntime != nil && !owner.module.pythonRuntime.lowMemory.Load() {
-			timer.Reset(delay)
+			timer.Reset(3 * time.Minute)
 			return
 		}
 		vm.release()
@@ -351,7 +366,8 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 	s := vm.session
 	stop := context.AfterFunc(ctx, s.stop)
 	err := s.exchange(ctx, request, result)
-	if !stop() || err != nil {
+	stopped := stop()
+	if pythonSessionShouldStop(ctx, stopped, err) {
 		vm.stopSession()
 	}
 	if ctx.Err() != nil {
@@ -376,12 +392,18 @@ func (s *pythonSession) exchange(ctx context.Context, request any, result any) e
 			Fetch  *pythonRequest  `json:"fetch"`
 			Result json.RawMessage `json:"result"`
 			Error  string          `json:"error"`
+			Fatal  bool            `json:"fatal"`
 		}
 		if err := json.Unmarshal(s.lines.Bytes(), &response); err != nil {
 			return errors.New("Python 站源返回格式无效")
 		}
 		if response.Error != "" {
-			return fmt.Errorf("Python 站源：%s", Truncate(response.Error, 512))
+			message := "Python 站源：" + Truncate(response.Error, 512)
+			kind, _, _ := strings.Cut(response.Error, ":")
+			if response.Fatal || kind == "MemoryError" || kind == "SystemError" || kind == "RecursionError" {
+				return errors.New(message)
+			}
+			return &pythonBusinessError{message: message}
 		}
 		if response.Fetch == nil {
 			return json.Unmarshal(response.Result, result)

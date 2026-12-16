@@ -3,6 +3,7 @@
 package core
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -118,7 +119,11 @@ func TestPythonPlaybackIdleAndEviction(t *testing.T) {
 			for i := range 8 {
 				e.registerPlayback(string(rune('a'+i)), nativePlaybackChoice{created: time.Now()}, nil)
 			}
-			time.Sleep(31 * time.Second)
+			if low {
+				time.Sleep(31 * time.Second)
+			} else {
+				time.Sleep(3 * time.Minute)
+			}
 			if vm.active.Load() != nil || p.module.pythonPlaying.Load() != 0 {
 				t.Fatal("被淘汰的播放会话仍占用解释器")
 			}
@@ -656,5 +661,110 @@ func TestPythonSpiderLifecycle(t *testing.T) {
 	vm.unlock()
 	if _, err := engine.uninstallModule(id); err != nil || nativeSourceAvailable(id) {
 		t.Fatalf("uninstall: %v", err)
+	}
+}
+
+func TestPythonBusinessErrorKeepsSessionWarm(t *testing.T) {
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	session := &pythonSession{input: inputWriter, output: outputReader, lines: bufio.NewScanner(outputReader)}
+	go func() { _, _ = io.Copy(io.Discard, inputReader) }()
+	go func() {
+		_, _ = io.WriteString(outputWriter, `{"error":"expected business error"}`+"\n"+`{"result":{"ok":true}}`+"\n")
+		_ = outputWriter.Close()
+	}()
+	defer inputReader.Close()
+	defer inputWriter.Close()
+	defer outputReader.Close()
+	defer outputWriter.Close()
+
+	var result map[string]bool
+	businessErr := session.exchange(context.Background(), map[string]any{"method": "first"}, &result)
+	var typed *pythonBusinessError
+	if !errors.As(businessErr, &typed) || pythonSessionShouldStop(context.Background(), true, businessErr) {
+		t.Fatalf("业务错误不应销毁健康会话：%v", businessErr)
+	}
+	if err := session.exchange(context.Background(), map[string]any{"method": "second"}, &result); err != nil || !result["ok"] {
+		t.Fatalf("业务错误后会话无法继续处理请求：%v %+v", err, result)
+	}
+	canceledContext, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !pythonSessionShouldStop(context.Background(), true, errors.New("protocol error")) ||
+		!pythonSessionShouldStop(canceledContext, true, businessErr) {
+		t.Fatal("协议错误或上下文取消未要求销毁会话")
+	}
+}
+
+func TestPythonFatalErrorsInvalidateSession(t *testing.T) {
+	for _, response := range []string{
+		`{"error":"MemoryError: out of memory"}`,
+		`{"error":"SystemError: stuck state"}`,
+		`{"error":"RecursionError: maximum depth"}`,
+		`{"error":"MemoryFailure: subclass", "fatal":true}`,
+	} {
+		inputReader, inputWriter := io.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, inputReader) }()
+		session := &pythonSession{input: inputWriter, lines: bufio.NewScanner(strings.NewReader(response))}
+		var result any
+		err := session.exchange(t.Context(), map[string]any{"method": "test"}, &result)
+		inputWriter.Close()
+		inputReader.Close()
+		if err == nil || !pythonSessionShouldStop(t.Context(), true, err) {
+			t.Fatalf("致命错误未使会话失效：%s -> %v", response, err)
+		}
+	}
+}
+
+func TestPythonRuntimeFingerprintCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "python-runtime.zip")
+	if err := os.WriteFile(path, []byte("verified archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1_770_000_000, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := pythonFileFingerprint{path: filepath.Clean(path), size: info.Size(), modTime: info.ModTime(), info: info}
+	runtime := &pythonRuntime{verifiedFingerprint: &fingerprint}
+	if err := runtime.verifyOpenedFile(file, path, info); err != nil {
+		t.Fatalf("匹配已验证指纹时重复计算了摘要：%v", err)
+	}
+	defer file.Close()
+	replacement := path + ".new"
+	if err := os.WriteFile(replacement, []byte("modified archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer changed.Close()
+	changedInfo, err := changed.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != changedInfo.Size() || !info.ModTime().Equal(changedInfo.ModTime()) || os.SameFile(info, changedInfo) {
+		t.Fatal("替换文件未保持相同大小和修改时间或文件标识未变化")
+	}
+	if err := runtime.verifyOpenedFile(changed, path, changedInfo); err == nil {
+		t.Fatal("文件指纹变化后未重新执行 SHA-256 校验")
+	}
+	runtime.clearVerifiedFingerprint()
+	if runtime.verifiedFingerprint != nil {
+		t.Fatal("清除 Python 文件指纹失败")
 	}
 }

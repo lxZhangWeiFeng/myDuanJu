@@ -244,4 +244,7 @@ while line := input_stream.readline():
     try:
         send({"result": invoke(json.loads(line))})
     except Exception as error:
-        send({"error": f"{type(error).__name__}: {error}"})
+        send({
+            "error": f"{type(error).__name__}: {error}",
+            "fatal": isinstance(error, (MemoryError, SystemError, RecursionError)),
+        })

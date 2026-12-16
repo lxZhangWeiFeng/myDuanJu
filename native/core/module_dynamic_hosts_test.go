@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -522,6 +525,82 @@ module.exports = {
 	}
 	if evilHits.Load() != 0 {
 		t.Fatalf("undeclared redirect target was contacted %d times", evilHits.Load())
+	}
+}
+
+func TestDialPublicAddressesRacesFamiliesAndClosesLateConnection(t *testing.T) {
+	addresses := []netip.Addr{
+		netip.MustParseAddr("2606:4700:4700::1111"),
+		netip.MustParseAddr("2606:4700:4700::1001"),
+		netip.MustParseAddr("1.1.1.1"),
+	}
+	late, latePeer := net.Pipe()
+	defer latePeer.Close()
+	winner, peer := net.Pipe()
+	defer peer.Close()
+	defer winner.Close()
+	started := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	conn, err := dialPublicAddresses(ctx, "tcp", "media.example", "443", addresses, func(ctx context.Context, network, address string) (net.Conn, error) {
+		switch address {
+		case "[2606:4700:4700::1111]:443":
+			close(started)
+			<-ctx.Done()
+			return late, nil
+		case "1.1.1.1:443":
+			select {
+			case <-started:
+				return winner, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		default:
+			t.Errorf("unexpected dial %s %s", network, address)
+			return nil, net.ErrClosed
+		}
+	})
+	if elapsed := time.Since(start); err != nil || conn != winner || elapsed >= time.Second {
+		t.Fatalf("connection = %v, err = %v after %v", conn, err, elapsed)
+	}
+	_ = latePeer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := latePeer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("late connection still open after winner returned: %v", err)
+	}
+}
+
+func TestDialPublicAddressesRejectsEntireMixedResult(t *testing.T) {
+	for _, blocked := range []string{"10.0.0.1", "::1", "::ffff:127.0.0.1"} {
+		addresses := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr(blocked)}
+		_, err := dialPublicAddresses(t.Context(), "tcp", "media.example", "443", addresses, func(context.Context, string, string) (net.Conn, error) {
+			t.Error("dialed before validating all addresses")
+			return nil, net.ErrClosed
+		})
+		if err == nil || !strings.Contains(err.Error(), "非公网地址") {
+			t.Fatalf("mixed response with %s: %v", blocked, err)
+		}
+	}
+}
+
+func TestDialPublicAddressesCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stopped := make(chan struct{})
+	addresses := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
+	_, err := dialPublicAddresses(ctx, "tcp", "media.example", "443", addresses, func(ctx context.Context, _, _ string) (net.Conn, error) {
+		cancel()
+		<-ctx.Done()
+		close(stopped)
+		return nil, ctx.Err()
+	})
+	if err != context.Canceled {
+		t.Fatalf("dial error = %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("dial did not stop after caller cancellation")
 	}
 }
 

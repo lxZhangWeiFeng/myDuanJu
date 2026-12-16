@@ -848,27 +848,38 @@ func dialPublicSafeContext(base func(context.Context, string, string) (net.Conn,
 		if err != nil {
 			return nil, err
 		}
-		if len(resolved) == 0 {
-			return nil, fmt.Errorf("域名 %s 没有可用的公网地址", host)
-		}
-		valid := make([]netip.Addr, 0, len(resolved))
-		for _, addr := range resolved {
-			if err := validatePublicAddr(addr); err != nil {
-				return nil, fmt.Errorf("域名 %s 解析到%w", host, err)
-			}
-			valid = append(valid, addr.Unmap())
-		}
-		var lastErr error
-		for _, addr := range valid {
-			conn, dialErr := base(ctx, network, net.JoinHostPort(addr.String(), port))
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-		}
-		return nil, lastErr
+		return dialPublicAddresses(ctx, network, host, port, resolved, base)
 	}
+}
+
+func dialPublicAddresses(ctx context.Context, network, host, port string, resolved []netip.Addr, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if len(resolved) == 0 {
+		return nil, fmt.Errorf("域名 %s 没有可用的公网地址", host)
+	}
+	var primary, alternate []netip.Addr
+	for _, addr := range resolved {
+		if err := validatePublicAddr(addr); err != nil {
+			return nil, fmt.Errorf("域名 %s 解析到%w", host, err)
+		}
+		addr = addr.Unmap()
+		if len(primary) == 0 || addr.Is4() == primary[0].Is4() {
+			primary = append(primary, addr)
+		} else {
+			alternate = append(alternate, addr)
+		}
+	}
+	addresses := make([]netip.Addr, 0, len(resolved))
+	for len(primary) > 0 && len(alternate) > 0 {
+		addresses = append(addresses, primary[0], alternate[0])
+		primary, alternate = primary[1:], alternate[1:]
+	}
+	addresses = append(addresses, primary...)
+	addresses = append(addresses, alternate...)
+	return raceCandidates(ctx, len(addresses), 4, 250*time.Millisecond, func(ctx context.Context, index int) (net.Conn, error) {
+		return dial(ctx, network, net.JoinHostPort(addresses[index].String(), port))
+	}, func(conn net.Conn) {
+		if conn != nil {
+			conn.Close()
+		}
+	})
 }

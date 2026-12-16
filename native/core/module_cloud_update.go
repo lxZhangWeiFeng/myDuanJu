@@ -244,6 +244,7 @@ func (engine *nativeEngine) updateManagedModule(
 		return "", false
 	}
 	d.replaceModuleLocked(module)
+	engine.clearDramaCaches(id)
 	engine.recordManagedModuleUpdate("info", id, fmt.Sprintf("云更新成功：%s -> %s", current.manifest.Version, module.manifest.Version))
 	return module.manifest.Version, true
 }

@@ -127,3 +127,37 @@ func TestNewerModuleVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallBundledModulesDoesNotCompileInstalledJavaScript(t *testing.T) {
+	id := "lazycompiletest"
+	manifest := []byte(`{"id":"lazycompiletest","name":"懒编译测试","version":"1.0.0","runtime":"js","api":1,"adult":false,"hosts":["lazy.example.invalid"],"baseUrl":"https://lazy.example.invalid"}`)
+	code := []byte("module.exports = {};")
+	previous := bundledModules
+	bundledModules = fstest.MapFS{
+		id + "/" + moduleManifest: {Data: manifest},
+		id + "/" + moduleEntry:    {Data: code},
+	}
+	t.Cleanup(func() { bundledModules = previous })
+
+	root := t.TempDir()
+	installed := filepath.Join(root, moduleDirectory, id)
+	if err := os.MkdirAll(installed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, moduleManifest), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	invalidJavaScript := []byte("module.exports = {")
+	if err := os.WriteFile(filepath.Join(installed, moduleEntry), invalidJavaScript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &Downloader{cfg: Config{dataDir: root}}
+	d.installBundledModulesLocked()
+	actual, err := os.ReadFile(filepath.Join(installed, moduleEntry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(actual) != string(invalidJavaScript) {
+		t.Fatalf("检查已安装版本时编译了 JS 并替换模块：%s", actual)
+	}
+}

@@ -28,14 +28,23 @@ const (
 
 var errPythonMissing = errors.New("请在「站源模块 → 手动」下载 Python 运行环境")
 
+type pythonFileFingerprint struct {
+	path    string
+	size    int64
+	modTime time.Time
+	info    os.FileInfo
+}
+
 type pythonRuntime struct {
-	manage    sync.Mutex
-	state     sync.Mutex
-	checked   bool
-	closed    bool
-	cancel    context.CancelFunc
-	ready     atomic.Bool
-	lowMemory atomic.Bool
+	manage              sync.Mutex
+	state               sync.Mutex
+	fingerprintMu       sync.Mutex
+	verifiedFingerprint *pythonFileFingerprint
+	checked             bool
+	closed              bool
+	cancel              context.CancelFunc
+	ready               atomic.Bool
+	lowMemory           atomic.Bool
 	pythonVM
 }
 
@@ -107,18 +116,50 @@ func (d *Downloader) pythonCacheDir() string {
 }
 
 func (d *Downloader) openPython() (*os.File, error) {
-	file, err := os.Open(d.pythonPath())
+	path := d.pythonPath()
+	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errPythonMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyPython(file); err != nil {
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := d.python.verifyOpenedFile(file, path, info); err != nil {
 		file.Close()
 		return nil, err
 	}
 	return file, nil
+}
+
+func (runtime *pythonRuntime) verifyOpenedFile(file *os.File, path string, info os.FileInfo) error {
+	fingerprint := pythonFileFingerprint{path: filepath.Clean(path), size: info.Size(), modTime: info.ModTime(), info: info}
+	runtime.fingerprintMu.Lock()
+	defer runtime.fingerprintMu.Unlock()
+	if pythonFingerprintMatches(runtime.verifiedFingerprint, fingerprint) {
+		return nil
+	}
+	if err := verifyPython(file); err != nil {
+		return err
+	}
+	runtime.verifiedFingerprint = &fingerprint
+	return nil
+}
+
+func pythonFingerprintMatches(cached *pythonFileFingerprint, current pythonFileFingerprint) bool {
+	return cached != nil && cached.info != nil && current.info != nil &&
+		cached.path == current.path && cached.size == current.size && cached.modTime.Equal(current.modTime) &&
+		os.SameFile(cached.info, current.info)
+}
+
+func (runtime *pythonRuntime) clearVerifiedFingerprint() {
+	runtime.fingerprintMu.Lock()
+	runtime.verifiedFingerprint = nil
+	runtime.fingerprintMu.Unlock()
 }
 
 func (d *Downloader) downloadPython(ctx context.Context) ([]byte, error) {
@@ -163,9 +204,13 @@ func (d *Downloader) installPython(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	r.fingerprintMu.Lock()
 	if err := writeNativeCacheFile(d.pythonPath(), raw); err != nil {
+		r.fingerprintMu.Unlock()
 		return err
 	}
+	r.verifiedFingerprint = nil
+	r.fingerprintMu.Unlock()
 	r.ready.Store(true)
 	return nil
 }
@@ -188,6 +233,7 @@ func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command str
 		r.ready.Store(d.pythonInstalled())
 	case "remove":
 		r.ready.Store(false)
+		r.clearVerifiedFingerprint()
 	default:
 		r.state.Unlock()
 		return nil, errors.New("未知的 Python 运行环境操作")
