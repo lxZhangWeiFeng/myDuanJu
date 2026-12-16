@@ -9,7 +9,6 @@ import 'app_scope.dart';
 import 'settings/settings_page.dart';
 import 'theme/android_design.dart';
 import 'theme/motion.dart';
-import 'update_prompt.dart';
 import 'widgets/focus_ring.dart';
 
 var _devicesReady = false;
@@ -39,15 +38,17 @@ class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
   Future<void> _open() async {
     if (!mounted) return;
     final repository = AppScope.of(context).repository;
-    final pending = <SourceSite>[
-      for (final site in SourceSite.values.where((site) => site.devices))
-        if (!await repository.sourceDevices(site.id).catchError((_) => false))
-          site,
+    final sources = SourceSite.values.where((site) => site.devices).toList();
+    final pending = await Future.wait([
+      for (final site in sources)
+        repository.sourceDevices(site.id).catchError((_) => false),
+    ]);
+    final unready = [
+      for (var index = 0; index < sources.length; index++)
+        if (!pending[index]) sources[index],
     ];
-    var ready = pending.isEmpty;
+    var ready = unready.isEmpty;
     if (!ready && mounted) {
-      await runStartupChecks(context, widget.store, checkModules: false);
-      if (!mounted) return;
       ready =
           await showDialog<bool>(
             context: context,
@@ -58,7 +59,7 @@ class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
             builder: (_) => _RegistrationDialog(
               repository: repository,
               store: widget.store,
-              sources: pending,
+              sources: unready,
             ),
           ) ??
           false;

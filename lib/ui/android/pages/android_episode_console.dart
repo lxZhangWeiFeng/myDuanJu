@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../app_language.dart';
 import '../../../drama_details.dart';
 import '../../../models.dart';
+import '../../detail/episode_group_strip.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
 import '../components/cine_browse.dart';
@@ -30,7 +31,6 @@ class AndroidEpisodeConsole extends StatefulWidget {
 
 class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   final _current = GlobalKey();
-  final _selectedGroup = GlobalKey();
   late final _pages = PageController(
     initialPage: widget.group,
     keepPage: false,
@@ -63,7 +63,6 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   void _sync() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || !_details.allowed) return;
     if (!_swiping) _jumpToGroup(_details.group);
-    _revealGroup();
   });
 
   void _jumpToGroup(int group) {
@@ -84,23 +83,6 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     _details.selectGroup(group);
     _jumpToGroup(group);
     _sync();
-  }
-
-  void _revealGroup() {
-    final target = _selectedGroup.currentContext;
-    if (target == null) return;
-    final box = target.findRenderObject();
-    final position = Scrollable.maybeOf(
-      target,
-      axis: Axis.horizontal,
-    )?.position;
-    if (box == null || position == null) return;
-    position.ensureVisible(
-      box,
-      alignment: .42,
-      duration: Motion.of(target, Motion.short),
-      curve: Motion.standard,
-    );
   }
 
   Future<void> _pickGroup() async {
@@ -215,16 +197,17 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   Widget _groupBar() => Row(
     children: [
       Expanded(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: EpisodeGroupStrip(
+          details: _details,
+          reversed: _reversed,
+          labelStyle: AndroidDesign.of(
+            context,
+          ).meta.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+          minimumHeight: 40,
+          chipPadding: 12,
+          spacing: 6,
           padding: const EdgeInsetsDirectional.only(end: 8),
-          child: Row(
-            spacing: 6,
-            children: [
-              for (var page = 0; page < _details.groupCount; page++)
-                _chip(_details.groupAt(page, reversed: _reversed)),
-            ],
-          ),
+          chipBuilder: _chip,
         ),
       ),
       CineRoundAction(
@@ -236,16 +219,13 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   );
 
   Widget _chip(int group) => CineFilterPill(
-    key: group == widget.group ? _selectedGroup : ValueKey(group),
     label: _details.groupLabel(group),
     selected: group == widget.group,
     onPressed: () => _selectGroup(group),
   );
 
   Widget _grid(BuildContext context) {
-    final named = _details.episodes.any(
-      (episode) => episode.named || episode.audio,
-    );
+    final named = _details.hasNamedEpisodeTitles;
     final scaler = MediaQuery.textScalerOf(context);
     final cellHeight = named
         ? math.max(48.0, scaler.scale(13.5) * 2.64 + 12)

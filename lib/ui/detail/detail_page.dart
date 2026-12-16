@@ -33,6 +33,7 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
 import '../widgets/translated_text.dart';
+import 'episode_group_strip.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
 
@@ -188,13 +189,13 @@ class _DetailPageState extends State<DetailPage> {
   DramaDetails? _details;
   PlaybackHandle? _handle;
   String? _preopenedDrama;
+  Timer? _preopenTimer;
   bool _watching = false;
   bool _confirmingVip = false;
   var _currentEpisode = GlobalKey();
   String _keyedDrama = '';
   bool _expanded = false;
   final _played = <Object>{};
-  final _groupKeys = <GlobalKey>[];
   PageController? _groupPager;
   (String, bool)? _groupPagerKey;
   int? _groupTarget;
@@ -235,6 +236,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   void dispose() {
+    _cancelPreopen();
     _handle?.dispose();
     _details?.dispose();
     _groupPager?.dispose();
@@ -253,7 +255,7 @@ class _DetailPageState extends State<DetailPage> {
 
   Future<void> _refresh() async {
     final details = _details!;
-    await details.load();
+    await details.load(force: true);
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
     ScaffoldMessenger.of(
       context,
@@ -352,7 +354,13 @@ class _DetailPageState extends State<DetailPage> {
     setState(() => _curtain = false);
   }
 
+  void _cancelPreopen() {
+    _preopenTimer?.cancel();
+    _preopenTimer = null;
+  }
+
   void _preopen() {
+    _cancelPreopen();
     final details = _details!;
     if (_handle != null ||
         _watching ||
@@ -367,13 +375,32 @@ class _DetailPageState extends State<DetailPage> {
             false)) {
       return;
     }
-    _preopenedDrama = details.drama.id;
-    final index = details.resumeIndex;
-    _handle = _open(
-      index,
-      position: _startAt(index, resume: true),
-      autoplay: false,
-    );
+    final dramaId = details.drama.id;
+    _preopenTimer = Timer(const Duration(milliseconds: 350), () {
+      _preopenTimer = null;
+      if (_handle != null ||
+          _watching ||
+          !mounted ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          !_ready ||
+          !details.allowed ||
+          details.drama.id != dramaId ||
+          _preopenedDrama == dramaId ||
+          (AppScope.of(context).backgroundPlayback?.matchesDrama(
+                dramaId,
+                episodeCount: details.episodes.length,
+              ) ??
+              false)) {
+        return;
+      }
+      _preopenedDrama = dramaId;
+      final index = details.resumeIndex;
+      _handle = _open(
+        index,
+        position: _startAt(index, resume: true),
+        autoplay: false,
+      );
+    });
   }
 
   Future<bool> _confirmVip() async {
@@ -403,6 +430,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Future<bool> _play(int index, {bool resume = false}) async {
+    _cancelPreopen();
     if (_watching || _confirmingVip) return false;
     final details = _details!;
     final episode = details.episodes[index];
@@ -463,6 +491,7 @@ class _DetailPageState extends State<DetailPage> {
       }
       _watching = false;
       _watched = null;
+      _preopenedDrama = null;
     }
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return true;
     _revealDetails();
@@ -477,6 +506,7 @@ class _DetailPageState extends State<DetailPage> {
       if (!mounted) return true;
     }
     if (AppScope.of(context).television) _focusWatched(details);
+    _preopen();
     return true;
   }
 
@@ -502,9 +532,7 @@ class _DetailPageState extends State<DetailPage> {
     HapticFeedback.selectionClick();
     final next = !_reverseEpisodes;
     setState(() => _reverseEpisodes = next);
-    final group = details.groupAt(0, reversed: next);
-    details.selectGroup(group);
-    _revealGroupChip(group);
+    details.selectGroup(details.groupAt(0, reversed: next));
   }
 
   void _locate(int index) {
@@ -519,7 +547,6 @@ class _DetailPageState extends State<DetailPage> {
         details.pageOf(group, reversed: _groupPagerKey?.$2 ?? false),
       );
     }
-    _revealGroupChip(group);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _currentEpisode.currentContext;
       if (target == null || !target.mounted) return;
@@ -1226,17 +1253,11 @@ class _DetailPageState extends State<DetailPage> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
+                          child: _groupStrip(
+                            details,
+                            m,
+                            reversed: _reverseEpisodes,
                             padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Row(
-                              spacing: 8,
-                              children: _groupChips(
-                                details,
-                                m,
-                                reversed: _reverseEpisodes,
-                              ),
-                            ),
                           ),
                         ),
                         Builder(
@@ -2028,7 +2049,7 @@ class _DetailPageState extends State<DetailPage> {
           : details.error ?? tr('可以更新剧集信息后重试。'),
       icon: Icons.error_outline_rounded,
       action: unavailable ? null : tr('重试'),
-      onAction: unavailable ? null : details.load,
+      onAction: unavailable ? null : () => details.load(force: true),
       autofocus: autofocus,
     );
   }
@@ -2073,8 +2094,10 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _selectSeason(DramaSeason season) async {
     final details = _details!;
     if (season.drama.id == details.drama.id) return;
+    _cancelPreopen();
     _handle?.dispose();
     _handle = null;
+    _preopenedDrama = null;
     await details.selectSeason(season);
   }
 
@@ -2092,19 +2115,17 @@ class _DetailPageState extends State<DetailPage> {
     _Metrics m, {
     required bool reversed,
   }) {
-    final chips = _groupChips(details, m, reversed: reversed);
     if (details.groupCount <= 8) {
-      return Wrap(spacing: 8, runSpacing: 8, children: chips);
+      return Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: _groupChips(details, m, reversed: reversed),
+      );
     }
     return Row(
       spacing: 8,
       children: [
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(spacing: 8, children: chips),
-          ),
-        ),
+        Expanded(child: _groupStrip(details, m, reversed: reversed)),
         Builder(
           builder: (anchor) => FocusRing(
             radius: m.chipRadius,
@@ -2157,8 +2178,24 @@ class _DetailPageState extends State<DetailPage> {
     _swipeTo(details, picked);
   }
 
+  Widget _groupStrip(
+    DramaDetails details,
+    _Metrics m, {
+    required bool reversed,
+    EdgeInsetsGeometry padding = EdgeInsets.zero,
+  }) => EpisodeGroupStrip(
+    details: details,
+    reversed: reversed,
+    labelStyle: (Theme.of(context).textTheme.labelLarge ?? const TextStyle())
+        .copyWith(fontSize: m.chipText, fontWeight: FontWeight.w600),
+    minimumHeight: m.chip,
+    chipPadding: m.chipPadding + 2,
+    spacing: 8,
+    padding: padding,
+    chipBuilder: (group) => _groupChip(details, m, group),
+  );
+
   Widget _groupChip(DramaDetails details, _Metrics m, int group) => _GroupChip(
-    key: _groupKey(group),
     label: details.groupLabel(group),
     selected: group == details.group,
     metrics: m,
@@ -2323,44 +2360,12 @@ class _DetailPageState extends State<DetailPage> {
     if (drama == _keyedDrama) return;
     _keyedDrama = drama;
     _currentEpisode = GlobalKey();
-    _groupKeys.clear();
   }
 
-  GlobalKey _groupKey(int group) {
-    while (_groupKeys.length <= group) {
-      _groupKeys.add(GlobalKey());
-    }
-    return _groupKeys[group];
-  }
-
-  void _swipeTo(DramaDetails details, int group) {
-    details.selectGroup(group);
-    _revealGroupChip(group);
-  }
-
-  void _revealGroupChip(int group) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final chip = _groupKey(group).currentContext;
-      if (chip == null || !chip.mounted) return;
-      final position = Scrollable.maybeOf(
-        chip,
-        axis: Axis.horizontal,
-      )?.position;
-      final box = chip.findRenderObject();
-      if (position == null || box == null) return;
-      unawaited(
-        position.ensureVisible(
-          box,
-          alignment: .5,
-          duration: Motion.of(chip, Motion.medium),
-          curve: Motion.standard,
-        ),
-      );
-    });
-  }
+  void _swipeTo(DramaDetails details, int group) => details.selectGroup(group);
 
   int _columnsFor(DramaDetails details, _Metrics m, double width) {
-    if (!episodesNamed(details.episodes)) {
+    if (!details.namedEpisodes) {
       if (m.columns == 0) return m.columnsFor(width);
       return ((width + m.cellGap) / (48 + m.cellGap)).floor().clamp(
         1,
@@ -2371,7 +2376,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   double _cellExtent(DramaDetails details, _Metrics m) {
-    final named = episodesNamed(details.episodes);
+    final named = details.namedEpisodes;
     final base = named && m.columns == 0 ? 44.0 : m.cell;
     final text = named && m.columns == 0 ? 14.0 : m.cellText;
     return math.max(base, MediaQuery.textScalerOf(context).scale(text) + 24);
@@ -2411,7 +2416,7 @@ class _DetailPageState extends State<DetailPage> {
   }) {
     final current = details.currentIndex;
     final indices = details.episodeIndicesIn(group, reversed: reversed);
-    final named = episodesNamed(details.episodes);
+    final named = details.namedEpisodes;
     Widget cell(int index) {
       final episode = details.episodes[index];
       return _EpisodeCell(
@@ -2497,7 +2502,6 @@ class _InfoPill extends StatelessWidget {
 
 class _GroupChip extends StatelessWidget {
   const _GroupChip({
-    super.key,
     required this.label,
     required this.selected,
     required this.metrics,

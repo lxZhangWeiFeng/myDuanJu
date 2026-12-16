@@ -119,7 +119,9 @@ class AndroidExplorePage extends StatelessWidget {
                 bottom: ribbon,
                 horizontalPadding: inset,
                 toolbarHeight: toolbar,
-                scrollOffset: source == null ? 0 : offset,
+                scrollOffset: source == null
+                    ? 0
+                    : offset.clamp(0.0, 36.0).toDouble(),
                 tierOverride: tier,
               ),
             ),

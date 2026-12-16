@@ -14,6 +14,7 @@ import '../components/cine_browse.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_drama_sliver.dart';
 import '../components/cine_pressable.dart';
+import '../components/cine_poster_card.dart';
 import '../shell/android_shell_metrics.dart';
 
 class AndroidSearchPage<T> extends StatefulWidget {
@@ -153,64 +154,67 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                         submitted: widget.submitted,
                       )
                     : null;
-                final scroll = CustomScrollView(
-                  controller: _scroll,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  slivers: [
-                    SliverToBoxAdapter(child: SizedBox(height: top + 8)),
-                    if (widget.available && widget.scopes.length > 1)
-                      _block(
-                        inset,
-                        CineSegmentedControl<T>(
-                          segments: widget.scopes,
-                          value: widget.scope,
-                          semanticLabel: tr('搜索范围'),
-                          onChanged: widget.onScope,
+                final scroll = CineShimmerScope(
+                  animate: feed?.loading == true && feed?.items.isEmpty == true,
+                  child: CustomScrollView(
+                    controller: _scroll,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    slivers: [
+                      SliverToBoxAdapter(child: SizedBox(height: top + 8)),
+                      if (widget.available && widget.scopes.length > 1)
+                        _block(
+                          inset,
+                          CineSegmentedControl<T>(
+                            segments: widget.scopes,
+                            value: widget.scope,
+                            semanticLabel: tr('搜索范围'),
+                            onChanged: widget.onScope,
+                          ),
                         ),
-                      ),
-                    if (widget.available && widget.protectedScope)
-                      _block(
-                        inset,
-                        CineNotice(
-                          message: tr('当前仅搜索非限制级站源'),
-                          icon: Icons.shield_outlined,
+                      if (widget.available && widget.protectedScope)
+                        _block(
+                          inset,
+                          CineNotice(
+                            message: tr('当前仅搜索非限制级站源'),
+                            icon: Icons.shield_outlined,
+                          ),
                         ),
-                      ),
-                    if (clipboard != null)
-                      _block(
-                        inset,
-                        _ClipboardSuggestion(
-                          query: clipboard,
-                          onSearch: () => widget.onSubmit(clipboard),
-                          onDismiss: widget.onDismissClipboard,
+                      if (clipboard != null)
+                        _block(
+                          inset,
+                          _ClipboardSuggestion(
+                            query: clipboard,
+                            onSearch: () => widget.onSubmit(clipboard),
+                            onDismiss: widget.onDismissClipboard,
+                          ),
                         ),
-                      ),
-                    if (!widget.available)
-                      _empty(
-                        inset,
-                        CineEmptyState(
-                          icon: Icons.search_off_rounded,
-                          title: widget.store.canBrowse
-                              ? tr('当前用户没有此站源权限')
-                              : tr('当前用户没有此操作权限'),
-                          description: tr('请返回剧库后重新选择。'),
+                      if (!widget.available)
+                        _empty(
+                          inset,
+                          CineEmptyState(
+                            icon: Icons.search_off_rounded,
+                            title: widget.store.canBrowse
+                                ? tr('当前用户没有此站源权限')
+                                : tr('当前用户没有此操作权限'),
+                            description: tr('请返回剧库后重新选择。'),
+                          ),
+                        )
+                      else if (suggestions)
+                        _block(inset, _suggestions(query))
+                      else if (widget.aggregate case final progress?)
+                        ..._aggregateSlivers(progress, inset)
+                      else if (feed != null)
+                        ..._resultSlivers(feed, inset)
+                      else
+                        ..._recentSlivers(
+                          inset,
+                          query: query,
+                          hasClipboard: clipboard != null,
                         ),
-                      )
-                    else if (suggestions)
-                      _block(inset, _suggestions(query))
-                    else if (widget.aggregate case final progress?)
-                      ..._aggregateSlivers(progress, inset)
-                    else if (feed != null)
-                      ..._resultSlivers(feed, inset)
-                    else
-                      ..._recentSlivers(
-                        inset,
-                        query: query,
-                        hasClipboard: clipboard != null,
-                      ),
-                    SliverToBoxAdapter(child: SizedBox(height: bottom)),
-                  ],
+                      SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                    ],
+                  ),
                 );
                 return feed != null && !suggestions
                     ? AutoLoadMore(feed: feed, child: scroll)

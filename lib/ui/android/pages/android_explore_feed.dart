@@ -81,72 +81,75 @@ class AndroidExploreFeed extends StatelessWidget {
           key: refreshKey,
           edgeOffset: top,
           onRefresh: onRefresh,
-          child: CustomScrollView(
-            key: scrollKey,
-            controller: controller,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: SizedBox(height: top + CineSpace.spaceXS),
-              ),
-              if (hasHero)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    inset,
-                    0,
-                    inset,
-                    CineSpace.spaceSM,
-                  ),
-                  sliver: SliverToBoxAdapter(child: _hero()),
+          child: CineShimmerScope(
+            animate: selected && feed.loading && feed.items.isEmpty,
+            child: CustomScrollView(
+              key: scrollKey,
+              controller: controller,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: SizedBox(height: top + CineSpace.spaceXS),
                 ),
-              if (feed.warning.isNotEmpty && feed.items.isNotEmpty)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    inset,
-                    0,
-                    inset,
-                    CineSpace.spaceSM,
+                if (hasHero)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      0,
+                      inset,
+                      CineSpace.spaceSM,
+                    ),
+                    sliver: SliverToBoxAdapter(child: _hero()),
                   ),
-                  sliver: SliverToBoxAdapter(
-                    child: CineNotice(
-                      message: feed.warning,
-                      warning: true,
-                      icon: Icons.warning_amber_rounded,
+                if (feed.warning.isNotEmpty && feed.items.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      0,
+                      inset,
+                      CineSpace.spaceSM,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: CineNotice(
+                        message: feed.warning,
+                        warning: true,
+                        icon: Icons.warning_amber_rounded,
+                      ),
                     ),
                   ),
-                ),
-              if (feed.items.isEmpty && !feed.loading)
-                SliverPadding(
-                  padding: EdgeInsets.only(bottom: bottom),
-                  sliver: SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _status(),
-                  ),
-                )
-              else ...[
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(horizontal: inset),
-                  sliver: CineDramaSliver(
-                    store: store,
-                    sourceId: source.id,
-                    items: items,
-                    loading: feed.loading && feed.items.isEmpty,
-                    rankOf: rankOf,
-                    animateSkeleton: selected,
-                    onOpen: onOpen,
-                    onMore: onMore,
-                  ),
-                ),
-                if (feed.items.isNotEmpty)
+                if (feed.items.isEmpty && !feed.loading)
+                  SliverPadding(
+                    padding: EdgeInsets.only(bottom: bottom),
+                    sliver: SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _status(),
+                    ),
+                  )
+                else ...[
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: inset),
-                    sliver: SliverToBoxAdapter(
-                      child: CineFeedFooter(feed: feed),
+                    sliver: CineDramaSliver(
+                      store: store,
+                      sourceId: source.id,
+                      items: items,
+                      loading: feed.loading && feed.items.isEmpty,
+                      rankOf: rankOf,
+                      animateSkeleton: selected,
+                      onOpen: onOpen,
+                      onMore: onMore,
                     ),
                   ),
-                SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                  if (feed.items.isNotEmpty)
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(horizontal: inset),
+                      sliver: SliverToBoxAdapter(
+                        child: CineFeedFooter(feed: feed),
+                      ),
+                    ),
+                  SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

@@ -356,9 +356,10 @@ class ExplorePageState extends State<ExplorePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || explore.source != source || explore.tab.id != tab) return;
       final scroll = _activeScroll;
-      _androidOffset.value = scroll != null && scroll.hasClients
-          ? scroll.offset
-          : 0;
+      _androidOffset.value =
+          (scroll != null && scroll.hasClients ? scroll.offset : 0.0)
+              .clamp(0.0, 36.0)
+              .toDouble();
     });
     return AndroidExplorePage(
       store: store,
@@ -478,7 +479,7 @@ class ExplorePageState extends State<ExplorePage> {
       onMore: (drama) => showSearchDramaActions(context, store, drama),
       onScroll: (offset) {
         if (explore.tab.id == tab.id && explore.source == source) {
-          _androidOffset.value = offset;
+          _androidOffset.value = offset.clamp(0.0, 36.0).toDouble();
         }
       },
       onSwitchSource: !_uninstallingSource && store.sources.length > 1

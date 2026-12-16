@@ -127,8 +127,8 @@ class ExploreHero extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: CoverAspectCache.instance,
+  Widget build(BuildContext context) => CoverAspectBuilder(
+    drama: drama,
     builder: (context, _) => LayoutBuilder(
       builder: (context, constraints) {
         final base = _metrics(context);
@@ -284,7 +284,8 @@ class ExploreHero extends StatelessWidget {
             CoverOrientation.portrait => metrics.cover,
           }
         : metrics.cover;
-    final maxCoverWidth = math.max(0.0, width - metrics.padding.horizontal) * 0.45;
+    final maxCoverWidth =
+        math.max(0.0, width - metrics.padding.horizontal) * 0.45;
     final coverSize = phone && cover.width > maxCoverWidth
         ? cover * (maxCoverWidth / cover.width)
         : cover;

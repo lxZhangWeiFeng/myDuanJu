@@ -543,6 +543,88 @@ class _PosterArtwork extends StatelessWidget {
   }
 }
 
+class CineShimmerScope extends StatefulWidget {
+  const CineShimmerScope({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  static _CineShimmerScopeData? _maybeScopeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_CineShimmerScopeData>();
+
+  @override
+  State<CineShimmerScope> createState() => _CineShimmerScopeState();
+}
+
+class _CineShimmerScopeState extends State<CineShimmerScope>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _animation;
+
+  void _updateMotion() {
+    final animate =
+        widget.animate &&
+        !Motion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!animate) {
+      _animation?.stop();
+      return;
+    }
+    final animation = _animation ??= AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1700),
+    );
+    if (!animation.isAnimating) animation.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateMotion();
+  }
+
+  @override
+  void didUpdateWidget(covariant CineShimmerScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateMotion();
+  }
+
+  @override
+  void dispose() {
+    _animation?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _CineShimmerScopeData(
+    animation: _animation,
+    active:
+        widget.animate &&
+        !Motion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled &&
+        _animation != null,
+    child: widget.child,
+  );
+}
+
+class _CineShimmerScopeData extends InheritedWidget {
+  const _CineShimmerScopeData({
+    required this.animation,
+    required this.active,
+    required super.child,
+  });
+
+  final Animation<double>? animation;
+  final bool active;
+
+  @override
+  bool updateShouldNotify(_CineShimmerScopeData oldWidget) =>
+      animation != oldWidget.animation || active != oldWidget.active;
+}
+
 class CineShimmer extends StatefulWidget {
   const CineShimmer({
     super.key,
@@ -564,6 +646,10 @@ class _CineShimmerState extends State<CineShimmer>
   AnimationController? _animation;
 
   void _updateMotion() {
+    if (CineShimmerScope._maybeScopeOf(context) != null) {
+      _animation?.stop();
+      return;
+    }
     final animate =
         widget.animate &&
         !Motion.reduced(context) &&
@@ -601,7 +687,10 @@ class _CineShimmerState extends State<CineShimmer>
   Widget build(BuildContext context) {
     final design = AndroidDesign.of(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    final animation = _animation;
+    final scope = CineShimmerScope._maybeScopeOf(context);
+    final animation = scope == null
+        ? (widget.animate ? _animation : null)
+        : (widget.animate && scope.active ? scope.animation : null);
     final child = animation != null && animation.isAnimating
         ? RepaintBoundary(
             child: AnimatedBuilder(

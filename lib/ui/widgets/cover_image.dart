@@ -466,6 +466,7 @@ class _CoverImageState extends State<CoverImage> {
   CoverAsset? _known;
   int _revision = 0;
   bool _failed = false;
+  bool _loaded = false;
   bool _retryOnFailure = false;
   bool _retryQueued = false;
   ImageProvider? _failedImage;
@@ -482,6 +483,13 @@ class _CoverImageState extends State<CoverImage> {
       widget.drama.id,
       _metadataChanged,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
     _load();
   }
 
@@ -589,6 +597,7 @@ class _CoverImageState extends State<CoverImage> {
     final request = _request = CoverLoader.request(
       widget.repository,
       widget.drama,
+      defer: Scrollable.recommendDeferredLoadingForContext(context),
     );
     _asset = request.asset;
   }

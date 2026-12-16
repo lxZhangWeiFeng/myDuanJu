@@ -117,6 +117,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   var _headerFocused = false;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
+  Timer? _startupTasks;
   DownloadOverview? _downloads;
   DownloadConverter? _converter;
   MergeQueue? _merges;
@@ -137,13 +138,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_followFocus);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      startBackgroundStartupTasks(context, widget.store);
-      try {
-        await offerRestoredModules(context, widget.store);
-      } catch (_) {}
-      if (mounted) await runStartupChecks(context, widget.store);
+      _startupTasks = Timer(const Duration(milliseconds: 1700), () async {
+        if (!mounted) return;
+        startBackgroundStartupTasks(context, widget.store);
+        try {
+          await offerRestoredModules(context, widget.store);
+        } catch (_) {}
+        if (mounted) await runStartupChecks(context, widget.store);
+      });
     });
   }
 
@@ -201,6 +205,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _header.dispose();
     _barsShown.dispose();
     _exitWindow?.cancel();
+    _startupTasks?.cancel();
     _converter?.dispose();
     _merges?.dispose();
     _downloads?.dispose();

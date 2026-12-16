@@ -64,7 +64,29 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
   static const _toolbarHeight = 48.0;
 
   @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateGlassScroll);
+  }
+
+  void _updateGlassScroll() {
+    final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+    final glass = offset.clamp(0.0, 36.0).toDouble();
+    if (_glassOffset.value != glass) _glassOffset.value = glass;
+    final titleProgress = ((offset - 36.0) / 80.0).clamp(0.0, 1.0).toDouble();
+    if (_titleProgress.value != titleProgress) {
+      _titleProgress.value = titleProgress;
+    }
+  }
+
+  final _glassOffset = ValueNotifier(0.0);
+  final _titleProgress = ValueNotifier(0.0);
+
+  @override
   void dispose() {
+    _scroll.removeListener(_updateGlassScroll);
+    _glassOffset.dispose();
+    _titleProgress.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -210,38 +232,39 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
             start: 0,
             end: 0,
             child: ListenableBuilder(
-              listenable: _scroll,
-              builder: (context, _) {
-                final offset = _scroll.hasClients ? _scroll.offset : 0.0;
-                final progress = ((offset - 36) / 80).clamp(0.0, 1.0);
-                final visible = Motion.reduced(context)
-                    ? (progress > .5 ? 1.0 : 0.0)
-                    : Curves.easeOut.transform(progress);
-                return CineGlassAppBar(
-                  title: good
-                      ? ExcludeSemantics(
-                          excluding: visible < .5,
-                          child: Opacity(
-                            opacity: visible,
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                details.drama.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+              listenable: _glassOffset,
+              builder: (context, _) => CineGlassAppBar(
+                title: good
+                    ? ValueListenableBuilder<double>(
+                        valueListenable: _titleProgress,
+                        builder: (context, progress, _) {
+                          final opacity = Motion.reduced(context)
+                              ? (progress > .5 ? 1.0 : 0.0)
+                              : Curves.easeOut.transform(progress);
+                          return ExcludeSemantics(
+                            excluding: opacity < .5,
+                            child: Opacity(
+                              opacity: opacity,
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  details.drama.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                  leading: back,
-                  actions: actions,
-                  scrollOffset: offset,
-                  tierOverride: cinePageGlassTier(context),
-                  toolbarHeight: toolbar,
-                  horizontalPadding: inset,
-                );
-              },
+                          );
+                        },
+                      )
+                    : const SizedBox.shrink(),
+                leading: back,
+                actions: actions,
+                scrollOffset: _glassOffset.value,
+                tierOverride: cinePageGlassTier(context),
+                toolbarHeight: toolbar,
+                horizontalPadding: inset,
+              ),
             ),
           ),
         ],
