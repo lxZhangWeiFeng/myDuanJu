@@ -45,10 +45,14 @@ type rankingCall struct {
 }
 
 type rankingCache struct {
-	mu        sync.Mutex
-	pages     map[string]RankingPage
-	pending   map[string]*rankingCall
-	incognito map[string]bool
+	mu           sync.Mutex
+	writeMu      sync.Mutex
+	writeVersion uint64
+	writeAttempt uint64
+	clearEpoch   uint64
+	pages        map[string]RankingPage
+	pending      map[string]*rankingCall
+	incognito    map[string]bool
 }
 
 func allRankingBoards() []RankingBoard {
@@ -69,8 +73,7 @@ func findRankingBoard(id string) (RankingBoard, bool) {
 }
 
 func cloneRankingPage(page RankingPage) RankingPage {
-	page.Items = append([]RankingItem{}, page.Items...)
-	return page
+	return cloneRankingPageDeep(page)
 }
 
 func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, page int, refresh bool) (RankingPage, error) {
@@ -100,16 +103,18 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 	}
 	pending := &rankingCall{done: make(chan struct{})}
 	cache.pending[key] = pending
+	epoch := cache.clearEpoch
 	cache.mu.Unlock()
 
 	result, err := d.fetchRankingPage(ctx, board, page)
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
+	var snapshot rankingCacheSnapshot
+	writeSnapshot := false
 	if err == nil {
 		result.BoardID, result.Page, result.FetchedAt = board.ID, page, time.Now()
 	}
 	scope := d.cacheScope(ctx, board.Source)
-	if err == nil && scope != nativeCacheSkip {
+	if err == nil && scope != nativeCacheSkip && epoch == cache.clearEpoch {
 		if refresh && page == 1 {
 			for cachedKey, old := range cache.pages {
 				if old.BoardID == board.ID {
@@ -134,7 +139,10 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 			cache.incognito[key] = true
 		} else {
 			delete(cache.incognito, key)
-			d.writeRankingCacheLocked()
+			if d.cfg.cacheDir != "" {
+				snapshot = d.snapshotRankingCacheLocked()
+				writeSnapshot = true
+			}
 		}
 	} else if err != nil && exists && ctx.Err() == nil && time.Since(cached.FetchedAt) >= 0 && time.Since(cached.FetchedAt) < 24*time.Hour {
 		result = cloneRankingPage(cached)
@@ -145,6 +153,10 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 	pending.page, pending.err = cloneRankingPage(result), err
 	delete(cache.pending, key)
 	close(pending.done)
+	cache.mu.Unlock()
+	if writeSnapshot {
+		d.writeRankingCache(snapshot)
+	}
 	return result, err
 }
 

@@ -60,16 +60,13 @@ func (transport *cdnTransport) RoundTrip(request *http.Request) (*http.Response,
 		if err == nil {
 			return response, nil
 		}
-		if shouldResetOnTransportError(request.Context(), err) {
+		if shouldInvalidateRoute(request.Context(), err) {
 			transport.invalidateRoute(routeKey, preferred.address)
 		}
 	} else {
 		response, err = transport.base.RoundTrip(request)
 		if err == nil {
 			return response, nil
-		}
-		if shouldResetOnTransportError(request.Context(), err) {
-			transport.base.CloseIdleConnections()
 		}
 	}
 	if request.Context().Err() != nil {
@@ -115,7 +112,7 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, proxyURL
 				transport.mu.Unlock()
 				return response, nil
 			}
-			if shouldResetOnTransportError(request.Context(), err) {
+			if shouldInvalidateRoute(request.Context(), err) {
 				transport.invalidateRoute(routeKey, address)
 			}
 			if request.Context().Err() != nil {
@@ -221,25 +218,29 @@ func (transport *cdnTransport) tlsProxyDialer(host string) func(context.Context,
 
 func (transport *cdnTransport) CloseIdleConnections() {
 	transport.base.CloseIdleConnections()
-	if transport.resolver != nil {
-		transport.resolver.reset()
-	}
 	transport.mu.Lock()
 	defer transport.mu.Unlock()
-	for key, pinned := range transport.transports {
+	for _, pinned := range transport.transports {
 		pinned.CloseIdleConnections()
-		delete(transport.transports, key)
 	}
+}
+
+func (transport *cdnTransport) reset() {
+	transport.base.CloseIdleConnections()
+	transport.resolver.reset()
+	transport.mu.Lock()
+	pinned := transport.transports
+	transport.transports = map[string]*http.Transport{}
 	transport.preferred = map[string]cdnRoute{}
+	transport.mu.Unlock()
+	for _, pool := range pinned {
+		pool.CloseIdleConnections()
+	}
 }
 
 func (transport *cdnTransport) roundTripWithFallback(request *http.Request) (*http.Response, error) {
 	if !canFallbackToDoH(request) {
-		response, err := transport.base.RoundTrip(request)
-		if err != nil && shouldResetOnTransportError(request.Context(), err) {
-			transport.base.CloseIdleConnections()
-		}
-		return response, err
+		return transport.base.RoundTrip(request)
 	}
 	var gotConn atomic.Bool
 	var preConnectFailed atomic.Bool
@@ -279,9 +280,6 @@ func (transport *cdnTransport) roundTripWithFallback(request *http.Request) (*ht
 			response.Request = request
 		}
 		return response, nil
-	}
-	if shouldResetOnTransportError(request.Context(), err) {
-		transport.base.CloseIdleConnections()
 	}
 	if request.Context().Err() != nil || gotConn.Load() || (!preConnectFailed.Load() && !isPreConnectTransportError(err)) {
 		return nil, err

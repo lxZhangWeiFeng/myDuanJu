@@ -55,6 +55,7 @@ func (engine *nativeEngine) nativeMetadata(ctx context.Context, drama LibraryDra
 	if !engine.nativeNeedsExtraMetadata(drama) {
 		return map[string]any{"drama": drama, "warning": ""}, nil
 	}
+	ctx = engine.withCatalogEpoch(ctx)
 	fresh, err := engine.nativeExtraMetadata(ctx, drama)
 	if err != nil {
 		return nil, err

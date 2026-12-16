@@ -26,7 +26,7 @@ func (cache *nativeCoverCache) load(ctx context.Context, drama LibraryDrama, for
 	}
 	cache.mu.Unlock()
 	path, err := cache.loadAddress(ctx, drama, force)
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return path, err
 	}
 	address, repairErr := cache.repair(ctx, drama, force)
@@ -44,7 +44,7 @@ func (cache *nativeCoverCache) loadMemory(ctx context.Context, drama LibraryDram
 	}
 	cache.mu.Unlock()
 	data, err := cache.loadAddressMemory(ctx, drama, force)
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return data, err
 	}
 	address, repairErr := cache.repair(ctx, drama, force)
@@ -106,18 +106,21 @@ func (cache *nativeCoverCache) repair(ctx context.Context, drama LibraryDrama, f
 }
 
 func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, force bool) (map[string]any, error) {
+	ctx = engine.withCatalogEpoch(ctx)
 	source := canonicalProviderSource(drama.Source)
 	if source == "" {
 		source = SourceFromDramaID(drama.ID)
 	}
-	engine.mu.Lock()
-	for _, cached := range engine.catalogs[source] {
-		if cached.ID == drama.ID && drama.Cover == "" && cached.Cover != "" {
-			drama.Cover = cached.Cover
-			break
+	if drama.Cover == "" {
+		engine.mu.Lock()
+		for _, cached := range engine.catalogs[source] {
+			if cached.ID == drama.ID && cached.Cover != "" {
+				drama.Cover = cached.Cover
+				break
+			}
 		}
+		engine.mu.Unlock()
 	}
-	engine.mu.Unlock()
 	if engine.downloader.cacheScope(ctx, source) != nativeCacheDisk {
 		data, err := engine.covers.loadMemory(ctx, drama, force)
 		if err != nil {
@@ -157,7 +160,7 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 func (engine *nativeEngine) saveCoverAddress(ctx context.Context, id, address string) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
-	if engine.downloader.cacheScope(ctx, nativeDramaSource(id)) != nativeCacheDisk {
+	if !engine.catalogSaveAllowedLocked(ctx) || engine.downloader.cacheScope(ctx, nativeDramaSource(id)) != nativeCacheDisk {
 		return
 	}
 	changed := false

@@ -34,10 +34,18 @@ type nativeCoverEntry struct {
 	usedAt    time.Time
 }
 
+type nativeCoverVictim struct {
+	key   string
+	entry nativeCoverEntry
+}
+
 type nativeCoverCall struct {
-	done chan struct{}
-	path string
-	err  error
+	done      chan struct{}
+	path      string
+	err       error
+	waiters   int
+	cancel    context.CancelFunc
+	cancelled bool
 }
 
 type nativeMemoryCover struct {
@@ -46,25 +54,31 @@ type nativeMemoryCover struct {
 }
 
 type nativeMemoryCoverCall struct {
-	done chan struct{}
-	data []byte
-	err  error
+	done      chan struct{}
+	data      []byte
+	err       error
+	waiters   int
+	cancel    context.CancelFunc
+	cancelled bool
 }
 
 type nativeCoverCache struct {
-	directory     string
-	downloader    *Downloader
-	mu            sync.Mutex
-	entries       map[string]nativeCoverEntry
-	pending       map[string]*nativeCoverCall
-	memory        map[string]nativeMemoryCover
-	memoryPending map[string]*nativeMemoryCoverCall
-	memorySize    int64
-	slots         chan struct{}
-	repairSlots   chan struct{}
-	repairs       map[string]*nativeCoverRepair
-	size          int64
-	limit         int64
+	directory      string
+	downloader     *Downloader
+	mu             sync.Mutex
+	diskMu         sync.Mutex
+	entries        map[string]nativeCoverEntry
+	pending        map[string]*nativeCoverCall
+	memory         map[string]nativeMemoryCover
+	memoryPending  map[string]*nativeMemoryCoverCall
+	memorySize     int64
+	slots          chan struct{}
+	repairSlots    chan struct{}
+	repairs        map[string]*nativeCoverRepair
+	size           int64
+	limit          int64
+	writeCacheFile func(string, []byte) error
+	writing        *nativeCoverCall
 }
 
 func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverCache {
@@ -72,7 +86,7 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 		directory: filepath.Join(directory, "covers-v1"), downloader: downloader,
 		entries: map[string]nativeCoverEntry{}, pending: map[string]*nativeCoverCall{},
 		memory: map[string]nativeMemoryCover{}, memoryPending: map[string]*nativeMemoryCoverCall{},
-		slots: make(chan struct{}, 4), limit: nativeCoverCacheBytes,
+		slots: make(chan struct{}, 6), limit: nativeCoverCacheBytes,
 		repairSlots: make(chan struct{}, 1), repairs: map[string]*nativeCoverRepair{},
 	}
 	files, _ := os.ReadDir(cache.directory)
@@ -96,7 +110,10 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 		cache.entries[key] = nativeCoverEntry{size: info.Size(), updatedAt: info.ModTime(), usedAt: info.ModTime()}
 		cache.size += info.Size()
 	}
-	cache.prune("")
+	cache.mu.Lock()
+	pruned := cache.pruneLocked("")
+	cache.mu.Unlock()
+	cache.removePruned(pruned)
 	return cache
 }
 
@@ -152,22 +169,43 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDra
 			cache.mu.Unlock()
 			return "", errors.New("海报正在加载，请稍后重试")
 		}
-		call = &nativeCoverCall{done: make(chan struct{})}
+		work, cancel := context.WithTimeout(withProxySource(context.Background(), drama.Source), 25*time.Second)
+		call = &nativeCoverCall{done: make(chan struct{}), waiters: 1, cancel: cancel}
 		cache.pending[key] = call
-		go cache.fetch(key, drama, referer, fallback, call)
+		go cache.fetch(key, drama, referer, fallback, call, work)
+	} else {
+		call.waiters++
 	}
 	cache.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		cache.releaseCoverWaiter(key, call)
 		return "", ctx.Err()
 	case <-call.done:
 		return call.path, call.err
 	}
 }
 
-func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fallback string, call *nativeCoverCall) {
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), drama.Source), 25*time.Second)
-	defer cancel()
+func (cache *nativeCoverCache) releaseCoverWaiter(key string, call *nativeCoverCall) {
+	cache.mu.Lock()
+	if cache.pending[key] != call {
+		cache.mu.Unlock()
+		return
+	}
+	call.waiters--
+	var cancel context.CancelFunc
+	if call.waiters == 0 {
+		delete(cache.pending, key)
+		cancel = call.cancel
+	}
+	cache.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fallback string, call *nativeCoverCall, ctx context.Context) {
+	defer call.cancel()
 	var data []byte
 	var err error
 	select {
@@ -177,31 +215,67 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	path := filepath.Join(cache.directory, key+".img")
+	cache.diskMu.Lock()
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	if err == nil {
-		err = writeNativeCacheFile(path, data)
-		if err == nil {
-			cache.size -= cache.entries[key].size
-			now := time.Now()
-			cache.entries[key] = nativeCoverEntry{size: int64(len(data)), updatedAt: now, usedAt: now}
-			cache.size += int64(len(data))
-			cache.prune(key)
-			call.path = path
+		if cache.pending[key] != call || ctx.Err() != nil {
+			err = context.Canceled
+		} else {
+			cache.writing = call
 		}
 	}
-	if err != nil && fallback != "" {
+	cache.mu.Unlock()
+	if err == nil {
+		writer := cache.writeCacheFile
+		if writer == nil {
+			writer = writeNativeCacheFileWithoutSync
+		}
+		err = writer(path, data)
+	}
+	cache.mu.Lock()
+	cache.writing = nil
+	var pruned []nativeCoverVictim
+	switch {
+	case call.cancelled:
+		if err == nil {
+			if removeErr := os.Remove(path); removeErr == nil || os.IsNotExist(removeErr) {
+				cache.size -= cache.entries[key].size
+				delete(cache.entries, key)
+			} else {
+				cache.recordDiskEntryLocked(key, int64(len(data)))
+			}
+		}
+		err = context.Canceled
+	case err == nil:
+		cache.recordDiskEntryLocked(key, int64(len(data)))
+		pruned = cache.pruneLocked(key)
+		call.path = path
+	case fallback != "" && ctx.Err() == nil && cache.pending[key] == call:
 		if _, statErr := os.Stat(fallback); statErr == nil {
 			call.path, err = fallback, nil
 		}
 	}
 	call.err = err
-	delete(cache.pending, key)
+	if cache.pending[key] == call {
+		delete(cache.pending, key)
+	}
 	close(call.done)
+	cache.mu.Unlock()
+	cache.removePruned(pruned)
+	cache.diskMu.Unlock()
 	if err != nil {
 		cache.downloader.recordDiagnostic(diagnosticEvent{Event: "cover_failed", Source: drama.Source, DramaID: drama.ID, Message: err.Error()})
 	}
+}
+
+func (cache *nativeCoverCache) recordDiskEntryLocked(key string, size int64) {
+	now := time.Now()
+	cache.size += size - cache.entries[key].size
+	cache.entries[key] = nativeCoverEntry{size: size, updatedAt: now, usedAt: now}
 }
 
 func (cache *nativeCoverCache) download(ctx context.Context, address, referer string) ([]byte, error) {
@@ -214,7 +288,7 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5")
 	request.Header.Set("Sec-Fetch-Mode", "no-cors")
 	request.Header.Set("Sec-Fetch-Dest", "image")
-	client := *cache.downloader.client
+	client := *cache.downloader.clientForContext(request.Context())
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || !ValidNativeCoverURL(request.URL) {
 			return errors.New("海报重定向地址无效")
@@ -224,9 +298,7 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		if shouldResetOnTransportError(ctx, err) {
-			cache.downloader.resetClientConnections(cache.downloader.client)
-		}
+		closeIdleOnTimeout(ctx, &client, err)
 		return nil, err
 	}
 	defer response.Body.Close()
@@ -238,6 +310,7 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, nativeCoverMaxBytes+1))
 	if err != nil {
+		closeIdleOnTimeout(ctx, &client, err)
 		return nil, err
 	}
 	if len(data) > nativeCoverMaxBytes {
@@ -371,9 +444,9 @@ func nativeIsCoverImage(data []byte) bool {
 	return false
 }
 
-func (cache *nativeCoverCache) prune(keep string) {
+func (cache *nativeCoverCache) pruneLocked(keep string) []nativeCoverVictim {
 	if cache.size <= cache.limit && len(cache.entries) <= nativeCoverCacheEntries {
-		return
+		return nil
 	}
 	keys := make([]string, 0, len(cache.entries))
 	for key := range cache.entries {
@@ -382,22 +455,78 @@ func (cache *nativeCoverCache) prune(keep string) {
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool { return cache.entries[keys[i]].usedAt.Before(cache.entries[keys[j]].usedAt) })
+	var victims []nativeCoverVictim
 	for _, key := range keys {
 		if cache.size <= cache.limit && len(cache.entries) <= nativeCoverCacheEntries {
 			break
 		}
-		if err := os.Remove(filepath.Join(cache.directory, key+".img")); err == nil || errors.Is(err, os.ErrNotExist) {
-			cache.size -= cache.entries[key].size
-			delete(cache.entries, key)
+		entry, found := cache.entries[key]
+		if !found {
+			continue
+		}
+		cache.size -= entry.size
+		delete(cache.entries, key)
+		victims = append(victims, nativeCoverVictim{key: key, entry: entry})
+	}
+	return victims
+}
+
+func (cache *nativeCoverCache) removePruned(victims []nativeCoverVictim) {
+	for _, victim := range victims {
+		path := filepath.Join(cache.directory, victim.key+".img")
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			cache.mu.Lock()
+			if _, replaced := cache.entries[victim.key]; !replaced {
+				cache.entries[victim.key] = victim.entry
+				cache.size += victim.entry.size
+			}
+			cache.mu.Unlock()
 		}
 	}
 }
 
+func (cache *nativeCoverCache) cancelPending() {
+	cache.mu.Lock()
+	cancels := cache.cancelPendingLocked()
+	cache.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (cache *nativeCoverCache) cancelPendingLocked() []context.CancelFunc {
+	cancels := make([]context.CancelFunc, 0, len(cache.pending)+len(cache.memoryPending))
+	for key, call := range cache.pending {
+		delete(cache.pending, key)
+		call.cancelled = true
+		cancels = append(cancels, call.cancel)
+	}
+	if call := cache.writing; call != nil && !call.cancelled {
+		call.cancelled = true
+		cancels = append(cancels, call.cancel)
+	}
+	for key, call := range cache.memoryPending {
+		delete(cache.memoryPending, key)
+		call.cancelled = true
+		cancels = append(cancels, call.cancel)
+	}
+	return cancels
+}
+
 func (cache *nativeCoverCache) clearMemory() {
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	cache.memory = map[string]nativeMemoryCover{}
 	cache.memorySize = 0
+	cancels := make([]context.CancelFunc, 0, len(cache.memoryPending))
+	for key, call := range cache.memoryPending {
+		delete(cache.memoryPending, key)
+		call.cancelled = true
+		cancels = append(cancels, call.cancel)
+	}
+	cache.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
 }
 
 func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama LibraryDrama, force bool) ([]byte, error) {
@@ -419,7 +548,7 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 			entry.usedAt = time.Now()
 			cache.memory[key] = entry
 			cache.mu.Unlock()
-			return entry.data, nil
+			return append([]byte(nil), entry.data...), nil
 		}
 	}
 	call := cache.memoryPending[key]
@@ -428,22 +557,43 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 			cache.mu.Unlock()
 			return nil, errors.New("海报正在加载，请稍后重试")
 		}
-		call = &nativeMemoryCoverCall{done: make(chan struct{})}
+		work, cancel := context.WithTimeout(withProxySource(context.Background(), drama.Source), 25*time.Second)
+		call = &nativeMemoryCoverCall{done: make(chan struct{}), waiters: 1, cancel: cancel}
 		cache.memoryPending[key] = call
-		go cache.fetchMemory(key, drama, referer, call)
+		go cache.fetchMemory(key, drama, referer, call, work)
+	} else {
+		call.waiters++
 	}
 	cache.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		cache.releaseMemoryCoverWaiter(key, call)
 		return nil, ctx.Err()
 	case <-call.done:
-		return call.data, call.err
+		return append([]byte(nil), call.data...), call.err
 	}
 }
 
-func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, referer string, call *nativeMemoryCoverCall) {
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), drama.Source), 25*time.Second)
-	defer cancel()
+func (cache *nativeCoverCache) releaseMemoryCoverWaiter(key string, call *nativeMemoryCoverCall) {
+	cache.mu.Lock()
+	if cache.memoryPending[key] != call {
+		cache.mu.Unlock()
+		return
+	}
+	call.waiters--
+	var cancel context.CancelFunc
+	if call.waiters == 0 {
+		delete(cache.memoryPending, key)
+		cancel = call.cancel
+	}
+	cache.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, referer string, call *nativeMemoryCoverCall, ctx context.Context) {
+	defer call.cancel()
 	var data []byte
 	var err error
 	select {
@@ -453,17 +603,25 @@ func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, refer
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
+	if call.cancelled || cache.memoryPending[key] != call {
+		err = context.Canceled
+	}
 	if err == nil && int64(len(data)) <= nativeCoverMemoryBytes {
 		cache.memorySize -= int64(len(cache.memory[key].data))
-		cache.memory[key] = nativeMemoryCover{data: data, usedAt: time.Now()}
+		cache.memory[key] = nativeMemoryCover{data: append([]byte(nil), data...), usedAt: time.Now()}
 		cache.memorySize += int64(len(data))
 		cache.pruneMemory(key)
 	}
-	call.data, call.err = data, err
-	delete(cache.memoryPending, key)
+	call.data, call.err = append([]byte(nil), data...), err
+	if cache.memoryPending[key] == call {
+		delete(cache.memoryPending, key)
+	}
 	close(call.done)
+	cache.mu.Unlock()
 }
 
 func (cache *nativeCoverCache) pruneMemory(keep string) {

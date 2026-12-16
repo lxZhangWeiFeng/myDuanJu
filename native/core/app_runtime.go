@@ -28,6 +28,9 @@ type Downloader struct {
 	rankings           rankingCache
 	cfg                Config
 	client             *http.Client
+	coverClient        *http.Client
+	backgroundClient   *http.Client
+	browserCookies     browserCookieJarPool
 	reserveMu          sync.Mutex
 	reserveNext        uint64
 	reservations       map[uint64]reservation
@@ -153,6 +156,17 @@ type nativeEngine struct {
 	cacheDirectory      string
 	defaultDownloads    string
 	mu                  sync.Mutex
+	responseCacheMu     sync.Mutex
+	detailCache         *nativeResponseCache[nativeDetailValue]
+	seasonsCache        *nativeResponseCache[[]nativeSeason]
+	catalogWriteMu      sync.Mutex
+	catalogVersion      uint64
+	catalogWriteAttempt uint64
+	catalogWriteError   error
+	catalogClearEpoch   uint64
+	catalogSaveVersion  uint64
+	providerSaveVersion uint64
+	catalogDiskClosed   bool
 	installIDMu         sync.Mutex
 	incognitoMu         sync.Mutex
 	catalogs            map[string][]LibraryDrama
@@ -255,6 +269,24 @@ func nativeDramaCategory(drama Drama) string {
 	return ""
 }
 
+func (d *Downloader) newNetworkClient(resolver *dnsResolver) *http.Client {
+	transport := newCoreTransport(d.proxyRouter.proxy, d.cfg.InsecureTLS)
+	if resolver == nil {
+		resolver = newDNSResolver(transport)
+	}
+	cdn := newCDNTransport(transport, resolver)
+	return &http.Client{Transport: newHuangguoBrowserTransport(cdn, d), Timeout: 45 * time.Second,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("站源重定向次数过多")
+			}
+			if len(via) > 0 && !strings.EqualFold(request.URL.Host, via[0].URL.Host) {
+				request.Header.Del("X-Preview-Token")
+			}
+			return nil
+		}}
+}
+
 func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, errors.New("应用数据目录无效")
@@ -276,18 +308,10 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,
 		limiter: newRequestLimiter(3, 0), diagnostics: newDiagnosticLog(directory)}
 	router.record = d.recordDiagnostic
-	transport := newCoreTransport(router.proxy, cfg.InsecureTLS)
-	cdn := newCDNTransport(transport, newDNSResolver(transport))
-	d.client = &http.Client{Transport: newHuangguoBrowserTransport(cdn, d), Timeout: 45 * time.Second,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("站源重定向次数过多")
-			}
-			if len(via) > 0 && !strings.EqualFold(request.URL.Host, via[0].URL.Host) {
-				request.Header.Del("X-Preview-Token")
-			}
-			return nil
-		}}
+	d.client = d.newNetworkClient(nil)
+	resolver := d.client.Transport.(*huangguoBrowserTransport).base.(*cdnTransport).resolver
+	d.coverClient = d.newNetworkClient(resolver)
+	d.backgroundClient = d.newNetworkClient(resolver)
 	engine := &nativeEngine{downloader: d, directory: directory, cacheDirectory: cache, defaultDownloads: nativeDefaultDownloads(directory), catalogs: map[string][]LibraryDrama{}, catalogStates: map[string]nativeCatalogState{}}
 	if filepath.IsAbs(downloads) {
 		engine.defaultDownloads = filepath.Clean(downloads)
@@ -399,7 +423,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), nativeIncognitoKey{}, mode), duration)
 	defer cancel()
-	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata") {
+	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -541,9 +565,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "prepareCover":
 		return engine.prepareCover(ctx, input.Drama)
 	case "detail":
-		return engine.nativeDetail(ctx, input.Drama)
+		return engine.nativeDetail(ctx, input.Drama, input.Force)
 	case "seasons":
-		return engine.nativeSeasons(ctx, input.Drama)
+		return engine.nativeSeasons(ctx, input.Drama, input.Force)
 	case "metadata":
 		return engine.nativeMetadata(ctx, input.Drama)
 	case "followCheck":
@@ -599,6 +623,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	if err := ctx.Err(); err != nil {
 		return nativeCatalogResult{}, err
 	}
+	ctx = engine.withCatalogEpoch(ctx)
 	page := max(1, input.Page)
 	query := strings.TrimSpace(input.Query)
 	if query == "" {
@@ -705,7 +730,8 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	return result, nil
 }
 
-func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama) (any, error) {
+func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama, refresh ...bool) (any, error) {
+	ctx = engine.withCatalogEpoch(ctx)
 	source, sourceID, valid := SplitProviderDramaID(drama.ID)
 	if !valid {
 		return nil, errors.New("剧集信息无效，请刷新剧库")
@@ -714,25 +740,43 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if !ok {
 		return nil, errors.New("请选择有效站源")
 	}
-	raw, chapters, err := p.Detail(ctx, sourceID)
+	force := len(refresh) > 0 && refresh[0]
+	scope := engine.downloader.cacheScope(ctx, source)
+	key := nativeResponseKey{nativeResponseScope: nativeResponseScope{source: source, scope: scope},
+		sourceID: sourceID, revision: engine.downloader.providerRevision(source)}
+	value, err := engine.detailResponses().getOrFetch(ctx, key, force, scope != nativeCacheSkip, func(work context.Context) (nativeDetailValue, error) {
+		raw, chapters, err := p.Detail(work, sourceID)
+		if err != nil {
+			return nativeDetailValue{}, err
+		}
+		if len(chapters) == 0 {
+			return nativeDetailValue{}, errors.New("该剧暂时没有可播放的分集")
+		}
+		normalized := NativeNormalize(raw)
+		fresh := LibraryDrama{MetadataSchema: 1}
+		if normalized.Source == source && normalized.SourceID == sourceID {
+			fresh = normalized
+		}
+		fresh.ID, fresh.Source, fresh.SourceID = ProviderDramaID(source, sourceID), source, sourceID
+		fresh.Episodes = len(chapters)
+		if p.Descriptor().KeepDetailEpisodes {
+			fresh.Episodes = max(fresh.Episodes, normalized.Episodes)
+		}
+		return nativeDetailValue{Drama: fresh, Chapters: chapters}, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(chapters) == 0 {
-		return nil, errors.New("该剧暂时没有可播放的分集")
+	if engine.downloader.cacheScope(ctx, source) != scope || engine.downloader.providerRevision(source) != key.revision {
+		return nil, context.Canceled
 	}
-	if raw.ID == drama.ID {
-		drama = MergeNativeDrama(drama, NativeNormalize(raw))
-	}
-	drama.Source, drama.SourceID, drama.Episodes = source, sourceID, len(chapters)
-	if p.Descriptor().KeepDetailEpisodes {
-		drama.Episodes = max(drama.Episodes, NativeNormalize(raw).Episodes)
-	}
+	value.Drama.ID = drama.ID
+	fresh := MergeNativeDrama(cloneLibraryDrama(drama), value.Drama)
 	warning := ""
-	if err := engine.saveDetailMetadata(ctx, drama); err != nil {
+	if err := engine.saveDetailMetadata(ctx, value.Drama); err != nil {
 		warning = err.Error()
 	}
-	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil
+	return map[string]any{"drama": fresh, "chapters": value.Chapters, "warning": warning}, nil
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

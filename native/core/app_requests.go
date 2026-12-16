@@ -34,7 +34,7 @@ func (engine *nativeEngine) beginRead(ctx context.Context, input nativeInput) (c
 	if previous.cancel != nil {
 		previous.cancel()
 	}
-	if engine.readCount >= 16 || len(engine.reads) >= 128 && previous.sequence == 0 {
+	if engine.readCount >= 16 || !engine.makeReadRoomLocked(input.Session) {
 		return nil, nil, errors.New("正在处理的请求较多，请稍后重试")
 	}
 	work, cancel := context.WithCancel(ctx)
@@ -64,6 +64,24 @@ func (engine *nativeEngine) prepareReadsLocked() {
 	}
 }
 
+func (engine *nativeEngine) makeReadRoomLocked(session string) bool {
+	if len(engine.reads) < 128 || engine.reads[session].sequence > 0 {
+		return true
+	}
+	var oldest string
+	var updated time.Time
+	for key, request := range engine.reads {
+		if request.cancel == nil && (oldest == "" || request.updated.Before(updated)) {
+			oldest, updated = key, request.updated
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	delete(engine.reads, oldest)
+	return true
+}
+
 func (engine *nativeEngine) cancelRead(input nativeInput) {
 	if !validNativeRead(input) {
 		return
@@ -78,7 +96,7 @@ func (engine *nativeEngine) cancelRead(input nativeInput) {
 	if previous.cancel != nil {
 		previous.cancel()
 	}
-	if len(engine.reads) < 128 || previous.sequence > 0 {
+	if engine.makeReadRoomLocked(input.Session) {
 		engine.reads[input.Session] = nativeReadRequest{sequence: input.Sequence, updated: time.Now()}
 	}
 }

@@ -143,6 +143,7 @@ func (engine *nativeEngine) clearIncognitoMemoryLocked() {
 	if engine.covers != nil {
 		engine.covers.clearMemory()
 	}
+	engine.clearDramaMemoryCaches()
 	if engine.downloader != nil {
 		engine.downloader.clearIncognitoRankings()
 	}

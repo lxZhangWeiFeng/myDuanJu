@@ -1,6 +1,9 @@
 package core
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,5 +42,63 @@ func TestBrowserFingerprintFollowsLoadedModules(t *testing.T) {
 	Unregister("fingerprinttest")
 	if source := transport.source(&url.URL{Scheme: "https", Host: "fp.example.invalid"}); source != "" {
 		t.Fatalf("卸载后的模块仍走浏览器指纹：%q", source)
+	}
+}
+
+func TestBrowserCookieJarSharedAcrossIsolatedClientsAndReset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/login" {
+			http.SetCookie(writer, &http.Cookie{Name: "session", Value: "verified", Path: "/"})
+			return
+		}
+		if cookie, err := request.Cookie("session"); err == nil {
+			_, _ = io.WriteString(writer, cookie.Value)
+		}
+	}))
+	defer server.Close()
+	address, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := SourceDescriptor{ID: "shared-cookie-test", BrowserFingerprint: true,
+		BaseURL: server.URL, Aliases: []string{address.Host}}
+	Register(descriptor, func(Host) Provider { return &registryTestProvider{descriptor: descriptor} })
+	t.Cleanup(func() { Unregister(descriptor.ID) })
+
+	d := &Downloader{cfg: DefaultConfig(), proxyRouter: &proxyRouter{}}
+	d.client = d.newNetworkClient(nil)
+	resolver := d.client.Transport.(*huangguoBrowserTransport).base.(*cdnTransport).resolver
+	d.coverClient = d.newNetworkClient(resolver)
+	d.backgroundClient = d.newNetworkClient(resolver)
+	front := d.client.Transport.(*huangguoBrowserTransport)
+	cover := d.coverClient.Transport.(*huangguoBrowserTransport)
+	background := d.backgroundClient.Transport.(*huangguoBrowserTransport)
+	if front.base == cover.base || front.base == background.base || cover.base == background.base {
+		t.Fatal("前台、封面与后台连接池未保持隔离")
+	}
+	request := func(client *http.Client, path string) string {
+		t.Helper()
+		response, err := client.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	request(d.client, "/login")
+	for _, client := range []*http.Client{d.coverClient, d.backgroundClient} {
+		if got := request(client, "/cookie"); got != "verified" {
+			t.Fatalf("隔离客户端未复用前台 Cookie：%q", got)
+		}
+	}
+	d.resetNetwork()
+	for _, client := range []*http.Client{d.client, d.coverClient, d.backgroundClient} {
+		if got := request(client, "/cookie"); got != "" {
+			t.Fatalf("resetNetwork 后仍保留 Cookie：%q", got)
+		}
 	}
 }

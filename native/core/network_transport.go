@@ -46,14 +46,33 @@ func newCoreTransport(proxy func(*http.Request) (*url.URL, error), insecureTLS b
 	return transport
 }
 
-func shouldResetOnTransportError(ctx context.Context, err error) bool {
-	if err == nil {
-		return false
+func (d *Downloader) clientForContext(ctx context.Context) *http.Client {
+	if ctx.Value(nativeCoverNetworkKey{}) == true && d.coverClient != nil {
+		return d.coverClient
 	}
-	if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
-		return false
+	if ctx.Value(BackgroundCatalogKey{}) == true && d.backgroundClient != nil {
+		return d.backgroundClient
 	}
-	return true
+	return d.client
+}
+
+func shouldInvalidateRoute(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() != context.Canceled && !errors.Is(err, context.Canceled)
+}
+
+func closeIdleOnTimeout(ctx context.Context, client *http.Client, err error) {
+	var timeout net.Error
+	if shouldInvalidateRoute(ctx, err) && errors.As(err, &timeout) && timeout.Timeout() {
+		client.CloseIdleConnections()
+	}
+}
+
+func resetTransport(transport http.RoundTripper) {
+	if resetter, ok := transport.(interface{ reset() }); ok {
+		resetter.reset()
+	} else if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 }
 
 func (engine *nativeEngine) resetNetwork() {
@@ -67,11 +86,14 @@ func (d *Downloader) resetNetwork() {
 	if d == nil {
 		return
 	}
+	d.browserCookies.reset()
 	if d.proxyRouter != nil {
 		d.proxyRouter.resetCache()
 	}
-	if d.client != nil {
-		d.client.CloseIdleConnections()
+	for _, client := range []*http.Client{d.client, d.coverClient, d.backgroundClient} {
+		if client != nil {
+			resetTransport(client.Transport)
+		}
 	}
 	d.directMu.Lock()
 	direct := d.direct
@@ -80,15 +102,4 @@ func (d *Downloader) resetNetwork() {
 		direct.CloseIdleConnections()
 	}
 	castClient.CloseIdleConnections()
-}
-
-func (d *Downloader) resetClientConnections(client *http.Client) {
-	if client == nil {
-		return
-	}
-	if browser, ok := client.Transport.(*huangguoBrowserTransport); ok {
-		browser.closeIdlePool()
-		return
-	}
-	client.CloseIdleConnections()
 }

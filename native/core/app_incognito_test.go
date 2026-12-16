@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type incognitoTestProvider struct {
@@ -138,6 +141,83 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	}
 }
 
+func TestNativeIncognitoClearCancelsOnlyMemoryRequests(t *testing.T) {
+	const public, private = "incognito-public-test", "incognito-private-test"
+	started, release := make(chan struct{}, 6), make(chan struct{})
+	wait := func(ctx context.Context) error {
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	}
+	for _, source := range []string{public, private} {
+		provider := &responseCacheTestProvider{descriptor: SourceDescriptor{ID: source, Adult: source == private}}
+		provider.detail = func(ctx context.Context, id string) (Drama, []Chapter, error) {
+			return Drama{ID: ProviderDramaID(source, id)}, []Chapter{{ID: "1"}}, wait(ctx)
+		}
+		provider.seasons = func(ctx context.Context, id string) ([]Season, error) {
+			return []Season{
+				{Number: 1, Drama: Drama{ID: ProviderDramaID(source, id)}},
+				{Number: 2, Drama: Drama{ID: ProviderDramaID(source, id+"-2")}},
+			}, wait(ctx)
+		}
+		registerResponseCacheProvider(t, provider)
+	}
+	engine := newResponseCacheEngine(t, nil)
+	engine.downloader.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if err := wait(request.Context()); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader("GIF89a-image")), Request: request}, nil
+	})}
+	engine.syncIncognito("adult", false)
+	publicResults, privateResults := make(chan error, 3), make(chan error, 3)
+	for source, results := range map[string]chan error{public: publicResults, private: privateResults} {
+		drama := responseCacheDrama(source, "1")
+		drama.Cover = "https://covers.test/" + source
+		for _, fetch := range []func() error{
+			func() error { _, err := engine.nativeDetail(t.Context(), drama); return err },
+			func() error { _, err := engine.nativeSeasons(t.Context(), drama); return err },
+			func() error { _, err := engine.loadCover(t.Context(), drama, false); return err },
+		} {
+			go func() { results <- fetch() }()
+		}
+	}
+	for range 6 {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("详情、多季或封面请求未启动")
+		}
+	}
+	engine.syncIncognito("adult", true)
+	for range 3 {
+		select {
+		case err := <-privateResults:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("无痕请求应被取消：%v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("无痕请求未取消")
+		}
+	}
+	close(release)
+	for range 3 {
+		select {
+		case err := <-publicResults:
+			if err != nil {
+				t.Fatalf("清理无痕数据误取消了正常请求：%v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("正常请求未完成")
+		}
+	}
+}
+
 type delayedCategoriesProvider struct {
 	Provider
 	started chan struct{}
@@ -199,9 +279,7 @@ func TestNativeIncognitoDropsCategoriesCompletedAfterLeaving(t *testing.T) {
 	if _, err := nativeDispatch(nativeInput{Action: "categories", Source: source, Incognito: "off"}); err != nil {
 		t.Fatal(err)
 	}
-	engine.mu.Lock()
-	err = engine.writeCatalogDiskLocked()
-	engine.mu.Unlock()
+	err = engine.writeCatalogDisk(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

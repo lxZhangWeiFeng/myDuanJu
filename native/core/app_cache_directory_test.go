@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -110,6 +112,100 @@ func TestCatalogFlushCoalescesAndRespectsModeAndClear(t *testing.T) {
 	})
 }
 
+type delayedCatalogTestProvider struct {
+	registryTestProvider
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *delayedCatalogTestProvider) CatalogPage(ctx context.Context, _ int, _ string) ([]Drama, bool, error) {
+	close(p.started)
+	select {
+	case <-p.release:
+		return []Drama{{ID: ProviderDramaID(p.descriptor.ID, "1"), Title: "清理前发起"}}, false, nil
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
+}
+
+func TestClearCacheInvalidatesCatalogAndRankingWrites(t *testing.T) {
+	source := "clear-catalog-test"
+	provider := &delayedCatalogTestProvider{
+		registryTestProvider: registryTestProvider{descriptor: SourceDescriptor{ID: source}},
+		started:              make(chan struct{}), release: make(chan struct{}),
+	}
+	Register(provider.Descriptor(), func(Host) Provider { return provider })
+	t.Cleanup(func() { Unregister(source) })
+	engine := newResponseCacheEngine(t, nil)
+	engine.catalogStates = map[string]nativeCatalogState{}
+
+	engine.rememberCategories(t.Context(), source, "1", []Category{{Name: "待写分类"}})
+	engine.mu.Lock()
+	catalog := engine.takeCatalogSnapshotLocked()
+	engine.scheduleCatalogFlushLocked()
+	engine.mu.Unlock()
+	rankings := &engine.downloader.rankings
+	rankings.mu.Lock()
+	ranking := engine.downloader.snapshotRankingCacheLocked()
+	rankings.mu.Unlock()
+	result := make(chan error, 1)
+	go func() {
+		_, err := engine.nativeCatalog(t.Context(), nativeInput{Source: source, Force: true})
+		result <- err
+	}()
+	select {
+	case <-provider.started:
+	case <-time.After(time.Second):
+		t.Fatal("剧库请求未启动")
+	}
+	if err := engine.clearCache(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.saveCatalogSnapshot(catalog); err != nil {
+		t.Fatal(err)
+	}
+	engine.downloader.writeRankingCache(ranking)
+	close(provider.release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"catalogs.json", "rankings.json"} {
+		if _, err := os.Stat(filepath.Join(engine.cacheDirectory, name)); !os.IsNotExist(err) {
+			t.Fatalf("清理前的写盘重建了 %s：%v", name, err)
+		}
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if len(engine.catalogs[source]) > 0 || engine.catalogFlush != nil {
+		t.Fatal("清理前启动的剧库请求重新填充了待写数据")
+	}
+}
+
+func TestSkippedCatalogSnapshotRetainsLatestWriteFailure(t *testing.T) {
+	engine := &nativeEngine{downloader: &Downloader{}, cacheDirectory: t.TempDir()}
+	path := filepath.Join(engine.cacheDirectory, "catalogs.json")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	engine.mu.Lock()
+	older := engine.takeCatalogSnapshotLocked()
+	newer := engine.takeCatalogSnapshotLocked()
+	engine.mu.Unlock()
+	latestErr := engine.saveCatalogSnapshot(newer)
+	if latestErr == nil {
+		t.Fatal("预期最新快照写盘失败")
+	}
+	if err := engine.saveCatalogSnapshot(older); err == nil || err.Error() != latestErr.Error() {
+		t.Fatalf("旧快照掩盖了最新错误：%v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.writeCatalogDisk(t.Context()); err != nil || engine.catalogSaveError != nil {
+		t.Fatalf("后续写入未清除失败状态：%v / %v", err, engine.catalogSaveError)
+	}
+}
+
 type statefulTestProvider struct {
 	Provider
 	state json.RawMessage
@@ -118,6 +214,37 @@ type statefulTestProvider struct {
 func (p *statefulTestProvider) Descriptor() SourceDescriptor            { return SourceDescriptor{ID: "hongguo"} }
 func (p *statefulTestProvider) CatalogState() json.RawMessage           { return p.state }
 func (p *statefulTestProvider) RestoreCatalogState(raw json.RawMessage) { p.state = raw }
+
+func TestProviderStatesSavedSnapshotAvoidsRewrite(t *testing.T) {
+	directory, cacheDirectory := t.TempDir(), t.TempDir()
+	engine := &nativeEngine{
+		directory: directory, cacheDirectory: cacheDirectory,
+		downloader:     &Downloader{},
+		providerStates: map[string]json.RawMessage{"state-test": json.RawMessage(`{"token":"value"}`)},
+	}
+	if err := engine.writeCatalogDisk(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expected := []byte(`{"state-test":{"token":"value"}}`)
+	if !bytes.Equal(engine.providerStatesSaved, expected) {
+		t.Fatalf("providerStatesSaved = %s, want %s", engine.providerStatesSaved, expected)
+	}
+	path := filepath.Join(directory, nativeProviderStatesFile)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.writeCatalogDisk(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("未变化的 provider-states.json 被重复原子替换")
+	}
+}
 
 func TestProviderStatesSurviveCacheRemoval(t *testing.T) {
 	directory, cache := t.TempDir(), t.TempDir()
@@ -145,7 +272,7 @@ func TestProviderStatesSurviveCacheRemoval(t *testing.T) {
 	}
 	provider.state = json.RawMessage(`{"deviceId":"2"}`)
 	engine.commitProviderStateLocked("hongguo")
-	if err := engine.writeCatalogDiskLocked(); err != nil {
+	if err := engine.writeCatalogDisk(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if body, _ := os.ReadFile(filepath.Join(cache, "catalogs.json")); strings.Contains(string(body), "deviceId") {

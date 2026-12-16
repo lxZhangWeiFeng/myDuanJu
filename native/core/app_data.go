@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 func nativeTreeSize(root string) int64 {
@@ -21,7 +22,7 @@ func nativeTreeSize(root string) int64 {
 	return total
 }
 
-func nativeClearDirectory(directory string) []string {
+func nativeClearDirectory(directory string, except ...string) []string {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -31,6 +32,9 @@ func nativeClearDirectory(directory string) []string {
 	}
 	var leftover []string
 	for _, entry := range entries {
+		if slices.Contains(except, entry.Name()) {
+			continue
+		}
 		path := filepath.Join(directory, entry.Name())
 		if err := os.RemoveAll(path); err != nil {
 			leftover = append(leftover, path+"："+err.Error())
@@ -39,14 +43,22 @@ func nativeClearDirectory(directory string) []string {
 	return leftover
 }
 
-func (cache *nativeCoverCache) clear() {
+func (cache *nativeCoverCache) clear() error {
+	cache.cancelPending()
+	cache.diskMu.Lock()
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	_ = os.RemoveAll(cache.directory)
-	cache.entries = map[string]nativeCoverEntry{}
+	cancels := cache.cancelPendingLocked()
+	clear(cache.entries)
 	cache.size = 0
-	cache.memory = map[string]nativeMemoryCover{}
+	clear(cache.memory)
 	cache.memorySize = 0
+	cache.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	err := os.RemoveAll(cache.directory)
+	cache.diskMu.Unlock()
+	return err
 }
 
 func (engine *nativeEngine) cacheBytes() int64 {
@@ -62,9 +74,20 @@ func (engine *nativeEngine) clearCache() error {
 	}
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
+	engine.catalogWriteMu.Lock()
+	defer engine.catalogWriteMu.Unlock()
+	engine.catalogClearEpoch++
 	engine.cancelCatalogFlushLocked()
-	engine.covers.clear()
-	if leftover := nativeClearDirectory(engine.cacheDirectory); len(leftover) > 0 {
+	engine.catalogWriteError = nil
+	engine.catalogSaveError = nil
+	if engine.downloader != nil {
+		unlockRankings := engine.downloader.rankings.beginDiskClear()
+		defer unlockRankings()
+	}
+	coverErr := engine.covers.clear()
+	engine.clearAllDramaCaches()
+	leftover := nativeClearDirectory(engine.cacheDirectory, filepath.Base(engine.covers.directory))
+	if coverErr != nil || len(leftover) > 0 {
 		return errors.New("部分缓存正在使用，未能全部清理")
 	}
 	return nil
@@ -85,6 +108,16 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	}
 	engine.cancelCatalogFlushLocked()
 	engine.catalogClosed = true
+	engine.catalogVersion++
+	engine.catalogSaveVersion = engine.catalogVersion
+	engine.providerSaveVersion = engine.catalogVersion
+	engine.catalogWriteMu.Lock()
+	engine.catalogDiskClosed = true
+	if engine.catalogVersion > engine.catalogWriteAttempt {
+		engine.catalogWriteAttempt = engine.catalogVersion
+	}
+	engine.catalogWriteMu.Unlock()
+	engine.clearAllDramaCaches()
 	manager.moving = true
 	for _, cancel := range manager.active {
 		cancel()

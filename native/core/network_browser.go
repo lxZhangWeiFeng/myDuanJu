@@ -10,8 +10,10 @@ import (
 	"sync"
 
 	fhttp "github.com/bogdanfinn/fhttp"
+	"github.com/bogdanfinn/fhttp/cookiejar"
 	tlsclient "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
+	"golang.org/x/net/publicsuffix"
 )
 
 const huangguoBrowserProfile = "Chrome 150"
@@ -21,21 +23,48 @@ type browserHTTPClient interface {
 	CloseIdleConnections()
 }
 
+type browserCookieJarPool struct {
+	mu   sync.Mutex
+	jars map[string]fhttp.CookieJar
+}
+
+func (pool *browserCookieJarPool) jar(source string) fhttp.CookieJar {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.jars == nil {
+		pool.jars = map[string]fhttp.CookieJar{}
+	}
+	source = canonicalProviderSource(source)
+	if jar := pool.jars[source]; jar != nil {
+		return jar
+	}
+	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	pool.jars[source] = jar
+	return jar
+}
+
+func (pool *browserCookieJarPool) reset() {
+	pool.mu.Lock()
+	pool.jars = map[string]fhttp.CookieJar{}
+	pool.mu.Unlock()
+}
+
 type huangguoBrowserTransport struct {
 	base      http.RoundTripper
 	router    *proxyRouter
 	baseURL   func(string) string
+	cookies   *browserCookieJarPool
 	insecure  bool
 	record    func(diagnosticEvent)
 	mu        sync.Mutex
 	clients   map[string]browserHTTPClient
-	newClient func(string) (browserHTTPClient, error)
+	newClient func(string, string) (browserHTTPClient, error)
 }
 
 func newHuangguoBrowserTransport(base http.RoundTripper, downloader *Downloader) *huangguoBrowserTransport {
 	transport := &huangguoBrowserTransport{
 		base: base, router: downloader.proxyRouter, baseURL: downloader.providerBaseURL,
-		insecure: downloader.cfg.InsecureTLS, record: downloader.recordDiagnostic,
+		cookies: &downloader.browserCookies, insecure: downloader.cfg.InsecureTLS, record: downloader.recordDiagnostic,
 		clients: make(map[string]browserHTTPClient),
 	}
 	transport.newClient = transport.createClient
@@ -70,7 +99,7 @@ func (transport *huangguoBrowserTransport) source(address *url.URL) string {
 	return ""
 }
 
-func (transport *huangguoBrowserTransport) createClient(proxy string) (browserHTTPClient, error) {
+func (transport *huangguoBrowserTransport) createClient(proxy, source string) (browserHTTPClient, error) {
 	idleTimeout := coreIdleConnTimeout
 	dialer := net.Dialer{Timeout: coreDialTimeout, KeepAlive: coreDialKeepAlive}
 	options := []tlsclient.HttpClientOption{
@@ -79,7 +108,7 @@ func (transport *huangguoBrowserTransport) createClient(proxy string) (browserHT
 		tlsclient.WithDisableHttp3(),
 		tlsclient.WithNotFollowRedirects(),
 		tlsclient.WithTimeoutSeconds(30),
-		tlsclient.WithCookieJar(tlsclient.NewCookieJar()),
+		tlsclient.WithCookieJar(transport.cookies.jar(source)),
 		tlsclient.WithTransportOptions(&tlsclient.TransportOptions{
 			IdleConnTimeout: &idleTimeout, MaxIdleConns: 8, MaxIdleConnsPerHost: 4,
 			MaxResponseHeaderBytes: 1 << 20,
@@ -107,11 +136,12 @@ func (transport *huangguoBrowserTransport) client(request *http.Request) (browse
 	if proxy != nil {
 		proxyURL = proxy.String()
 	}
-	key := request.URL.Scheme + "://" + strings.ToLower(request.URL.Host) + "|" + proxyURL
+	source := transport.source(request.URL)
+	key := source + "|" + request.URL.Scheme + "://" + strings.ToLower(request.URL.Host) + "|" + proxyURL
 	if client := transport.clients[key]; client != nil {
 		return client, nil
 	}
-	client, err := transport.newClient(proxyURL)
+	client, err := transport.newClient(proxyURL, source)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +227,7 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 		if response != nil && response.Body != nil {
 			response.Body.Close()
 		}
-		if shouldResetOnTransportError(request.Context(), err) {
+		if shouldInvalidateRoute(request.Context(), err) {
 			client.CloseIdleConnections()
 		}
 		return nil, PublicError(err)
@@ -215,12 +245,8 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 			DidResume: state.DidResume, CipherSuite: state.CipherSuite, NegotiatedProtocol: state.NegotiatedProtocol,
 			ServerName: state.ServerName, PeerCertificates: state.PeerCertificates, VerifiedChains: state.VerifiedChains}
 	}
-	if transport.record != nil {
-		level := "info"
-		if result.StatusCode >= 400 || strings.EqualFold(result.Header.Get("Cf-Mitigated"), "challenge") {
-			level = "warning"
-		}
-		transport.record(diagnosticEvent{Event: "network.browser_request", Level: level, Source: transport.source(request.URL),
+	if transport.record != nil && (result.StatusCode >= 400 || strings.EqualFold(result.Header.Get("Cf-Mitigated"), "challenge")) {
+		transport.record(diagnosticEvent{Event: "network.browser_request", Level: "warning", Source: transport.source(request.URL),
 			Host: request.URL.Hostname(), HTTPStatus: result.StatusCode, Client: huangguoBrowserProfile,
 			Protocol: result.Proto, CFRay: Truncate(result.Header.Get("Cf-Ray"), 128),
 			ResponseType: Truncate(result.Header.Get("Content-Type"), 128), Message: "浏览器指纹请求完成"})
@@ -228,7 +254,7 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 	return result, nil
 }
 
-func (transport *huangguoBrowserTransport) closeIdlePool() {
+func (transport *huangguoBrowserTransport) CloseIdleConnections() {
 	transport.mu.Lock()
 	clients := make([]browserHTTPClient, 0, len(transport.clients))
 	for _, client := range transport.clients {
@@ -243,14 +269,13 @@ func (transport *huangguoBrowserTransport) closeIdlePool() {
 	}
 }
 
-func (transport *huangguoBrowserTransport) CloseIdleConnections() {
+func (transport *huangguoBrowserTransport) reset() {
 	transport.mu.Lock()
-	for key, client := range transport.clients {
-		client.CloseIdleConnections()
-		delete(transport.clients, key)
-	}
+	clients := transport.clients
+	transport.clients = make(map[string]browserHTTPClient)
 	transport.mu.Unlock()
-	if closer, ok := transport.base.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
+	for _, client := range clients {
+		client.CloseIdleConnections()
 	}
+	resetTransport(transport.base)
 }

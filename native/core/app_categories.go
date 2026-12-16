@@ -48,6 +48,7 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	if len(cached) > 1 && current && !force {
 		return cached, nil
 	}
+	ctx = engine.withCatalogEpoch(ctx)
 	categories, err := p.Categories(ctx, force)
 	all = append(all, categories...)
 	if errors.Is(err, ErrCategoriesIncomplete) {
@@ -67,7 +68,7 @@ func (engine *nativeEngine) rememberCategories(ctx context.Context, source, vers
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 	scope := engine.downloader.cacheScope(ctx, source)
-	if scope == nativeCacheSkip {
+	if scope == nativeCacheSkip || !engine.catalogSaveAllowedLocked(ctx) {
 		return
 	}
 	if engine.categoryOptions == nil {

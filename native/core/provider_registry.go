@@ -380,6 +380,13 @@ func (d *Downloader) provider(source string) (Provider, bool) {
 	return p, true
 }
 
+func (d *Downloader) providerRevision(source string) uint64 {
+	source = canonicalProviderSource(source)
+	providerRegistry.RLock()
+	defer providerRegistry.RUnlock()
+	return providerRegistry.revisions[source]
+}
+
 func ProviderDramaID(source, sourceID string) string {
 	return source + ":" + strings.TrimSpace(sourceID)
 }

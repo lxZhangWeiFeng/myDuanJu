@@ -14,19 +14,27 @@ func (engine *nativeEngine) sourceDevices(ctx context.Context, source string, re
 	if !ok {
 		return map[string]any{"ready": true}, nil
 	}
+	if register {
+		ctx = engine.withCatalogEpoch(ctx)
+	}
 	ready, err := devices.Devices(ctx, register)
 	if err != nil {
 		return nil, err
 	}
 	if register {
 		engine.mu.Lock()
-		defer engine.mu.Unlock()
 		scope := engine.downloader.cacheScope(ctx, source)
-		if scope != nativeCacheSkip {
+		if scope != nativeCacheSkip && engine.catalogSaveAllowedLocked(ctx) {
 			engine.commitProviderStateLocked(source)
 			if scope == nativeCacheMemory {
 				engine.markIncognitoSourceLocked(source)
-			} else if err := engine.writeCatalogDiskLocked(); err != nil {
+				engine.mu.Unlock()
+				return map[string]any{"ready": ready}, nil
+			}
+		}
+		engine.mu.Unlock()
+		if scope == nativeCacheDisk {
+			if err := engine.writeCatalogDisk(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -43,5 +51,9 @@ func (engine *nativeEngine) sourceAccount(ctx context.Context, source, command s
 	if !ok {
 		return nil, errNativeBuildSource
 	}
-	return account.Account(ctx, command, payload)
+	result, err := account.Account(ctx, command, payload)
+	if err == nil && command != "" && command != "status" && command != "captcha" {
+		engine.clearDramaCaches(canonicalProviderSource(source))
+	}
+	return result, err
 }

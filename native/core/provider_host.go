@@ -82,9 +82,7 @@ func (d *Downloader) ResolveRedirect(ctx context.Context, raw string) (string, e
 			if response != nil && response.Body != nil {
 				response.Body.Close()
 			}
-			if shouldResetOnTransportError(ctx, err) {
-				d.resetClientConnections(&client)
-			}
+			closeIdleOnTimeout(ctx, &client, err)
 			return "", err
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
@@ -219,7 +217,7 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		}
 		defer release()
 	}
-	base := d.client
+	base := d.clientForContext(ctx)
 	if input.Direct {
 		base = d.directClient()
 	}
@@ -258,16 +256,12 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	}
 	response, err := transport.Do(request)
 	if err != nil {
-		if shouldResetOnTransportError(ctx, err) {
-			d.resetClientConnections(base)
-		}
+		closeIdleOnTimeout(ctx, base, err)
 		return HTTPResponse{}, fmt.Errorf("%s连接失败：%w", input.Label, PublicError(err))
 	}
 	defer response.Body.Close()
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if readErr != nil && shouldResetOnTransportError(ctx, readErr) {
-		d.resetClientConnections(base)
-	}
+	closeIdleOnTimeout(ctx, base, readErr)
 	oversized := readErr != nil || int64(len(data)) > limit
 	blocked := catalogResponseBlockReason(response, data) != ""
 	result := HTTPResponse{Status: response.StatusCode, Header: response.Header.Clone(), Blocked: blocked, URL: request.URL.String()}

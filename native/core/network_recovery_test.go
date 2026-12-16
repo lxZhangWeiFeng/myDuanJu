@@ -275,6 +275,83 @@ func TestTransportTimeoutResetsIdlePoolWithoutAffectingCallerCancel(t *testing.T
 	}
 }
 
+func TestIdleRecoveryPreservesRoutesUntilNetworkReset(t *testing.T) {
+	engine, err := newNativeEngine(t.TempDir(), t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := engine.downloader
+	clients := []*http.Client{d.client, d.coverClient, d.backgroundClient}
+	const host = "media.example"
+	const address = "1.1.1.1"
+	sharedResolver := d.client.Transport.(*huangguoBrowserTransport).base.(*cdnTransport).resolver
+	seen := map[*cdnTransport]bool{}
+	for _, client := range clients {
+		cdn := client.Transport.(*huangguoBrowserTransport).base.(*cdnTransport)
+		if seen[cdn] {
+			t.Fatal("background and foreground clients share a CDN transport")
+		}
+		if cdn.resolver != sharedResolver {
+			t.Fatal("foreground, cover and background clients do not share the DNS cache")
+		}
+		seen[cdn] = true
+		seedResolverCache(cdn.resolver, host, "", address)
+		cdn.preferred[host] = cdnRoute{address: address, expires: time.Now().Add(time.Minute)}
+		pinned := cdn.pinnedTransport(host, nil, host, address)
+		client.CloseIdleConnections()
+		if cdn.preferred[host].address != address || len(cdn.resolver.cache) != 1 || cdn.pinnedTransport(host, nil, host, address) != pinned {
+			t.Fatal("idle connection recovery discarded a healthy route or DNS entry")
+		}
+	}
+	d.resetNetwork()
+	for cdn := range seen {
+		if len(cdn.preferred) != 0 || len(cdn.resolver.cache) != 0 || len(cdn.transports) != 0 {
+			t.Fatal("explicit reset left stale network state")
+		}
+	}
+}
+
+func TestBackgroundFailuresLeavePlaybackConnectionReusable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cover":
+			panic(http.ErrAbortHandler)
+		case "/segment":
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("truncated"))
+		default:
+			_, _ = w.Write([]byte(r.RemoteAddr))
+		}
+	}))
+	defer server.Close()
+	engine, err := newNativeEngine(t.TempDir(), t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(ctx context.Context) string {
+		t.Helper()
+		response, err := engine.downloader.Fetch(ctx, HTTPRequest{Method: http.MethodGet, URL: server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(response.Body)
+	}
+	mainConn := fetch(t.Context())
+	background := context.WithValue(t.Context(), BackgroundCatalogKey{}, true)
+	if fetch(background) == mainConn {
+		t.Fatal("background reused foreground connection")
+	}
+	if _, err := engine.covers.download(t.Context(), server.URL+"/cover", server.URL); err == nil {
+		t.Fatal("aborted cover request unexpectedly succeeded")
+	}
+	if _, err := engine.downloads.downloadFile(background, server.URL+"/segment", server.URL, t.TempDir()+"/segment", false, func(int64, int64) {}); err == nil {
+		t.Fatal("truncated download unexpectedly succeeded")
+	}
+	if got := fetch(t.Context()); got != mainConn {
+		t.Fatalf("playback connection changed from %s to %s", mainConn, got)
+	}
+}
+
 func TestCDNTransportInvalidatesPreferredRouteOnError(t *testing.T) {
 	closedListener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

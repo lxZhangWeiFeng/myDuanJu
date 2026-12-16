@@ -295,9 +295,9 @@ func TestCDNTransportFallbackHandlesTLSHandshakeFailures(t *testing.T) {
 	}()
 
 	cases := []struct {
-		name        string
-		hijackAddr  string
-		tlsTimeout  time.Duration
+		name       string
+		hijackAddr string
+		tlsTimeout time.Duration
 	}{
 		{name: "wrong_certificate", hijackAddr: wrongCertServer.Listener.Addr().String()},
 		{name: "non_tls_record_header", hijackAddr: plainHTTPServer.Listener.Addr().String()},
@@ -583,6 +583,45 @@ func TestCDNTransportFallbackSkipsIneligibleRequests(t *testing.T) {
 				t.Fatalf("DoH fallback unexpectedly dialed %d times", got)
 			}
 		})
+	}
+}
+
+func TestDNSResolverRacesValidatedAnswersAndCancelsSlowEndpoint(t *testing.T) {
+	resolver := newDNSResolver(newCoreTransport(nil, false))
+	resolver.endpoints = []string{"https://slow.example/resolve", "https://invalid.example/resolve", "https://fast.example/resolve"}
+	var hits atomic.Int32
+	stopped := make(chan struct{})
+	resolver.client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		query := request.URL.Query()
+		if query.Get("name") != "media.example" || query.Get("type") != "A" || query.Get("edns_client_subnet") != dnsAlternateSubnet {
+			return nil, errors.New("unexpected lookup parameters")
+		}
+		switch request.URL.Host {
+		case "slow.example":
+			<-request.Context().Done()
+			close(stopped)
+			return nil, request.Context().Err()
+		case "invalid.example":
+			return testHTTPResponse(request, 200, nil, `{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"},{"type":1,"data":"10.0.0.1"}]}`), nil
+		default:
+			return testHTTPResponse(request, 200, nil, `{"Status":0,"Answer":[{"type":1,"TTL":60,"data":"1.1.1.1"}]}`), nil
+		}
+	})
+	start := time.Now()
+	for range 2 {
+		entry, err := resolver.lookupEntry(t.Context(), "media.example", dnsAlternateSubnet)
+		if err != nil || len(entry.addresses) != 1 || entry.addresses[0] != "1.1.1.1" {
+			t.Fatalf("entry = %+v, err = %v", entry, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second || hits.Load() != 3 {
+		t.Fatalf("lookups took %v with %d requests", elapsed, hits.Load())
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("slow DoH request was not canceled")
 	}
 }
 

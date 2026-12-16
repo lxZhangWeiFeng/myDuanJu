@@ -50,6 +50,7 @@ func (engine *nativeEngine) cachedRecommendations(source, genre string) (nativeC
 }
 
 func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nativeInput) (nativeCatalogResult, error) {
+	ctx = engine.withCatalogEpoch(ctx)
 	source, genre := nativeActionSource(input), input.Category
 	recommender, err := engine.recommender(source)
 	if err != nil {
@@ -96,7 +97,6 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		return nativeCatalogResult{}, err
 	}
 	engine.mu.Lock()
-	defer engine.mu.Unlock()
 	if engine.recommendations == nil {
 		engine.recommendations = map[string]nativeRecommendationState{}
 	}
@@ -124,6 +124,7 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		}
 	}
 	if len(fresh) == 0 && page.HasMore {
+		engine.mu.Unlock()
 		return nativeCatalogResult{}, errors.New("暂时没有新的推荐，已保留上次位置；可重试或刷新推荐")
 	}
 	items := mergeNativeCatalog(previous, fresh)
@@ -136,7 +137,8 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 	state.HasMore = page.HasMore
 	result := nativeCatalogResult{Items: append([]LibraryDrama{}, items...), Page: state.Page, HasMore: state.HasMore, Fresh: true}
 	scope := engine.downloader.cacheScope(ctx, source)
-	if scope == nativeCacheSkip {
+	if scope == nativeCacheSkip || !engine.catalogSaveAllowedLocked(ctx) {
+		engine.mu.Unlock()
 		return result, nil
 	}
 	engine.recommendations[key] = state
@@ -146,9 +148,12 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 	engine.catalogStates[key] = nativeCatalogState{UpdatedAt: time.Now(), Page: state.Page, HasMore: state.HasMore}
 	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)
+		engine.mu.Unlock()
 		return result, nil
 	}
-	if err := engine.writeCatalogDiskLocked(); err != nil {
+	snapshot := engine.takeCatalogSnapshotLocked()
+	engine.mu.Unlock()
+	if err := engine.saveCatalogSnapshot(snapshot); err != nil {
 		result.Fresh, result.Warning, result.saveError = false, err.Error(), err
 	}
 	return result, nil

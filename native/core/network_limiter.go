@@ -11,8 +11,15 @@ import (
 	"time"
 )
 
+type mirrorGroupKey struct{}
+
+type mirrorGroup struct {
+	hosts map[string]bool
+}
+
 type requestGate struct {
-	busy      bool
+	active    int
+	group     *mirrorGroup
 	lastStart time.Time
 }
 
@@ -110,6 +117,7 @@ func (limiter *requestLimiter) notifyLocked() {
 
 func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Request) (func(), error) {
 	background, _ := ctx.Value(BackgroundCatalogKey{}).(bool)
+	group, _ := ctx.Value(mirrorGroupKey{}).(*mirrorGroup)
 	host := strings.ToLower(request.URL.Hostname())
 	source := ProviderSourceForURL(request.URL.String())
 	if source == "" {
@@ -152,14 +160,19 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 		}
 		delay := time.Until(gate.lastStart.Add(limiter.interval))
 		if background {
-
 			if idleDelay := time.Until(limiter.lastForeground.Add(limiter.interval)); idleDelay > delay {
 				delay = idleDelay
 			}
 		}
-		lowPriorityReady := !background || limiter.foregroundWaiting == 0 && limiter.active == 0
-		if lowPriorityReady && !gate.busy && limiter.active < limiter.concurrency && delay <= 0 {
-			gate.busy = true
+		gateReady := gate.active == 0 || group != nil && gate.group == group && !group.hosts[host]
+		idle := limiter.active == 0 || group != nil && limiter.active == len(group.hosts)
+		lowPriorityReady := !background || limiter.foregroundWaiting == 0 && idle
+		if lowPriorityReady && gateReady && limiter.active < limiter.concurrency && delay <= 0 {
+			gate.active++
+			gate.group = group
+			if group != nil {
+				group.hosts[host] = true
+			}
 			gate.lastStart = time.Now()
 			limiter.active++
 			limiter.mu.Unlock()
@@ -187,7 +200,13 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 		once.Do(func() {
 			limiter.mu.Lock()
 			limiter.active--
-			gate.busy = false
+			gate.active--
+			if group != nil {
+				delete(group.hosts, host)
+			}
+			if gate.active == 0 {
+				gate.group = nil
+			}
 			if !background {
 				limiter.lastForeground = time.Now()
 			}
@@ -275,9 +294,16 @@ func (d *Downloader) doPreparedCatalogRequest(request *http.Request, timeout tim
 	if prepare != nil {
 		prepare(request)
 	}
-	client := d.client
 	if validator := redirectValidatorFromContext(request.Context()); validator != nil {
-		scoped := *d.client
+		if err := validator(request, nil); err != nil {
+			cancel()
+			release()
+			return nil, err
+		}
+	}
+	client := d.clientForContext(request.Context())
+	if validator := redirectValidatorFromContext(request.Context()); validator != nil {
+		scoped := *client
 		previousRedirect := scoped.CheckRedirect
 		scoped.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 			stripSensitiveCrossHostHeaders(next, via)
@@ -293,9 +319,7 @@ func (d *Downloader) doPreparedCatalogRequest(request *http.Request, timeout tim
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		if shouldResetOnTransportError(request.Context(), err) {
-			d.resetClientConnections(d.client)
-		}
+		closeIdleOnTimeout(request.Context(), client, err)
 		cancel()
 		release()
 		return nil, err

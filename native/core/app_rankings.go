@@ -47,13 +47,43 @@ func (d *Downloader) loadRankingCache() {
 	}
 }
 
-func (d *Downloader) writeRankingCacheLocked() {
+type rankingCacheSnapshot struct {
+	pages     map[string]RankingPage
+	incognito map[string]bool
+	version   uint64
+}
+
+func (d *Downloader) snapshotRankingCacheLocked() rankingCacheSnapshot {
+	cache := &d.rankings
+	pages := make(map[string]RankingPage, len(cache.pages))
+	for key, page := range cache.pages {
+		pages[key] = cloneRankingPageDeep(page)
+	}
+	incognito := make(map[string]bool, len(cache.incognito))
+	for key, value := range cache.incognito {
+		incognito[key] = value
+	}
+	cache.writeVersion++
+	return rankingCacheSnapshot{pages: pages, incognito: incognito, version: cache.writeVersion}
+}
+
+func (cache *rankingCache) beginDiskClear() func() {
+	cache.mu.Lock()
+	cache.writeMu.Lock()
+	cache.clearEpoch++
+	cache.writeVersion++
+	cache.writeAttempt = cache.writeVersion
+	cache.mu.Unlock()
+	return cache.writeMu.Unlock
+}
+
+func (d *Downloader) writeRankingCache(snapshot rankingCacheSnapshot) {
 	if d.cfg.cacheDir == "" {
 		return
 	}
-	filtered := make(map[string]RankingPage, len(d.rankings.pages))
-	for key, page := range d.rankings.pages {
-		if d.rankings.incognito[key] {
+	filtered := make(map[string]RankingPage, len(snapshot.pages))
+	for key, page := range snapshot.pages {
+		if snapshot.incognito[key] {
 			continue
 		}
 		if board, found := findRankingBoard(page.BoardID); found && d.isIncognito(board.Source) {
@@ -61,10 +91,16 @@ func (d *Downloader) writeRankingCacheLocked() {
 		}
 		filtered[key] = page
 	}
-	body, err := json.Marshal(filtered)
-	if err == nil && len(body) <= 8<<20 {
-		_ = writeNativeCacheFile(filepath.Join(d.cfg.cacheDir, "rankings.json"), body)
+	cache := &d.rankings
+	cache.writeMu.Lock()
+	if snapshot.version >= cache.writeAttempt {
+		cache.writeAttempt = snapshot.version
+		body, err := json.Marshal(filtered)
+		if err == nil && len(body) <= 8<<20 {
+			_ = writeNativeCacheFileWithoutSync(filepath.Join(d.cfg.cacheDir, "rankings.json"), body)
+		}
 	}
+	cache.writeMu.Unlock()
 }
 
 func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput) (any, error) {

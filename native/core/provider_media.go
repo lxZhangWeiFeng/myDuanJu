@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -87,6 +88,24 @@ func (d *Downloader) providerURLCandidates(ctx context.Context, raw string) []st
 	return candidates
 }
 
+func uniqueProviderHostCandidates(candidates []string) []string {
+	unique := make([]string, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		parsed, err := url.Parse(candidate)
+		host := candidate
+		if err == nil && parsed.Hostname() != "" {
+			host = strings.ToLower(parsed.Hostname())
+		}
+		if seen[host] {
+			continue
+		}
+		seen[host] = true
+		unique = append(unique, candidate)
+	}
+	return unique
+}
+
 func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (ProviderMedia, error) {
 	chapter := task.Chapter
 	chapter.Source = canonicalProviderSource(chapter.Source)
@@ -122,120 +141,187 @@ func (d *Downloader) finishProviderMedia(ctx context.Context, media ProviderMedi
 	return media, nil
 }
 
+type providerStopRaceError struct {
+	err error
+}
+
+func (err providerStopRaceError) Error() string  { return err.err.Error() }
+func (err providerStopRaceError) Unwrap() error  { return err.err }
+func (err providerStopRaceError) StopRace() bool { return true }
+
+type providerTextResult struct {
+	body     []byte
+	response *http.Response
+	retry    bool
+}
+
 func (d *Downloader) fetchProviderRequest(ctx context.Context, rawURL, referer string, payload []byte) (string, error) {
-	retries := d.cfg.Retries
-	if retries <= 0 {
-		retries = 3
-	}
 	if referer == "" {
 		referer = rawURL
 	}
-	candidates := d.providerURLCandidates(ctx, rawURL)
-	var lastErr error
-	tried := 0
-	for _, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
-			return "", err
+	allCandidates := d.providerURLCandidates(ctx, rawURL)
+	candidates := uniqueProviderHostCandidates(allCandidates)
+	if len(candidates) == 0 {
+		return "", errors.New("没有可用的站源地址")
+	}
+	var result providerTextResult
+	var err error
+	var attempts atomic.Int32
+	fetchSequential := func(candidates []string, timeout time.Duration) (providerTextResult, error) {
+		var result providerTextResult
+		var err error
+		for _, candidate := range candidates {
+			if ctx.Err() != nil {
+				return providerTextResult{}, ctx.Err()
+			}
+			attempts.Add(1)
+			result, err = d.fetchProviderCandidate(ctx, candidate, rawURL, referer, payload, timeout)
+			if err == nil || !result.retry {
+				break
+			}
 		}
-		attempts := retries
-		if len(candidates) > 1 {
-			attempts = 1
+		return result, err
+	}
+	if payload != nil {
+		timeout := 5 * time.Second
+		if len(allCandidates) == 1 {
+			timeout = ProviderTimeout
 		}
-		for attempt := 1; attempt <= attempts; attempt++ {
-			tried++
-			if attempt > 1 {
+		result, err = fetchSequential(allCandidates, timeout)
+	} else if len(candidates) > 1 {
+		ctx = context.WithValue(ctx, mirrorGroupKey{}, &mirrorGroup{hosts: map[string]bool{}})
+		result, err = raceCandidates(ctx, len(candidates), 3, 650*time.Millisecond, func(ctx context.Context, index int) (providerTextResult, error) {
+			attempts.Add(1)
+			result, err := d.fetchProviderCandidate(ctx, candidates[index], rawURL, referer, nil, 5*time.Second)
+			if err != nil && !result.retry {
+				return result, providerStopRaceError{err: err}
+			}
+			return result, err
+		}, nil)
+		if err != nil && ctx.Err() == nil {
+			var stop providerStopRaceError
+			if !errors.As(err, &stop) {
+				raced := make(map[string]bool, len(candidates))
+				for _, candidate := range candidates {
+					raced[candidate] = true
+				}
+				fallback := make([]string, 0, len(allCandidates)-len(candidates))
+				for _, candidate := range allCandidates {
+					if !raced[candidate] {
+						fallback = append(fallback, candidate)
+					}
+				}
+				if len(fallback) > 0 {
+					result, err = fetchSequential(fallback, 5*time.Second)
+				}
+			} else {
+				err = stop.err
+			}
+			if err != nil {
+				name := "站源"
+				if descriptor, ok := registeredDescriptor(ProviderSourceForURL(rawURL)); ok && descriptor.Name != "" {
+					name = descriptor.Name
+				}
+				return "", fmt.Errorf("%s请求失败：已尝试 %d 个地址，最后错误：%w", name, attempts.Load(), err)
+			}
+		}
+	} else if len(allCandidates) > 1 {
+		result, err = fetchSequential(allCandidates, 5*time.Second)
+	} else {
+		retries := d.cfg.Retries
+		if retries <= 0 {
+			retries = 3
+		}
+		for attempt := range retries {
+			if attempt > 0 {
 				select {
-				case <-time.After(time.Duration(attempt) * time.Second):
+				case <-time.After(800 * time.Millisecond):
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
 			}
-			timeout := ProviderTimeout
-			if len(candidates) > 1 {
-				timeout = 5 * time.Second
+			attempts.Add(1)
+			result, err = d.fetchProviderCandidate(ctx, candidates[0], rawURL, referer, nil, ProviderTimeout)
+			if err == nil || !result.retry {
+				break
 			}
-			method, requestBody := http.MethodGet, io.Reader(nil)
-			if payload != nil {
-				method, requestBody = http.MethodPost, bytes.NewReader(payload)
-			}
-			req, err := http.NewRequestWithContext(ctx, method, candidate, requestBody)
-			if err != nil {
-				return "", err
-			}
-			if payload != nil {
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Accept", "application/json")
-			}
-			req.Header.Set("User-Agent", UserAgent)
-			if agent, ok := ctx.Value(providerTextUserAgentKey{}).(string); ok && agent != "" {
-				req.Header.Set("User-Agent", agent)
-			}
-			if ProviderSourceForURL(rawURL) != "" {
-				req.Header.Set("Referer", providerRefererForURL(candidate, referer))
-			} else {
-				req.Header.Set("Referer", referer)
-			}
-			req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-			if cookie, ok := ctx.Value(providerTextCookieKey{}).(string); ok && cookie != "" {
-				req.Header.Set("Cookie", cookie)
-			}
-			if noCache, _ := ctx.Value(providerTextNoCacheKey{}).(bool); noCache {
-				req.Header.Set("Cache-Control", "no-cache")
-			}
-			resp, err := d.doCatalogRequestWithTimeout(req, timeout)
-			if err != nil {
-				lastErr = err
-				var backoff *RequestBackoff
-				if errors.As(err, &backoff) {
-					break
-				}
-				continue
-			}
-			body, readErr := io.ReadAll(io.LimitReader(resp.Body, ProviderMaxBodyBytes+1))
-			closeErr := resp.Body.Close()
-			if readErr != nil {
-				if shouldResetOnTransportError(ctx, readErr) {
-					d.resetClientConnections(d.client)
-				}
-				lastErr = readErr
-				continue
-			}
-			if closeErr != nil {
-				lastErr = closeErr
-				continue
-			}
-			if len(body) > ProviderMaxBodyBytes {
-				lastErr = fmt.Errorf("response exceeds %d bytes", ProviderMaxBodyBytes)
-				continue
-			}
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 || catalogResponseBlockReason(resp, body) != "" {
-				lastErr = d.catalogResponseError(req, resp, body)
-				if catalogResponseBlockReason(resp, body) != "" || resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 {
-					break
-				}
-				continue
-			}
-			if source := ProviderSourceForURL(rawURL); source != "" {
-				effectiveURL := req.URL
-				if resp.Request != nil {
-					effectiveURL = resp.Request.URL
-				}
-				d.providerMu.Lock()
-				d.providerHosts[source] = effectiveURL.Scheme + "://" + effectiveURL.Host
-				d.providerMu.Unlock()
-			}
-			rememberPlaybackResponseURL(ctx, rawURL, resp)
-			return string(body), nil
 		}
 	}
-	if len(candidates) > 1 && lastErr != nil {
-		name := "站源"
-		if descriptor, ok := registeredDescriptor(ProviderSourceForURL(rawURL)); ok && descriptor.Name != "" {
-			name = descriptor.Name
-		}
-		return "", fmt.Errorf("%s请求失败：已尝试 %d 个域名，最后错误：%w", name, tried, lastErr)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
-	return "", lastErr
+	if err != nil {
+		return "", err
+	}
+	if source := ProviderSourceForURL(rawURL); source != "" {
+		effective := result.response.Request.URL
+		d.RememberSite(source, effective.Scheme+"://"+effective.Host)
+	}
+	rememberPlaybackResponseURL(ctx, rawURL, result.response)
+	return string(result.body), nil
+}
+
+func (d *Downloader) fetchProviderCandidate(ctx context.Context, candidate, rawURL, referer string, payload []byte, timeout time.Duration) (providerTextResult, error) {
+	method, requestBody := http.MethodGet, io.Reader(nil)
+	if payload != nil {
+		method, requestBody = http.MethodPost, bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, candidate, requestBody)
+	if err != nil {
+		return providerTextResult{}, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	if agent, ok := ctx.Value(providerTextUserAgentKey{}).(string); ok && agent != "" {
+		req.Header.Set("User-Agent", agent)
+	}
+	if ProviderSourceForURL(rawURL) != "" {
+		req.Header.Set("Referer", providerRefererForURL(candidate, referer))
+	} else {
+		req.Header.Set("Referer", referer)
+	}
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if cookie, ok := ctx.Value(providerTextCookieKey{}).(string); ok && cookie != "" {
+		provider := ProviderSourceForURL(rawURL)
+		targetProvider := ProviderSourceForURL(candidate)
+		origin, parseErr := url.Parse(rawURL)
+		sameOrigin := parseErr == nil && strings.EqualFold(origin.Scheme, req.URL.Scheme) && strings.EqualFold(origin.Host, req.URL.Host)
+		if provider != "" && targetProvider == provider || sameOrigin {
+			req.Header.Set("Cookie", cookie)
+		}
+	}
+	if noCache, _ := ctx.Value(providerTextNoCacheKey{}).(bool); noCache {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
+	resp, err := d.doCatalogRequestWithTimeout(req, timeout)
+	if err != nil {
+		var backoff *RequestBackoff
+		return providerTextResult{retry: !errors.As(err, &backoff)}, err
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, ProviderMaxBodyBytes+1))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		closeIdleOnTimeout(ctx, d.clientForContext(ctx), readErr)
+		return providerTextResult{retry: true}, readErr
+	}
+	if closeErr != nil {
+		return providerTextResult{retry: true}, closeErr
+	}
+	if len(body) > ProviderMaxBodyBytes {
+		return providerTextResult{retry: true}, fmt.Errorf("response exceeds %d bytes", ProviderMaxBodyBytes)
+	}
+	blocked := catalogResponseBlockReason(resp, body) != ""
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || blocked {
+		retry := !blocked && (resp.StatusCode < 400 || resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout)
+		return providerTextResult{retry: retry}, d.catalogResponseError(req, resp, body)
+	}
+	if resp.Request == nil || resp.Request.URL == nil {
+		resp.Request = req
+	}
+	return providerTextResult{body: body, response: resp}, nil
 }
 
 func RehostProviderURL(u *url.URL, mirror string) string {
