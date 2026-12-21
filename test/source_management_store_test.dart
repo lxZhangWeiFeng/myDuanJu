@@ -19,6 +19,7 @@ class _CountingFiles extends MemoryFiles {
 
 const _cinema = 'cinema';
 const _audio = 'audio';
+const _sourceSettingsLimit = 1000;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -151,6 +152,178 @@ void main() {
       expect(restored.sourceGroupOf(_cinema), isEmpty);
     },
   );
+
+  test('超过 100 个站源时可完整导出并恢复备份', () async {
+    final ids = List.generate(125, (index) => 'module-$index');
+    SourceSite.install([
+      ...SourceSite.allValues,
+      for (final id in ids) SourceSite(id, id, ''),
+    ]);
+    final store = await openStore();
+    final order = ids.reversed.toList();
+    final enabled = ids.take(4);
+    final disabled = ids.skip(4);
+    final switches = {
+      for (final id in enabled) id: true,
+      for (final id in disabled) id: false,
+    };
+
+    await store.setSourcesEnabledBatch(enabled, true);
+    await store.setSourcesEnabledBatch(disabled, false);
+    await store.setSourceOrder(order);
+    for (final id in ids) {
+      await store.setSourcePinned(id, true);
+      await store.setSourceGroup(id, '批量导入');
+    }
+
+    final raw = await store.exportBackup(modules: ids);
+    final backup = store.validateBackup(raw);
+    expect(backup['sourceSwitches'], switches);
+    expect(backup['sourceOrder'], order);
+    expect(backup['pinnedSources'], ids);
+    expect(backup['sourceGroups'], {for (final id in ids) id: '批量导入'});
+    expect(backup['modules'], ids);
+
+    final restored = await openStore();
+    await restored.importBackup(raw);
+    expect(restored.sourceOrder, order);
+    expect(restored.pinnedSources, ids.toSet());
+    expect(restored.takeRestoredModules(), ids);
+    for (final id in ids) {
+      expect(restored.sourceEnabled(id), switches[id], reason: id);
+      expect(restored.sourceGroupOf(id), '批量导入', reason: id);
+    }
+    expect(restored.sourceEnabled(_cinema), isTrue);
+  });
+
+  test('清洗历史站源开关时优先保留已知站源和禁用项', () async {
+    const offline = 'offline-module';
+    const removed = 'removed-module';
+    const invalid = '../bad';
+    SourceSite.install([
+      ...SourceSite.allValues,
+      const SourceSite(offline, '离线站源', '', available: false),
+      const SourceSite(invalid, '无效站源', ''),
+    ]);
+    final initial = await openStore();
+    final oldIds = List.generate(_sourceSettingsLimit + 2, (i) => 'old-$i');
+    const preferred = {
+      _cinema: true,
+      hongguoSourceId: false,
+      offline: true,
+      removed: false,
+    };
+    await initial.files.write('settings.json', {
+      'sourceSwitches': {
+        invalid: false,
+        for (final id in oldIds) id: true,
+        _audio: 'off',
+        ...preferred,
+      },
+    });
+    final store = await restartStore(initial);
+
+    final backup = store.validateBackup(await store.exportBackup());
+    expect(backup['sourceSwitches'], {
+      for (final id in oldIds.take(_sourceSettingsLimit - preferred.length))
+        id: true,
+      ...preferred,
+    });
+    await expectLater(
+      store.setSourcesEnabledBatch([_audio, invalid], false),
+      throwsStateError,
+    );
+    expect(store.sourceEnabled(_audio), isTrue);
+
+    await store.setSourceEnabled(_audio, false);
+    final saved = await store.files.read('settings.json') as Map;
+    expect(saved['sourceSwitches'], {
+      for (final id in oldIds.take(_sourceSettingsLimit - preferred.length - 1))
+        id: true,
+      ...preferred,
+      _audio: false,
+    });
+  });
+
+  test('站源顺序、置顶、分组和模块列表导出时限制条目数', () async {
+    final ids = List.generate(_sourceSettingsLimit + 1, (i) => 'module-$i');
+    final limited = ids.take(_sourceSettingsLimit).toList();
+    final overflowId = ids.last;
+    final initial = await openStore();
+    await initial.files.write('settings.json', {
+      'sourceOrder': ['../bad', false, ids.first, ...ids],
+      'pinnedSources': ['../bad', false, ids.first, ...ids],
+      'sourceGroups': {
+        '../bad': '无效分组',
+        'invalid-group': false,
+        for (final id in limited) id: '主力',
+        overflowId: '历史分组',
+      },
+    });
+    final store = await restartStore(initial);
+
+    final raw = await store.exportBackup(
+      modules: ['../bad', ids.first, ...ids],
+    );
+    final backup = store.validateBackup(raw);
+    expect(store.sourceOrder, limited);
+    expect(backup['sourceOrder'], limited);
+    expect(backup['pinnedSources'], limited);
+    expect(backup['sourceGroups'], {for (final id in limited) id: '主力'});
+    expect(backup['modules'], limited);
+    expect(store.sourceGroupOf(limited.last), '主力');
+    expect(store.sourceGroupOf(overflowId), isEmpty);
+    expect(store.customSourceGroupNames, ['主力']);
+
+    const extra = 'extra-module';
+    await expectLater(store.setSourcePinned(extra, true), throwsStateError);
+    await expectLater(
+      store.setSourceGroup(overflowId, '历史分组'),
+      throwsStateError,
+    );
+    await store.setSourcePinned(ids.first, false);
+    await store.setSourcePinned(extra, true);
+    await store.setSourceGroup(ids.first, '');
+    await store.setSourceGroup(overflowId, '历史分组');
+    await store.setSourceOrder(ids.reversed.toList());
+
+    final saved = await store.files.read('settings.json') as Map;
+    expect(store.sourceGroupOf(overflowId), '历史分组');
+    expect(saved['pinnedSources'], [...limited.skip(1), extra]);
+    expect(saved['sourceGroups'], {
+      for (final id in limited.skip(1)) id: '主力',
+      overflowId: '历史分组',
+    });
+    expect(saved['sourceOrder'], ids.reversed.take(_sourceSettingsLimit));
+  });
+
+  test('备份校验和导入拒绝超过 1000 条的站源配置', () async {
+    final store = await openStore();
+    final backup = store.validateBackup(await store.exportBackup());
+    final before = await store.files.dump();
+    final ids = List.generate(_sourceSettingsLimit + 1, (i) => 'module-$i');
+    final oversized = {
+      'sourceSwitches': {for (final id in ids) id: false},
+      'sourceOrder': ids,
+      'pinnedSources': ids,
+      'sourceGroups': {for (final id in ids) id: '主力'},
+      'modules': ids,
+    };
+    for (final entry in oversized.entries) {
+      final content = jsonEncode({...backup, entry.key: entry.value});
+      expect(
+        () => store.validateBackup(content),
+        throwsFormatException,
+        reason: entry.key,
+      );
+      await expectLater(
+        store.importBackup(content),
+        throwsFormatException,
+        reason: entry.key,
+      );
+      expect(await store.files.dump(), before, reason: entry.key);
+    }
+  });
 
   test('backup rejects malformed source metadata before writing', () async {
     final files = _CountingFiles();

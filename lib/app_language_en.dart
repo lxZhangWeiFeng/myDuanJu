@@ -706,6 +706,8 @@ const englishTexts = <String, String>{
   '无分组': 'Ungrouped',
   '新分组名称': 'New group name',
   '分组名称最多 {0} 个字符': 'Group names can be at most {0} characters',
+  '置顶站源最多 {0} 个': 'You can pin up to {0} sources',
+  '最多为 {0} 个站源设置分组': 'You can assign groups to up to {0} sources',
   '账号管理': 'Manage account',
   '更新模块': 'Update module',
   '卸载模块': 'Uninstall module',

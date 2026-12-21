@@ -20,6 +20,7 @@ import 'webdav_sync_data.dart';
 enum PhoneListLayout { threeColumns, twoColumns, cards }
 
 const sourceGroupNameLimit = 24;
+const _maxSourceSettings = 1000;
 
 String _sourceGroupName(Object? value) {
   final name = value is String ? value.trim() : '';
@@ -79,6 +80,38 @@ Map<String, Object?> _map(Object? value) =>
     value is Map ? Map<String, Object?>.from(value) : {};
 Iterable<Map<String, dynamic>> _rows(Object? value) =>
     _list(value).whereType<Map>().map(Map<String, dynamic>.from);
+
+Set<String> _limitedSourceIds(Iterable<String> ids) {
+  final limited = <String>{};
+  for (final id in ids) {
+    if (!validSourceId(id)) continue;
+    limited.add(id);
+    if (limited.length == _maxSourceSettings) break;
+  }
+  return limited;
+}
+
+Map<String, bool> _limitSourceSwitches(Map<String, bool> switches) {
+  if (switches.length <= _maxSourceSettings) return switches;
+  final knownDisabled = <MapEntry<String, bool>>[];
+  final knownEnabled = <MapEntry<String, bool>>[];
+  final otherDisabled = <MapEntry<String, bool>>[];
+  final otherEnabled = <MapEntry<String, bool>>[];
+  for (final entry in switches.entries) {
+    if (SourceSite.isKnown(entry.key)) {
+      (entry.value ? knownEnabled : knownDisabled).add(entry);
+    } else {
+      (entry.value ? otherEnabled : otherDisabled).add(entry);
+    }
+  }
+  return Map.fromEntries(
+    knownDisabled
+        .followedBy(knownEnabled)
+        .followedBy(otherDisabled)
+        .followedBy(otherEnabled)
+        .take(_maxSourceSettings),
+  );
+}
 
 bool _sameDrama(Drama a, Drama b) =>
     identical(a, b) ||
@@ -534,27 +567,37 @@ class LocalStore extends ChangeNotifier {
     _ => true,
   };
 
+  Map<String, bool> get _sourceSwitches => {
+    for (final entry in _map(_settings['sourceSwitches']).entries)
+      if (validSourceId(entry.key))
+        if (entry.value case final bool enabled) entry.key: enabled,
+  };
+
   Future<void> setSourceEnabled(String source, bool enabled) =>
       setSourcesEnabledBatch([source], enabled);
 
   Future<void> setSourcesEnabledBatch(Iterable<String> sources, bool enabled) {
     final ids = sources.toSet();
     return _editSourceSettings(() async {
-      if (ids.any((id) => !SourceSite.isAvailable(id))) {
+      if (ids.any((id) => !validSourceId(id) || !SourceSite.isAvailable(id))) {
         throw StateError(tr('站源无效'));
       }
-      final switches = _map(_settings['sourceSwitches']);
+      final switches = _sourceSwitches;
       if (ids.every((id) => switches[id] == enabled)) return;
-      for (final id in ids) {
-        switches[id] = enabled;
-      }
-      await _saveSettings({..._settings, 'sourceSwitches': switches});
+      final updated = {
+        for (final id in ids) id: enabled,
+        for (final entry in switches.entries)
+          if (!ids.contains(entry.key)) entry.key: entry.value,
+      };
+      await _saveSettings({
+        ..._settings,
+        'sourceSwitches': _limitSourceSwitches(updated),
+      });
     });
   }
 
-  Set<String> get pinnedSources => _list(
-    _settings['pinnedSources'],
-  ).whereType<String>().where(validSourceId).toSet();
+  Set<String> get pinnedSources =>
+      _limitedSourceIds(_list(_settings['pinnedSources']).whereType<String>());
 
   bool isSourcePinned(String source) => pinnedSources.contains(source);
 
@@ -564,22 +607,26 @@ class LocalStore extends ChangeNotifier {
         final ids = pinnedSources;
         final changed = pinned ? ids.add(source) : ids.remove(source);
         if (!changed) return;
+        if (ids.length > _maxSourceSettings) {
+          throw StateError(tr('置顶站源最多 {0} 个', [_maxSourceSettings]));
+        }
         await _saveSettings({..._settings, 'pinnedSources': ids.toList()});
       });
 
-  Map<String, String> get _sourceGroups => {
-    for (final entry in _map(_settings['sourceGroups']).entries)
-      if (validSourceId(entry.key))
-        if (_sourceGroupName(entry.value) case final name when name.isNotEmpty)
-          entry.key: name,
-  };
+  Map<String, String> get _sourceGroups {
+    final groups = <String, String>{};
+    for (final entry in _map(_settings['sourceGroups']).entries) {
+      if (!validSourceId(entry.key)) continue;
+      final name = _sourceGroupName(entry.value);
+      if (name.isEmpty) continue;
+      groups[entry.key] = name;
+      if (groups.length == _maxSourceSettings) break;
+    }
+    return groups;
+  }
 
-  String sourceGroupOf(String source) => switch (_settings['sourceGroups']) {
-    final Map groups when validSourceId(source) => _sourceGroupName(
-      groups[source],
-    ),
-    _ => '',
-  };
+  String sourceGroupOf(String source) =>
+      validSourceId(source) ? (_sourceGroups[source] ?? '') : '';
 
   List<String> get customSourceGroupNames =>
       _sourceGroups.values.toSet().toList()..sort();
@@ -598,18 +645,25 @@ class LocalStore extends ChangeNotifier {
         } else {
           groups[source] = name;
         }
+        if (groups.length > _maxSourceSettings) {
+          throw StateError(tr('最多为 {0} 个站源设置分组', [_maxSourceSettings]));
+        }
         await _saveSettings({..._settings, 'sourceGroups': groups});
       });
 
   List<String> get sourceOrder =>
-      _list(_settings['sourceOrder']).whereType<String>().toList();
+      _limitedSourceIds(_list(_settings['sourceOrder']).whereType<String>())
+          .toList();
 
   Future<void> setSourceOrder(List<String> order) {
     if (order.any((id) => !validSourceId(id))) {
       return Future.error(StateError(tr('站源无效')));
     }
     return _editSourceSettings(() async {
-      final merged = {...order, ...sourceOrder}.take(100).toList();
+      final merged = {
+        ...order,
+        ...sourceOrder,
+      }.take(_maxSourceSettings).toList();
       await _saveSettings({..._settings, 'sourceOrder': merged});
     });
   }
@@ -1786,11 +1840,11 @@ class LocalStore extends ChangeNotifier {
       'phoneListLayout': phoneListLayout.name,
       'blurCoversLaunch': blurCoversLaunch,
       'forceLogin': forceLogin,
-      'sourceSwitches': _map(_settings['sourceSwitches']),
+      'sourceSwitches': _limitSourceSwitches(_sourceSwitches),
       'sourceOrder': sourceOrder,
       'pinnedSources': pinnedSources.toList(),
       'sourceGroups': _sourceGroups,
-      'modules': modules.where(validSourceId).toSet().toList(),
+      'modules': _limitedSourceIds(modules).toList(),
       'libraries': libraries,
     });
     if (utf8.encode(content).length > 8 * 1024 * 1024) {
@@ -1842,7 +1896,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceSwitches'] case final Object switches) {
       if (switches is! Map ||
-          switches.length > 100 ||
+          switches.length > _maxSourceSettings ||
           switches.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -1854,7 +1908,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceOrder'] case final Object order) {
       if (order is! List ||
-          order.length > 100 ||
+          order.length > _maxSourceSettings ||
           order.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源顺序无效'));
       }
@@ -1862,6 +1916,7 @@ class LocalStore extends ChangeNotifier {
     if (data.containsKey('pinnedSources')) {
       final pins = data['pinnedSources'];
       if (pins is! List ||
+          pins.length > _maxSourceSettings ||
           pins.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源设置无效'));
       }
@@ -1869,6 +1924,7 @@ class LocalStore extends ChangeNotifier {
     if (data.containsKey('sourceGroups')) {
       final groups = data['sourceGroups'];
       if (groups is! Map ||
+          groups.length > _maxSourceSettings ||
           groups.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -1880,7 +1936,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['modules'] case final Object modules) {
       if (modules is! List ||
-          modules.length > 100 ||
+          modules.length > _maxSourceSettings ||
           modules.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份模块列表无效'));
       }
