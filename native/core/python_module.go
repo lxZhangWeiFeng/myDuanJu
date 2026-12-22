@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,8 +29,95 @@ func pythonScriptVersion(script []byte) string {
 	return fmt.Sprintf("1.0.0+%x", sha256.Sum256(script))[:18]
 }
 
+var pythonURLPattern = regexp.MustCompile(`(?i)\b(https?://(?:\[[a-f0-9:.]+\]|[a-z0-9][a-z0-9.-]*)(?::[0-9]{1,5})?)(?:[/?#"'\\\s<>]|$)`)
+
+var pythonGlobalIPv6 = netip.MustParsePrefix("2000::/3")
+var pythonReservedNetworks = []netip.Prefix{
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+func pythonPublicEndpoint(u *url.URL) string {
+	if u == nil || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	host, port := u.Hostname(), u.Port()
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || len(port) > 5 {
+			return ""
+		}
+		port = strconv.FormatUint(n, 10)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if validatePublicAddr(ip) != nil || ip.Is6() != strings.HasPrefix(u.Host, "[") || ip.Is6() && !pythonGlobalIPv6.Contains(ip) {
+			return ""
+		}
+		for _, prefix := range pythonReservedNetworks {
+			if prefix.Contains(ip) {
+				return ""
+			}
+		}
+		host = ip.String()
+	} else {
+		if strings.ContainsAny(u.Host, "[]") {
+			return ""
+		}
+		host, err = normalizeDynamicHost(host)
+		if err != nil {
+			return ""
+		}
+	}
+	if !isStandardPort(u.Scheme, port) {
+		return net.JoinHostPort(host, port)
+	}
+	return host
+}
+
+func pythonEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return pythonPublicEndpoint(u)
+}
+
+func extractPythonHosts(script []byte) []string {
+	var hosts []string
+	seen := make(map[string]bool)
+	code := strings.ReplaceAll(string(script), `\/`, "/")
+	for _, match := range pythonURLPattern.FindAllStringSubmatch(code, -1) {
+		endpoint := pythonEndpoint(match[1])
+		if endpoint != "" && !seen[endpoint] {
+			hosts = append(hosts, endpoint)
+			seen[endpoint] = true
+		}
+	}
+	return hosts
+}
+
+type pythonEndpointKey struct{}
+
+func (p *jsProvider) pythonRequestContext(ctx context.Context, u *url.URL) (context.Context, bool) {
+	endpoint := pythonPublicEndpoint(u)
+	if endpoint == "" || !slices.Contains(p.module.manifest.Hosts, endpoint) {
+		return ctx, false
+	}
+	return context.WithValue(withPublicNetworkOnly(ctx), pythonEndpointKey{}, endpoint), true
+}
+
+func declaredPythonIP(request *http.Request) bool {
+	endpoint, _ := request.Context().Value(pythonEndpointKey{}).(string)
+	if endpoint == "" || endpoint != pythonPublicEndpoint(request.URL) {
+		return false
+	}
+	_, err := netip.ParseAddr(request.URL.Hostname())
+	return err == nil
+}
+
 func pythonManifest(name string, script []byte, search bool) ModuleManifest {
-	return pythonMetadata(name, pythonScriptVersion(script), extractDiscoveredHosts(script, "text/plain", false), search)
+	return pythonMetadata(name, pythonScriptVersion(script), extractPythonHosts(script), search)
 }
 
 func pythonMetadata(name, version string, hosts []string, search bool) ModuleManifest {
@@ -63,7 +155,7 @@ func parsePythonManifest(saved ModuleManifest) (ModuleManifest, map[reflect.Type
 
 func verifyPythonScript(manifest ModuleManifest, code []byte) error {
 	if len(code) == 0 || len(code) > pythonScriptLimit || !utf8.Valid(code) || bytes.IndexByte(code, 0) != -1 ||
-		manifest.Version != pythonScriptVersion(code) || !slices.Equal(manifest.Hosts, extractDiscoveredHosts(code, "text/plain", false)) {
+		manifest.Version != pythonScriptVersion(code) || !slices.Equal(manifest.Hosts, extractPythonHosts(code)) {
 		return errPythonScript
 	}
 	return nil
@@ -148,18 +240,35 @@ func (engine *nativeEngine) preparePythonModule(ctx context.Context, file, filen
 }
 
 type pythonRequest struct {
-	URL       string            `json:"url"`
-	Method    string            `json:"method"`
-	Headers   map[string]string `json:"headers"`
-	Body      string            `json:"body"`
-	Timeout   int               `json:"timeout"`
-	Redirects bool              `json:"redirects"`
+	URL        string            `json:"url"`
+	Method     string            `json:"method"`
+	Headers    map[string]string `json:"headers"`
+	Body       string            `json:"body"`
+	BodyBase64 string            `json:"bodyBase64"`
+	Timeout    float64           `json:"timeout"`
+	Redirects  bool              `json:"redirects"`
 }
 
 func (p *jsProvider) pythonFetch(ctx context.Context, req pythonRequest) map[string]any {
 	u, err := url.Parse(req.URL)
-	if err != nil || !IsProviderHTTPMediaURL(req.URL) || !p.module.allowsStaticHost(u.Hostname()) || !isStandardPort(u.Scheme, u.Port()) || (req.Method != "GET" && req.Method != "POST") {
-		return map[string]any{"error": "站源未声明该公网域名或请求方式不受支持"}
+	ctx, allowed := p.pythonRequestContext(ctx, u)
+	if err != nil || !allowed {
+		return map[string]any{"error": "站源未声明该公网地址或端口"}
+	}
+	switch req.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete:
+	default:
+		return map[string]any{"error": "请求方式不受支持"}
+	}
+	body := moduleBody(req.Body)
+	if req.BodyBase64 != "" {
+		body, err = base64.StdEncoding.DecodeString(req.BodyBase64)
+		if err != nil || req.Body != "" {
+			return map[string]any{"error": "Python 请求体无效"}
+		}
+	}
+	if req.Timeout <= 0 {
+		req.Timeout = 1
 	}
 	headers := make(map[string]string)
 	for key, value := range req.Headers {
@@ -171,24 +280,37 @@ func (p *jsProvider) pythonFetch(ctx context.Context, req pythonRequest) map[str
 	}
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: req.Method, URL: req.URL,
-		Body: moduleBody(req.Body), Header: headers, PublicNetworkOnly: true,
-		Timeout: time.Duration(min(max(req.Timeout, 1), 30)) * time.Second, Limit: 2 << 20,
+		Body: body, Header: headers, PublicNetworkOnly: true,
+		Timeout: max(time.Millisecond, time.Duration(min(req.Timeout, 30)*float64(time.Second))), Limit: 2 << 20,
 		AnyStatus: true, NoRedirect: !req.Redirects, FollowRedirects: req.Redirects,
 		ValidateRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) >= 5 || next.URL.User != nil || !isStandardPort(next.URL.Scheme, next.URL.Port()) {
+			if next == nil || len(via) >= 5 {
 				return errors.New("Python 站源重定向无效")
 			}
-			return p.redirectValidator()(next, via)
+			ctx, ok := p.pythonRequestContext(next.Context(), next.URL)
+			if !ok {
+				return errors.New("Python 站源重定向地址未声明")
+			}
+			*next = *next.WithContext(ctx)
+			return nil
 		},
 	})
 	if err != nil {
-		return map[string]any{"error": err.Error()}
+		var timeout net.Error
+		return map[string]any{"error": err.Error(), "timeout": errors.As(err, &timeout) && timeout.Timeout()}
 	}
-	return map[string]any{"status": response.Status, "text": string(response.Body), "url": response.URL, "headers": response.Header}
+	reply := map[string]any{"status": response.Status, "url": response.URL, "headers": response.Header}
+	kind := strings.ToLower(http.Header(response.Header).Get("Content-Type"))
+	if !utf8.Valid(response.Body) || strings.HasPrefix(kind, "image/") || strings.HasPrefix(kind, "video/") || strings.HasPrefix(kind, "audio/") || strings.HasPrefix(kind, "application/octet-stream") {
+		reply["bodyBase64"] = base64.StdEncoding.EncodeToString(response.Body)
+	} else {
+		reply["text"] = string(response.Body)
+	}
+	return reply
 }
 
 func validateSpiderCover(drama *Drama) {
-	if cover, ok := drama.Cover.(string); !ok || extractDiscoveredHostFromURL("", cover, false) == "" {
+	if cover, ok := drama.Cover.(string); !ok || pythonEndpoint(cover) == "" {
 		drama.Cover = nil
 	}
 }
@@ -262,7 +384,7 @@ func (p *jsProvider) callSpider(ctx context.Context, method string, result any, 
 	}
 	switch value := result.(type) {
 	case *jsMedia:
-		if extractDiscoveredHostFromURL("", value.URL, false) == "" {
+		if pythonEndpoint(value.URL) == "" {
 			return errors.New("Python 站源未返回可直连的公网播放地址")
 		}
 	case *jsDetail:

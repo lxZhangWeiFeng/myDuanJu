@@ -341,44 +341,137 @@ def inspect_script(script):
     return {"name": title, "search": has_search(methods.get("searchContent"))}
 
 
+class RequestException(OSError):
+    def __init__(self, message, response=None):
+        super().__init__(message)
+        self.response = response
+
+
+class HTTPError(RequestException):
+    pass
+
+
+class Timeout(RequestException):
+    pass
+
+
+class ConnectionError(RequestException):
+    pass
+
+
+class Headers(dict):
+    def __getitem__(self, key):
+        return super().__getitem__(key.lower())
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key.lower(), str(value))
+
+    def __contains__(self, key):
+        return super().__contains__(key.lower())
+
+    def get(self, key, default=None):
+        return super().get(key.lower(), default)
+
+    def update(self, values):
+        for key, value in values.items():
+            self[key] = value
+
+    def setdefault(self, key, default=None):
+        return super().setdefault(key.lower(), default)
+
+
 class Response:
     def __init__(self, data):
         self.status_code = data["status"]
         self.url = data["url"]
-        self.headers = {key: ", ".join(values) for key, values in (data["headers"] or {}).items()}
-        self.text = data["text"]
-        self.content = self.text.encode()
+        self.headers = Headers()
+        for key, values in (data.get("headers") or {}).items():
+            self.headers[key] = ", ".join(values) if isinstance(values, list) else values
+        self.encoding = "utf-8"
+        for param in self.headers.get("Content-Type", "").split(";")[1:]:
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "charset" and value:
+                self.encoding = value.strip().strip('"\'')
+        self.content = base64.b64decode(data["bodyBase64"]) if "bodyBase64" in data else data["text"].encode()
         self.ok = self.status_code < 400
 
-    def json(self):
-        return json.loads(self.text)
+    @property
+    def text(self):
+        try:
+            return self.content.decode(self.encoding or "utf-8", "replace")
+        except LookupError:
+            return self.content.decode("utf-8", "replace")
+
+    def json(self, **kwargs):
+        return json.loads(self.text, **kwargs)
 
     def raise_for_status(self):
         if not self.ok:
-            raise OSError(f"HTTP {self.status_code}")
+            raise HTTPError(f"HTTP {self.status_code}", response=self)
+
+    def iter_content(self, chunk_size=1, decode_unicode=False):
+        content = self.text if decode_unicode else self.content
+        if chunk_size is None:
+            chunk_size = len(content) or 1
+        if chunk_size <= 0:
+            raise ValueError("分块长度须大于零")
+        for start in range(0, len(content), chunk_size):
+            yield content[start:start + chunk_size]
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
 
 class Session:
     def __init__(self):
-        self.headers = {}
+        self.headers = Headers()
+        self.cookies = {}
+        self.auth = None
 
-    def request(self, method, url, params=None, data=None, json=None, headers=None, timeout=12, allow_redirects=True):
+    def request(self, method, url, params=None, data=None, json=None, headers=None, timeout=12,
+                allow_redirects=True, verify=True, stream=False, proxies=None, cert=None, auth=None, cookies=None):
         import json as codec
         from urllib.parse import urlencode
-        merged = {**self.headers, **(headers or {})}
+        merged = Headers()
+        merged.update(self.headers)
+        merged.update(headers or {})
         if params:
-            url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
+            query = params if isinstance(params, str) else urlencode(params, doseq=True)
+            path, sep, fragment = url.partition("#")
+            url = path + ("&" if "?" in path else "?") + query + sep + fragment
+        if self.cookies or cookies:
+            pairs = [merged.get("Cookie", "")]
+            pairs.extend(f"{k}={v}" for k, v in {**self.cookies, **(cookies or {})}.items())
+            merged["Cookie"] = "; ".join(filter(None, pairs))
+        auth = auth or self.auth
+        if isinstance(auth, tuple) and len(auth) == 2:
+            merged["Authorization"] = "Basic " + encode64(f"{auth[0]}:{auth[1]}".encode())
+        if isinstance(timeout, (tuple, list)):
+            connect, read = timeout
+            timeout = (connect or 0) + (read or 0)
         if json is not None:
             data = codec.dumps(json)
             merged.setdefault("Content-Type", "application/json")
-        elif data is not None and not isinstance(data, str):
+        elif data is not None and not isinstance(data, (str, bytes, bytearray, memoryview)):
             data = urlencode(data, doseq=True)
             merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
-        send({"fetch": {"method": method.upper(), "url": url, "headers": merged, "body": data or "",
-                        "timeout": int(timeout), "redirects": bool(allow_redirects)}})
+        request = {"method": method.upper(), "url": url, "headers": merged,
+                   "timeout": float(timeout or 12), "redirects": bool(allow_redirects)}
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            request["bodyBase64"] = encode64(data)
+        else:
+            request["body"] = data or ""
+        send({"fetch": request})
         reply = codec.loads(input_stream.readline())
         if "error" in reply:
-            raise OSError(reply["error"])
+            error = Timeout if reply.get("timeout") else ConnectionError
+            raise error(reply["error"])
         return Response(reply)
 
     def get(self, url, params=None, **kwargs):
@@ -387,8 +480,36 @@ class Session:
     def post(self, url, data=None, json=None, **kwargs):
         return self.request("POST", url, data=data, json=json, **kwargs)
 
+    def head(self, url, **kwargs):
+        kwargs.setdefault("allow_redirects", False)
+        return self.request("HEAD", url, **kwargs)
+
+    def put(self, url, data=None, **kwargs):
+        return self.request("PUT", url, data=data, **kwargs)
+
+    def delete(self, url, **kwargs):
+        return self.request("DELETE", url, **kwargs)
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
 
 class BaseSpider:
+    def init(self, extend=""):
+        self.extend = extend
+
+    def getName(self):
+        return type(self).__name__
+
+    def proxyUrl(self, params=None, local=True):
+        return ""
+
     def fetch(self, url, **kwargs):
         return Session().get(url, **kwargs)
 
@@ -405,8 +526,14 @@ def load_spider(code):
     except OSError:
         tempfile.tempdir = "/tmp"
     requests = sys.modules["requests"] = type(sys)("requests")
-    requests.Session = Session
-    requests.get, requests.post = Session().get, Session().post
+    requests.Session, requests.Response = Session, Response
+    session = Session()
+    for name in ("request", "get", "post", "put", "head", "delete"):
+        setattr(requests, name, getattr(session, name))
+    exceptions = requests.exceptions = sys.modules["requests.exceptions"] = type(sys)("requests.exceptions")
+    for error in (RequestException, HTTPError, Timeout, ConnectionError):
+        setattr(exceptions, error.__name__, error)
+        setattr(requests, error.__name__, error)
     base = sys.modules["base"] = type(sys)("base")
     base.spider = sys.modules["base.spider"] = type(sys)("base.spider")
     base.spider.Spider = BaseSpider

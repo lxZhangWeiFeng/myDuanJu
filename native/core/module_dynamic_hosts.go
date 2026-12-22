@@ -819,7 +819,7 @@ func wrapPublicSafeProxy(proxy func(*http.Request) (*url.URL, error)) func(*http
 			return nil, err
 		}
 		if guard := publicNetworkState(request.Context()); guard != nil && proxyURL != nil {
-			if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil {
+			if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil && !declaredPythonIP(request) {
 				return nil, hostErr
 			}
 			guard.allowProxy(proxyDialAddress(proxyURL))
