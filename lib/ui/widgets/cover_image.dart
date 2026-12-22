@@ -183,6 +183,8 @@ class DramaCover extends StatelessWidget {
     required this.drama,
     this.radius = 12,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+    this.measureAspect = false,
     this.smartFill = false,
     this.details = true,
     this.rank,
@@ -195,6 +197,8 @@ class DramaCover extends StatelessWidget {
   final Drama drama;
   final double radius;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
+  final bool measureAspect;
   final bool smartFill;
   final bool details;
   final bool exploreBlur;
@@ -242,6 +246,8 @@ class DramaCover extends StatelessWidget {
               repository: AppScope.of(context).repository,
               placeholder: placeholder,
               fit: fit,
+              alignment: alignment,
+              measureAspect: measureAspect,
               smartFill: smartFill,
               fullResolution: fullResolution,
               adaptiveDecode: adaptiveDecode,
@@ -424,6 +430,8 @@ class CoverImage extends StatefulWidget {
     required this.repository,
     required this.placeholder,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+    this.measureAspect = false,
     this.retryable = true,
     this.smartFill = false,
     this.fullResolution = false,
@@ -433,6 +441,8 @@ class CoverImage extends StatefulWidget {
   final AppRepository repository;
   final Widget placeholder;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
+  final bool measureAspect;
   final bool retryable;
   final bool smartFill;
   final bool fullResolution;
@@ -497,6 +507,7 @@ class _CoverImageState extends State<CoverImage> {
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.smartFill != widget.smartFill ||
+        oldWidget.measureAspect != widget.measureAspect ||
         oldWidget.fullResolution != widget.fullResolution ||
         oldWidget.adaptiveDecode != widget.adaptiveDecode) {
       _clearMeasure();
@@ -714,12 +725,13 @@ class _CoverImageState extends State<CoverImage> {
   }
 
   Widget _renderImage(CoverAsset asset, ImageProvider provider, Size size) {
-    if (widget.smartFill || widget.fullResolution) {
+    if (widget.measureAspect || widget.smartFill || widget.fullResolution) {
       _measureProvider(provider, asset);
     }
     Widget foreground(BoxFit fit) => Image(
       image: provider,
       fit: fit,
+      alignment: widget.alignment,
       excludeFromSemantics: true,
       frameBuilder: fadeInFrameBuilder,
       errorBuilder: (_, _, _) => _failure(provider),

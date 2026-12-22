@@ -65,8 +65,9 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	ctx := context.Background()
-	entries, mirror, err := engine.moduleIndex(ctx)
-	if err != nil || mirror != 1 || len(entries) != 3 || entries[0].ID != "jsexample" || entries[1].ID != "renamed" || entries[2].ID != "tampered" {
+	indexState, err := engine.repositoryIndex(ctx, officialModuleRepository(), false)
+	entries := indexState.items
+	if err != nil || indexState.mirror != 1 || len(entries) != 3 || entries[0].ID != "jsexample" || entries[1].ID != "renamed" || entries[2].ID != "tampered" {
 		t.Fatalf("index = %+v, %v", entries, err)
 	}
 	info, err := engine.prepareModule(ctx, "", "", "jsexample", false)
@@ -93,7 +94,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		"jsexample/" + moduleEntry:    {Data: files[moduleEntry]},
 	}
 	t.Cleanup(func() { bundledModules = previous })
-	store, err := engine.moduleStore(ctx)
+	store, err := engine.moduleStore(ctx, moduleIndexOptions{})
 	items, _ := store["items"].([]moduleIndexEntry)
 	if err != nil || len(items) != 4 || !items[0].Bundled || items[0].Version != "0.9.0" || items[1].Bundled || items[1].ID != "jsexample" {
 		t.Fatalf("store with bundled and indexed copies = %+v, %v", items, err)
@@ -154,7 +155,7 @@ func TestModuleIndexDisabledSkipsOnlineRepository(t *testing.T) {
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	ctx := context.Background()
 
-	store, err := engine.moduleStore(ctx)
+	store, err := engine.moduleStore(ctx, moduleIndexOptions{})
 	if err != nil {
 		t.Fatalf("moduleStore error = %v", err)
 	}

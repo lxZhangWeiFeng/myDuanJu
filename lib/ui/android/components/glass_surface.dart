@@ -71,7 +71,9 @@ class GlassSurface extends StatelessWidget {
     );
   }
 
-  Widget _surface(
+  Color _shade(Color color) => color.withValues(alpha: color.a * strength);
+
+  Widget _background(
     BuildContext context,
     AndroidDesignExtension design,
     GlassTier tier,
@@ -79,7 +81,6 @@ class GlassSurface extends StatelessWidget {
     final solid = tier == GlassTier.accessibleSolid;
     final frosted =
         !playerStyle && !solid && design.glassStyle == GlassStyle.frosted;
-    final radius = borderRadius.resolve(Directionality.maybeOf(context));
     final fill = playerStyle
         ? solid
               ? const Color(0xFF10131A)
@@ -89,19 +90,6 @@ class GlassSurface extends StatelessWidget {
             GlassTier.tintedGlass => design.glassFillStrong,
             GlassTier.accessibleSolid => design.surfaceCard,
           };
-    final rimTop = playerStyle
-        ? solid
-              ? const Color(0xFFB8C0D0)
-              : design.playerGlassRim
-        : solid
-        ? design.textSecondary
-        : design.glassRimTop;
-    final rimBottom = solid
-        ? rimTop
-        : playerStyle
-        ? rimTop.withValues(alpha: rimTop.a * 0.26)
-        : design.glassRimBottom;
-    Color shade(Color color) => color.withValues(alpha: color.a * strength);
     final sheen = Color.alphaBlend(
       Color(
         playerStyle
@@ -121,7 +109,7 @@ class GlassSurface extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 stops: [0, frosted ? .85 : .55],
-                colors: [shade(sheen), shade(fill)],
+                colors: [_shade(sheen), _shade(fill)],
               ),
       ),
     );
@@ -136,9 +124,9 @@ class GlassSurface extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                shade(const Color(0x10FFFFFF)),
+                _shade(const Color(0x10FFFFFF)),
                 Colors.transparent,
-                shade(const Color(0x0C9CAECB)),
+                _shade(const Color(0x0C9CAECB)),
               ],
             ),
           ),
@@ -149,16 +137,43 @@ class GlassSurface extends StatelessWidget {
     final sigma =
         (frosted ? math.max(blurSigma ?? 28.0, 26.0) : blurSigma ?? 15.0) *
         strength;
-    if (!playerStyle && tier == GlassTier.fullFrost && sigma > 0) {
+    if (!playerStyle && tier == GlassTier.fullFrost && sigma >= 0.5) {
       final filter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
-      background = backdropKey == null && BackdropGroup.of(context) != null
+      final blur = backdropKey == null && BackdropGroup.of(context) != null
           ? BackdropFilter.grouped(filter: filter, child: background)
           : BackdropFilter(
               backdropGroupKey: backdropKey,
               filter: filter,
               child: background,
             );
+      return RepaintBoundary(child: ClipRect(child: blur));
     }
+    return background;
+  }
+
+  Widget _surface(
+    BuildContext context,
+    AndroidDesignExtension design,
+    GlassTier tier,
+  ) {
+    final visible = strength > .01;
+    final solid = tier == GlassTier.accessibleSolid;
+    final radius = borderRadius.resolve(Directionality.maybeOf(context));
+    final rimTop = playerStyle
+        ? solid
+              ? const Color(0xFFB8C0D0)
+              : design.playerGlassRim
+        : solid
+        ? design.textSecondary
+        : design.glassRimTop;
+    final rimBottom = solid
+        ? rimTop
+        : playerStyle
+        ? rimTop.withValues(alpha: rimTop.a * 0.26)
+        : design.glassRimBottom;
+    final background = visible
+        ? _background(context, design, tier)
+        : const SizedBox.shrink();
     final content = playerStyle
         ? DefaultTextStyle.merge(
             style: const TextStyle(color: Colors.white),
@@ -172,9 +187,9 @@ class GlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: radius,
         boxShadow: [
-          if (!solid && strength > 0)
+          if (!solid && visible)
             BoxShadow(
-              color: shade(const Color(0x26000000)),
+              color: _shade(const Color(0x26000000)),
               blurRadius: 18,
               spreadRadius: -4,
               offset: const Offset(0, 7),
@@ -182,21 +197,20 @@ class GlassSurface extends StatelessWidget {
         ],
       ),
       child: CustomPaint(
-        foregroundPainter: strength == 0
+        foregroundPainter: !visible
             ? null
             : _GlassRim(
                 radius: radius,
                 stroke: solid || playerStyle ? 1.0 : 0.85,
-                top: solid ? rimTop : shade(rimTop),
-                bottom: solid ? rimBottom : shade(rimBottom),
+                top: solid ? rimTop : _shade(rimTop),
+                bottom: solid ? rimBottom : _shade(rimBottom),
               ),
         child: ClipRRect(
           borderRadius: radius,
           child: Stack(
             fit: StackFit.passthrough,
             children: [
-              if (strength > 0)
-                Positioned.fill(child: IgnorePointer(child: background)),
+              Positioned.fill(child: IgnorePointer(child: background)),
               Padding(
                 key: const ValueKey('content'),
                 padding: padding,
@@ -271,13 +285,11 @@ class _RouteFrost extends StatefulWidget {
 class _RouteFrostState extends State<_RouteFrost> {
   Animation<double>? _entrance;
   Animation<double>? _cover;
-  bool _current = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final route = ModalRoute.of(context);
-    _current = route?.isCurrent ?? true;
     if (_entrance == route?.animation && _cover == route?.secondaryAnimation) {
       return;
     }
@@ -304,7 +316,7 @@ class _RouteFrostState extends State<_RouteFrost> {
   @override
   Widget build(BuildContext context) => widget.builder(
     context,
-    _current &&
+    (ModalRoute.isCurrentOf(context) ?? true) &&
         (_entrance?.isCompleted ?? true) &&
         (_cover?.isDismissed ?? true),
   );

@@ -6,11 +6,13 @@ import '../../../app_language.dart';
 import '../../../drama_details.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
+import '../../detail/detail_landscape_hero.dart';
 import '../../detail/season_strip.dart';
 import '../../player/docked_playback_bar.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/copy_feedback.dart';
+import '../../widgets/cover_image.dart';
 import '../../widgets/follow_button.dart';
 import '../../widgets/pull_refresh.dart';
 import '../components/cine_browse.dart';
@@ -160,7 +162,15 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CoverAspectBuilder(
+    drama: widget.details.drama,
+    builder: (context, ratio) => LayoutBuilder(
+      builder: (context, constraints) =>
+          _page(context, constraints.maxWidth, ratio),
+    ),
+  );
+
+  Widget _page(BuildContext context, double width, double ratio) {
     final details = widget.details;
     final design = AndroidDesign.of(context);
     final inset = cinePageInset(context);
@@ -168,7 +178,23 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       _toolbarHeight,
       MediaQuery.textScalerOf(context).scale(18.5) * 1.22 + 12,
     );
-    final top = MediaQuery.paddingOf(context).top + toolbar;
+    final padding = MediaQuery.paddingOf(context);
+    final top = padding.top + toolbar;
+    final height = MediaQuery.sizeOf(context).height;
+    final immersive =
+        details.allowed &&
+            DetailLandscapeLayout.supportsViewport(width, height) &&
+            width - padding.horizontal - 2 * inset <
+                AndroidDetailStage.landscapeInlineWidth &&
+            CoverAspectCache.classify(ratio) == CoverOrientation.landscape
+        ? DetailLandscapeLayout(
+            width: width,
+            screenHeight: height,
+            ratio: ratio,
+            statusBarHeight: padding.top,
+            toolbarHeight: toolbar,
+          )
+        : null;
     final inShell = AndroidShellMetrics.maybeOf(context) != null;
     final good = details.allowed;
     final back = CineRoundAction(
@@ -200,11 +226,13 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
         fit: StackFit.expand,
         children: [
           SafeArea(
+            left: immersive == null,
+            right: immersive == null,
             top: false,
             bottom: false,
             child: Builder(
               builder: (context) => good
-                  ? _content(context, top, inset)
+                  ? _content(context, top, inset, ratio, immersive)
                   : CustomScrollView(
                       slivers: [
                         SliverPadding(
@@ -231,53 +259,130 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
             top: 0,
             start: 0,
             end: 0,
-            child: ListenableBuilder(
-              listenable: _glassOffset,
-              builder: (context, _) => CineGlassAppBar(
-                title: good
-                    ? ValueListenableBuilder<double>(
-                        valueListenable: _titleProgress,
-                        builder: (context, progress, _) {
-                          final opacity = Motion.reduced(context)
-                              ? (progress > .5 ? 1.0 : 0.0)
-                              : Curves.easeOut.transform(progress);
-                          return ExcludeSemantics(
-                            excluding: opacity < .5,
-                            child: Opacity(
-                              opacity: opacity,
-                              child: Semantics(
-                                header: true,
-                                child: Text(
-                                  details.drama.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      )
-                    : const SizedBox.shrink(),
-                leading: back,
-                actions: actions,
-                scrollOffset: _glassOffset.value,
-                tierOverride: cinePageGlassTier(context),
-                toolbarHeight: toolbar,
-                horizontalPadding: inset,
-              ),
-            ),
+            child: immersive != null
+                ? DetailLandscapeToolbar(
+                    layout: immersive,
+                    scroll: _scroll,
+                    title: details.drama.title,
+                    leading: (
+                      icon: back.icon,
+                      label: back.label,
+                      onPressed: back.onPressed,
+                    ),
+                    actions: [
+                      for (final action in actions)
+                        (
+                          icon: action.icon,
+                          label: action.label,
+                          onPressed: action.onPressed,
+                        ),
+                    ],
+                    inset: inset,
+                    android: true,
+                  )
+                : ListenableBuilder(
+                    listenable: _glassOffset,
+                    builder: (context, _) => CineGlassAppBar(
+                      title: good
+                          ? ValueListenableBuilder<double>(
+                              valueListenable: _titleProgress,
+                              builder: (context, progress, _) {
+                                final opacity = Motion.reduced(context)
+                                    ? (progress > .5 ? 1.0 : 0.0)
+                                    : Curves.easeOut.transform(progress);
+                                return ExcludeSemantics(
+                                  excluding: opacity < .5,
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: Semantics(
+                                      header: true,
+                                      child: Text(
+                                        details.drama.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            )
+                          : const SizedBox.shrink(),
+                      leading: back,
+                      actions: actions,
+                      scrollOffset: _glassOffset.value,
+                      tierOverride: cinePageGlassTier(context),
+                      toolbarHeight: toolbar,
+                      horizontalPadding: inset,
+                    ),
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _content(BuildContext context, double top, double inset) {
+  Widget _content(
+    BuildContext context,
+    double top,
+    double inset,
+    double ratio,
+    DetailLandscapeLayout? immersive,
+  ) {
     final details = widget.details;
     final drama = details.drama;
     final bottom = AndroidShellMetrics.bottomClearanceOf(context);
     final watch = details.watch;
     final reduce = Motion.reduced(context);
+    final safe = immersive == null
+        ? EdgeInsets.zero
+        : MediaQuery.paddingOf(context);
+    final coverTag = 'cine-detail:${identityHashCode(this)}:${drama.id}';
+    Widget block(Widget child) => SliverToBoxAdapter(
+      child: _centered(inset, CineSpace.spaceXL, child, safe: safe),
+    );
+    final stage = AndroidDetailStage(
+      drama: drama,
+      count: details.episodes.isNotEmpty
+          ? details.episodes.length
+          : drama.episodes,
+      watch: watch,
+      resuming: watch != null && details.episodes.isNotEmpty
+          ? details.episodes[details.resumeIndex].number
+          : null,
+      followed: widget.store.isFavorite(drama.id),
+      canDownload: widget.canDownload,
+      canSearchTags: widget.canSearchTags,
+      coverTag: coverTag,
+      coverRatio: ratio,
+      landscapeLayout: immersive == null
+          ? null
+          : (heading, info) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: CineSpace.spaceXS,
+              children: [
+                DetailLandscapeHero(
+                  drama: drama,
+                  layout: immersive,
+                  scroll: _scroll,
+                  canvas: AndroidDesign.of(context).canvas,
+                  heroTag: coverTag,
+                  title: Padding(
+                    padding: EdgeInsets.only(
+                      left: inset + safe.left,
+                      right: inset + safe.right,
+                    ),
+                    child: SizedBox(width: double.infinity, child: heading),
+                  ),
+                ),
+                _centered(inset, 0, info, safe: safe),
+              ],
+            ),
+      onPlay: widget.onPlay,
+      onDownload: widget.onDownload,
+      onFollow: () => quickFollow(context, widget.store, drama),
+      onMore: _more,
+      onSearchTag: widget.onSearchTag,
+    );
     return PullRefresh(
       onRefresh: widget.onRefresh,
       edgeOffset: top,
@@ -286,71 +391,49 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(
-            child: ClipRect(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: ExcludeSemantics(
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: SizedBox(
-                            width: double.infinity,
-                            height: top + 330,
-                            child: ListenableBuilder(
-                              listenable: _scroll,
-                              child: AndroidDetailAmbience(drama: drama),
-                              builder: (context, child) {
-                                final offset = _scroll.hasClients
-                                    ? _scroll.offset
-                                    : 0.0;
-                                return Transform.translate(
-                                  offset: Offset(
-                                    0,
-                                    reduce
-                                        ? 0
-                                        : (offset * .12).clamp(0.0, 30.0),
+            child: immersive != null
+                ? stage
+                : ClipRect(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ExcludeSemantics(
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: top + 330,
+                                  child: ListenableBuilder(
+                                    listenable: _scroll,
+                                    child: AndroidDetailAmbience(drama: drama),
+                                    builder: (context, child) {
+                                      final offset = _scroll.hasClients
+                                          ? _scroll.offset
+                                          : 0.0;
+                                      return Transform.translate(
+                                        offset: Offset(
+                                          0,
+                                          reduce
+                                              ? 0
+                                              : (offset * .12).clamp(0.0, 30.0),
+                                        ),
+                                        child: child,
+                                      );
+                                    },
                                   ),
-                                  child: child,
-                                );
-                              },
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                        _centered(inset, top + 10, stage),
+                      ],
                     ),
                   ),
-                  _centered(
-                    inset,
-                    top + 10,
-                    AndroidDetailStage(
-                      drama: drama,
-                      count: details.episodes.isNotEmpty
-                          ? details.episodes.length
-                          : drama.episodes,
-                      watch: watch,
-                      resuming: watch != null && details.episodes.isNotEmpty
-                          ? details.episodes[details.resumeIndex].number
-                          : null,
-                      followed: widget.store.isFavorite(drama.id),
-                      canDownload: widget.canDownload,
-                      canSearchTags: widget.canSearchTags,
-                      coverTag:
-                          'cine-detail:${identityHashCode(this)}:${drama.id}',
-                      onPlay: widget.onPlay,
-                      onDownload: widget.onDownload,
-                      onFollow: () => quickFollow(context, widget.store, drama),
-                      onMore: _more,
-                      onSearchTag: widget.onSearchTag,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
           if (details.warning.isNotEmpty)
-            _block(
-              inset,
+            block(
               CineNotice(
                 message: details.warning,
                 warning: true,
@@ -358,16 +441,14 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               ),
             ),
           if (drama.description.trim().isNotEmpty)
-            _block(
-              inset,
+            block(
               AndroidSynopsisCard(
                 key: ValueKey(drama.id),
                 synopsis: drama.description,
               ),
             ),
           if (details.seasons.isNotEmpty)
-            _block(
-              inset,
+            block(
               SeasonStrip(
                 seasons: details.seasons,
                 current: drama.id,
@@ -382,14 +463,12 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               ),
             ),
           if (details.episodes.isEmpty)
-            _block(
-              inset,
+            block(
               details.loading ? const AndroidEpisodePlaceholder() : _error(),
             )
           else ...[
             if (details.error case final message?)
-              _block(
-                inset,
+              block(
                 CineNotice(
                   message: message,
                   warning: true,
@@ -397,8 +476,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 ),
               ),
             if (widget.onLogin case final login?)
-              _block(
-                inset,
+              block(
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: CineFilterPill(
@@ -408,8 +486,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                   ),
                 ),
               ),
-            _block(
-              inset,
+            block(
               AndroidEpisodeConsole(
                 key: ValueKey(drama.id),
                 details: details,
@@ -424,8 +501,13 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     );
   }
 
-  Widget _centered(double inset, double top, Widget child) => Padding(
-    padding: EdgeInsets.fromLTRB(inset, top, inset, 0),
+  Widget _centered(
+    double inset,
+    double top,
+    Widget child, {
+    EdgeInsets safe = EdgeInsets.zero,
+  }) => Padding(
+    padding: EdgeInsets.fromLTRB(inset + safe.left, top, inset + safe.right, 0),
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 960),
@@ -433,9 +515,6 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       ),
     ),
   );
-
-  Widget _block(double inset, Widget child) =>
-      SliverToBoxAdapter(child: _centered(inset, CineSpace.spaceXL, child));
 
   Widget _error() {
     final details = widget.details;

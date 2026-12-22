@@ -35,6 +35,11 @@ type pythonFileFingerprint struct {
 	info    os.FileInfo
 }
 
+type pythonWarmup struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 type pythonRuntime struct {
 	manage              sync.Mutex
 	state               sync.Mutex
@@ -43,6 +48,7 @@ type pythonRuntime struct {
 	checked             bool
 	closed              bool
 	cancel              context.CancelFunc
+	warmup              *pythonWarmup
 	ready               atomic.Bool
 	lowMemory           atomic.Bool
 	pythonVM
@@ -75,6 +81,51 @@ func (r *pythonRuntime) shutdown() {
 	r.close()
 }
 
+func (d *Downloader) warmPython() {
+	r := &d.python
+	r.state.Lock()
+	defer r.state.Unlock()
+	if r.closed || !r.ready.Load() || r.lowMemory.Load() || r.warmup != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	warmup := &pythonWarmup{cancel: cancel, done: make(chan struct{})}
+	r.warmup = warmup
+	go func() {
+		defer func() {
+			r.state.Lock()
+			if r.warmup == warmup {
+				r.warmup = nil
+			}
+			close(warmup.done)
+			r.state.Unlock()
+		}()
+		defer cancel()
+		d.precompilePython(ctx)
+	}()
+}
+
+func (r *pythonRuntime) close() {
+	r.state.Lock()
+	warmup := r.warmup
+	r.warmup = nil
+	r.state.Unlock()
+	if warmup != nil {
+		warmup.cancel()
+		<-warmup.done
+	}
+	r.pythonVM.close()
+}
+
+func (r *pythonRuntime) releaseMemory() {
+	r.state.Lock()
+	if r.warmup != nil {
+		r.warmup.cancel()
+	}
+	r.state.Unlock()
+	r.releaseOtherSource("")
+}
+
 func verifyPython(reader io.Reader) error {
 	hash := sha256.New()
 	size, err := io.Copy(hash, io.LimitReader(reader, pythonBytes+1))
@@ -91,12 +142,12 @@ func (d *Downloader) pythonInstalled() bool {
 	if runtime.GOOS == "ios" {
 		return false
 	}
-	file, err := os.Open(d.pythonPath())
+	file, err := d.openPython()
 	if err != nil {
 		return false
 	}
-	defer file.Close()
-	return verifyPython(file) == nil
+	file.Close()
+	return true
 }
 
 func readPythonArchive(reader io.Reader) ([]byte, error) {
@@ -128,6 +179,10 @@ func (d *Downloader) openPython() (*os.File, error) {
 	if err != nil {
 		file.Close()
 		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != pythonBytes {
+		file.Close()
+		return nil, errors.New("Python 运行环境校验失败，请重新下载")
 	}
 	if err := d.python.verifyOpenedFile(file, path, info); err != nil {
 		file.Close()
@@ -163,13 +218,37 @@ func (runtime *pythonRuntime) clearVerifiedFingerprint() {
 }
 
 func (d *Downloader) downloadPython(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pythonURL, nil)
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	defer cancel()
+	var last error
+	for _, address := range append([]string{pythonURL}, githubMirrors(pythonURL)...) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := d.downloadPythonFrom(ctx, address)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			return data, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+func (d *Downloader) downloadPythonFrom(ctx context.Context, address string) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
 	client := *d.client
 	client.Timeout = 150 * time.Second
+	headerTimeout := time.AfterFunc(moduleFetchTimeout, cancel)
 	resp, err := client.Do(req)
+	headerTimeout.Stop()
 	if err != nil {
 		return nil, fmt.Errorf("下载 Python 运行环境失败：%w", PublicError(err))
 	}
@@ -179,6 +258,9 @@ func (d *Downloader) downloadPython(ctx context.Context) ([]byte, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if resp.ContentLength > 0 && resp.ContentLength != pythonBytes {
+		return nil, errors.New("Python 运行环境校验失败，请重新下载")
 	}
 	return readPythonArchive(resp.Body)
 }
@@ -257,6 +339,7 @@ func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command str
 			if err := d.installPython(ctx); err != nil {
 				return nil, err
 			}
+			d.warmPython()
 		}
 	}
 	return map[string]any{"installed": r.ready.Load(), "version": pythonVersion, "bytes": pythonBytes, "sources": engine.sourceList()}, nil

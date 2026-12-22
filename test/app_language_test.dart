@@ -69,6 +69,13 @@ void main() {
     },
   );
 
+  test('repository labels and probe results have English translations', () {
+    applyLanguage('en');
+    expect(tr('管理订阅源'), 'Manage repositories');
+    expect(tr('来源：{0}', ['Fixture']), 'Repository: Fixture');
+    expect(tr('检测到 {0} 个可用模块', [4]), 'Found 4 available modules');
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

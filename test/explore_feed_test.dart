@@ -18,6 +18,7 @@ class _PendingPrefetchRepository extends FakeRepository {
     String source, {
     int page = 1,
     String query = '',
+    String searchScope = '',
     String category = '',
     String lane = '',
     bool force = false,
@@ -28,6 +29,7 @@ class _PendingPrefetchRepository extends FakeRepository {
           source,
           page: page,
           query: query,
+          searchScope: searchScope,
           category: category,
           lane: lane,
           force: force,

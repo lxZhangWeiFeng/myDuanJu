@@ -1,13 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ranking_models.dart';
+import 'package:duanju_app/source_catalog.dart';
+import 'package:duanju_app/ui/app_scope.dart';
+import 'package:duanju_app/ui/search/search_page.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'support/source_fixture.dart';
+
+class _SearchRepository extends FakeRepository {
+  final searchesCancelled = <String>[];
+  final suggestionsCancelled = <String>[];
+
+  @override
+  Future<void> cancelSearch({String scope = ''}) async {
+    searchesCancelled.add(scope);
+  }
+
+  @override
+  Future<void> cancelSuggestions({String scope = ''}) async {
+    suggestionsCancelled.add(scope);
+  }
+}
 
 List<Future<Object?> Function()> _requests(
   NativeRepository repository,
@@ -32,6 +52,140 @@ Matcher _failure(Object message) => throwsA(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    '空闲搜索页输入空格不取消请求，清空正在防抖的联想才取消本页请求',
+    (tester) async {
+      final store = await openStore();
+      final repository = _SearchRepository();
+      await tester.pumpWidget(
+        AppScope(
+          repository: repository,
+          child: MaterialApp(
+            home: SearchPage(store: store, source: SourceSite.byId('hongguo')),
+          ),
+        ),
+      );
+      final field = find.byType(TextField);
+      await tester.enterText(field, '   ');
+      expect(repository.searchesCancelled, isEmpty);
+      expect(repository.suggestionsCancelled, isEmpty);
+      await tester.enterText(field, '电影');
+      await tester.enterText(field, '');
+      expect(repository.searchesCancelled.single, isNotEmpty);
+      expect(repository.suggestionsCancelled, repository.searchesCancelled);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  test(
+    'search cancellation only targets active query sessions and their current sequence',
+    () async {
+      final previous = SourceSite.allValues;
+      addTearDown(() => SourceSite.install(previous));
+      SourceSite.install([
+        for (final id in ['alpha-one', 'beta', 'other-search'])
+          SourceSite(id, id, '', available: true),
+      ]);
+      final pending = <int, Completer<Map<String, dynamic>>>{};
+      final sessions = <int, String>{};
+      final cancelled = <int>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          final input = jsonDecode(body) as Map<String, dynamic>;
+          final sequence = input['sequence'] as int;
+          final session = input['session'] as String;
+          if (input['action'] == 'cancelRead') {
+            expect(session, sessions[sequence]);
+            cancelled.add(sequence);
+            return {'ok': true};
+          }
+          sessions[sequence] = session;
+          final reply = pending[sequence] = Completer<Map<String, dynamic>>();
+          return reply.future;
+        },
+      );
+      final first = repository.catalog('alpha-one', query: 'a');
+      final requests = [
+        repository.catalog('alpha-one', query: 'b'),
+        repository.catalog('beta', query: 'b'),
+        repository.catalog('alpha-one'),
+        repository.catalog('beta', lane: 'ahead'),
+        repository.catalog('other-search'),
+        repository.suggestions('alpha-one', 'b'),
+      ];
+      const reply = {
+        'ok': true,
+        'data': {'items': []},
+      };
+      pending.remove(1)!.complete(reply);
+      await first;
+      expect(sessions[2], endsWith(':catalog-alpha-one-search'));
+      expect(sessions[3], endsWith(':catalog-beta-search'));
+      await repository.cancelSearch();
+      expect(cancelled, [2, 3]);
+      await repository.cancelSuggestions();
+      expect(cancelled, [2, 3, 7]);
+      for (final request in pending.values) {
+        request.complete(reply);
+      }
+      await Future.wait(requests);
+      await repository.cancelSearch();
+      await repository.cancelSuggestions();
+      expect(cancelled, [2, 3, 7]);
+    },
+  );
+
+  test('两个搜索页同时请求同一站源时各自取消搜索和联想', () async {
+    final previous = SourceSite.allValues;
+    addTearDown(() => SourceSite.install(previous));
+    const site = SourceSite('alpha', 'Alpha', '', available: true);
+    SourceSite.install([
+      site,
+      const SourceSite('beta', 'Beta', '', available: true),
+    ]);
+    final pending = Completer<Map<String, dynamic>>();
+    final sessions = <int, String>{};
+    final cancelled = <int>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        final input = jsonDecode(body) as Map<String, dynamic>;
+        final sequence = input['sequence'] as int;
+        final session = input['session'] as String;
+        if (input['action'] == 'cancelRead') {
+          expect(session, sessions[sequence]);
+          cancelled.add(sequence);
+          return {'ok': true};
+        }
+        sessions[sequence] = session;
+        return pending.future;
+      },
+    );
+    final requests = [
+      SourceCatalog(repository, site).search('电影', scope: '1'),
+      repository.catalog('alpha', query: '电影', searchScope: '10'),
+      repository.catalog('beta', query: '电影', searchScope: '1'),
+      repository.suggestions('alpha', '电', scope: '1'),
+      repository.suggestions('alpha', '电', scope: '10'),
+      repository.catalog('alpha'),
+    ];
+    expect(sessions.values.toSet(), hasLength(6));
+    await repository.cancelSearch(scope: '1');
+    expect(cancelled, [1, 3]);
+    await repository.cancelSuggestions(scope: '10');
+    expect(cancelled, [1, 3, 5]);
+    await repository.cancelSearch(scope: '10');
+    await repository.cancelSuggestions(scope: '1');
+    expect(cancelled, [1, 3, 5, 2, 4]);
+    pending.complete({
+      'ok': true,
+      'data': {'items': []},
+    });
+    await Future.wait(requests);
+    await repository.cancelSearch(scope: '1');
+    await repository.cancelSuggestions(scope: '10');
+    expect(cancelled, hasLength(5));
+  });
 
   test('native rate limits retain the retry instant and error details', () {
     final failure = AppFailure.fromNative({

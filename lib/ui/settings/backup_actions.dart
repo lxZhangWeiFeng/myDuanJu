@@ -67,6 +67,7 @@ Future<String?> restoreBackupFile(
   final data = store.validateBackup(content);
   if (!context.mounted) return null;
   final modules = (data['modules'] as List?)?.length ?? 0;
+  final repositories = data['moduleRepositories'] as List?;
   final accepted = await _confirm(
     context,
     title: tr('恢复备份？'),
@@ -78,6 +79,7 @@ Future<String?> restoreBackupFile(
             ])
           : tr('包含 {0} 个用户。', [(data['profiles'] as List).length]),
       tr('将替换本机的用户、追剧、观看记录、偏好设置和站源开关；已下载视频保留。'),
+      if (repositories != null) tr('将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。'),
       modules > 0
           ? tr('恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。')
           : tr('恢复后使用备份内的管理员密码登录。'),
@@ -97,11 +99,15 @@ Future<String?> recoverBackupFile(
 ) async {
   final content = await _pickBackup();
   if (content == null || !context.mounted) return null;
-  store.validateBackup(content);
+  final data = store.validateBackup(content);
   final accepted = await _confirm(
     context,
     title: tr('从备份恢复用户与记录？'),
-    message: tr('将使用这份备份替换损坏的用户配置、追剧、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。'),
+    message: [
+      tr('将使用这份备份替换损坏的用户配置、追剧、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。'),
+      if (data.containsKey('moduleRepositories'))
+        tr('将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。'),
+    ].join(),
     action: tr('继续恢复'),
   );
   if (accepted != true || !context.mounted) return null;

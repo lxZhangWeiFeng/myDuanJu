@@ -11,10 +11,8 @@ class ModuleUpdate {
   final ModuleIndexEntry latest;
 }
 
-List<ModuleUpdate> availableModuleUpdates(
-  List<SourceModule> installed,
-  List<ModuleIndexEntry> entries,
-  Map<String, String> ignored,
+Map<String, ModuleIndexEntry> latestModuleEntries(
+  Iterable<ModuleIndexEntry> entries,
 ) {
   final latest = <String, ModuleIndexEntry>{};
   for (final entry in entries) {
@@ -22,11 +20,21 @@ List<ModuleUpdate> availableModuleUpdates(
     if (previous == null ||
         isNewerModuleVersion(entry.version, previous.version) ||
         entry.version == previous.version &&
-            previous.bundled &&
-            !entry.bundled) {
+            (previous.bundled && !entry.bundled ||
+                entry.bundled == previous.bundled &&
+                    entry.repositoryPriority > previous.repositoryPriority)) {
       latest[entry.id] = entry;
     }
   }
+  return latest;
+}
+
+List<ModuleUpdate> availableModuleUpdates(
+  List<SourceModule> installed,
+  Iterable<ModuleIndexEntry> entries,
+  Map<String, String> ignored,
+) {
+  final latest = latestModuleEntries(entries);
   return [
     for (final module in installed)
       if (latest[module.id] case final entry?)

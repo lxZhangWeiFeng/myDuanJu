@@ -294,6 +294,7 @@ class FakeRepository extends AppRepository {
     String source, {
     int page = 1,
     String query = '',
+    String searchScope = '',
     String category = '',
     String lane = '',
     bool force = false,
@@ -310,8 +311,11 @@ class FakeRepository extends AppRepository {
       cachedPages['$source|$category'] ?? CatalogPage(const []);
 
   @override
-  Future<List<String>> suggestions(String source, String query) async =>
-      suggestionList;
+  Future<List<String>> suggestions(
+    String source,
+    String query, {
+    String scope = '',
+  }) async => suggestionList;
 
   @override
   Future<CoverAsset> cover(Drama drama, {bool force = false}) async =>

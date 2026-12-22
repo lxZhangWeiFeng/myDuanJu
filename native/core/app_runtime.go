@@ -103,6 +103,11 @@ type nativeInput struct {
 	Force           bool                    `json:"force"`
 	LowMemory       bool                    `json:"lowMemory"`
 	Bundled         bool                    `json:"bundled"`
+	RepositoryID    string                  `json:"repositoryId"`
+	RepositoryURL   string                  `json:"repositoryUrl"`
+	Repository      ModuleRepository        `json:"repository"`
+	Repositories    []ModuleRepository      `json:"repositories"`
+	UpdatesOnly     bool                    `json:"updatesOnly"`
 	Version         string                  `json:"version"`
 	Since           string                  `json:"since"`
 	Account         json.RawMessage         `json:"account"`
@@ -144,6 +149,7 @@ type nativePlan struct {
 }
 
 type nativeEngine struct {
+	repositories        moduleRepositories
 	settingsMu          sync.Mutex
 	settings            nativeResourceSettings
 	readMu              sync.Mutex
@@ -389,6 +395,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 		engine := nativeState.engine
 		if input.LowMemory {
 			engine.downloader.python.lowMemory.Store(true)
+			engine.downloader.python.releaseMemory()
 		}
 		nativeState.Unlock()
 		return map[string]any{"version": "0.2.17", "standalone": true, "sources": engine.sourceList()}, nil
@@ -412,8 +419,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
-	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" {
+	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" || input.Action == "prepareModule" {
 		duration = 3 * time.Minute
+	} else if input.Action == "moduleIndex" {
+		duration = 90 * time.Second
 	} else if input.Action == "cacheDownloadDanmaku" {
 		duration = 2 * time.Minute
 	} else if input.Action == "danmaku" {
@@ -447,7 +456,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 		engine.resetNetwork()
 		return true, nil
 	case "releasePythonMemory":
-		engine.downloader.python.releaseOtherSource("")
+		engine.downloader.python.releaseMemory()
 		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil
@@ -469,14 +478,30 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "modules":
 		items, err := engine.modules()
 		return map[string]any{"items": items}, err
+	case "moduleRepositories":
+		return map[string]any{"repositories": engine.moduleRepositoryStatuses()}, nil
+	case "saveModuleRepository":
+		items, err := engine.saveModuleRepository(input.Repository)
+		return map[string]any{"repositories": items}, err
+	case "saveModuleRepositories":
+		if input.Repositories == nil {
+			return nil, errors.New("订阅源配置无效")
+		}
+		items, err := engine.saveModuleRepositories(input.Repositories)
+		return map[string]any{"repositories": items}, err
+	case "deleteModuleRepository":
+		items, err := engine.deleteModuleRepository(input.RepositoryID)
+		return map[string]any{"repositories": items}, err
+	case "testModuleRepository":
+		return engine.testModuleRepository(ctx, input.URL)
 	case "moduleIndex":
-		return engine.moduleStore(ctx)
+		return engine.moduleStore(ctx, moduleIndexOptions{force: input.Force, updatesOnly: input.UpdatesOnly, repositoryID: input.RepositoryID})
 	case "pythonRuntime":
 		return engine.managePythonRuntime(ctx, input.Command)
 	case "preparePythonModule":
 		return engine.preparePythonModule(ctx, input.File, input.Filename)
 	case "prepareModule":
-		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
+		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled, input.RepositoryID, input.RepositoryURL, input.Version)
 	case "prepareModuleBundle":
 		items, err := engine.prepareModuleBundle(ctx, input.File)
 		return map[string]any{"items": items}, err

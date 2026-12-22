@@ -165,11 +165,13 @@ class SourceCatalog {
   Future<CatalogPage> search(
     String query, {
     int page = 1,
+    String scope = '',
     Duration? timeout,
   }) async {
     final result = await repository.catalog(
       source.id,
       query: query,
+      searchScope: scope,
       page: page,
       timeout: timeout,
     );

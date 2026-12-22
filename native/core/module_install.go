@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,6 +42,7 @@ type nativeModuleInfo struct {
 	ID           string                    `json:"id"`
 	Name         string                    `json:"name"`
 	Version      string                    `json:"version"`
+	Runtime      string                    `json:"runtime"`
 	Description  string                    `json:"description"`
 	API          int                       `json:"api,omitempty"`
 	Hosts        []string                  `json:"hosts"`
@@ -68,6 +70,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		ID:           manifest.ID,
 		Name:         manifest.Name,
 		Version:      manifest.Version,
+		Runtime:      manifest.Runtime,
 		Description:  manifest.Description,
 		API:          manifest.API,
 		Hosts:        manifest.Hosts,
@@ -121,12 +124,26 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 	return items, nil
 }
 
-func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool) (nativeModuleInfo, error) {
+func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool, repository ...string) (nativeModuleInfo, error) {
+	if indexed != "" && !bundled {
+		repositoryID := officialRepositoryID
+		if len(repository) > 0 {
+			if repository[0] != "" {
+				repositoryID = repository[0]
+			}
+			repository = repository[1:]
+		}
+		return engine.prepareRepositoryModule(ctx, indexed, repositoryID, repository...)
+	}
 	var raw []byte
 	var err error
 	switch {
 	case indexed != "":
-		raw, err = engine.indexedModulePackage(ctx, indexed, bundled)
+		modules, _ := readBundledModules()
+		if modules[indexed].raw == nil {
+			return nativeModuleInfo{}, fmt.Errorf("安装包没有内置 %s", indexed)
+		}
+		raw, err = zipModuleFiles(modules[indexed].raw, modules[indexed].code)
 	case address != "":
 		raw, err = engine.downloadModulePackage(ctx, address)
 	default:
@@ -142,14 +159,18 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	if indexed != "" && module.manifest.ID != indexed {
 		return nativeModuleInfo{}, fmt.Errorf("索引里的 %s 实际是模块 %s", indexed, module.manifest.ID)
 	}
-	if err := moduleConflict(module.manifest); err != nil {
+	return engine.stageValidatedModule(raw, module.manifest)
+}
+
+func (engine *nativeEngine) stageValidatedModule(raw []byte, manifest ModuleManifest) (nativeModuleInfo, error) {
+	if err := moduleConflict(manifest); err != nil {
 		return nativeModuleInfo{}, err
 	}
 	folder, err := engine.modulePackageStageDir()
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
-	return engine.stageModulePackage(folder, raw, module.manifest)
+	return engine.stageModulePackage(folder, raw, manifest)
 }
 
 func (engine *nativeEngine) modulePackageStageDir() (string, error) {
@@ -228,6 +249,9 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 	if !registeredProviderSource(id) {
 		return nil, errors.New("模块已写入但未能加载，详见诊断日志")
 	}
+	if module.manifest.Runtime == moduleRuntimePython {
+		d.warmPython()
+	}
 	return map[string]any{"source": id, "sources": engine.sourceList()}, nil
 }
 
@@ -290,19 +314,45 @@ func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address s
 }
 
 func (engine *nativeEngine) fetchLimited(ctx context.Context, address string, limit int) ([]byte, error) {
+	raw, _, err := engine.fetchLimitedResource(ctx, address, limit, 0)
+	return raw, err
+}
+
+func (engine *nativeEngine) fetchLimitedResource(ctx context.Context, address string, limit int, headerTimeout time.Duration) ([]byte, string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	response, err := engine.downloader.client.Do(request)
+	client := engine.downloader.client
+	var timer *time.Timer
+	if headerTimeout > 0 {
+		attempt, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		request = request.WithContext(attempt)
+		scoped := *client
+		scoped.Timeout = 0
+		client = &scoped
+		timer = time.AfterFunc(headerTimeout, func() { cancel(context.DeadlineExceeded) })
+	}
+	response, err := client.Do(request)
+	if timer != nil {
+		timer.Stop()
+	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+	if err := context.Cause(request.Context()); err != nil {
+		return nil, "", err
 	}
-	return readLimitedBody(response.Body, limit)
+	if response.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	if response.Request != nil && response.Request.URL != nil {
+		address = response.Request.URL.String()
+	}
+	raw, err := readLimitedBody(response.Body, limit)
+	return raw, address, err
 }
 
 func readLimitedBody(reader io.Reader, limit int) ([]byte, error) {
@@ -365,7 +415,17 @@ func modulePackageFiles(raw []byte) (manifest, code []byte, err error) {
 	if manifest, err = readPackageFile(files[prefixes[0]+moduleManifest], moduleManifestBytes); err != nil {
 		return nil, nil, err
 	}
-	if code, err = readPackageFile(files[prefixes[0]+moduleEntry], moduleEntryBytes); err != nil {
+	entry, limit := moduleEntry, moduleEntryBytes
+	var header struct {
+		Runtime string `json:"runtime"`
+	}
+	if json.Unmarshal(manifest, &header) == nil && header.Runtime == moduleRuntimePython {
+		limit = pythonScriptLimit
+		if files[prefixes[0]+pythonEntry] != nil {
+			entry = pythonEntry
+		}
+	}
+	if code, err = readPackageFile(files[prefixes[0]+entry], limit); err != nil {
 		return nil, nil, err
 	}
 	return manifest, code, nil

@@ -33,6 +33,7 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
 import '../widgets/translated_text.dart';
+import 'detail_landscape_hero.dart';
 import 'episode_group_strip.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
@@ -785,7 +786,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _coverPreview(Drama drama, double radius, Widget cover) {
-    final tag = 'detail-cover:${identityHashCode(this)}:${drama.id}';
+    final tag = _detailCoverTag(drama);
     return FocusRing(
       radius: radius,
       child: Tooltip(
@@ -838,111 +839,128 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _phoneHeroHeader(DramaDetails details, _Metrics m) {
+  String _detailCoverTag(Drama drama) =>
+      'detail-cover:${identityHashCode(this)}:${drama.id}';
+
+  Widget _phoneHeroHeader(
+    DramaDetails details,
+    _Metrics m,
+    double ratio, {
+    DetailLandscapeLayout? immersive,
+    EdgeInsets gutters = EdgeInsets.zero,
+  }) {
     final drama = details.drama;
     final colors = Theme.of(context).colorScheme;
-    return CoverAspectBuilder(
-      drama: drama,
-      builder: (context, ratio) {
-        final orientation = CoverAspectCache.classify(ratio);
-        final title = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 6,
-          children: [
-            _copyableTitle(
-              drama.title,
-              TextStyle(
-                fontSize: m.title,
-                fontWeight: FontWeight.w800,
-                height: 1.25,
-                letterSpacing: -0.2,
-              ),
+    final orientation = CoverAspectCache.classify(ratio);
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        Semantics(
+          header: true,
+          child: _copyableTitle(
+            drama.title,
+            TextStyle(
+              fontSize: m.title,
+              fontWeight: FontWeight.w800,
+              height: 1.25,
+              letterSpacing: -.2,
             ),
-            TranslatedText(
-              drama.title,
-              builder: (translation) => _copyableTitle(
-                translation,
-                TextStyle(
-                  fontSize: m.meta,
-                  height: 1.4,
-                  color: colors.onSurfaceVariant,
-                ),
-                maxLines: 2,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: _phoneInfoPills(drama),
-            ),
-            if (_stats(drama, m) case final stats?)
-              Padding(padding: const EdgeInsets.only(top: 2), child: stats),
-          ],
-        );
-
-        Widget coverBox(Widget child) => DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x40000000),
-                blurRadius: 22,
-                offset: Offset(0, 8),
-              ),
-            ],
           ),
-          child: _coverPreview(drama, 14, child),
-        );
-
-        if (orientation == CoverOrientation.landscape) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 16,
-            children: [
-              coverBox(
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: DramaCover(
-                    drama: drama,
-                    radius: 14,
-                    details: false,
-                    smartFill: true,
-                    adaptiveDecode: true,
-                  ),
-                ),
-              ),
-              _enter(0, title),
-            ],
-          );
-        }
-
-        final coverSize = orientation == CoverOrientation.square
-            ? const Size(124, 124)
-            : const Size(118, 177);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 16,
-          children: [
-            coverBox(
-              SizedBox.fromSize(
-                size: coverSize,
-                child: DramaCover(
-                  drama: drama,
-                  radius: 14,
-                  details: false,
-                  smartFill: true,
-                  adaptiveDecode: true,
-                ),
-              ),
+        ),
+        TranslatedText(
+          drama.title,
+          builder: (translation) => _copyableTitle(
+            translation,
+            TextStyle(
+              fontSize: m.meta,
+              height: 1.4,
+              color: colors.onSurfaceVariant,
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: _enter(0, title),
-              ),
+            maxLines: 2,
+          ),
+        ),
+      ],
+    );
+    final metadata = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        _phoneInfoPills(drama),
+        if (_stats(drama, m) case final stats?)
+          Padding(padding: const EdgeInsets.only(top: 2), child: stats),
+      ],
+    );
+    if (immersive != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          DetailLandscapeHero(
+            drama: drama,
+            layout: immersive,
+            scroll: _phoneScroll,
+            canvas: colors.surface,
+            heroTag: _detailCoverTag(drama),
+            title: Padding(
+              padding: gutters,
+              child: SizedBox(width: double.infinity, child: heading),
             ),
-          ],
-        );
-      },
+          ),
+          Padding(padding: gutters, child: metadata),
+        ],
+      );
+    }
+    final info = _enter(
+      0,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [heading, metadata],
+      ),
+    );
+    final cover = DramaCover(
+      drama: drama,
+      radius: 14,
+      details: false,
+      smartFill: true,
+      adaptiveDecode: true,
+    );
+    Widget coverBox(Widget child) => DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x40000000),
+            blurRadius: 22,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: _coverPreview(drama, 14, child),
+    );
+    if (orientation == CoverOrientation.landscape) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 16,
+        children: [
+          coverBox(AspectRatio(aspectRatio: 16 / 9, child: cover)),
+          info,
+        ],
+      );
+    }
+    final size = orientation == CoverOrientation.square
+        ? const Size(124, 124)
+        : const Size(118, 177);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 16,
+      children: [
+        coverBox(SizedBox.fromSize(size: size, child: cover)),
+        Expanded(
+          child: Padding(padding: const EdgeInsets.only(top: 2), child: info),
+        ),
+      ],
     );
   }
 
@@ -1164,159 +1182,300 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _phonePage(DramaDetails details) {
+  Widget _phonePage(DramaDetails details) => CoverAspectBuilder(
+    drama: details.drama,
+    builder: (context, ratio) => LayoutBuilder(
+      builder: (context, constraints) =>
+          _phoneLayout(details, ratio, constraints.maxWidth),
+    ),
+  );
+
+  Future<void> _phoneMore(DramaDetails details) async {
+    final drama = details.drama;
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    final items = <ChoiceAction>[
+      (
+        label: tr('复制剧名'),
+        icon: Icons.copy_rounded,
+        onPressed: () => _copyText(drama.title, tr('已复制剧名')),
+      ),
+      if (store.canBrowse &&
+          store.sources.length > 1 &&
+          drama.title.trim().isNotEmpty)
+        (
+          label: tr('跨站源搜索此剧'),
+          icon: Icons.travel_explore_rounded,
+          onPressed: () => openAggregateSearchForDrama(context, store, drama),
+        ),
+    ];
+    final selected = await showDialog<VoidCallback>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('更多操作')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in items)
+                ListTile(
+                  leading: Icon(item.icon),
+                  title: Text(item.label),
+                  onTap: () => Navigator.pop(dialog, item.onPressed),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted &&
+        details.allowed &&
+        details.drama.id == drama.id &&
+        store.profileEpoch == epoch) {
+      selected?.call();
+    }
+  }
+
+  Widget _phoneLayout(DramaDetails details, double ratio, double width) {
     const m = _phone;
     final colors = Theme.of(context).colorScheme;
     final padding = MediaQuery.paddingOf(context);
-    final top = padding.top + kToolbarHeight;
+    final height = MediaQuery.sizeOf(context).height;
+    final immersive =
+        DetailLandscapeLayout.supportsViewport(width, height) &&
+            CoverAspectCache.classify(ratio) == CoverOrientation.landscape
+        ? DetailLandscapeLayout(
+            width: width,
+            screenHeight: height,
+            ratio: ratio,
+            statusBarHeight: padding.top,
+            toolbarHeight: math.max(
+              kToolbarHeight,
+              MediaQuery.textScalerOf(context).scale(17) * 1.25 + 8,
+            ),
+          )
+        : null;
+    final top = immersive?.toolbarBottom ?? padding.top + kToolbarHeight;
     final left = padding.left;
     final right = padding.right;
+    final gutters = EdgeInsets.only(left: 16 + left, right: 16 + right);
     final drama = details.drama;
     final progressCard = _phoneProgressCard(details);
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: _phoneAppBar(details, kToolbarHeight),
-      body: PullRefresh(
-        edgeOffset: top,
-        onRefresh: _refresh,
-        child: CustomScrollView(
-          controller: _phoneScroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: _withBackdrop(
-                drama,
-                top + 280,
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16 + left,
-                    top + 6,
-                    16 + right,
-                    0,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    final extras = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (immersive != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _phoneActions(details, m),
+          ),
+        if (progressCard != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: _enter(1, progressCard),
+          ),
+        if (_tags(drama, m) case final tags?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _enter(2, tags),
+          ),
+        if (drama.description.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _enter(3, _description(drama, m)),
+          ),
+        if (details.warning.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _warning(details.warning, m),
+          ),
+      ],
+    );
+    Widget bottomSpacer() {
+      final background = AppScope.of(context).backgroundPlayback;
+      final spacer = SizedBox(height: padding.bottom);
+      if (background == null) return spacer;
+      return ListenableBuilder(
+        listenable: background,
+        builder: (context, _) => background.session?.usable == true
+            ? const SizedBox.shrink()
+            : spacer,
+      );
+    }
+
+    final scroll = PullRefresh(
+      edgeOffset: top,
+      onRefresh: _refresh,
+      child: CustomScrollView(
+        controller: _phoneScroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: immersive != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _phoneHeroHeader(details, m),
-                      if (progressCard != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: _enter(1, progressCard),
+                      _phoneHeroHeader(
+                        details,
+                        m,
+                        ratio,
+                        immersive: immersive,
+                        gutters: gutters,
+                      ),
+                      Padding(padding: gutters, child: extras),
+                    ],
+                  )
+                : _withBackdrop(
+                    drama,
+                    top + 280,
+                    Padding(
+                      padding: gutters.copyWith(top: top + 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [_phoneHeroHeader(details, m, ratio), extras],
+                      ),
+                    ),
+                  ),
+          ),
+          if (details.seasons.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16 + left, 14, 16 + right, 4),
+                child: _seasonRow(details, m),
+              ),
+            ),
+          if (details.episodes.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _episodeStatus(details),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16 + left, 14, 8 + right, 2),
+                child: _episodeHeader(details, m),
+              ),
+            ),
+            if (details.groupCount > 1)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: left,
+                    right: 12 + right,
+                    top: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _groupStrip(
+                          details,
+                          m,
+                          reversed: _reverseEpisodes,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                         ),
-                      if (_tags(drama, m) case final tags?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _enter(2, tags),
+                      ),
+                      Builder(
+                        builder: (anchor) => IconButton(
+                          tooltip: tr('选集分段'),
+                          onPressed: () => unawaited(
+                            _openGroupPicker(
+                              anchor,
+                              details,
+                              reversed: _reverseEpisodes,
+                            ),
+                          ),
+                          style: IconButton.styleFrom(
+                            foregroundColor: colors.onSurfaceVariant,
+                          ),
+                          icon: const Icon(Icons.apps_rounded, size: 20),
                         ),
-                      if (drama.description.trim().isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _enter(3, _description(drama, m)),
-                        ),
-                      if (details.warning.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: _warning(details.warning, m),
-                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(left, 12, right, 28),
+              sliver: SliverToBoxAdapter(
+                child: _swipeGroups(
+                  details,
+                  m,
+                  gutter: 16,
+                  reversed: _reverseEpisodes,
+                ),
+              ),
             ),
-            if (details.seasons.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16 + left, 14, 16 + right, 4),
-                  child: _seasonRow(details, m),
-                ),
-              ),
-            if (details.episodes.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _episodeStatus(details),
-              )
-            else ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16 + left, 14, 8 + right, 2),
-                  child: _episodeHeader(details, m),
-                ),
-              ),
-              if (details.groupCount > 1)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      left: left,
-                      right: 12 + right,
-                      top: 4,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _groupStrip(
-                            details,
-                            m,
-                            reversed: _reverseEpisodes,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                          ),
-                        ),
-                        Builder(
-                          builder: (anchor) => IconButton(
-                            tooltip: tr('选集分段'),
-                            onPressed: () => unawaited(
-                              _openGroupPicker(
-                                anchor,
-                                details,
-                                reversed: _reverseEpisodes,
-                              ),
-                            ),
-                            style: IconButton.styleFrom(
-                              foregroundColor: colors.onSurfaceVariant,
-                            ),
-                            icon: const Icon(Icons.apps_rounded, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(left, 12, right, 28),
-                sliver: SliverToBoxAdapter(
-                  child: _swipeGroups(
-                    details,
-                    m,
-                    gutter: 16,
-                    reversed: _reverseEpisodes,
-                  ),
-                ),
-              ),
-            ],
           ],
-        ),
+          if (immersive != null && padding.bottom > 0)
+            SliverToBoxAdapter(child: bottomSpacer()),
+        ],
+      ),
+    );
+    return Scaffold(
+      backgroundColor: immersive == null ? null : colors.surface,
+      extendBodyBehindAppBar: immersive == null,
+      appBar: immersive == null ? _phoneAppBar(details, kToolbarHeight) : null,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          scroll,
+          if (immersive != null)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: DetailLandscapeToolbar(
+                layout: immersive,
+                scroll: _phoneScroll,
+                title: drama.title,
+                inset: 12,
+                leading: (
+                  icon: Icons.arrow_back_rounded,
+                  label: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => Navigator.maybePop(context),
+                ),
+                actions: [
+                  (
+                    icon: Icons.refresh_rounded,
+                    label: tr('更新剧集信息'),
+                    onPressed: details.loading ? null : _refresh,
+                  ),
+                  (
+                    icon: Icons.more_horiz_rounded,
+                    label: tr('更多操作'),
+                    onPressed: () => _phoneMore(details),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          DockedPlaybackBar(store: widget.store),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border(
-                top: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: 0.45),
-                  width: 0.5,
+          DockedPlaybackBar(
+            store: widget.store,
+            bottomInset: immersive != null,
+          ),
+          if (immersive == null)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(
+                  top: BorderSide(
+                    color: colors.outlineVariant.withValues(alpha: .45),
+                    width: .5,
+                  ),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: _phoneActions(details, m),
                 ),
               ),
             ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                child: _phoneActions(details, m),
-              ),
-            ),
-          ),
         ],
       ),
     );

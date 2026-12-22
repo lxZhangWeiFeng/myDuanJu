@@ -26,6 +26,8 @@ class AndroidDetailStage extends StatelessWidget {
     required this.canSearchTags,
     required this.canDownload,
     required this.coverTag,
+    required this.coverRatio,
+    this.landscapeLayout,
     required this.onFollow,
     required this.onMore,
     this.onPlay,
@@ -41,59 +43,72 @@ class AndroidDetailStage extends StatelessWidget {
   final bool canSearchTags;
   final bool canDownload;
   final String coverTag;
+  final double coverRatio;
+  final Widget Function(Widget title, Widget info)? landscapeLayout;
   final VoidCallback onFollow;
   final VoidCallback onMore;
   final VoidCallback? onPlay;
   final VoidCallback? onDownload;
   final ValueChanged<String>? onSearchTag;
 
-  @override
-  Widget build(BuildContext context) => Column(
-    spacing: CineSpace.spaceLG,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _coverAndTitle(context),
-      _actions(context),
-      if (drama.tags.isNotEmpty || drama.category.trim().isNotEmpty)
-        _tags(context),
-    ],
-  );
+  static const landscapeInlineWidth = 625.0;
 
-  Widget _coverAndTitle(BuildContext context) => CoverAspectBuilder(
-    drama: drama,
-    builder: (context, ratio) => LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final landscape =
-            CoverAspectCache.classify(ratio) == CoverOrientation.landscape;
-        final inline =
-            width >= (landscape ? 625 : 282) &&
-            MediaQuery.textScalerOf(context).scale(26) < 44;
-        final coverWidth = landscape
-            ? math.min(width, inline ? 320.0 : 520.0)
-            : math.min(
-                width,
-                (width * (inline ? .34 : .44)).clamp(104.0, 200.0),
-              );
-        final cover = _poster(context, coverWidth, ratio.clamp(.58, 2.0));
-        final info = _information(context);
-        if (inline) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: CineSpace.spaceMD,
-            children: [
-              cover,
-              Expanded(child: info),
-            ],
-          );
-        }
-        return Column(
+  @override
+  Widget build(BuildContext context) {
+    final actions = _actions(context);
+    final tags = drama.tags.isNotEmpty || drama.category.trim().isNotEmpty
+        ? _tags(context)
+        : null;
+    if (landscapeLayout case final layout?) {
+      return layout(
+        _headline(context),
+        Column(
+          spacing: CineSpace.spaceLG,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [_metadata(), actions, ?tags],
+        ),
+      );
+    }
+    return Column(
+      spacing: CineSpace.spaceLG,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_coverAndTitle(context), actions, ?tags],
+    );
+  }
+
+  Widget _coverAndTitle(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final landscape =
+          CoverAspectCache.classify(coverRatio) == CoverOrientation.landscape;
+      final inline =
+          width >= (landscape ? landscapeInlineWidth : 282) &&
+          MediaQuery.textScalerOf(context).scale(26) < 44;
+      final coverWidth = landscape
+          ? math.min(width, inline ? 320.0 : 520.0)
+          : math.min(width, (width * (inline ? .34 : .44)).clamp(104.0, 200.0));
+      final cover = _poster(context, coverWidth, coverRatio.clamp(.58, 2.0));
+      final info = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: CineSpace.spaceXS,
+        children: [_headline(context), _metadata()],
+      );
+      if (inline) {
+        return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: CineSpace.spaceMD,
-          children: [cover, info],
+          children: [
+            cover,
+            Expanded(child: info),
+          ],
         );
-      },
-    ),
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: CineSpace.spaceMD,
+        children: [cover, info],
+      );
+    },
   );
 
   Widget _poster(BuildContext context, double width, double ratio) {
@@ -138,7 +153,7 @@ class AndroidDetailStage extends StatelessWidget {
     );
   }
 
-  Widget _information(BuildContext context) {
+  Widget _headline(BuildContext context) {
     final design = AndroidDesign.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,51 +174,51 @@ class AndroidDetailStage extends StatelessWidget {
           ),
         ),
         TranslatedText(drama.title, style: design.meta, maxLines: 2),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            CineBadge(
-              label: SourceSite.byId(drama.source).name,
-              tone: CineBadgeTone.source,
-            ),
-            if (drama.releaseStatus.isNotEmpty &&
-                drama.releaseStatus != 'unknown')
-              CineBadge(label: drama.releaseLabel),
-            if (count > 0) CineBadge(label: tr('共 {0} 集', [count])),
-            if (drama.score.isNotEmpty)
-              CineBadge(
-                label: drama.score,
-                icon: Icons.star_rounded,
-                tone: CineBadgeTone.accent,
-                semanticLabel: tr('评分 {0}', [drama.score]),
-              ),
-            if (drama.heat.isNotEmpty)
-              CineBadge(
-                label: drama.heat,
-                icon: Icons.local_fire_department_rounded,
-                semanticLabel: tr('热度：{0}', [drama.heat]),
-              ),
-            if (drama.views.isNotEmpty && drama.views != '0')
-              CineBadge(label: tr('播放 {0}', [drama.views])),
-            if (drama.onlineDate.isNotEmpty)
-              CineBadge(label: tr('{0} 上线', [drama.onlineDate])),
-            if (drama.category.isNotEmpty) CineBadge(label: drama.category),
-            if (drama.vip)
-              CineBadge(
-                label: 'VIP',
-                tone: CineBadgeTone.vip,
-                semanticLabel: tr('VIP 内容'),
-              )
-            else if (drama.source == 'huangdou')
-              CineBadge(
-                label: drama.vipStatus == null ? tr('VIP 状态待补齐') : tr('免费内容'),
-              ),
-          ],
-        ),
       ],
     );
   }
+
+  Widget _metadata() => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      CineBadge(
+        label: SourceSite.byId(drama.source).name,
+        tone: CineBadgeTone.source,
+      ),
+      if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
+        CineBadge(label: drama.releaseLabel),
+      if (count > 0) CineBadge(label: tr('共 {0} 集', [count])),
+      if (drama.score.isNotEmpty)
+        CineBadge(
+          label: drama.score,
+          icon: Icons.star_rounded,
+          tone: CineBadgeTone.accent,
+          semanticLabel: tr('评分 {0}', [drama.score]),
+        ),
+      if (drama.heat.isNotEmpty)
+        CineBadge(
+          label: drama.heat,
+          icon: Icons.local_fire_department_rounded,
+          semanticLabel: tr('热度：{0}', [drama.heat]),
+        ),
+      if (drama.views.isNotEmpty && drama.views != '0')
+        CineBadge(label: tr('播放 {0}', [drama.views])),
+      if (drama.onlineDate.isNotEmpty)
+        CineBadge(label: tr('{0} 上线', [drama.onlineDate])),
+      if (drama.category.isNotEmpty) CineBadge(label: drama.category),
+      if (drama.vip)
+        CineBadge(
+          label: 'VIP',
+          tone: CineBadgeTone.vip,
+          semanticLabel: tr('VIP 内容'),
+        )
+      else if (drama.source == 'huangdou')
+        CineBadge(
+          label: drama.vipStatus == null ? tr('VIP 状态待补齐') : tr('免费内容'),
+        ),
+    ],
+  );
 
   Widget _actions(BuildContext context) {
     final design = AndroidDesign.of(context);

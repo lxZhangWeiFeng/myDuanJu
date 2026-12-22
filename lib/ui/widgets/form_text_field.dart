@@ -13,6 +13,7 @@ class FormTextField extends StatelessWidget {
     this.focusNode,
     this.obscure = false,
     this.url = false,
+    this.keyboardType,
     this.multiline = false,
     this.enabled = true,
     this.autofocus = false,
@@ -24,6 +25,7 @@ class FormTextField extends StatelessWidget {
   final FocusNode? focusNode;
   final bool obscure;
   final bool url;
+  final TextInputType? keyboardType;
   final bool multiline;
   final bool enabled;
   final bool autofocus;
@@ -43,11 +45,13 @@ class FormTextField extends StatelessWidget {
           obscureText: obscure,
           minLines: !obscure && multiline ? 2 : 1,
           maxLines: !obscure && multiline ? 4 : 1,
-          keyboardType: !obscure && multiline
-              ? TextInputType.multiline
-              : url
-              ? TextInputType.url
-              : null,
+          keyboardType:
+              keyboardType ??
+              (!obscure && multiline
+                  ? TextInputType.multiline
+                  : url
+                  ? TextInputType.url
+                  : null),
           enableSuggestions: !obscure && !url && !multiline,
           autocorrect: !obscure && !url && !multiline,
           inputFormatters: [

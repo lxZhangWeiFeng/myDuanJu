@@ -60,6 +60,7 @@ type ModuleManifest struct {
 	Version           string              `json:"version"`
 	Description       string              `json:"description"`
 	Runtime           string              `json:"runtime"`
+	PythonSHA256      string              `json:"pythonSha256,omitempty"`
 	API               int                 `json:"api"`
 	Hosts             []string            `json:"hosts"`
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`

@@ -4,6 +4,7 @@ import '../../../app_language.dart';
 import '../../shell/app_shell.dart' show ShellBars, ShellForeground;
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
+import '../../widgets/search_field.dart' show clearSearchInput;
 import '../../widgets/translated_text.dart';
 import '../shell/android_shell_metrics.dart';
 import 'cine_cards.dart';
@@ -172,23 +173,30 @@ class CineSearchInput extends StatelessWidget {
         ),
         suffixIcon: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
-          builder: (context, value, _) => value.text.isEmpty
-              ? const SizedBox.shrink()
-              : IconButton(
-                  tooltip: tr('清除输入'),
-                  constraints: const BoxConstraints.tightFor(
-                    width: 40,
-                    height: 40,
+          builder: (context, value, child) => Visibility(
+            visible: value.text.isNotEmpty,
+            maintainSize: true,
+            maintainState: true,
+            maintainAnimation: true,
+            child: child!,
+          ),
+          child: IconButton(
+            style: IconButton.styleFrom(splashFactory: NoSplash.splashFactory),
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            icon: Icon(
+              Icons.close_rounded,
+              size: 18,
+              semanticLabel: tr('清除输入'),
+            ),
+            onPressed: !enabled
+                ? null
+                : () => clearSearchInput(
+                    context,
+                    controller,
+                    focusNode,
+                    onChanged,
                   ),
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  onPressed: !enabled
-                      ? null
-                      : () {
-                          controller.clear();
-                          onChanged('');
-                          focusNode?.requestFocus();
-                        },
-                ),
+          ),
         ),
         suffixIconConstraints: const BoxConstraints(minHeight: 40),
         border: OutlineInputBorder(

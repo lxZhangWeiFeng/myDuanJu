@@ -107,7 +107,7 @@ func TestPythonPlaybackIdleAndEviction(t *testing.T) {
 			if err := vm.acquire(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			vm.scheduleIdleLocked()
+			vm.scheduleIdleLocked(low)
 			vm.unlock()
 			e := &nativeEngine{downloader: d}
 			choice := nativePlaybackChoice{created: time.Now(), media: []ProviderMedia{{python: &pythonPlayback{owner: p}}}}
@@ -210,8 +210,9 @@ func TestPythonPackageChecks(t *testing.T) {
 	if _, err := engine.preparePythonModule(ctx, file, ""); !errors.Is(err, errPythonMissing) || calls != 0 {
 		t.Fatalf("unexpected fetch: %d %v", calls, err)
 	}
-	if _, err := engine.managePythonRuntime(ctx, "install"); err == nil || calls != 1 {
-		t.Fatalf("bad archive accepted: %v", err)
+	attempts := 1 + len(releaseMirrorPrefixes)
+	if _, err := engine.managePythonRuntime(ctx, "install"); err == nil || calls != attempts {
+		t.Fatalf("invalid archives: %d attempts, %v", calls, err)
 	}
 	if _, err := os.Stat(d.pythonPath()); !os.IsNotExist(err) {
 		t.Fatal("invalid runtime committed")
@@ -245,7 +246,7 @@ func TestPythonPackageChecks(t *testing.T) {
 	}
 	p := mod.provider(d).(*jsProvider)
 	for _, address := range []string{"https://other.example.com", "https://api.example.com:8080", "file:///data", "http://localhost"} {
-		if result := p.pythonFetch(ctx, pythonRequest{Method: "GET", URL: address}); result["error"] == nil || calls != 1 {
+		if result := p.pythonFetch(ctx, pythonRequest{Method: "GET", URL: address}); result["error"] == nil || calls != attempts {
 			t.Fatalf("unexpected fetch for %q", address)
 		}
 	}
@@ -1016,6 +1017,8 @@ func TestPythonSpiderLifecycle(t *testing.T) {
 	if downloads != 1 {
 		t.Fatalf("downloaded %d times", downloads)
 	}
+	waitPythonWarmup(t, d)
+	program := d.python.program
 	file := filepath.Join(t.TempDir(), "sample.py")
 	prepare := func(code string) nativeModuleInfo {
 		t.Helper()
@@ -1026,8 +1029,8 @@ func TestPythonSpiderLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.python.runtime != nil || d.python.archive != nil || d.python.program != nil || d.python.session != nil {
-			t.Fatal("预览结束后仍保留解释器")
+		if d.python.runtime == nil || d.python.archive == nil || d.python.program != program || d.python.session != nil {
+			t.Fatal("预览重新编译了程序或保留了解释器会话")
 		}
 		return info
 	}

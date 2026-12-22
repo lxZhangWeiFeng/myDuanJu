@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../module_updates.dart';
@@ -17,7 +16,6 @@ Future<void> checkModuleUpdatesAtStartup(
   BuildContext context,
   LocalStore store,
 ) async {
-  if (!onlineModuleRepositoryEnabled) return;
   bool allowed() =>
       context.mounted &&
       store.profile.admin &&
@@ -37,7 +35,7 @@ Future<void> checkModuleUpdatesAtStartup(
     }
     updates = availableModuleUpdates(
       installed,
-      (await repository.moduleIndex()).entries,
+      (await repository.moduleIndex(updatesOnly: true)).updateEntries,
       preferences.ignored,
     );
     _checked = true;
@@ -66,9 +64,13 @@ Future<void> checkModuleUpdatesAtStartup(
             Text(tr('站源更新可能修复播放、搜索等问题，建议及时更新。')),
             for (final update in updates)
               Text(
-                update.module.version.isEmpty
-                    ? '${update.module.name}  → ${update.latest.version}'
-                    : '${update.module.name}  ${update.module.version} → ${update.latest.version}',
+                [
+                  update.module.version.isEmpty
+                      ? '${update.module.name}  → ${update.latest.version}'
+                      : '${update.module.name}  ${update.module.version} → ${update.latest.version}',
+                  if (update.latest.repositoryLabel.isNotEmpty)
+                    tr('来源：{0}', [update.latest.repositoryLabel]),
+                ].join(' · '),
               ),
           ],
         ),
@@ -109,6 +111,7 @@ Future<void> checkModuleUpdatesAtStartup(
         SnackBar(content: Text(tr('正在更新 {0} 个站源', [updates.length]))),
       );
       final result = await installIndexedModules(
+        context,
         repository,
         store,
         [for (final update in updates) update.latest],

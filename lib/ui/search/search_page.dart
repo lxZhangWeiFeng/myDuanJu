@@ -13,6 +13,7 @@ import '../../models.dart';
 import '../../search_clipboard.dart';
 import '../../source_catalog.dart';
 import '../android/components/cine_cards.dart';
+import '../android/components/cine_collection.dart';
 import '../android/pages/android_search_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
@@ -80,6 +81,8 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  static int _nextSearchScope = 0;
+  final _searchScope = '${++_nextSearchScope}';
   late final _controller = TextEditingController(text: widget.query);
   final _focus = FocusNode();
   late AppRepository _repository;
@@ -87,8 +90,10 @@ class _SearchPageState extends State<SearchPage> {
   var _scope = _SearchScope.current;
   int _accessRevision = 0;
   late final _aggregate = AggregateSearch(
-    load: (site, query, timeout) =>
-        SourceCatalog(_repository, site).search(query, timeout: timeout),
+    load: (site, query, timeout) => SourceCatalog(
+      _repository,
+      site,
+    ).search(query, scope: _searchScope, timeout: timeout),
   );
   AggregateSearchProgress? _aggregateProgress;
   String _resultSource = '';
@@ -102,6 +107,7 @@ class _SearchPageState extends State<SearchPage> {
   String? _clipboardQuery;
   String? _dismissedClipboard;
   bool _readingClipboard = false;
+  bool _clearingRecent = false;
   bool _ready = false;
 
   @override
@@ -157,10 +163,7 @@ class _SearchPageState extends State<SearchPage> {
   void dispose() {
     widget.store.removeListener(_refreshAccess);
     _lifecycle.dispose();
-    _aggregate.cancel();
-    _debounce?.cancel();
-    _suggestion++;
-    unawaited(_repository.cancelSuggestions());
+    _cancelSearch();
     _results?.dispose();
     _controller.dispose();
     _focus.dispose();
@@ -173,26 +176,47 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _confirmClearRecent() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('清空最近搜索')),
-        content: Text(tr('确定要清空所有最近搜索记录吗？')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('清空')),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    unawaited(HapticFeedback.lightImpact());
-    unawaited(widget.store.clearRecentSearches().catchError((Object _) {}));
+    if (_clearingRecent || ModalRoute.isCurrentOf(context) != true) return;
+    _clearingRecent = true;
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    try {
+      final confirmed = isAndroidUi(context)
+          ? await showCineConfirm(
+              context,
+              title: tr('清空最近搜索'),
+              message: tr('确定要清空所有最近搜索记录吗？'),
+              action: tr('清空'),
+              danger: true,
+            )
+          : await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(tr('清空最近搜索')),
+                content: Text(tr('确定要清空所有最近搜索记录吗？')),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(tr('取消')),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(tr('清空')),
+                  ),
+                ],
+              ),
+            );
+      if (confirmed != true ||
+          !mounted ||
+          widget.store != store ||
+          store.profileEpoch != epoch) {
+        return;
+      }
+      unawaited(HapticFeedback.lightImpact());
+      await store.clearRecentSearches().catchError((Object _) {});
+    } finally {
+      _clearingRecent = false;
+    }
   }
 
   Widget _highlightedSuggestion(
@@ -317,11 +341,18 @@ class _SearchPageState extends State<SearchPage> {
     _startSearch(query);
   }
 
-  void _startSearch(String query) {
+  void _cancelSearch() {
     _debounce?.cancel();
+    _debounce = null;
     _suggestion++;
     _aggregate.cancel();
-    _results?.dispose();
+    unawaited(_repository.cancelSuggestions(scope: _searchScope));
+    unawaited(_repository.cancelSearch(scope: _searchScope));
+  }
+
+  void _startSearch(String query) {
+    _cancelSearch();
+    final previous = _results;
     final targets = _targets;
     setState(() {
       _submitted = query;
@@ -330,6 +361,9 @@ class _SearchPageState extends State<SearchPage> {
       _aggregateProgress = null;
       _resultSource = '';
     });
+    if (previous != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+    }
     if (query.isEmpty || targets.isEmpty) return;
     if (_scope != _SearchScope.current) {
       unawaited(
@@ -344,8 +378,12 @@ class _SearchPageState extends State<SearchPage> {
     } else {
       final catalog = SourceCatalog(_repository, targets.single);
       final results = _results = DramaFeed(
-        load: (page, _) => catalog.search(query, page: page),
-      )..addListener(() => setState(() {}));
+        load: (page, _) =>
+            catalog.search(query, page: page, scope: _searchScope),
+      );
+      results.addListener(() {
+        if (mounted && identical(_results, results)) setState(() {});
+      });
       unawaited(results.reload());
     }
   }
@@ -357,21 +395,38 @@ class _SearchPageState extends State<SearchPage> {
       : null;
 
   void _changed(String text) {
-    _debounce?.cancel();
     final query = text.trim();
-    final generation = ++_suggestion;
-    final source = _suggestionSource;
-    if (source == null || query.isEmpty) {
-      setState(() => _suggestions = const []);
+    if (query.isEmpty) {
+      if (_submitted.isEmpty &&
+          _results == null &&
+          _suggestions.isEmpty &&
+          _aggregateProgress == null &&
+          _debounce == null) {
+        return;
+      }
+      _startSearch('');
       return;
     }
+    _debounce?.cancel();
+    _debounce = null;
+    final generation = ++_suggestion;
+    if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+    final source = _suggestionSource;
+    if (source == null || query == _submitted) return;
     _debounce = Timer(const Duration(milliseconds: 250), () async {
       try {
-        final items = await _repository.suggestions(source.id, query);
+        final items = await _repository.suggestions(
+          source.id,
+          query,
+          scope: _searchScope,
+        );
         if (mounted && generation == _suggestion) {
           setState(() => _suggestions = items);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (generation == _suggestion) _debounce = null;
+      }
     });
   }
 
@@ -414,22 +469,13 @@ class _SearchPageState extends State<SearchPage> {
     onSelect: _selectScope,
   );
 
-  void _androidChanged(String text) {
-    if (text.trim().isEmpty && _submitted.isNotEmpty) {
-      _startSearch('');
-      return;
-    }
-    if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
-    _changed(text);
-  }
-
-  void _androidFill(String text) {
+  void _fill(String text) {
     _controller.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
     _focus.requestFocus();
-    _androidChanged(text);
+    _changed(text);
   }
 
   Widget _androidPage() => AndroidSearchPage<_SearchScope>(
@@ -461,9 +507,9 @@ class _SearchPageState extends State<SearchPage> {
     aggregate: _aggregateProgress,
     resultSource: _resultSource,
     onScope: _selectScope,
-    onChanged: _androidChanged,
+    onChanged: _changed,
     onSubmit: _submit,
-    onFill: _androidFill,
+    onFill: _fill,
     onForget: _forget,
     onClearRecent: _confirmClearRecent,
     onDismissClipboard: () =>
@@ -492,7 +538,11 @@ class _SearchPageState extends State<SearchPage> {
                 : (query) async {
                     final source = _suggestionSource;
                     if (source == null) return const [];
-                    return _repository.suggestions(source.id, query);
+                    return _repository.suggestions(
+                      source.id,
+                      query,
+                      scope: _searchScope,
+                    );
                   },
           );
     final television = AppScope.of(context).television;
@@ -530,7 +580,7 @@ class _SearchPageState extends State<SearchPage> {
                 _scopeBar(context),
               Expanded(
                 child: FadeSwitcher(
-                  key: ValueKey(_accessRevision),
+                  key: ValueKey((_accessRevision, _results, _submitted)),
                   child: _body(context),
                 ),
               ),
@@ -580,14 +630,7 @@ class _SearchPageState extends State<SearchPage> {
                           icon: const Icon(Icons.north_west_rounded, size: 18),
                           onPressed: () {
                             unawaited(HapticFeedback.selectionClick());
-                            _controller.value = TextEditingValue(
-                              text: item,
-                              selection: TextSelection.collapsed(
-                                offset: item.length,
-                              ),
-                            );
-                            _focus.requestFocus();
-                            _changed(item);
+                            _fill(item);
                           },
                         ),
                   onTap: () => _submit(item),

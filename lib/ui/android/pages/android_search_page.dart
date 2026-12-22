@@ -82,25 +82,76 @@ class AndroidSearchPage<T> extends StatefulWidget {
 }
 
 class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
-  final _scroll = ScrollController();
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _glassOffset = ValueNotifier<double>(0);
+  late String _query;
+  bool _resetPending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateGlass);
+    _query = widget.controller.text.trim();
+    widget.controller.addListener(_updateQuery);
+  }
+
+  void _updateQuery() {
+    final query = widget.controller.text.trim();
+    if (_query == query) return;
+    final previous = _query;
+    _query = query;
+    if (previous.isEmpty != query.isEmpty ||
+        previous == widget.clipboard ||
+        query == widget.clipboard ||
+        widget.suggestions.isNotEmpty) {
+      setState(() {});
+    }
+  }
+
+  void _updateGlass() {
+    if (_resetPending || _scroll.positions.length != 1) return;
+    final offset = _scroll.offset.clamp(0.0, 36.0);
+    if (_glassOffset.value != offset) _glassOffset.value = offset;
+  }
+
+  void _resetScroll() {
+    _glassOffset.value = 0;
+    if (_resetPending) return;
+    _resetPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _resetPending = false;
+      if (_scroll.positions.length != 1) return;
+      final position = _scroll.position;
+      if (position.hasPixels &&
+          (position.pixels != 0 || position.isScrollingNotifier.value)) {
+        position.jumpTo(0);
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(covariant AndroidSearchPage<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_updateQuery);
+      widget.controller.addListener(_updateQuery);
+      _query = widget.controller.text.trim();
+    }
     if (oldWidget.scope != widget.scope ||
         oldWidget.submitted != widget.submitted ||
-        oldWidget.resultSource != widget.resultSource) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients && _scroll.offset != 0) {
-          _scroll.jumpTo(0);
-        }
-      });
+        oldWidget.results != widget.results ||
+        oldWidget.resultSource != widget.resultSource ||
+        oldWidget.suggestions.isNotEmpty != widget.suggestions.isNotEmpty) {
+      _resetScroll();
     }
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_updateQuery);
     _scroll.dispose();
+    _glassOffset.dispose();
     super.dispose();
   }
 
@@ -120,7 +171,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             focusNode: widget.focus,
             autofocus: widget.autofocus,
             hint: widget.hint,
-            onChanged: widget.onChanged,
+            onChanged: (text) {
+              if (text.trim().isEmpty) _resetScroll();
+              widget.onChanged(text);
+            },
             onSubmitted: widget.onSubmit,
           )
         : Semantics(header: true, child: Text(tr('搜索')));
@@ -138,10 +192,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             top: false,
             bottom: false,
             child: ListenableBuilder(
-              listenable: Listenable.merge([widget.controller, widget.store]),
+              listenable: widget.store,
               builder: (context, _) {
                 final feed = widget.results;
-                final query = widget.controller.text.trim();
+                final query = _query;
                 final suggestions =
                     widget.available &&
                     query.isNotEmpty &&
@@ -155,7 +209,11 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                       )
                     : null;
                 final scroll = CineShimmerScope(
-                  animate: feed?.loading == true && feed?.items.isEmpty == true,
+                  animate:
+                      !suggestions &&
+                      feed != null &&
+                      feed.loading &&
+                      feed.items.isEmpty,
                   child: CustomScrollView(
                     controller: _scroll,
                     keyboardDismissBehavior:
@@ -216,9 +274,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                     ],
                   ),
                 );
-                return feed != null && !suggestions
-                    ? AutoLoadMore(feed: feed, child: scroll)
-                    : scroll;
+                return AutoLoadMore(
+                  feed: suggestions ? null : feed,
+                  child: scroll,
+                );
               },
             ),
           ),
@@ -226,16 +285,13 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             top: 0,
             start: 0,
             end: 0,
-            child: ListenableBuilder(
-              listenable: _scroll,
-              builder: (context, _) => CineGlassAppBar(
-                leading: back,
-                title: title,
-                scrollOffset: _scroll.hasClients ? _scroll.offset : 0,
-                tierOverride: cinePageGlassTier(context),
-                toolbarHeight: toolbar,
-                horizontalPadding: inset,
-              ),
+            child: CineGlassAppBar(
+              leading: back,
+              title: title,
+              scrollOffsetListenable: _glassOffset,
+              tierOverride: cinePageGlassTier(context),
+              toolbarHeight: toolbar,
+              horizontalPadding: inset,
             ),
           ),
         ],

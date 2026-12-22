@@ -93,26 +93,26 @@ class InstalledModuleCard extends StatelessWidget {
                           spacing: 4,
                           runSpacing: 4,
                           children: [
-                            _ModuleBadge(
+                            ModuleBadge(
                               label: module.version.isEmpty
                                   ? tr('未标注')
                                   : tr('v{0}', [module.version]),
                             ),
-                            if (group.isNotEmpty) _ModuleBadge(label: group),
+                            if (group.isNotEmpty) ModuleBadge(label: group),
                             if (module.adult)
-                              _ModuleBadge(
+                              ModuleBadge(
                                 label: tr('限制级'),
                                 color: colors.onErrorContainer,
                                 background: colors.errorContainer,
                               ),
                             if (update case final version?)
-                              _ModuleBadge(
+                              ModuleBadge(
                                 label: tr('可更新到 {0}', [version.version]),
                                 color: colors.onTertiaryContainer,
                                 background: colors.tertiaryContainer,
                               ),
                             if (television && !enabled)
-                              _ModuleBadge(label: tr('已停用')),
+                              ModuleBadge(label: tr('已停用')),
                           ],
                         ),
                         if (summary.isNotEmpty)
@@ -174,8 +174,13 @@ class InstalledModuleCard extends StatelessWidget {
   }
 }
 
-class _ModuleBadge extends StatelessWidget {
-  const _ModuleBadge({required this.label, this.color, this.background});
+class ModuleBadge extends StatelessWidget {
+  const ModuleBadge({
+    super.key,
+    required this.label,
+    this.color,
+    this.background,
+  });
 
   final String label;
   final Color? color;
@@ -197,6 +202,7 @@ class _ModuleBadge extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.labelSmall?.copyWith(
             color: color ?? theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),

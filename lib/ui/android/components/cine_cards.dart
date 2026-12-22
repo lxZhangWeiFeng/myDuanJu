@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -629,11 +630,13 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.actions = const [],
     this.scrollOffset = 0,
+    this.scrollOffsetListenable,
     this.transitionExtent = 36,
     this.toolbarHeight = 48,
     this.includeTopInset = true,
     this.tierOverride,
     this.backdropKey,
+    this.overlayBrightness,
     this.bottom,
     this.horizontalPadding,
   }) : assert(transitionExtent > 0);
@@ -642,25 +645,72 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? leading;
   final List<Widget> actions;
   final double scrollOffset;
+  final ValueListenable<double>? scrollOffsetListenable;
   final double transitionExtent;
   final double toolbarHeight;
   final bool includeTopInset;
   final GlassTier? tierOverride;
   final BackdropKey? backdropKey;
+  final Brightness? overlayBrightness;
   final Widget? bottom;
   final double? horizontalPadding;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
 
-  @override
-  Widget build(BuildContext context) {
-    final offset = (scrollOffset / transitionExtent).clamp(0.0, 1.0);
+  Widget _glass(BuildContext context, double pixels, Widget? child) {
+    final offset = (pixels / transitionExtent).clamp(0.0, 1.0);
     final strength = Motion.reduced(context)
         ? (offset > 0 ? 1.0 : 0.0)
         : Curves.easeOutCubic.transform(offset);
+    return GlassSurface(
+      strength: strength,
+      tierOverride: tierOverride,
+      backdropKey: backdropKey,
+      borderRadius: BorderRadius.zero,
+      child: child!,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final design = AndroidDesign.of(context);
-    final brightness = Theme.of(context).brightness;
+    final brightness = overlayBrightness ?? Theme.of(context).brightness;
+    final content = SafeArea(
+      top: includeTopInset,
+      bottom: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: horizontalPadding ?? cinePageInset(context),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: toolbarHeight),
+              child: Row(
+                spacing: CineSpace.spaceXXS,
+                children: [
+                  ?leading,
+                  Expanded(
+                    child: DefaultTextStyle.merge(
+                      style: design.pageTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      child: title,
+                    ),
+                  ),
+                  ...actions,
+                ],
+              ),
+            ),
+          ),
+          ?bottom,
+        ],
+      ),
+    );
+    final listenable = scrollOffsetListenable;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -669,46 +719,13 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
             ? Brightness.light
             : Brightness.dark,
       ),
-      child: GlassSurface(
-        strength: strength,
-        tierOverride: tierOverride,
-        backdropKey: backdropKey,
-        borderRadius: BorderRadius.zero,
-        child: SafeArea(
-          top: includeTopInset,
-          bottom: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: horizontalPadding ?? cinePageInset(context),
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: toolbarHeight),
-                  child: Row(
-                    spacing: CineSpace.spaceXXS,
-                    children: [
-                      ?leading,
-                      Expanded(
-                        child: DefaultTextStyle.merge(
-                          style: design.pageTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          child: title,
-                        ),
-                      ),
-                      ...actions,
-                    ],
-                  ),
-                ),
-              ),
-              ?bottom,
-            ],
-          ),
-        ),
-      ),
+      child: listenable == null
+          ? _glass(context, scrollOffset, content)
+          : ValueListenableBuilder<double>(
+              valueListenable: listenable,
+              builder: _glass,
+              child: content,
+            ),
     );
   }
 }

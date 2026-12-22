@@ -12,6 +12,33 @@ import '../theme/motion.dart';
 import 'focus_ring.dart';
 import 'letter_keyboard.dart';
 
+void clearSearchInput(
+  BuildContext context,
+  TextEditingController controller,
+  FocusNode? focus,
+  ValueChanged<String>? onChanged,
+) {
+  if (controller.text.isEmpty || ModalRoute.isCurrentOf(context) == false) {
+    return;
+  }
+  if (focus?.context case final field? when field.mounted) {
+    field.findAncestorStateOfType<EditableTextState>()?.hideToolbar();
+  }
+  controller.clear();
+  onChanged?.call('');
+  if (focus == null) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!context.mounted ||
+        ModalRoute.isCurrentOf(context) == false ||
+        focus.context == null ||
+        !focus.canRequestFocus ||
+        controller.text.isNotEmpty) {
+      return;
+    }
+    focus.requestFocus();
+  });
+}
+
 class SearchField extends StatefulWidget {
   const SearchField({
     super.key,
@@ -155,7 +182,12 @@ class _SearchFieldState extends State<SearchField> {
           onPressed: hasText
               ? () {
                   unawaited(HapticFeedback.selectionClick());
-                  _setText(_controller, '');
+                  clearSearchInput(
+                    context,
+                    _controller,
+                    _focus,
+                    widget.onChanged,
+                  );
                 }
               : () => unawaited(_paste()),
           icon: AnimatedSwitcher(
@@ -208,7 +240,9 @@ class _SearchFieldState extends State<SearchField> {
                   AdaptiveTextSelectionToolbar.editableText(
                     editableTextState: state,
                   ),
-              style: TextStyle(fontSize: desktopPlatform || television ? 14 : 15),
+              style: TextStyle(
+                fontSize: desktopPlatform || television ? 14 : 15,
+              ),
               decoration: _decoration(colors, height, action: action),
             ),
     );

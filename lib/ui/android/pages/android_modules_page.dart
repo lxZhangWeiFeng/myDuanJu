@@ -7,12 +7,18 @@ extension _AndroidModulePresentation on _ModulesPageState {
     busy: _busy,
     scrollKey: _activeTab,
     actions: [
-      if (_activeTab == _ModulesTab.online)
+      if (_activeTab == _ModulesTab.online) ...[
+        CineRoundAction(
+          icon: Icons.rss_feed_rounded,
+          label: tr('订阅源'),
+          onPressed: _canInstall ? _manageRepositories : null,
+        ),
         CineRoundAction(
           icon: Icons.refresh_rounded,
           label: tr('刷新'),
-          onPressed: _index == null && _indexError == null ? null : _loadIndex,
+          onPressed: _indexLoading ? null : () => _loadIndex(force: true),
         ),
+      ],
     ],
     ribbon: CineSegmentedControl<int>(
       value: _tabs.index,
@@ -586,10 +592,18 @@ class _AndroidModuleIndexCard extends StatelessWidget {
                 label: tr('标识：{0}', [entry.id]),
                 tone: CineBadgeTone.source,
               ),
+              if (entry.repositoryLabel.isNotEmpty)
+                CineBadge(
+                  label: entry.repositoryLabel,
+                  tone: CineBadgeTone.source,
+                ),
+              if (entry.isPython) const CineBadge(label: 'Python'),
               if (entry.adult)
                 CineBadge(label: tr('限制级'), icon: Icons.warning_amber_rounded),
             ],
           ),
+          if (entry.isPython && Platform.isIOS)
+            Text(tr('当前环境不支持 Python 站源'), style: design.meta),
           if (entry.description.isNotEmpty)
             Text(entry.description, style: design.body),
           if (records case final records?)

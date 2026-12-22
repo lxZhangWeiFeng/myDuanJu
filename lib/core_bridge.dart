@@ -168,7 +168,7 @@ class AppFailure implements Exception {
   factory AppFailure.fromNative(Map<String, dynamic> response) {
     final retryAt = response['retryAt'];
     return AppFailure(
-      response['error'] as String? ?? tr('读取失败，请重试'),
+      tr(response['error'] as String? ?? '读取失败，请重试'),
       code: response['code'] as String? ?? '',
       retryAt: retryAt is String ? DateTime.tryParse(retryAt) : null,
     );
@@ -244,7 +244,8 @@ abstract class AppRepository {
     String keepSource = '',
     String keepLane = '',
   }) async {}
-  Future<void> cancelSuggestions() async {}
+  Future<void> cancelSearch({String scope = ''}) async {}
+  Future<void> cancelSuggestions({String scope = ''}) async {}
   Future<void> cancelRecommendations() async {}
   Future<void> cancelDetail({String scope = ''}) async {}
   Future<Drama?> supplementMetadata(Drama drama) async => null;
@@ -283,12 +284,29 @@ abstract class AppRepository {
     String file,
     String filename,
   ) async => throw AppFailure(tr('当前环境不支持 Python 站源'));
-  Future<ModuleStore> moduleIndex() async =>
+  Future<ModuleStore> moduleIndex({
+    bool force = false,
+    bool updatesOnly = false,
+    String repositoryId = '',
+  }) async => throw AppFailure(tr('当前环境不支持模块商店'));
+  Future<List<ModuleRepository>> moduleRepositories() async => const [];
+  Future<List<ModuleRepository>> saveModuleRepository(
+    ModuleRepository repository,
+  ) async => throw AppFailure(tr('当前环境不支持模块商店'));
+  Future<List<ModuleRepository>> saveModuleRepositories(
+    List<ModuleRepository> repositories,
+  ) async => throw AppFailure(tr('当前环境不支持模块商店'));
+  Future<List<ModuleRepository>> deleteModuleRepository(String id) async =>
+      throw AppFailure(tr('当前环境不支持模块商店'));
+  Future<ModuleRepositoryProbe> testModuleRepository(String url) async =>
       throw AppFailure(tr('当前环境不支持模块商店'));
   Future<SourceModule> prepareModule({
     String file = '',
     String url = '',
     String indexed = '',
+    String repositoryId = '',
+    String repositoryUrl = '',
+    String version = '',
     bool bundled = false,
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
   Future<List<ModuleBundleItem>> prepareModuleBundle(String file) async =>
@@ -300,8 +318,11 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持卸载模块'));
   Future<bool> updateBundledModules() async => false;
   Map<String, int> missingSourceDownloads() => const {};
-  Future<List<String>> suggestions(String source, String query) async =>
-      const [];
+  Future<List<String>> suggestions(
+    String source,
+    String query, {
+    String scope = '',
+  }) async => const [];
   Future<Map<String, dynamic>> storage() async => {};
   Future<String> downloadDirectory() async =>
       (await storage())['directory'] as String? ?? '';
@@ -381,6 +402,7 @@ abstract class AppRepository {
     String source, {
     int page = 1,
     String query = '',
+    String searchScope = '',
     String category = '',
     String lane = '',
     bool force = false,
@@ -409,19 +431,26 @@ typedef _CoverScope = ({
   bool incognito,
 });
 
+typedef _ActiveRead = ({int sequence, bool search, String scope});
+
 class NativeRepository extends AppRepository {
   static final _coverDecoder = CoverDecoder();
   static final _fileCovers = <String, CoverAsset>{};
   static final _memoryCovers = <String, CoverAsset>{};
   static var _coverGeneration = 0;
   final _coverRequests = <(_CoverScope, String, String), Future<CoverAsset>>{};
-  NativeRepository({this.background = false, this.lowMemory = false});
+  NativeRepository({
+    this.background = false,
+    this.lowMemory = false,
+    Future<Map<String, dynamic>> Function(String)? request,
+  }) : _request = request ?? _NativeWorkers.request;
+  final Future<Map<String, dynamic>> Function(String) _request;
   final bool background;
   final bool lowMemory;
   LocalStore? access;
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
-  final _activeReads = <String, int>{};
+  final _activeReads = <String, _ActiveRead>{};
   bool _initialized = false;
 
   void _adminPermission() {
@@ -452,39 +481,50 @@ class NativeRepository extends AppRepository {
   }
 
   Future<Map<String, dynamic>> _read(
-    String scope,
+    String key,
     Map<String, dynamic> input, {
     Duration? timeout,
+    bool search = false,
+    String scope = '',
   }) async {
     final sequence = ++_readSequence;
-    _activeReads[scope] = sequence;
+    final session = scope.isEmpty ? key : '$key:$scope';
+    _activeReads[session] = (sequence: sequence, search: search, scope: scope);
     try {
       return await _call({
         ...input,
-        'session': '$_readOwner:$scope',
+        'session': '$_readOwner:$session',
         'sequence': sequence,
       }, timeout: timeout);
     } finally {
-      if (_activeReads[scope] == sequence) _activeReads.remove(scope);
+      if (_activeReads[session]?.sequence == sequence) {
+        _activeReads.remove(session);
+      }
     }
   }
 
-  Future<void> _cancelReads(String prefix) async {
+  Future<void> _cancelReads(String prefix, {String scope = ''}) async {
     await _cancelReadEntries(
       _activeReads.entries
-          .where((entry) => entry.key.startsWith(prefix))
+          .where(
+            (entry) =>
+                entry.key.startsWith(prefix) &&
+                (scope.isEmpty || entry.value.scope == scope),
+          )
           .toList(),
     );
   }
 
-  Future<void> _cancelReadEntries(List<MapEntry<String, int>> reads) async {
+  Future<void> _cancelReadEntries(
+    List<MapEntry<String, _ActiveRead>> reads,
+  ) async {
     await Future.wait(
       reads.map((entry) async {
         try {
           await _call({
             'action': 'cancelRead',
             'session': '$_readOwner:${entry.key}',
-            'sequence': entry.value,
+            'sequence': entry.value.sequence,
           });
         } catch (_) {}
       }),
@@ -608,7 +648,20 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<void> cancelSuggestions() => _cancelReads('suggestions');
+  Future<void> cancelSearch({String scope = ''}) => _cancelReadEntries(
+    _activeReads.entries
+        .where(
+          (entry) =>
+              entry.value.search &&
+              (scope.isEmpty || entry.value.scope == scope),
+        )
+        .toList(),
+  );
+
+  @override
+  Future<void> cancelSuggestions({String scope = ''}) =>
+      _cancelReads('suggestions', scope: scope);
+
   @override
   Future<void> cancelRecommendations() => _cancelReads('recommendations-');
   @override
@@ -756,13 +809,17 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<List<String>> suggestions(String source, String query) async {
+  Future<List<String>> suggestions(
+    String source,
+    String query, {
+    String scope = '',
+  }) async {
     _authorize(source, browse: true);
     final result = await _read('suggestions', {
       'action': 'suggestions',
       'source': source,
       'query': query,
-    });
+    }, scope: scope);
     return (result['items'] as List? ?? []).whereType<String>().toList();
   }
 
@@ -1056,10 +1113,12 @@ class NativeRepository extends AppRepository {
   Future<Map<String, dynamic>> _call(
     Map<String, dynamic> input, {
     Duration? timeout,
+    bool verifiedBackup = false,
   }) async {
     try {
       final action = input['action'] as String;
       final unrestricted =
+          verifiedBackup ||
           {
             'initialize',
             'release',
@@ -1137,7 +1196,7 @@ class NativeRepository extends AppRepository {
         input['incognito'] = access!.locked ? 'off' : access!.incognitoBrowse;
       }
       final body = jsonEncode(input);
-      final response = await _NativeWorkers.request(body).timeout(
+      final response = await _request(body).timeout(
         timeout ??
             Duration(
               seconds: action == 'moveDownloads' || action == 'deleteAllData'
@@ -1254,13 +1313,88 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<ModuleStore> moduleIndex() async {
+  Future<ModuleStore> moduleIndex({
+    bool force = false,
+    bool updatesOnly = false,
+    String repositoryId = '',
+  }) async {
     _adminPermission();
-    final result = await _call({'action': 'moduleIndex'});
-    return ModuleStore([
-      for (final row in result['items'] as List? ?? const [])
-        ModuleIndexEntry.fromJson(Map<String, dynamic>.from(row as Map)),
-    ], warning: result['warning'] as String? ?? '');
+    return ModuleStore.fromJson(
+      await _call({
+        'action': 'moduleIndex',
+        'force': force,
+        'updatesOnly': updatesOnly,
+        if (repositoryId.isNotEmpty) 'repositoryId': repositoryId,
+      }, timeout: const Duration(seconds: 100)),
+    );
+  }
+
+  Future<List<ModuleRepository>> _repositoryConfig(
+    Map<String, dynamic> input, {
+    bool verifiedBackup = false,
+  }) async => moduleRepositoriesFromJson(
+    await _call(input, verifiedBackup: verifiedBackup),
+  );
+
+  @override
+  Future<List<ModuleRepository>> moduleRepositories() {
+    _adminPermission();
+    return _repositoryConfig({'action': 'moduleRepositories'});
+  }
+
+  @override
+  Future<List<ModuleRepository>> saveModuleRepository(
+    ModuleRepository repository,
+  ) {
+    _adminPermission();
+    return _repositoryConfig({
+      'action': 'saveModuleRepository',
+      'repository': repository.toJson(),
+    });
+  }
+
+  @override
+  Future<List<ModuleRepository>> saveModuleRepositories(
+    List<ModuleRepository> repositories,
+  ) {
+    _adminPermission();
+    return _saveModuleRepositories(repositories);
+  }
+
+  Future<List<ModuleRepository>> _saveModuleRepositories(
+    List<ModuleRepository> repositories, {
+    bool verifiedBackup = false,
+  }) => _repositoryConfig({
+    'action': 'saveModuleRepositories',
+    'repositories': [
+      for (final repository in repositories) repository.toJson(),
+    ],
+  }, verifiedBackup: verifiedBackup);
+
+  ModuleRepositoryBackup get moduleRepositoryBackup => (
+    load: () => _repositoryConfig({
+      'action': 'moduleRepositories',
+    }, verifiedBackup: true),
+    save: (repositories) async {
+      await _saveModuleRepositories(repositories, verifiedBackup: true);
+    },
+  );
+
+  @override
+  Future<List<ModuleRepository>> deleteModuleRepository(String id) {
+    _adminPermission();
+    return _repositoryConfig({
+      'action': 'deleteModuleRepository',
+      'repositoryId': id,
+    });
+  }
+
+  @override
+  Future<ModuleRepositoryProbe> testModuleRepository(String url) async {
+    _adminPermission();
+    return ModuleRepositoryProbe.fromJson(
+      await _call({'action': 'testModuleRepository', 'url': url}),
+    );
   }
 
   @override
@@ -1268,6 +1402,9 @@ class NativeRepository extends AppRepository {
     String file = '',
     String url = '',
     String indexed = '',
+    String repositoryId = '',
+    String repositoryUrl = '',
+    String version = '',
     bool bundled = false,
   }) async {
     _adminPermission();
@@ -1278,7 +1415,10 @@ class NativeRepository extends AppRepository {
         'url': url,
         'source': indexed,
         'bundled': bundled,
-      }),
+        if (repositoryId.isNotEmpty) 'repositoryId': repositoryId,
+        if (repositoryUrl.isNotEmpty) 'repositoryUrl': repositoryUrl,
+        if (version.isNotEmpty) 'version': version,
+      }, timeout: const Duration(seconds: 190)),
     );
   }
 
@@ -1445,6 +1585,7 @@ class NativeRepository extends AppRepository {
     String source, {
     int page = 1,
     String query = '',
+    String searchScope = '',
     String category = '',
     String lane = '',
     bool force = false,
@@ -1465,6 +1606,8 @@ class NativeRepository extends AppRepository {
         'force': force,
       },
       timeout: timeout,
+      search: query.isNotEmpty,
+      scope: searchScope,
     ),
   );
   @override

@@ -1,4 +1,63 @@
 const englishTexts = <String, String>{
+  '官方仓库': 'Official repository',
+  '订阅源': 'Repositories',
+  '当前环境不支持 Python 站源': 'Python sources are not supported on this platform',
+  '删除 Python 运行环境？': 'Remove the Python runtime?',
+  '下载 Python 运行环境？': 'Download the Python runtime?',
+  '删除 Python {0} 可释放约 {1} MiB。已安装的 Python 站源会保留，重新下载运行环境后即可使用。':
+      'Removing Python {0} frees about {1} MiB. Installed Python sources are kept and will work again after downloading the runtime.',
+  '将从 GitHub 下载 Python {0}，约 {1} MiB，所有 Python 站源共用。仅支持部分 Spider 脚本，请只导入可信文件。':
+      'Download Python {0} from GitHub (about {1} MiB) for all Python sources. Only some Spider scripts are supported. Import only files you trust.',
+  '正在删除运行环境…': 'Removing the runtime…',
+  '正在下载并校验运行环境…': 'Downloading and verifying the runtime…',
+  '未安装 Python 运行环境': 'Python runtime not installed',
+  '来源：{0}': 'Repository: {0}',
+  '管理订阅源': 'Manage repositories',
+  '订阅源地址已变更，请刷新后重试': 'The repository URL changed. Refresh and try again.',
+  '模块版本已变化，请刷新后重试': 'The module version changed. Refresh and try again.',
+  '安装包版本与索引不符': 'The package version does not match the index.',
+  '{0} 实际为限制级，与索引标注不符，请单独确认安装。':
+      'The index did not flag {0} as adult content. Confirm its installation separately.',
+  '{0} 个订阅源同步失败，请在管理订阅源中查看。':
+      '{0} repositories failed to sync. See Manage repositories for details.',
+  '运行时': 'Runtime',
+  '订阅源链接': 'Repository URL',
+  'Python 运行环境已安装': 'Python runtime installed',
+  'Python 运行环境已删除': 'Python runtime removed',
+  '将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。':
+      'This replaces your repositories. You can install sources from the restored repositories. Only restore backups you trust.',
+  '备份订阅源列表无效': 'Invalid repository list in backup',
+  '用户数据已恢复，订阅源尚未保存，下次启动时将自动重试。':
+      'User data was restored. The app will retry saving the repositories on the next launch.',
+  '订阅源同步失败，已保留 {0} 个待安装模块，请重试。':
+      'Repository sync failed. {0} modules are still pending installation. Please retry.',
+  '部分订阅源同步失败，暂时无法确认 {0} 个模块是否可用。':
+      'Some repositories failed to sync. Availability is still unknown for {0} modules.',
+  '备份里的 {0} 个模块不在仓库里，需要手动安装。':
+      'The repositories do not contain {0} modules from the backup. Install them manually.',
+  '删除订阅源 {0}？': 'Remove repository {0}?',
+  '仅删除订阅源，已安装的站源模块会保留。':
+      'This removes only the repository. Installed source modules are kept.',
+  '当前安装包未启用官方仓库': 'The official repository is unavailable in this build',
+  '同步失败：{0}': 'Sync failed: {0}',
+  '尚未同步': 'Not yet synced',
+  '正常 · {0} 个模块 · {1}': 'Synced · {0} modules · {1}',
+  '官方': 'Official',
+  '上次同步：{0} · {1} 个模块': 'Last sync: {0} · {1} modules',
+  '优先级：{0}': 'Priority: {0}',
+  '复制链接': 'Copy link',
+  '链接已复制': 'Link copied',
+  '新增订阅源': 'Add repository',
+  '请填写有效的 HTTP 或 HTTPS 仓库链接': 'Enter a valid HTTP or HTTPS repository URL',
+  '请输入 1 至 64 字符的订阅源名称': 'Enter a repository name of 1–64 characters',
+  '订阅源备注不能超过 200 字符': 'Repository notes must be 200 characters or fewer',
+  '订阅源优先级无效': 'Invalid repository priority',
+  '编辑订阅源': 'Edit repository',
+  '订阅源名称': 'Repository name',
+  '备注（选填）': 'Note (optional)',
+  '优先级（数值越大越优先）': 'Priority (higher wins)',
+  '参与更新检查': 'Check for updates',
+  '检测到 {0} 个可用模块': 'Found {0} available modules',
   '无法初始化 ExoPlayer': 'Unable to initialize ExoPlayer',
   'ExoPlayer 初始化失败: {0}': 'ExoPlayer failed to initialize: {0}',
   '播放出错': 'Playback error',

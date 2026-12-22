@@ -213,7 +213,7 @@ class DramaSliverGrid extends StatelessWidget {
 
 class AutoLoadMore extends StatefulWidget {
   const AutoLoadMore({super.key, required this.feed, required this.child});
-  final DramaFeed feed;
+  final DramaFeed? feed;
   final Widget child;
 
   @override
@@ -222,47 +222,52 @@ class AutoLoadMore extends StatefulWidget {
 
 class _AutoLoadMoreState extends State<AutoLoadMore> {
   BuildContext? _scrollable;
+  bool _checkQueued = false;
 
   @override
   void initState() {
     super.initState();
-    widget.feed.addListener(_feedChanged);
+    widget.feed?.addListener(_feedChanged);
   }
 
   @override
   void didUpdateWidget(covariant AutoLoadMore oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.feed == widget.feed) return;
-    oldWidget.feed.removeListener(_feedChanged);
-    widget.feed.addListener(_feedChanged);
+    oldWidget.feed?.removeListener(_feedChanged);
+    widget.feed?.addListener(_feedChanged);
+    _feedChanged();
   }
 
   @override
   void dispose() {
-    widget.feed.removeListener(_feedChanged);
+    widget.feed?.removeListener(_feedChanged);
     super.dispose();
   }
 
   void _feedChanged() {
-    if (!widget.feed.canLoadMore) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || _checkQueued || widget.feed?.canLoadMore != true) return;
+    _checkQueued = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _checkQueued = false;
       final scrollable = _scrollable;
       if (!mounted || scrollable == null || !scrollable.mounted) return;
+      final feed = widget.feed;
+      if (feed == null || !feed.canLoadMore) return;
       final state = scrollable.findAncestorStateOfType<ScrollableState>();
       if (state?.position case final position?
-          when position.hasContentDimensions) {
-        _check(position, 0, scrollable);
+          when position.hasContentDimensions && position.extentAfter < 600) {
+        feed.loadMore();
       }
     });
+    binding.ensureVisualUpdate();
   }
 
   bool _check(ScrollMetrics metrics, int depth, BuildContext? context) {
     if (depth != 0 || metrics.axis != Axis.vertical) return false;
     _scrollable = context;
-    final feed = widget.feed;
-    if (metrics.extentAfter < 600 && feed.canLoadMore) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => feed.loadMore());
-    }
+    if (metrics.extentAfter < 600) _feedChanged();
     return false;
   }
 

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
@@ -15,12 +16,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
@@ -109,7 +112,7 @@ func (vm *pythonVM) close() {
 
 func (vm *pythonVM) releaseOtherSource(source string) {
 	owner := vm.active.Load()
-	if owner == nil || owner.module.manifest.ID == source || !vm.active.CompareAndSwap(owner, nil) {
+	if owner == nil && source != "" || owner != nil && (owner.module.manifest.ID == source || !vm.active.CompareAndSwap(owner, nil)) {
 		return
 	}
 	go func() {
@@ -153,9 +156,9 @@ func pythonSessionShouldStop(ctx context.Context, afterFuncStopped bool, err err
 	return !afterFuncStopped || ctx.Err() != nil || err != nil && !errors.As(err, &businessErr)
 }
 
-func (vm *pythonVM) scheduleIdleLocked() {
+func (vm *pythonVM) scheduleIdleLocked(lowMemory bool) {
 	delay := 3 * time.Minute
-	if owner := vm.active.Load(); owner != nil && owner.module.pythonRuntime != nil && owner.module.pythonRuntime.lowMemory.Load() {
+	if lowMemory {
 		delay = 30 * time.Second
 	}
 	var timer *time.Timer
@@ -189,7 +192,56 @@ func (s *pythonSession) stop() {
 	s.output.Close()
 }
 
-func pythonWasm(archive *zip.Reader) ([]byte, error) {
+const (
+	pythonWasmBytes  = 7886922
+	pythonWasmDigest = "d22e872c28327cc64b3f455f02fc4c669793fc658d42bffa30bb382ef5010c5d"
+)
+
+func (d *Downloader) precompilePython(ctx context.Context) {
+	r := &d.python
+	vm := &r.pythonVM
+	if vm.acquireCall(ctx, false) != nil {
+		return
+	}
+	defer vm.unlock()
+	if ctx.Err() != nil || !r.ready.Load() || r.lowMemory.Load() || vm.runtime != nil {
+		return
+	}
+	ctx = experimental.WithCompilationWorkers(ctx, 2)
+	if err := vm.compile(ctx, d); err != nil {
+		return
+	}
+	if ctx.Err() != nil || !r.ready.Load() || r.lowMemory.Load() {
+		vm.release()
+		return
+	}
+	vm.scheduleIdleLocked(false)
+}
+
+func cachedPythonWasm(path string) []byte {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != pythonWasmBytes {
+		return nil
+	}
+	code := make([]byte, pythonWasmBytes)
+	if _, err := io.ReadFull(file, code); err != nil || fmt.Sprintf("%x", sha256.Sum256(code)) != pythonWasmDigest {
+		return nil
+	}
+	return code
+}
+
+func pythonWasm(ctx context.Context, archive *zip.Reader, dir string) ([]byte, error) {
+	path := filepath.Join(dir, "python.wasm")
+	if dir != "" {
+		if code := cachedPythonWasm(path); code != nil {
+			return code, nil
+		}
+	}
 	file, err := archive.Open("python.wasm")
 	if err != nil {
 		return nil, err
@@ -202,8 +254,14 @@ func pythonWasm(archive *zip.Reader) ([]byte, error) {
 		return nil, err
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		section, err := reader.ReadByte()
 		if err == io.EOF {
+			if dir != "" && code.Len() == pythonWasmBytes && fmt.Sprintf("%x", sha256.Sum256(code.Bytes())) == pythonWasmDigest {
+				_ = writeNativeCacheFileWithoutSync(path, code.Bytes())
+			}
 			return code.Bytes(), nil
 		}
 		if err != nil {
@@ -241,7 +299,7 @@ func (vm *pythonVM) compile(ctx context.Context, d *Downloader) error {
 	if err != nil {
 		return err
 	}
-	code, err := pythonWasm(archive)
+	code, err := pythonWasm(ctx, archive, d.pythonCacheDir())
 	if err != nil {
 		return err
 	}
@@ -343,11 +401,13 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 		vm.idle.Stop()
 	}
 	defer func() {
-		if owner == nil || vm.session == nil || vm.active.Load() == nil {
+		if owner == nil {
+			vm.stopSession()
+		} else if vm.session == nil || vm.active.Load() == nil {
 			vm.release()
 			return
 		}
-		vm.scheduleIdleLocked()
+		vm.scheduleIdleLocked(d.python.lowMemory.Load())
 	}()
 	request := map[string]any{"method": method, "args": args}
 	if owner != nil {

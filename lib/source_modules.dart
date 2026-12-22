@@ -1,4 +1,7 @@
 import 'app_language.dart';
+import 'module_repositories.dart';
+
+export 'module_repositories.dart';
 
 class DynamicHostPolicy {
   const DynamicHostPolicy({
@@ -52,6 +55,7 @@ class SourceModule {
     this.version = '',
     this.description = '',
     this.api = 1,
+    this.runtime = 'js',
     this.hosts = const [],
     this.dynamicHosts,
     this.capabilities = const [],
@@ -67,6 +71,7 @@ class SourceModule {
     version: json['version'] as String? ?? '',
     description: json['description'] as String? ?? '',
     api: json['api'] as int? ?? 1,
+    runtime: json['runtime'] as String? ?? 'js',
     hosts: (json['hosts'] as List? ?? const []).whereType<String>().toList(),
     dynamicHosts: json['dynamicHosts'] is Map<String, dynamic>
         ? DynamicHostPolicy.fromJson(
@@ -87,6 +92,8 @@ class SourceModule {
   final String version;
   final String description;
   final int api;
+  final String runtime;
+  bool get isPython => runtime == 'python';
   final List<String> hosts;
   final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
@@ -157,6 +164,11 @@ class ModuleIndexEntry {
     this.repo = '',
     this.adult = false,
     this.bundled = false,
+    this.runtime = 'js',
+    this.repositoryId = '',
+    this.repositoryName = '',
+    this.repositoryUrl = '',
+    this.repositoryPriority = 0,
   });
   factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) =>
       ModuleIndexEntry(
@@ -167,6 +179,11 @@ class ModuleIndexEntry {
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
+        runtime: json['runtime'] as String? ?? 'js',
+        repositoryId: json['repositoryId'] as String? ?? '',
+        repositoryName: json['repositoryName'] as String? ?? '',
+        repositoryUrl: json['repositoryUrl'] as String? ?? '',
+        repositoryPriority: json['repositoryPriority'] as int? ?? 0,
       );
   final String id;
   final String name;
@@ -175,13 +192,64 @@ class ModuleIndexEntry {
   final String repo;
   final bool adult;
   final bool bundled;
+  final String runtime;
+  final String repositoryId;
+  final String repositoryName;
+  final String repositoryUrl;
+  final int repositoryPriority;
+
+  bool get isPython => runtime == 'python';
+  String get repositoryLabel =>
+      repositoryId == officialModuleRepositoryId ? tr('官方仓库') : repositoryName;
 }
 
 class ModuleStore {
-  const ModuleStore(this.entries, {this.warning = ''});
+  const ModuleStore(
+    this.entries, {
+    this.alternatives = const [],
+    this.repositories = const [],
+    this.warning = '',
+  });
+
+  factory ModuleStore.fromJson(Map<String, dynamic> json) => ModuleStore(
+    [
+      for (final row in json['items'] as List? ?? const [])
+        ModuleIndexEntry.fromJson(Map<String, dynamic>.from(row as Map)),
+    ],
+    alternatives: [
+      for (final row in json['alternatives'] as List? ?? const [])
+        ModuleIndexEntry.fromJson(Map<String, dynamic>.from(row as Map)),
+    ],
+    repositories: moduleRepositoriesFromJson(json),
+    warning: json['warning'] as String? ?? '',
+  );
+
   final List<ModuleIndexEntry> entries;
+  final List<ModuleIndexEntry> alternatives;
+  final List<ModuleRepository> repositories;
   final String warning;
+
+  Iterable<ModuleIndexEntry> get allEntries => entries.followedBy(alternatives);
+
+  List<ModuleIndexEntry> get updateEntries {
+    final autoUpdate = {
+      for (final repo in repositories)
+        if (repo.active && repo.autoUpdate) repo.id,
+    };
+    return [
+      for (final entry in allEntries)
+        if (entry.repositoryId.isEmpty ||
+            autoUpdate.contains(entry.repositoryId))
+          entry,
+    ];
+  }
 }
+
+List<ModuleRepository> moduleRepositoriesFromJson(Map<String, dynamic> json) =>
+    [
+      for (final row in json['repositories'] as List? ?? const [])
+        ModuleRepository.fromJson(Map<String, dynamic>.from(row as Map)),
+    ];
 
 bool isNewerModuleVersion(String latest, String installed) {
   List<int>? parse(String version) {

@@ -13,6 +13,7 @@ import 'local_files.dart';
 import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
+import 'module_repositories.dart';
 import 'playback_preferences.dart';
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
@@ -30,6 +31,7 @@ String _sourceGroupName(Object? value) {
 final _phoneListLayouts = PhoneListLayout.values.asNameMap();
 const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
+const _pendingRepositories = 'pendingModuleRepositories';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
 const _glassEffectModes = {'auto', 'on', 'frosted', 'off'};
@@ -165,20 +167,32 @@ bool _sameFollowState(FollowState a, FollowState b) =>
         sameSeriesCatalog(a.seriesCatalog, b.seriesCatalog);
 
 class LocalStore extends ChangeNotifier {
-  LocalStore._(this.preferences, this.files, this._pinHasher);
+  LocalStore._(
+    this.preferences,
+    this.files,
+    this._pinHasher,
+    this._moduleBackup,
+  );
 
   static Future<LocalStore> open(
     SharedPreferences preferences,
     LocalFiles files, {
     Future<String> Function(String, String)? pinHasher,
+    ModuleRepositoryBackup? moduleBackup,
   }) async {
-    final store = LocalStore._(preferences, files, pinHasher ?? hashProfilePin);
+    final store = LocalStore._(
+      preferences,
+      files,
+      pinHasher ?? hashProfilePin,
+      moduleBackup,
+    );
     await store._initialize();
     return store;
   }
 
   final SharedPreferences preferences;
   final LocalFiles files;
+  final ModuleRepositoryBackup? _moduleBackup;
   final Future<String> Function(String pin, String salt) _pinHasher;
   final Map<String, WatchEntry> _history = {};
   ({int sourceRevision, List<WatchEntry> entries})? _historyCache;
@@ -247,6 +261,26 @@ class LocalStore extends ChangeNotifier {
         (forceLogin && profile.protected) ||
         (_forceLogin == true && _profiles.length > 1);
     await _loadUser();
+    await _syncPendingModuleRepositories();
+  }
+
+  bool get hasPendingModuleRepositories =>
+      _settings.containsKey(_pendingRepositories);
+
+  Future<void> _syncPendingModuleRepositories() async {
+    final backup = _moduleBackup;
+    if (backup == null || !hasPendingModuleRepositories) return;
+    try {
+      final repositories = readModuleRepositoryBackup(
+        _settings[_pendingRepositories],
+      );
+      await backup.save(repositories);
+      final committed = {..._settings}..remove(_pendingRepositories);
+      await _write(_settingsFile, committed);
+      _settings = committed;
+    } catch (_) {
+      DiaryService.add(tr('用户数据已恢复，订阅源尚未保存，下次启动时将自动重试。'));
+    }
   }
 
   Future<void> _migrate() async {
@@ -651,9 +685,9 @@ class LocalStore extends ChangeNotifier {
         await _saveSettings({..._settings, 'sourceGroups': groups});
       });
 
-  List<String> get sourceOrder =>
-      _limitedSourceIds(_list(_settings['sourceOrder']).whereType<String>())
-          .toList();
+  List<String> get sourceOrder => _limitedSourceIds(
+    _list(_settings['sourceOrder']).whereType<String>(),
+  ).toList();
 
   Future<void> setSourceOrder(List<String> order) {
     if (order.any((id) => !validSourceId(id))) {
@@ -679,9 +713,11 @@ class LocalStore extends ChangeNotifier {
 
   List<String> _restoredModules = const [];
 
-  List<String> takeRestoredModules() {
+  List<String> get restoredModules => _restoredModules;
+
+  List<String> takeRestoredModules({List<String> keep = const []}) {
     final modules = _restoredModules;
-    _restoredModules = const [];
+    _restoredModules = List.unmodifiable(keep);
     return modules;
   }
 
@@ -1828,6 +1864,10 @@ class LocalStore extends ChangeNotifier {
         'recentSearches': _list(settings['recentSearches']),
       };
     }
+    final repositories = hasPendingModuleRepositories
+        ? readModuleRepositoryBackup(_settings[_pendingRepositories])
+        : await _moduleBackup?.load();
+    _requireAdmin();
     final content = jsonEncode({
       'schema': 1,
       'app': 'zhenguojian',
@@ -1845,6 +1885,10 @@ class LocalStore extends ChangeNotifier {
       'pinnedSources': pinnedSources.toList(),
       'sourceGroups': _sourceGroups,
       'modules': _limitedSourceIds(modules).toList(),
+      if (repositories != null)
+        'moduleRepositories': [for (final repo in repositories) repo.toJson()]
+      else if (_settings['moduleRepositories'] case final List stored)
+        'moduleRepositories': stored,
       'libraries': libraries,
     });
     if (utf8.encode(content).length > 8 * 1024 * 1024) {
@@ -1934,6 +1978,14 @@ class LocalStore extends ChangeNotifier {
         throw FormatException(tr('备份站源设置无效'));
       }
     }
+    if (data.containsKey('moduleRepositories')) {
+      data['moduleRepositories'] = [
+        for (final repository in readModuleRepositoryBackup(
+          data['moduleRepositories'],
+        ))
+          repository.toJson(),
+      ];
+    }
     if (data['modules'] case final Object modules) {
       if (modules is! List ||
           modules.length > _maxSourceSettings ||
@@ -1990,11 +2042,20 @@ class LocalStore extends ChangeNotifier {
   }
 
   Future<void> _installBackup(Map<String, dynamic> data) async {
+    final settings = {..._settings};
+    if (data['moduleRepositories'] case final List repositories) {
+      settings.remove(_pendingRepositories);
+      settings.remove('moduleRepositories');
+      final key = _moduleBackup == null
+          ? 'moduleRepositories'
+          : _pendingRepositories;
+      settings[key] = repositories;
+    }
     final profiles = _readProfiles(data['profiles']);
     final libraries = data['libraries'] as Map;
     final contents = <String, Object?>{
       _settingsFile: {
-        ..._settings,
+        ...settings,
         'displayMode': _displayModes.contains(data['displayMode'])
             ? data['displayMode']
             : 'auto',
@@ -2049,9 +2110,9 @@ class LocalStore extends ChangeNotifier {
     }
     await _removeLegacy();
     await _initialize();
-    _restoredModules = [
+    _restoredModules = List.unmodifiable([
       if (data['modules'] case final List modules) ...modules.cast<String>(),
-    ];
+    ]);
     _epoch++;
     _notify();
   }

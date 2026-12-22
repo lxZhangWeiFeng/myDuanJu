@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:io';
 
-import '../../app_build.dart';
+import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../module_updates.dart';
 import '../../source_modules.dart';
 import '../android/components/cine_cards.dart';
 import '../android/components/cine_collection.dart';
@@ -48,7 +49,85 @@ Future<String?> applyModuleInstall(
   return null;
 }
 
+Future<bool> configurePythonModuleRuntime(
+  BuildContext context,
+  AppRepository repository, {
+  required bool Function() canContinue,
+  bool importing = true,
+  ValueChanged<String?>? onProgress,
+  ValueChanged<bool>? onDone,
+}) async {
+  if (!context.mounted || !canContinue()) return false;
+  if (Platform.isIOS) throw AppFailure(tr('当前环境不支持 Python 站源'));
+  final info = await repository.pythonRuntime();
+  if (!context.mounted || !canContinue()) return false;
+  if (importing && info.installed) return true;
+  final size = (info.bytes / (1024 * 1024)).toStringAsFixed(1);
+  final title = info.installed ? tr('删除 Python 运行环境？') : tr('下载 Python 运行环境？');
+  final message = info.installed
+      ? tr('删除 Python {0} 可释放约 {1} MiB。已安装的 Python 站源会保留，重新下载运行环境后即可使用。', [
+          info.version,
+          size,
+        ])
+      : tr(
+          '将从 GitHub 下载 Python {0}，约 {1} MiB，所有 Python 站源共用。仅支持部分 Spider 脚本，请只导入可信文件。',
+          [info.version, size],
+        );
+  final action = info.installed ? tr('删除') : tr('下载');
+  final accepted = isAndroidUi(context)
+      ? await showCineConfirm(
+          context,
+          title: title,
+          message: message,
+          action: action,
+          danger: info.installed,
+        )
+      : await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: Text(title),
+            content: SingleChildScrollView(child: Text(message)),
+            actions: [
+              FocusRing(
+                radius: 20,
+                child: TextButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.pop(dialog, false),
+                  child: Text(tr('取消')),
+                ),
+              ),
+              FocusRing(
+                radius: 20,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(dialog, true),
+                  child: Text(action),
+                ),
+              ),
+            ],
+          ),
+        );
+  if (accepted != true || !context.mounted || !canContinue()) return false;
+  final progress = info.installed ? tr('正在删除运行环境…') : tr('正在下载并校验运行环境…');
+  if (onProgress == null) {
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(progress)));
+  }
+  onProgress?.call(progress);
+  try {
+    final result = await repository.pythonRuntime(
+      command: info.installed ? 'remove' : 'install',
+    );
+    if (!context.mounted || !canContinue()) return false;
+    onDone?.call(result.installed);
+    return result.installed;
+  } finally {
+    if (context.mounted) onProgress?.call(null);
+  }
+}
+
 Future<({int succeeded, int failed, String message})> installIndexedModules(
+  BuildContext context,
   AppRepository repository,
   LocalStore store,
   List<ModuleIndexEntry> entries, {
@@ -58,15 +137,40 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
 }) async {
   final failures = <String>[];
   final notices = <String>[];
+  final unused = <String>[];
   var succeeded = 0;
+  Future<bool>? python;
+  bool allowed() => context.mounted && (canContinue?.call() ?? true);
   for (final entry in entries) {
-    if (canContinue != null && !canContinue()) break;
+    if (!allowed()) break;
+    SourceModule? module;
     try {
-      final module = await repository.prepareModule(
+      if (entry.isPython &&
+          !await (python ??= configurePythonModuleRuntime(
+            context,
+            repository,
+            canContinue: allowed,
+          ))) {
+        failures.add(tr('{0}：{1}', [entry.name, tr('未安装 Python 运行环境')]));
+        continue;
+      }
+      if (!allowed()) break;
+      module = await repository.prepareModule(
         indexed: entry.id,
+        repositoryId: entry.repositoryId,
+        repositoryUrl: entry.bundled ? '' : entry.repositoryUrl,
+        version: entry.bundled ? '' : entry.version,
         bundled: entry.bundled,
       );
-      if (canContinue != null && !canContinue()) break;
+      if (!allowed()) {
+        unused.add(module.token);
+        break;
+      }
+      if (module.adult && !entry.adult) {
+        unused.add(module.token);
+        failures.add(tr('{0} 实际为限制级，与索引标注不符，请单独确认安装。', [entry.name]));
+        continue;
+      }
       final warning = await applyModuleInstall(
         repository,
         store,
@@ -76,8 +180,14 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
       succeeded++;
       if (warning != null) notices.add(warning);
     } catch (failure) {
+      if (module != null) unused.add(module.token);
       failures.add(tr('{0}：{1}', [entry.name, failure]));
     }
+  }
+  if (unused.isNotEmpty) {
+    try {
+      await repository.discardModulePackages(unused);
+    } catch (_) {}
   }
   final message = succeeded == 0 && failures.isNotEmpty
       ? tr('站源{0}失败：{1}', [verb ?? tr('安装'), failures.join(tr('；'))])
@@ -92,53 +202,88 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
 
 Future<void> offerRestoredModules(
   BuildContext context,
-  LocalStore store,
-) async {
-  final wanted = store.takeRestoredModules();
-  if (wanted.isEmpty || !store.profile.admin || store.locked) return;
+  LocalStore store, {
+  bool force = false,
+}) async {
+  if (!store.profile.admin || store.locked) return;
+  final messenger = ScaffoldMessenger.of(context);
+  if (store.hasPendingModuleRepositories) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(tr('用户数据已恢复，订阅源尚未保存，下次启动时将自动重试。'))),
+    );
+    return;
+  }
+  final wanted = store.restoredModules;
+  if (wanted.isEmpty) return;
   final epoch = store.profileEpoch;
   final repository = AppScope.of(context).repository;
-  final messenger = ScaffoldMessenger.of(context);
+  bool allowed() =>
+      store.profileEpoch == epoch && store.profile.admin && !store.locked;
+
+  void retry(String message) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: SnackBarAction(
+          label: tr('重试'),
+          onPressed: () {
+            if (context.mounted && allowed()) {
+              offerRestoredModules(context, store, force: true);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   final List<ModuleIndexEntry> entries;
   final List<String> unknown;
+  final bool syncFailed;
   try {
     final installed = {
       for (final module in await repository.modules()) module.id,
     };
-    final latest = <String, ModuleIndexEntry>{};
-    for (final entry in (await repository.moduleIndex()).entries) {
-      final current = latest[entry.id];
-      if (current == null ||
-          isNewerModuleVersion(entry.version, current.version)) {
-        latest[entry.id] = entry;
-      }
-    }
+    if (!context.mounted || !allowed()) return;
     final missing = [
       for (final id in wanted)
         if (!installed.contains(id)) id,
     ];
+    if (missing.isEmpty) {
+      store.takeRestoredModules();
+      return;
+    }
+    final index = await repository.moduleIndex(force: force);
+    syncFailed = index.repositories.any(
+      (repo) => repo.active && repo.lastError.isNotEmpty,
+    );
+    final latest = latestModuleEntries(index.entries);
     entries = [for (final id in missing) ?latest[id]];
     unknown = [
       for (final id in missing)
         if (!latest.containsKey(id)) id,
     ];
   } catch (failure) {
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          onlineModuleRepositoryEnabled
-              ? tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure])
-              : tr('无法读取内置模块，备份里的模块未安装：{0}', [failure]),
-        ),
-      ),
-    );
+    if (context.mounted && allowed()) {
+      retry(tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure]));
+    }
     return;
   }
-  if (entries.isEmpty ||
-      !context.mounted ||
-      !store.profile.admin ||
-      store.locked ||
-      store.profileEpoch != epoch) {
+  if (!context.mounted || !allowed() || store.restoredModules != wanted) {
+    return;
+  }
+  final needsRetry = syncFailed && unknown.isNotEmpty;
+  final syncMessage = tr('部分订阅源同步失败，暂时无法确认 {0} 个模块是否可用。', [unknown.length]);
+  if (entries.isEmpty) {
+    if (needsRetry) {
+      retry(tr('订阅源同步失败，已保留 {0} 个待安装模块，请重试。', [unknown.length]));
+    } else {
+      store.takeRestoredModules();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(tr('备份里的 {0} 个模块不在仓库里，需要手动安装。', [unknown.length])),
+        ),
+      );
+    }
     return;
   }
   final accepted = await showDialog<bool>(
@@ -148,33 +293,38 @@ Future<void> offerRestoredModules(
       title: tr('安装备份里的模块？'),
       message: [
         tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
-        if (unknown.isNotEmpty)
-          onlineModuleRepositoryEnabled
-              ? tr('另有 {0} 个模块不在仓库里，需要手动安装。', [unknown.length])
-              : tr('另有 {0} 个模块未内置在当前安装包中，需要手动安装。', [unknown.length]),
+        if (needsRetry)
+          syncMessage
+        else if (unknown.isNotEmpty)
+          tr('另有 {0} 个模块不在仓库里，需要手动安装。', [unknown.length]),
       ].join(''),
     ),
   );
-  if (accepted != true ||
-      !context.mounted ||
-      !store.profile.admin ||
-      store.locked ||
-      store.profileEpoch != epoch) {
+  if (!context.mounted || !allowed() || store.restoredModules != wanted) {
+    return;
+  }
+  store.takeRestoredModules(keep: needsRetry ? unknown : const []);
+  if (accepted != true) {
+    if (needsRetry) retry(syncMessage);
     return;
   }
   messenger.showSnackBar(
     SnackBar(content: Text(tr('正在安装 {0} 个模块', [entries.length]))),
   );
   final result = await installIndexedModules(
+    context,
     repository,
     store,
     entries,
     enable: false,
-    canContinue: () =>
-        store.profile.admin && !store.locked && store.profileEpoch == epoch,
+    canContinue: allowed,
   );
-  if (context.mounted && store.profileEpoch == epoch) {
-    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+  if (context.mounted && allowed()) {
+    if (needsRetry) {
+      retry('${result.message}\n$syncMessage');
+    } else {
+      messenger.showSnackBar(SnackBar(content: Text(result.message)));
+    }
   }
 }
 
@@ -195,38 +345,76 @@ class BatchInstallDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final adult = entries.where((entry) => entry.adult).length;
-    final body = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        Text(message),
-        Text(
-          update
-              ? tr('各站源可访问的域名和功能，更新后可在「已安装」里查看。')
-              : tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。'),
+    final body = SizedBox(
+      width: 470,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .55,
         ),
-        for (final entry in entries)
-          Row(
-            spacing: 8,
-            children: [
-              Expanded(child: Text('${entry.name} · ${entry.version}')),
-              if (entry.adult)
-                Text(tr('限制级'), style: TextStyle(color: colors.error)),
-            ],
-          ),
-        if (adult > 0)
-          Text(
-            tr('包含 {0} 个限制级站源。', [adult]),
-            style: TextStyle(color: colors.error),
-          ),
-        Text(update ? tr('更新失败的会跳过，完成后提示结果。') : tr('安装失败的会跳过，完成后提示结果。')),
-      ],
+        child: ListView.separated(
+          primary: false,
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
+          itemCount: entries.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  Text(message),
+                  if (adult > 0)
+                    Text(
+                      tr('包含 {0} 个限制级站源。', [adult]),
+                      style: TextStyle(color: colors.error),
+                    ),
+                  Text(
+                    update
+                        ? tr('各站源可访问的域名和功能，更新后可在「已安装」里查看。')
+                        : tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。'),
+                  ),
+                  Text(
+                    update ? tr('更新失败的会跳过，完成后提示结果。') : tr('安装失败的会跳过，完成后提示结果。'),
+                  ),
+                ],
+              );
+            }
+            final entry = entries[index - 1];
+            return Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${entry.name} · ${entry.version}'),
+                      if (entry.repositoryLabel.isNotEmpty)
+                        Text(tr('来源：{0}', [entry.repositoryLabel])),
+                      if (entry.repositoryUrl.isNotEmpty)
+                        Text(
+                          entry.repositoryUrl,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      if (entry.isPython) const Text('Python'),
+                    ],
+                  ),
+                ),
+                if (entry.adult)
+                  Text(tr('限制级'), style: TextStyle(color: colors.error)),
+              ],
+            );
+          },
+        ),
+      ),
     );
     if (isAndroidUi(context)) {
       return CineDialogPanel(
         title: title,
         body: body,
+        scrollable: false,
         actions: [
           CineFilterPill(
             label: tr('取消'),
@@ -241,7 +429,7 @@ class BatchInstallDialog extends StatelessWidget {
     }
     return AlertDialog(
       title: Text(title),
-      content: SingleChildScrollView(child: body),
+      content: body,
       actions: [
         FocusRing(
           radius: 20,

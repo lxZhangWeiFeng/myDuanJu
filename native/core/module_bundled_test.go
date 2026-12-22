@@ -70,7 +70,7 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatal("removed bundled module came back on launch")
 	}
 
-	store, err := engine.moduleStore(context.Background())
+	store, err := engine.moduleStore(context.Background(), moduleIndexOptions{})
 	items, _ := store["items"].([]moduleIndexEntry)
 	if err != nil || len(items) != 1 || !items[0].Bundled || items[0].Version != "1.2.0" || store["warning"] == nil {
 		t.Fatalf("store = %+v, %v", store, err)

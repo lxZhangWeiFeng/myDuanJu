@@ -223,6 +223,7 @@ class _AppBootstrapState extends State<AppBootstrap>
       final local = await LocalStore.open(
         preferences,
         LocalFiles(Directory(path.join(support.path, 'store'))),
+        moduleBackup: repository.moduleRepositoryBackup,
       );
       if (!mounted) {
         local.dispose();

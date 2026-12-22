@@ -11,76 +11,27 @@ extension _PythonModuleActions on _ModulesPageState {
     await _configurePython(_store.profileEpoch, importing: false);
   });
 
-  Future<bool> _configurePython(int epoch, {required bool importing}) async {
-    final info = await _repository.pythonRuntime();
-    if (!mounted || !_canContinuePython(epoch)) return false;
-    if (importing && info.installed) return true;
-    final size = (info.bytes / (1024 * 1024)).toStringAsFixed(1);
-    final title = info.installed
-        ? tr('删除 Python 运行环境？')
-        : tr('下载 Python 运行环境？');
-    final message = info.installed
-        ? tr('删除 Python {0} 可释放约 {1} MiB。已安装的 Python 站源会保留，重新下载运行环境后即可使用。', [
-            info.version,
-            size,
-          ])
-        : tr(
-            '将从 GitHub 下载 Python {0}，约 {1} MiB，所有 Python 站源共用。仅支持部分 Spider 脚本，请只导入可信文件。',
-            [info.version, size],
-          );
-    final action = info.installed ? tr('删除') : tr('下载');
-    final accepted = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: message,
-            action: action,
-            danger: info.installed,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (dialog) => AlertDialog(
-              title: Text(title),
-              content: SingleChildScrollView(child: Text(message)),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(dialog, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(dialog, true),
-                    child: Text(action),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (accepted != true || !_canContinuePython(epoch)) return false;
-    final progress = info.installed ? tr('正在删除运行环境…') : tr('正在下载并校验运行环境…');
-    if (importing) {
-      _showPythonProgress(importing: progress);
-    } else {
-      _showPythonProgress(runtime: progress);
-    }
-    try {
-      final result = await _repository.pythonRuntime(
-        command: info.installed ? 'remove' : 'install',
+  Future<bool> _configurePython(int epoch, {required bool importing}) =>
+      configurePythonModuleRuntime(
+        context,
+        _repository,
+        importing: importing,
+        canContinue: () => _canContinuePython(epoch),
+        onProgress: (progress) {
+          if (progress == null) {
+            _showPythonProgress();
+          } else if (importing) {
+            _showPythonProgress(importing: progress);
+          } else {
+            _showPythonProgress(runtime: progress);
+          }
+        },
+        onDone: importing
+            ? null
+            : (installed) => _show(
+                installed ? tr('Python 运行环境已安装') : tr('Python 运行环境已删除'),
+              ),
       );
-      if (!_canContinuePython(epoch)) return false;
-      if (!importing) {
-        _show(result.installed ? tr('Python 运行环境已安装') : tr('Python 运行环境已删除'));
-      }
-      return result.installed;
-    } finally {
-      _showPythonProgress();
-    }
-  }
 
   Future<void> _installPython() => _run(() async {
     final epoch = _store.profileEpoch;

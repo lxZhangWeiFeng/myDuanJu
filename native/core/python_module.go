@@ -139,8 +139,15 @@ func pythonMetadata(name, version string, hosts []string, search bool) ModuleMan
 func parsePythonManifest(saved ModuleManifest) (ModuleManifest, map[reflect.Type]bool, error) {
 	search := len(saved.Capabilities) == 1 && saved.Capabilities[0] == "search"
 	manifest := pythonMetadata(saved.Name, saved.Version, saved.Hosts, search)
-	if strings.TrimSpace(saved.Name) == "" || len(saved.Name) > 256 || strings.ContainsAny(saved.Name, "\x00\n\r") ||
-		saved.ID != manifest.ID || len(saved.Version) != 18 || !strings.HasPrefix(saved.Version, "1.0.0+") {
+	if strings.TrimSpace(saved.Name) == "" || len(saved.Name) > 256 || strings.ContainsAny(saved.Name, "\x00\n\r") {
+		return manifest, nil, errPythonScript
+	}
+	if saved.PythonSHA256 != "" {
+		if !moduleIDPattern.MatchString(saved.ID) || !moduleIndexVersion.MatchString(saved.Version) || !moduleIndexHash.MatchString(saved.PythonSHA256) {
+			return manifest, nil, errPythonScript
+		}
+		manifest.ID, manifest.PythonSHA256 = saved.ID, saved.PythonSHA256
+	} else if saved.ID != manifest.ID || len(saved.Version) != 18 || !strings.HasPrefix(saved.Version, "1.0.0+") {
 		return manifest, nil, errPythonScript
 	}
 	var capabilities map[reflect.Type]bool
@@ -155,7 +162,11 @@ func parsePythonManifest(saved ModuleManifest) (ModuleManifest, map[reflect.Type
 
 func verifyPythonScript(manifest ModuleManifest, code []byte) error {
 	if len(code) == 0 || len(code) > pythonScriptLimit || !utf8.Valid(code) || bytes.IndexByte(code, 0) != -1 ||
-		manifest.Version != pythonScriptVersion(code) || !slices.Equal(manifest.Hosts, extractPythonHosts(code)) {
+		!slices.Equal(manifest.Hosts, extractPythonHosts(code)) {
+		return errPythonScript
+	}
+	if manifest.PythonSHA256 == "" && manifest.Version != pythonScriptVersion(code) ||
+		manifest.PythonSHA256 != "" && !verifyModuleDigest(code, manifest.PythonSHA256) {
 		return errPythonScript
 	}
 	return nil
@@ -202,41 +213,39 @@ func (engine *nativeEngine) preparePythonModule(ctx context.Context, file, filen
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
+	return engine.stagePythonScript(ctx, script, strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), nil)
+}
+
+func (engine *nativeEngine) stagePythonScript(ctx context.Context, script []byte, fallbackName string, entry *moduleIndexEntry) (nativeModuleInfo, error) {
 	script = bytes.TrimPrefix(script, []byte("\xef\xbb\xbf"))
 	if len(script) == 0 || !utf8.Valid(script) || bytes.IndexByte(script, 0) != -1 {
 		return nativeModuleInfo{}, errors.New("请选择 UTF-8 编码的 Python 脚本")
 	}
-	var preview struct {
-		Name   string `json:"name"`
-		Search bool   `json:"search"`
-	}
-	if err := engine.downloader.callPython(ctx, nil, script, "inspect", nil, &preview); err != nil {
+	preview, err := engine.downloader.previewPython(ctx, script)
+	if err != nil {
 		return nativeModuleInfo{}, err
 	}
 	name := strings.TrimSpace(preview.Name)
 	if name == "" {
-		name = strings.TrimSpace(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)))
+		name = strings.TrimSpace(fallbackName)
 	}
 	if name == "" || len(name) > 256 || strings.ContainsAny(name, "\x00\n\r") {
 		return nativeModuleInfo{}, errors.New("Python 站源名称无效")
 	}
 	manifest := pythonManifest(name, script, preview.Search)
-	if err := moduleConflict(manifest); err != nil {
-		return nativeModuleInfo{}, err
+	if entry != nil {
+		manifest.ID, manifest.Version = entry.ID, entry.Version
+		manifest.PythonSHA256 = fmt.Sprintf("%x", sha256.Sum256(script))
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
-	packed, err := zipModuleFiles(raw, script)
+	packed, err := zipModuleEntry(raw, script, pythonEntry)
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
-	folder, err := engine.modulePackageStageDir()
-	if err != nil {
-		return nativeModuleInfo{}, err
-	}
-	return engine.stageModulePackage(folder, packed, manifest)
+	return engine.stageValidatedModule(packed, manifest)
 }
 
 type pythonRequest struct {
