@@ -4,11 +4,14 @@ package core
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,6 +248,501 @@ func TestPythonPackageChecks(t *testing.T) {
 		if result := p.pythonFetch(ctx, pythonRequest{Method: "GET", URL: address}); result["error"] == nil || calls != 1 {
 			t.Fatalf("unexpected fetch for %q", address)
 		}
+	}
+}
+
+func TestPythonPublicEndpoints(t *testing.T) {
+	allowed := []string{
+		"https://api.example.com", "http://API.example.com:80/list", "https://api.example.com:443",
+		"https://video.example.com:35620/", "http://8.8.8.8", "http://1.1.1.1:8080/query",
+		"https://[2606:4700:4700::1111]:8443/clip", "https://[2001:4860:4860::8888]",
+	}
+	blocked := []string{
+		"file:///tmp/clip", "http://localhost", "http://home.local", "http://user@api.example.com/",
+		"http://127.0.0.1:80", "https://192.168.1.1", "http://10.0.0.1", "https://172.20.1.1:8080",
+		"http://169.254.10.1", "http://100.64.0.1", "http://0.0.0.1", "http://224.0.0.1", "http://240.1.1.1",
+		"http://203.0.113.1", "http://192.0.2.1", "http://192.88.99.1", "http://198.18.0.1", "http://127.1",
+		"http://[::1]", "http://[::ffff:192.168.1.1]", "http://[fd00::1]", "https://[fe80::1]", "http://[ff02::1]",
+		"https://[2001:db8::1]", "http://[3fff::1]", "https://[2606:4700::1%25eth0]", "http://[::]",
+		"http://api.example.com:", "https://api.example.com:0", "http://api.example.com:65536", "https://[api.example.com]",
+	}
+	code := []byte(strings.Join(append(slices.Clone(allowed), blocked...), "\n"))
+	m := pythonManifest("端点测试", code, false)
+	expected := []string{"api.example.com", "video.example.com:35620", "8.8.8.8", "1.1.1.1:8080", "[2606:4700:4700::1111]:8443", "2001:4860:4860::8888"}
+	if !slices.Equal(m.Hosts, expected) || verifyPythonScript(m, code) != nil {
+		t.Fatalf("静态端点不正确：%v", m.Hosts)
+	}
+	changed := m
+	changed.Hosts = slices.Clone(m.Hosts)
+	changed.Hosts[1] = "video.example.com"
+	if !errors.Is(verifyPythonScript(changed, code), errPythonScript) {
+		t.Fatal("未拦截端口篡改")
+	}
+	if got := extractDiscoveredHosts(code, "text/plain", false); !slices.Equal(got, []string{"api.example.com"}) {
+		t.Fatalf("JS 发现范围改变：%v", got)
+	}
+	proxyURL, _ := url.Parse("http://proxy.example.com:8080")
+	proxy := wrapPublicSafeProxy(http.ProxyURL(proxyURL))
+	jsReq, _ := http.NewRequestWithContext(withPublicNetworkOnly(t.Context()), "GET", allowed[5], nil)
+	if _, err := proxy(jsReq); err == nil {
+		t.Fatal("普通公网限制请求不应通过代理访问 IP")
+	}
+	calls := 0
+	var redirect string
+	d := &Downloader{client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if !requiresPublicNetworkOnly(r.Context()) {
+			t.Error("请求或重定向缺少公网限制")
+		}
+		if _, err := proxy(r); err != nil {
+			t.Errorf("已声明公网端点经代理被拒：%v", err)
+		}
+		if r.URL.Path == "/start" {
+			return testHTTPResponse(r, 302, map[string]string{"Location": redirect}, ""), nil
+		}
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("跨站转发了敏感请求头")
+		}
+		return testHTTPResponse(r, 200, nil, "ok"), nil
+	})}}
+	p := (&jsModule{manifest: m}).provider(d).(*jsProvider)
+	for _, address := range allowed {
+		if r := p.pythonFetch(t.Context(), pythonRequest{URL: address, Method: "GET"}); r["text"] != "ok" {
+			t.Errorf("已声明目标被拒：%s %v", address, r)
+		}
+		drama := Drama{Cover: address}
+		validateSpiderCover(&drama)
+		if drama.Cover != address {
+			t.Errorf("公网封面被拒：%s", address)
+		}
+	}
+	for _, address := range blocked {
+		drama := Drama{Cover: address}
+		validateSpiderCover(&drama)
+		if drama.Cover != nil {
+			t.Errorf("放行无效封面：%s", address)
+		}
+	}
+	denied := append(blocked, "https://api.example.com:8080", "https://sub.api.example.com", "http://video.example.com", "https://8.8.8.8:8000", "http://1.1.1.1", "http://[2606:4700:4700::1111]")
+	start := pythonRequest{URL: "https://api.example.com/start", Method: "GET", Redirects: true, Headers: map[string]string{"Authorization": "fixture", "Cookie": "a=b"}}
+	for _, address := range denied {
+		before := calls
+		if r := p.pythonFetch(t.Context(), pythonRequest{URL: address, Method: "GET"}); r["error"] == nil || calls != before {
+			t.Errorf("放行未声明目标：%s", address)
+		}
+		redirect = address
+		if r := p.pythonFetch(t.Context(), start); r["error"] == nil || calls != before+1 {
+			t.Errorf("放行非法跳转：%s %v", address, r)
+		}
+	}
+	redirect = allowed[5]
+	if r := p.pythonFetch(t.Context(), start); r["text"] != "ok" || r["url"] != redirect {
+		t.Fatalf("声明内跳转失败：%v", r)
+	}
+	start.Redirects = false
+	if r := p.pythonFetch(t.Context(), start); r["status"] != 302 {
+		t.Fatalf("未关闭重定向：%v", r)
+	}
+	for _, req := range []pythonRequest{{URL: allowed[0], Method: "POST", BodyBase64: "!"}, {URL: allowed[0], Method: "CONNECT"}} {
+		before := calls
+		if r := p.pythonFetch(t.Context(), req); r["error"] == nil || calls != before {
+			t.Error("放行不支持的请求体或请求方法")
+		}
+	}
+}
+
+func TestPythonHostLimits(t *testing.T) {
+	data := make([]byte, pythonHostBytes+1)
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []pythonHostOp{
+		{Op: "crc32", Data: data}, {Op: "aes", Data: data[:pythonHostBytes], Key: make([]byte, 16)},
+		{Op: "decompress", WBits: 47, Data: buf.Bytes()},
+	} {
+		if reply := op.run(); reply.Error != errPythonHostSize.Error() || reply.Data != nil {
+			t.Fatal("未限制宿主输入或解压输出")
+		}
+	}
+	for _, op := range []pythonHostOp{
+		{Op: "decompress", WBits: 24}, {Op: "compress", WBits: 47}, {Op: "unknown"},
+		{Op: "aes", Key: make([]byte, 16), Mode: 2}, {Op: "aes", Key: make([]byte, 16), Mode: 1, Data: []byte{0}},
+	} {
+		if reply := op.run(); reply.Error == "" {
+			t.Errorf("未拒绝无效宿主参数：%s", op.Op)
+		}
+	}
+	op := `{"hostOp":{"op":"crc32","data":""}}` + "\n"
+	fetch := `{"fetch":{"method":"GET","url":"https://api.example.com"}}` + "\n"
+	calls := 0
+	d := &Downloader{client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return testHTTPResponse(r, 200, nil, "ok"), nil
+	})}}
+	p := (&jsModule{manifest: pythonManifest("限额", []byte(testPythonSpider), false)}).provider(d).(*jsProvider)
+	exchange := func(lines string) error {
+		input, output := io.Pipe()
+		defer input.Close()
+		defer output.Close()
+		go func() { _, _ = io.Copy(io.Discard, input) }()
+		s := &pythonSession{input: output, lines: bufio.NewScanner(strings.NewReader(lines + `{"result":true}`))}
+		var ok bool
+		return s.exchange(t.Context(), p, nil, &ok)
+	}
+	if err := exchange(strings.Repeat(op, pythonHostOpLimit) + strings.Repeat(fetch, 32)); err != nil || calls != 32 {
+		t.Fatalf("宿主 RPC 与网络限额未隔离：%d %v", calls, err)
+	}
+	if err := exchange(strings.Repeat(op, pythonHostOpLimit+1)); err == nil || !strings.Contains(err.Error(), "宿主运算次数") {
+		t.Fatalf("运算次数未受限：%v", err)
+	}
+	if err := exchange(strings.Repeat(fetch, 33)); err == nil || calls != 64 {
+		t.Fatalf("网络次数未受限：%d %v", calls, err)
+	}
+}
+
+func pythonTestEngine(t *testing.T) *nativeEngine {
+	t.Helper()
+	path := os.Getenv("GUO_PYTHON_TEST_ZIP")
+	if path == "" {
+		t.Skip("GUO_PYTHON_TEST_ZIP 未指定")
+	}
+	archive, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Downloader{cfg: Config{dataDir: t.TempDir(), cacheDir: t.TempDir()}}
+	if err := os.WriteFile(d.pythonPath(), archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("不应访问网络")
+	})}
+	t.Cleanup(d.python.close)
+	return &nativeEngine{downloader: d, cacheDirectory: d.cfg.cacheDir}
+}
+
+func pythonTestProvider(t *testing.T, d *Downloader, script string) *jsProvider {
+	t.Helper()
+	code := []byte(script)
+	m := pythonManifest(t.Name(), code, false)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.writeModuleEntryLocked(m.ID, pythonEntry, raw, code); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := readModule(filepath.Join(d.moduleRoot(), m.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mod.provider(d).(*jsProvider)
+}
+
+func TestPythonRuntimeCompatibility(t *testing.T) {
+	d := pythonTestEngine(t).downloader
+	t.Run("加载失败重试", func(t *testing.T) {
+		for _, tc := range []struct {
+			code, reason string
+			fatal        bool
+		}{
+			{"raise ImportError('加载错误')", "ImportError: 加载错误", true},
+			{testPythonSpider + "\n    def init(self, ext): raise RuntimeError('初始化错误')", "RuntimeError: 初始化错误", true},
+			{testPythonSpider + "\n    def homeContent(self, flag): raise ValueError('首次请求失败')", "ValueError: 首次请求失败", false},
+		} {
+			p := pythonTestProvider(t, d, tc.code)
+			for range 2 {
+				_, err := p.Categories(t.Context(), false)
+				var business *pythonBusinessError
+				if err == nil || !strings.Contains(err.Error(), tc.reason) || errors.As(err, &business) == tc.fatal || d.python.session != nil {
+					t.Fatalf("未清理首次加载失败的会话或未返回原错误 %q：%v", tc.reason, err)
+				}
+			}
+		}
+	})
+	t.Run("业务异常保活", func(t *testing.T) {
+		p := pythonTestProvider(t, d, testPythonSpider+`
+    def homeContent(self, flag):
+        self.calls += 1
+        if self.calls == 2: raise ValueError('业务错误')
+        return {'class':[{'type_id':self.calls,'type_name':'ok'}]}
+`)
+		if _, err := p.Categories(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		session := d.python.session
+		if _, err := p.Categories(t.Context(), false); err == nil || d.python.session != session || session.owner != p {
+			t.Fatal("已初始化会话未保活")
+		}
+		if items, err := p.Categories(t.Context(), false); err != nil || len(items) != 1 || items[0].ID != "3" {
+			t.Fatalf("业务状态丢失：%v %v", items, err)
+		}
+	})
+	for _, tc := range []struct{ name, checks string }{
+		{"压缩与临时目录", `
+import gzip, io, zlib, tempfile
+assert tempfile.gettempdir() == '/tmp'
+assert zlib.crc32(b'56789',zlib.crc32(b'1234')) == 0xcbf43926
+assert zlib.adler32(b'56789',zlib.adler32(b'1234')) == 0x091e01de
+assert gzip.decompress(gzip.compress(b'test')) == b'test'
+assert gzip.decompress(gzip.compress(b'a') + gzip.compress(b'b')) == b'ab'
+fixture = b'fixture'
+for w, hx in [(15,'789c4bcbac28292d4a05000c170308'),(-15,'4bcbac28292d4a0500'),(31,'1f8b08000000000000134bcbac28292d4a0500ee40e50507000000')]:
+    assert zlib.decompress(bytes.fromhex(hx),w) == fixture, w
+for bits in range(9,16):
+    for w in (bits,-bits,bits+16):
+        data = zlib.compress(fixture,level=6,wbits=w)
+        assert zlib.decompress(data,w) == fixture, w
+        d = zlib.decompressobj(wbits=w)
+        assert d.decompress(data[:1]) + d.decompress(data[1:]+b'END') + d.flush() == fixture, w
+        assert d.eof and d.unused_data == b'END' and not d.unconsumed_tail, w
+        if w > 0:
+            assert zlib.decompressobj(32+bits).decompress(data) == fixture, w
+for w in (-15,15,31):
+    c = zlib.compressobj(wbits=w)
+    start = c.compress(b'one') + c.flush(zlib.Z_SYNC_FLUSH)
+    end = c.compress(b'two') + c.flush(zlib.Z_FULL_FLUSH) + c.compress(b'3') + c.flush()
+    d = zlib.decompressobj(w)
+    assert d.decompress(start) == b'one' and not d.eof, w
+    assert d.decompress(end) + d.flush() == b'two3' and d.eof, w
+    assert zlib.decompress(start+end, w) == b'onetwo3', w
+compressed = zlib.compress(b'123456789')
+d = zlib.decompressobj()
+assert d.decompress(compressed, 3) == b'123' and not d.eof and d.unconsumed_tail
+assert d.decompress(d.unconsumed_tail) + d.flush() == b'456789' and d.eof
+try: zlib.decompress(compressed[:-1])
+except zlib.error: pass
+else: raise AssertionError('接受了被截断的流')
+buf=io.BytesIO()
+with gzip.GzipFile(fileobj=buf, mode='wb') as f:
+    f.write(fixture)
+    f.flush()
+    f.write(b'abcd'*40000)
+with gzip.GzipFile(fileobj=io.BytesIO(buf.getvalue()+gzip.compress(b'end')),mode='rb') as f:
+    assert f.read(3) == b'fix'
+    assert f.read() == b'ture'+b'abcd'*40000+b'end'
+`},
+		{"AES 与填充", `
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad,unpad
+key=bytes.fromhex('2b7e151628aed2a6abf7158809cf4f3c')
+plain=bytes.fromhex('6bc1bee22e409f96e93d7e117393172a')
+iv=bytes(range(16))
+assert AES.block_size == 16
+assert AES.new(key,AES.MODE_ECB).encrypt(plain).hex() == '3ad77bb40d7a3660a89ecaf32466ef97'
+for style in ('pkcs7','x923','iso7816'):
+    padded=pad(plain,16,style)
+    assert len(padded)==32 and unpad(AES.new(key,AES.MODE_ECB).decrypt(AES.new(key,AES.MODE_ECB).encrypt(padded)),16,style)==plain
+try: unpad(bytes(16),16)
+except ValueError: pass
+else: raise AssertionError('接受了无效填充')
+c=AES.new(key,AES.MODE_CBC,iv)
+first=c.encrypt(plain)
+assert first.hex()=='7649abac8119b246cee98e9b12e9197d'
+assert AES.new(key,AES.MODE_CBC,iv=iv).decrypt(first+c.encrypt(plain))==plain*2
+counter=bytes(range(240,256))
+c=AES.new(key,AES.MODE_CTR,nonce=b'',initial_value=counter)
+ct=c.encrypt(plain[:3])+c.encrypt(plain[3:])
+assert ct.hex()=='874d6191b620e3261bef6864990db6ce'
+assert AES.new(key,AES.MODE_CTR,nonce=b'',initial_value=int.from_bytes(counter,'big')).decrypt(ct)==plain
+assert AES.new(key,AES.MODE_CTR,nonce=counter[:8],initial_value=counter[8:]).decrypt(ct)==plain
+g=AES.new(bytes(16),AES.MODE_GCM,nonce=bytes(12))
+ct,tag=g.encrypt_and_digest(bytes(16))
+assert ct.hex()=='0388dace60b6a392f328c2b971b2fe78' and tag.hex()=='ab6e47d42cec13bdf53a67b21257bddf'
+assert AES.new(bytes(16),AES.MODE_GCM,nonce=bytes(12)).decrypt_and_verify(ct,tag)==bytes(16)
+try: AES.new(bytes(16),AES.MODE_GCM,nonce=bytes(12)).decrypt_and_verify(ct,bytes(16))
+except ValueError: pass
+else: raise AssertionError('未校验 GCM 标签')
+ct,tag=AES.new(key,AES.MODE_GCM,nonce=iv).update(b'header').encrypt_and_digest(plain)
+assert AES.new(key,AES.MODE_GCM,nonce=iv).update(b'header').decrypt_and_verify(ct,tag)==plain
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := pythonTestProvider(t, d, tc.checks+`
+class Spider:
+    def homeContent(self, flag): return {'class':[]}
+`)
+			if _, err := p.Categories(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	t.Run("requests 与播放", func(t *testing.T) {
+		testPythonRequestsAndPlayback(t, d)
+	})
+}
+
+func testPythonRequestsAndPlayback(t *testing.T, d *Downloader) {
+	calls := 0
+	d.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if !requiresPublicNetworkOnly(req.Context()) {
+			t.Error("缺少公网限制")
+		}
+		switch req.Method {
+		case "POST", "PUT":
+			raw, err := io.ReadAll(req.Body)
+			deadline, ok := req.Context().Deadline()
+			if err != nil || string(raw) != "\x00\xff\xc3\xa9" || !ok || time.Until(deadline) > 21*time.Second || req.Header.Get("Accept-Encoding") != "" || req.Header.Get("Cookie") != "a=1; b=2" {
+				t.Errorf("请求体、超时或请求头有误：%x %v", raw, req.Header)
+			}
+			if req.Method == "POST" && time.Until(deadline) < 19*time.Second || req.Method == "PUT" && time.Until(deadline) > 750*time.Millisecond {
+				t.Error("超时参数未生效")
+			}
+			return testHTTPResponse(req, 200, map[string]string{"Content-Type": "image/png", "X-Binary": "yes"}, "\xff\x00\x80\x01"), nil
+		case "HEAD":
+			return testHTTPResponse(req, 302, map[string]string{"Location": "https://api.example.com/other"}, ""), nil
+		case "DELETE":
+			return testHTTPResponse(req, 404, nil, "not found"), nil
+		}
+		if req.URL.Path == "/timeout" {
+			return nil, context.DeadlineExceeded
+		}
+		return testHTTPResponse(req, 200, map[string]string{"Content-Type": "application/json; charset=utf-8"}, `{"ok":true}`), nil
+	})
+	p := pythonTestProvider(t, d, testPythonSpider+`
+    def homeContent(self, filter):
+        from requests.exceptions import RequestException,Timeout,HTTPError,ConnectionError
+        import zlib
+        raw = b'\x00\xff\xc3\xa9'
+        for _ in range(33): assert zlib.crc32(b'') == 0
+        for fn, data, limit in ((requests.post,raw,(5,15)),(requests.put,bytearray(raw),0.75)):
+            with fn(H, data=data, timeout=limit, verify=False, stream=True, proxies={}, cert=None, auth=None,
+                    cookies={'b':'2'}, headers={'Cookie':'a=1','Accept-Encoding':'gzip'}, allow_redirects=False) as r:
+                assert r.content == b'\xff\x00\x80\x01' and r.ok and r.url == H
+                assert r.headers['X-BINARY'] == r.headers.get('x-binary') == 'yes'
+                assert list(r.iter_content(2)) == [b'\xff\x00', b'\x80\x01']
+                r.encoding='latin-1'
+                assert r.text.encode('latin-1') == r.content
+        assert requests.head(H).status_code == 302
+        assert requests.request('get',H).json()['ok'] is True
+        try: requests.delete(H).raise_for_status()
+        except HTTPError as e: assert isinstance(e,RequestException) and e.response.status_code == 404
+        else: raise AssertionError('未抛出 HTTPError')
+        try: requests.get(H+'/timeout')
+        except Timeout: pass
+        else: raise AssertionError('未抛出 Timeout')
+        try: requests.get(H+':8080')
+        except ConnectionError: pass
+        else: raise AssertionError('放行未声明端口')
+        assert self.proxyUrl() == ''
+        return {'class':[]}
+    def playerContent(self,flag,id,vipFlags=None):
+        return {'url':id,flag:'30313233343536373839616263646566','header':{'User-Agent':'Fixture','Referer':H+'/watch','Cookie':'session=fixture'}}
+`)
+	if _, err := p.Categories(t.Context(), false); err != nil || calls != 6 {
+		t.Fatalf("requests 兼容失败：%v，网络请求 %d", err, calls)
+	}
+	var media ProviderMedia
+	for _, flag := range []string{"cencKey", "cenc_key"} {
+		var err error
+		media, err = p.ResolveMedia(t.Context(), Task{Chapter: Chapter{PageURL: flag, VideoURL: "https://8.8.8.8:8443/movie.mp4"}})
+		if err != nil || string(media.CENCKey) != "0123456789abcdef" || media.Credentials == nil || media.python == nil {
+			t.Fatalf("CENC 元数据丢失：%v", err)
+		}
+	}
+	if _, err := p.ResolveMedia(t.Context(), Task{Chapter: Chapter{VideoURL: "http://127.0.0.1/media"}}); err == nil {
+		t.Fatal("放行回环播放地址")
+	}
+	d.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Range") != "bytes=2-4" || req.Header.Get("Cookie") != "session=fixture" || req.Referer() != "https://api.example.com/watch" || req.UserAgent() != "Fixture" {
+			t.Errorf("媒体 Range 凭据不完整：%v", req.Header)
+		}
+		return testHTTPResponse(req, 206, map[string]string{"Content-Range": "bytes 2-4/20"}, "abc"), nil
+	})
+	stream := &nativeStreamServer{downloader: d}
+	response, total, err := stream.cencRange(t.Context(), &nativeStreamSession{credentials: media.Credentials}, media.URL, 2, 4)
+	if err != nil || total != 20 {
+		t.Fatalf("Range 请求失败：%v", err)
+	}
+	response.Body.Close()
+}
+
+func TestPythonDesktopScripts(t *testing.T) {
+	dir := os.Getenv("GUO_PYTHON_TEST_SCRIPTS")
+	if dir == "" {
+		t.Skip("GUO_PYTHON_TEST_SCRIPTS 未指定")
+	}
+	e := pythonTestEngine(t)
+	d := e.downloader
+	for _, name := range []string{"瓜子视频", "牛牛视频"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			file := filepath.Join(dir, name+".py")
+			script, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, logins := 0, 0
+			d.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if !requiresPublicNetworkOnly(req.Context()) {
+					t.Error("脚本请求未限制为公网")
+				}
+				var body string
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/signIn"):
+					logins++
+					if logins <= 4 {
+						return nil, errors.New("模拟登录网络故障")
+					}
+					body = `{"code":200,"data":{"token":"fixture"}}`
+				case strings.HasSuffix(req.URL.Path, "/indexPid"):
+					body = `{"code":200,"data":[]}`
+				case strings.HasSuffix(req.URL.Path, "/CategoryList"):
+					body = `{"code":200,"data":{"list":[]}}`
+				case req.URL.Path == "/list":
+					body = `{"status":0,"data":[{"vod_id":9,"vod_name":"样片","vod_pic":"https://cover.example.com/fixture"}]}`
+				case req.URL.Path == "/images/poster-rules":
+					body = `{"status":0,"data":{"rules":[{"marker":"cover.example.com","origin":"https://cdn.example.com:8443"}]}}`
+				case req.URL.Query().Get("url") == "fixture":
+					body = `{"code":200,"type":"keymp4","url":"https://cdn.example.com/clip","key":"30313233343536373839616263646566","headers":{"User-Agent":"fixture"}}`
+				default:
+					t.Errorf("出现未预期请求：%s", req.URL.Path)
+					return nil, errors.New("未预期请求")
+				}
+				return testHTTPResponse(req, 200, nil, body), nil
+			})
+			info, err := e.preparePythonModule(ctx, file, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyPythonScript(pythonManifest(info.Name, script, true), script); err != nil || !slices.Equal(info.Hosts, extractPythonHosts(script)) || len(info.Hosts) == 0 {
+				t.Fatalf("脚本预览校验失败 %v %v", info.Hosts, err)
+			}
+			if _, err := e.installModule(info.Token); err != nil {
+				t.Fatal(err)
+			}
+			defer e.uninstallModule(info.ID)
+			provider, ok := d.provider(info.ID)
+			if calls != 0 || !ok {
+				t.Fatal("预览或安装执行了请求，或未注册站源")
+			}
+			categories, err := provider.Categories(ctx, false)
+			if err != nil || len(categories) == 0 {
+				t.Fatalf("加载或首页失败：%v %v", categories, err)
+			}
+			t.Logf("已预览、校验、安装并加载：%d 个端点，%d 个分类", len(info.Hosts), len(categories))
+			if name == "瓜子视频" {
+				if logins != 5 || calls != 7 {
+					t.Fatalf("登录失败后未按需恢复或重复请求：登录 %d，总数 %d", logins, calls)
+				}
+				return
+			}
+			items, _, err := provider.CatalogPage(ctx, 1, categories[0].ID)
+			if err != nil || len(items) != 1 || items[0].Cover != "https://cdn.example.com:8443/fixture" {
+				t.Fatalf("列表或封面回退失败：%+v %v", items, err)
+			}
+			media, err := provider.ResolveMedia(ctx, Task{Chapter: Chapter{VideoURL: "djzy|1|fixture"}})
+			if err != nil || media.URL != "https://cdn.example.com/clip" || string(media.CENCKey) != "0123456789abcdef" || media.Credentials == nil || media.Credentials.UserAgent != "fixture" {
+				t.Fatalf("WASI 播放回退失败：%v", err)
+			}
+		})
 	}
 }
 
