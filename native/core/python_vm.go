@@ -359,16 +359,18 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 	if vm.session == nil {
 		vm.session = vm.start()
 	}
-	if vm.session.owner == nil {
-		vm.session.owner = owner
+	s := vm.session
+	loading := s.owner == nil
+	if loading {
 		request["script"] = string(script)
 	}
-	s := vm.session
 	stop := context.AfterFunc(ctx, s.stop)
-	err := s.exchange(ctx, request, result)
+	err := s.exchange(ctx, owner, request, result)
 	stopped := stop()
-	if pythonSessionShouldStop(ctx, stopped, err) {
+	if loading && err != nil || pythonSessionShouldStop(ctx, stopped, err) {
 		vm.stopSession()
+	} else if loading {
+		s.owner = owner
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -376,7 +378,7 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 	return err
 }
 
-func (s *pythonSession) exchange(ctx context.Context, request any, result any) error {
+func (s *pythonSession) exchange(ctx context.Context, owner *jsProvider, request any, result any) error {
 	encoder := json.NewEncoder(s.input)
 	for n := 0; n <= 32; n++ {
 		if err := encoder.Encode(request); err != nil {
@@ -408,13 +410,13 @@ func (s *pythonSession) exchange(ctx context.Context, request any, result any) e
 		if response.Fetch == nil {
 			return json.Unmarshal(response.Result, result)
 		}
-		if s.owner == nil {
+		if owner == nil {
 			return errors.New("预览时不允许站源访问网络")
 		}
 		if n == 32 {
 			break
 		}
-		request = s.owner.pythonFetch(ctx, *response.Fetch)
+		request = owner.pythonFetch(ctx, *response.Fetch)
 	}
 	return errors.New("Python 站源单次请求次数过多")
 }

@@ -4,6 +4,7 @@ import sys
 input_stream = sys.stdin.buffer
 output_stream = sys.stdout.buffer
 sys.stdout = sys.stderr
+spider = None
 
 
 def send(message):
@@ -217,8 +218,11 @@ def invoke(request):
     if method == "inspect":
         return inspect_script(request["script"])
     if "script" in request:
+        spider = None
         source, category_list, detail_key = request["source"], [], None
         spider = load_spider(request["script"])
+    if spider is None:
+        raise RuntimeError("Spider 尚未初始化，请重新加载站源")
     if method == "categories":
         return categories()
     if method == "catalogPage":
@@ -243,8 +247,8 @@ def invoke(request):
 while line := input_stream.readline():
     try:
         send({"result": invoke(json.loads(line))})
-    except Exception as error:
+    except BaseException as error:
         send({
             "error": f"{type(error).__name__}: {error}",
-            "fatal": isinstance(error, (MemoryError, SystemError, RecursionError)),
+            "fatal": spider is None or not isinstance(error, Exception) or isinstance(error, (MemoryError, SystemError, RecursionError)),
         })

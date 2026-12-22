@@ -679,12 +679,12 @@ func TestPythonBusinessErrorKeepsSessionWarm(t *testing.T) {
 	defer outputWriter.Close()
 
 	var result map[string]bool
-	businessErr := session.exchange(context.Background(), map[string]any{"method": "first"}, &result)
+	businessErr := session.exchange(context.Background(), nil, map[string]any{"method": "first"}, &result)
 	var typed *pythonBusinessError
 	if !errors.As(businessErr, &typed) || pythonSessionShouldStop(context.Background(), true, businessErr) {
 		t.Fatalf("业务错误不应销毁健康会话：%v", businessErr)
 	}
-	if err := session.exchange(context.Background(), map[string]any{"method": "second"}, &result); err != nil || !result["ok"] {
+	if err := session.exchange(context.Background(), nil, map[string]any{"method": "second"}, &result); err != nil || !result["ok"] {
 		t.Fatalf("业务错误后会话无法继续处理请求：%v %+v", err, result)
 	}
 	canceledContext, cancel := context.WithCancel(context.Background())
@@ -706,7 +706,7 @@ func TestPythonFatalErrorsInvalidateSession(t *testing.T) {
 		go func() { _, _ = io.Copy(io.Discard, inputReader) }()
 		session := &pythonSession{input: inputWriter, lines: bufio.NewScanner(strings.NewReader(response))}
 		var result any
-		err := session.exchange(t.Context(), map[string]any{"method": "test"}, &result)
+		err := session.exchange(t.Context(), nil, map[string]any{"method": "test"}, &result)
 		inputWriter.Close()
 		inputReader.Close()
 		if err == nil || !pythonSessionShouldStop(t.Context(), true, err) {
