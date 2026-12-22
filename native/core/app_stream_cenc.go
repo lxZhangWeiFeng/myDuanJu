@@ -59,6 +59,9 @@ func (stream *nativeStreamServer) nativeOpenLocalCENC(filePath string, key []byt
 }
 
 func (stream *nativeStreamServer) cencRange(ctx context.Context, session *nativeStreamSession, address string, start, end int64) (*http.Response, int64, error) {
+	if session.credentials != nil {
+		ctx = providerMediaContext(ctx, session.credentials)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, 0, err
@@ -188,7 +191,7 @@ func (stream *nativeStreamServer) nativeDecrypt(ctx context.Context, token strin
 	}
 	session.cencKey = media.CENCKey
 	session.cencAuto = true
-	_, err := stream.cencLayout(providerMediaContext(withProxySource(ctx, session.source), session.credentials), session, nativeStreamAsset{address: media.URL})
+	_, err := stream.cencLayout(withProxySource(ctx, session.source), session, nativeStreamAsset{address: media.URL})
 	return err
 }
 

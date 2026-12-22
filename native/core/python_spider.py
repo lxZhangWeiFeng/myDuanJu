@@ -634,9 +634,15 @@ def media(key, flag, token):
     if isinstance(headers, str):
         headers = json.loads(headers)
     headers = {key.lower(): text(value) for key, value in headers.items()}
-    return {"url": text(result.get("url")), "referer": headers.get("referer", ""),
-            "credentials": {"userAgent": headers.get("user-agent", ""), "referer": headers.get("referer", ""),
-                            "cookie": headers.get("cookie", ""), "origin": headers.get("origin", "")}}
+    output = {"url": text(result.get("url")), "referer": headers.get("referer", ""),
+              "credentials": {"userAgent": headers.get("user-agent", ""), "referer": headers.get("referer", ""),
+                              "cookie": headers.get("cookie", ""), "origin": headers.get("origin", "")}}
+    cenc_key = result.get("cencKey") or result.get("cenc_key")
+    if cenc_key:
+        if not isinstance(cenc_key, str) or len(cenc_key) != 32 or not all(c in "0123456789abcdefABCDEF" for c in cenc_key):
+            raise ValueError("CENC 密钥格式无效")
+        output["cencKey"] = encode64(bytes.fromhex(cenc_key))
+    return output
 
 
 def invoke(request):
