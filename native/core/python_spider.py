@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 
@@ -10,6 +11,298 @@ spider = None
 def send(message):
     output_stream.write((json.dumps(message, ensure_ascii=False) + "\n").encode())
     output_stream.flush()
+
+
+def encode64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+HOST_BYTES = 8 << 20
+
+
+def host_op(op, data, **options):
+    if len(data) > HOST_BYTES:
+        raise ValueError("Python 宿主运算数据超过 8 MiB")
+    send({"hostOp": {"op": op, "data": encode64(data), **options}})
+    reply = json.loads(input_stream.readline())
+    if "error" in reply:
+        raise ValueError(reply["error"])
+    reply["data"] = base64.b64decode(reply.get("data", ""))
+    return reply
+
+
+class ZlibError(Exception):
+    pass
+
+
+def zlib_op(op, data, **options):
+    try:
+        return host_op(op, data, **options)
+    except ValueError as err:
+        raise ZlibError(str(err)) from err
+
+
+def crc32(data, value=0):
+    return zlib_op("crc32", data, value=value & 0xffffffff)["value"]
+
+
+def adler32(data, value=1):
+    return zlib_op("adler32", data, value=value & 0xffffffff)["value"]
+
+
+def check_window(wbits, decompressing=False):
+    if 9 <= abs(wbits) <= 15 or 25 <= wbits <= 31 or decompressing and 41 <= wbits <= 47:
+        return
+    raise ValueError("无效的压缩窗口")
+
+
+class Compressor:
+    def __init__(self, level=-1, method=8, wbits=15, memLevel=8, strategy=0, zdict=None):
+        check_window(wbits)
+        if not -1 <= level <= 9 or method != 8 or not 1 <= memLevel <= 9 or strategy != 0 or zdict:
+            raise ValueError("不支持的压缩参数")
+        self.wbits, self.level = wbits, level
+        self.value = 1 if 9 <= wbits <= 15 else 0
+        self.size = 0
+        self.started = self.finished = False
+
+    def _write(self, data, final):
+        if self.finished:
+            raise ZlibError("压缩流已结束")
+        result = zlib_op("compress", data, level=self.level, wbits=self.wbits, final=final,
+                         continued=self.started, value=self.value, size=self.size)
+        self.size = (self.size + len(data)) & 0xffffffff
+        self.value = result["value"]
+        self.started, self.finished = True, final
+        return result["data"]
+
+    def compress(self, data):
+        return self._write(data, False) if data or self.finished else b""
+
+    def flush(self, mode=4):
+        if mode not in (0, 2, 3, 4):
+            raise ValueError("不支持的刷新方式")
+        if mode == 0:
+            return b""
+        return self._write(b"", mode == 4)
+
+
+def compress(data, level=-1, wbits=15):
+    return Compressor(level, wbits=wbits)._write(data, True)
+
+
+def decompress(data, wbits=15, bufsize=16384):
+    if bufsize < 0:
+        raise ValueError("缓冲区大小无效")
+    reply = zlib_op("decompress", data, wbits=wbits)
+    if not reply["eof"]:
+        raise ZlibError("压缩数据不完整")
+    return reply["data"]
+
+
+class Decompressor:
+    def __init__(self, wbits=15, zdict=None):
+        check_window(wbits, True)
+        if zdict:
+            raise ValueError("不支持预设字典")
+        self.wbits = wbits
+        self.eof = False
+        self.needs_input = True
+        self.unused_data = self.unconsumed_tail = b""
+        self._input = self._pending = self._unused = b""
+        self._produced = 0
+        self._complete = False
+
+    def decompress(self, data, max_length=0):
+        if max_length < 0:
+            raise ValueError("解压长度无效")
+        if self.eof:
+            self.unused_data += bytes(data)
+            return b""
+        data = bytes(data)
+        if self.unconsumed_tail and data.startswith(self.unconsumed_tail):
+            data = data[len(self.unconsumed_tail):]
+        self.unconsumed_tail = b""
+        if self._complete:
+            self._unused += data
+        elif data:
+            if len(self._input) + len(data) > HOST_BYTES:
+                raise ZlibError("压缩流输入超过 8 MiB")
+            self._input += data
+            reply = zlib_op("decompress", self._input, wbits=self.wbits)
+            self._pending += reply["data"][self._produced:]
+            self._produced = len(reply["data"])
+            self._complete = reply["eof"]
+            if reply["unused"]:
+                self._unused = self._input[-reply["unused"]:]
+        if max_length and len(self._pending) > max_length:
+            result, self._pending = self._pending[:max_length], self._pending[max_length:]
+            self.needs_input = False
+            self.unconsumed_tail = self._input[-len(self._unused)-1:]
+            return result
+        self.eof = self._complete
+        self.needs_input = not self.eof
+        if self.eof:
+            self.unused_data = self._unused
+            self._input = b""
+        result, self._pending = self._pending, b""
+        return result
+
+    def flush(self, length=16384):
+        if length <= 0:
+            raise ValueError("缓冲区大小无效")
+        return self.decompress(b"")
+
+
+def install_zlib():
+    try:
+        import zlib
+        return
+    except ImportError:
+        pass
+    module = sys.modules["zlib"] = type(sys)("zlib")
+    module.error = ZlibError
+    module.MAX_WBITS, module.DEFLATED, module.DEF_MEM_LEVEL = 15, 8, 8
+    module.Z_DEFAULT_COMPRESSION, module.Z_DEFAULT_STRATEGY = -1, 0
+    module.Z_NO_FLUSH, module.Z_SYNC_FLUSH, module.Z_FULL_FLUSH, module.Z_FINISH = 0, 2, 3, 4
+    module.crc32, module.adler32 = crc32, adler32
+    module.compress, module.decompress = compress, decompress
+    module.compressobj, module.decompressobj = Compressor, Decompressor
+    module._ZlibDecompressor = Decompressor
+
+
+def pad(data, block_size, style="pkcs7"):
+    if not 1 <= block_size <= 255:
+        raise ValueError("填充分组大小无效")
+    size = block_size - len(data) % block_size
+    if style == "pkcs7":
+        padding = bytes([size]) * size
+    elif style == "x923":
+        padding = bytes(size - 1) + bytes([size])
+    elif style == "iso7816":
+        padding = b"\x80" + bytes(size - 1)
+    else:
+        raise ValueError("不支持的填充方式")
+    return bytes(data) + padding
+
+
+def unpad(padded_data, block_size, style="pkcs7"):
+    if not 1 <= block_size <= 255 or not padded_data or len(padded_data) % block_size:
+        raise ValueError("填充长度无效")
+    data = bytes(padded_data)
+    size = len(data) - data.rfind(b"\x80") if style == "iso7816" else data[-1]
+    if not 1 <= size <= block_size or pad(data[:-size], block_size, style) != data:
+        raise ValueError("填充数据无效")
+    return data[:-size]
+
+
+class AESCipher:
+    block_size = 16
+
+    def __init__(self, key, mode, iv=None, *, nonce=None, initial_value=0):
+        import os
+        if len(key) not in (16, 24, 32) or mode not in (1, 2, 6, 11):
+            raise ValueError("AES 密钥长度或模式无效")
+        self._key, self._mode = encode64(key), mode
+        self._iv = self._aad = b""
+        self._direction = self._tag = None
+        if mode == 2:
+            self.iv = self.IV = self._iv = os.urandom(16) if iv is None else bytes(iv)
+            if len(self.iv) != 16:
+                raise ValueError("CBC 初始向量须为 16 字节")
+        elif mode == 6:
+            self.nonce = os.urandom(8) if nonce is None else bytes(nonce)
+            length = 16 - len(self.nonce)
+            if length < 1:
+                raise ValueError("CTR nonce 过长")
+            if not isinstance(initial_value, int):
+                if len(initial_value) != length:
+                    raise ValueError("CTR 初始值长度无效")
+                initial_value = int.from_bytes(initial_value, "big")
+            self._modulus = 1 << (length * 8)
+            if not 0 <= initial_value < self._modulus:
+                raise ValueError("CTR 初始值无效")
+            self._counter, self._position = initial_value, 0
+        elif mode == 11:
+            if iv is not None:
+                if nonce is not None:
+                    raise ValueError("重复指定 GCM nonce")
+                nonce = iv
+            self.nonce = self._iv = os.urandom(16) if nonce is None else bytes(nonce)
+            if not 1 <= len(self.nonce) <= 256:
+                raise ValueError("GCM nonce 长度无效")
+
+    def update(self, data):
+        if self._mode != 11 or self._direction is not None:
+            raise TypeError("仅支持在 GCM 运算前设置关联数据")
+        self._aad += bytes(data)
+        return self
+
+    def _crypt(self, data, decrypt):
+        if self._direction is not None and (self._mode == 11 or decrypt != self._direction):
+            raise TypeError("不可复用此 AES 上下文")
+        data = bytes(data)
+        iv, offset = self._iv, 0
+        if self._mode == 6:
+            block, offset = divmod(self._position, 16)
+            if self._position + len(data) > self._modulus * 16:
+                raise OverflowError("CTR 计数器已耗尽")
+            count = (self._counter + block) % self._modulus
+            iv = self.nonce + count.to_bytes(16 - len(self.nonce), "big")
+            until_wrap = (self._modulus - count) * 16 - offset
+            if len(data) > until_wrap:
+                return self._crypt(data[:until_wrap], decrypt) + self._crypt(data[until_wrap:], decrypt)
+        result = host_op("aes", bytes(offset) + data, key=self._key, mode=self._mode, decrypt=decrypt,
+                         iv=encode64(iv), aad=encode64(self._aad))["data"][offset:]
+        self._direction = decrypt
+        if self._mode == 2 and data:
+            self._iv = (data if decrypt else result)[-16:]
+        elif self._mode == 6:
+            self._position += len(data)
+        elif self._mode == 11 and not decrypt:
+            result, self._tag = result[:-16], result[-16:]
+        return result
+
+    def encrypt(self, data):
+        return self._crypt(data, False)
+
+    def decrypt(self, data):
+        if self._mode == 11:
+            raise TypeError("GCM 解密请使用 decrypt_and_verify")
+        return self._crypt(data, True)
+
+    def digest(self):
+        if self._mode != 11:
+            raise TypeError("仅 GCM 模式支持认证标签")
+        if self._tag is None:
+            self.encrypt(b"")
+        return self._tag
+
+    def encrypt_and_digest(self, data):
+        if self._mode != 11:
+            raise TypeError("仅 GCM 模式支持认证标签")
+        return self.encrypt(data), self.digest()
+
+    def decrypt_and_verify(self, data, tag):
+        if self._mode != 11 or len(tag) != 16:
+            raise ValueError("GCM 认证标签无效")
+        return self._crypt(bytes(data) + bytes(tag), True)
+
+
+def install_crypto():
+    try:
+        import Crypto
+        return
+    except ImportError:
+        pass
+    crypto = sys.modules["Crypto"] = type(sys)("Crypto")
+    cipher = crypto.Cipher = sys.modules["Crypto.Cipher"] = type(sys)("Crypto.Cipher")
+    aes = cipher.AES = sys.modules["Crypto.Cipher.AES"] = type(sys)("Crypto.Cipher.AES")
+    aes.block_size, aes.new = 16, AESCipher
+    aes.MODE_ECB, aes.MODE_CBC, aes.MODE_CTR, aes.MODE_GCM = 1, 2, 6, 11
+    util = crypto.Util = sys.modules["Crypto.Util"] = type(sys)("Crypto.Util")
+    padding = util.Padding = sys.modules["Crypto.Util.Padding"] = type(sys)("Crypto.Util.Padding")
+    padding.pad, padding.unpad = pad, unpad
 
 
 def has_search(method):
@@ -104,6 +397,13 @@ class BaseSpider:
 
 
 def load_spider(code):
+    install_zlib()
+    install_crypto()
+    import tempfile
+    try:
+        tempfile.gettempdir()
+    except OSError:
+        tempfile.tempdir = "/tmp"
     requests = sys.modules["requests"] = type(sys)("requests")
     requests.Session = Session
     requests.get, requests.post = Session().get, Session().post

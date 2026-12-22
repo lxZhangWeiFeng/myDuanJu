@@ -287,7 +287,7 @@ func (vm *pythonVM) start() *pythonSession {
 	in, input := io.Pipe()
 	output, out := io.Pipe()
 	lines := bufio.NewScanner(output)
-	lines.Buffer(nil, 8<<20)
+	lines.Buffer(nil, 12<<20)
 	s := &pythonSession{input: input, output: output, lines: lines, cancel: cancel, done: make(chan struct{})}
 	config := wazero.NewModuleConfig().WithName("").WithFS(vm.archive).
 		WithArgs("python", "-B", "-S", "-u", "-c", pythonBridge).WithEnv("PYTHONHOME", "/").
@@ -380,7 +380,11 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 
 func (s *pythonSession) exchange(ctx context.Context, owner *jsProvider, request any, result any) error {
 	encoder := json.NewEncoder(s.input)
-	for n := 0; n <= 32; n++ {
+	fetches, operations := 0, 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := encoder.Encode(request); err != nil {
 			return fmt.Errorf("无法发送 Python 站源请求：%w", err)
 		}
@@ -392,6 +396,7 @@ func (s *pythonSession) exchange(ctx context.Context, owner *jsProvider, request
 		}
 		var response struct {
 			Fetch  *pythonRequest  `json:"fetch"`
+			HostOp *pythonHostOp   `json:"hostOp"`
 			Result json.RawMessage `json:"result"`
 			Error  string          `json:"error"`
 			Fatal  bool            `json:"fatal"`
@@ -407,16 +412,27 @@ func (s *pythonSession) exchange(ctx context.Context, owner *jsProvider, request
 			}
 			return &pythonBusinessError{message: message}
 		}
+		if response.HostOp != nil {
+			if operations >= pythonHostOpLimit {
+				return errors.New("Python 站源宿主运算次数过多")
+			}
+			operations++
+			request = response.HostOp.run()
+			continue
+		}
+		if len(s.lines.Bytes()) > 8<<20 {
+			return errors.New("Python 站源返回数据过大")
+		}
 		if response.Fetch == nil {
 			return json.Unmarshal(response.Result, result)
 		}
 		if owner == nil {
 			return errors.New("预览时不允许站源访问网络")
 		}
-		if n == 32 {
-			break
+		if fetches >= 32 {
+			return errors.New("Python 站源单次请求次数过多")
 		}
+		fetches++
 		request = owner.pythonFetch(ctx, *response.Fetch)
 	}
-	return errors.New("Python 站源单次请求次数过多")
 }
