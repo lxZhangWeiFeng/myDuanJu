@@ -310,6 +310,13 @@ func (p *jsProvider) pythonFetch(ctx context.Context, req pythonRequest) map[str
 		}
 		headers[key] = value
 	}
+	if timing, _ := ctx.Value(pythonDiscoveryKey{}).(*pythonDiscoveryTiming); timing != nil {
+		timing.finishStartup()
+		req.Timeout = min(req.Timeout, timing.requestTimeout.Seconds())
+		started := time.Now()
+		timing.requests++
+		defer func() { timing.network += time.Since(started) }()
+	}
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: req.Method, URL: req.URL,
 		Body: body, Header: headers, PublicNetworkOnly: true,

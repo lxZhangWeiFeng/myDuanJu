@@ -235,6 +235,9 @@ const englishTexts = <String, String>{
   '读取失败，请重试': 'Failed to load. Please try again',
   '用户已切换，请重新操作': 'The user has changed. Please try again',
   '站源响应超时，请重试': 'The source timed out. Please try again',
+  '仍在加载站源': 'Still loading the source',
+  '正在启动 Python 或等待站源响应，请稍候。':
+      'Please wait while Python starts or the source responds.',
   '操作超时，请重试': 'The operation timed out. Please try again',
   '本地核心加载失败，请使用完整安装包重新安装':
       'The local core failed to load. Reinstall using the full installer',

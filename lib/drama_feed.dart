@@ -55,6 +55,13 @@ class DramaFeed extends ChangeNotifier {
     await _fetch(generation, page: 1, force: force, more: false);
   }
 
+  void cancelPending() {
+    if (_disposed || (!_loading && !_loadingMore)) return;
+    _generation++;
+    _loading = _loadingMore = false;
+    _notify();
+  }
+
   Future<void> loadMore() async {
     if (_disposed || _loading || _loadingMore || !_hasMore) return;
     final generation = ++_generation;
@@ -84,6 +91,7 @@ class DramaFeed extends ChangeNotifier {
       _accept(result, more: more, requested: page);
     } catch (error) {
       if (generation != _generation) return;
+      if (!more) _hasMore = false;
       _warning = '';
       _error = error.toString();
     }

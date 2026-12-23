@@ -29,6 +29,8 @@ class SourceCatalog {
   List<CatalogCategory>? _categories;
   final _library = <String, Drama>{};
   Future<CatalogPage>? _libraryRead;
+  int _pythonRequest = 0;
+  int _pythonCategoryRequest = 0;
 
   static const recommendGenre = 'find_drama';
   static const topicPrefix = 'tag:';
@@ -67,6 +69,11 @@ class SourceCatalog {
     bool force = false,
     VoidCallback? onUpdated,
   }) async {
+    if (source.python && force) {
+      await _loadRemoteCategories(force: true);
+      return;
+    }
+
     void notifyUpdated() {
       try {
         onUpdated?.call();
@@ -75,8 +82,8 @@ class SourceCatalog {
 
     await Future.wait([
       _loadLibrary().whenComplete(notifyUpdated),
-      _loadBoards().whenComplete(notifyUpdated),
-      _loadRemoteCategories(force: force),
+      if (!source.python) _loadBoards().whenComplete(notifyUpdated),
+      if (!source.python) _loadRemoteCategories(force: force),
     ]);
   }
 
@@ -96,7 +103,10 @@ class SourceCatalog {
   }
 
   Future<void> _loadRemoteCategories({required bool force}) async {
-    _remote = await repository.categories(source.id, force: force);
+    final request = source.python ? ++_pythonCategoryRequest : null;
+    final categories = await repository.categories(source.id, force: force);
+    if (request != null && request != _pythonCategoryRequest) return;
+    _remote = categories;
     _categories = null;
   }
 
@@ -116,9 +126,23 @@ class SourceCatalog {
     }
   }
 
-  Future<CatalogPage> _readCache(String category) async {
-    final page = await repository.cached(source.id, category: category);
+  void _rememberPage(CatalogPage page, String category, {bool cached = false}) {
+    if (source.python &&
+        category.isEmpty &&
+        page.categories.isNotEmpty &&
+        (!cached || _remote.every((item) => item.id.isEmpty))) {
+      _remote = page.categories;
+      _categories = null;
+    }
     remember(page.items);
+  }
+
+  Future<CatalogPage> _readCache(String category) async {
+    final read = repository.cached(source.id, category: category);
+    final page = await (source.python
+        ? read.timeout(const Duration(seconds: 3))
+        : read);
+    _rememberPage(page, category, cached: true);
     return page;
   }
 
@@ -131,20 +155,34 @@ class SourceCatalog {
   Future<CatalogPage> cached(CatalogCategory category) async =>
       _within(category, await _cached(_request(category)));
 
+  Future<void> cancelPage() {
+    _pythonRequest++;
+    return repository.cancelCatalog(source: source.id);
+  }
+
   Future<CatalogPage> fetch(
     CatalogCategory category, {
     int page = 1,
     String lane = '',
     bool force = false,
   }) async {
+    final key = _request(category);
+    final request = source.python ? ++_pythonRequest : null;
+    if (source.python && key.isEmpty && page == 1) _pythonCategoryRequest++;
     final result = await repository.catalog(
       source.id,
-      category: _request(category),
+      category: key,
       page: page,
       lane: lane,
       force: force,
+      timeout: source.python && page == 1
+          ? Duration(seconds: force ? 50 : 40)
+          : null,
     );
-    remember(result.items);
+    if (request != null && request != _pythonRequest) {
+      return CatalogPage(const []);
+    }
+    _rememberPage(result, key);
     return _within(category, result);
   }
 

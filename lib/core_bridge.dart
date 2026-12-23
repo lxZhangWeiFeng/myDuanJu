@@ -256,7 +256,7 @@ abstract class AppRepository {
     required int startMs,
     required int durationMs,
   }) async => throw AppFailure(tr('当前环境不支持弹幕'));
-  Future<void> cancelCatalog() async {}
+  Future<void> cancelCatalog({String source = ''}) async {}
   Future<void> cancelCatalogPrefetch({
     String keepSource = '',
     String keepLane = '',
@@ -660,7 +660,16 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<void> cancelCatalog() => _cancelReads('catalog-');
+  Future<void> cancelCatalog({String source = ''}) {
+    if (source.isEmpty) return _cancelReads('catalog-');
+    return _cancelReadEntries(
+      _activeReads.entries
+          .where(
+            (entry) => entry.key == 'catalog-$source' && !entry.value.search,
+          )
+          .toList(),
+    );
+  }
 
   @override
   Future<void> cancelCatalogPrefetch({

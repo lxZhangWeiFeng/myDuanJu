@@ -16,6 +16,7 @@ class SourceSite {
     this.entryLabel = '',
     this.available = true,
     this.offlineOnly = false,
+    this.python = false,
     this.pagedSearch = false,
     this.searchSuggestions = false,
     this.recommends = false,
@@ -36,6 +37,7 @@ class SourceSite {
     entryLabel: json['entryName'] as String? ?? '',
     available: json['available'] == true,
     offlineOnly: json['offlineOnly'] == true,
+    python: json['python'] == true,
     pagedSearch: json['search'] == true,
     searchSuggestions: json['suggestions'] == true,
     recommends: json['recommendations'] == true,
@@ -55,6 +57,7 @@ class SourceSite {
   final String entryLabel;
   final bool available;
   final bool offlineOnly;
+  final bool python;
   final bool pagedSearch;
   final bool searchSuggestions;
   final bool recommends;
@@ -384,12 +387,14 @@ class DramaSeason {
 class CatalogPage {
   CatalogPage(
     this.items, {
+    this.categories = const [],
     this.hasMore = false,
     this.warning = '',
     this.page = 1,
     this.fresh = false,
   });
   final List<Drama> items;
+  final List<CatalogCategory> categories;
   final bool hasMore;
   final String warning;
   final int page;
@@ -398,6 +403,10 @@ class CatalogPage {
     [
       for (final row in json['items'] as List? ?? const [])
         Drama.fromJson(Map<String, dynamic>.from(row as Map)),
+    ],
+    categories: [
+      for (final row in json['categories'] as List? ?? const [])
+        CatalogCategory.fromJson(Map<String, dynamic>.from(row as Map)),
     ],
     hasMore: json['hasMore'] == true,
     warning: json['warning'] as String? ?? '',

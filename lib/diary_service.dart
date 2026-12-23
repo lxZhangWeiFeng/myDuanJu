@@ -8,6 +8,10 @@ class DiaryService {
   static const int maxEntries = 500;
   static String? nativeLogPath;
   static String _nativeText = '';
+  static final _discoveryTiming = RegExp(
+    r'^total=[0-9]+ms queue=[0-9]+ms compile=[0-9]+ms '
+    r'startup=[0-9]+ms network=[0-9]+ms requests=[0-9]+$',
+  );
   static final _importTiming = RegExp(
     r'^total=[0-9]+ms(?: (?:read|download|verify|static|cachedOrJoined|'
     r'queue|compile|startAndInspect|inspect|pack|inventory|stage)=[0-9]+ms)+$',
@@ -73,10 +77,14 @@ class DiaryService {
             } else if (name == 'video.decoder') {
               final time = DateTime.parse(event['time'] as String).toLocal();
               lines.add('[${_clock(time)}] [Video] ${event['message']}');
-            } else if (name == 'python_import_slow') {
+            } else if (name == 'python_discovery_slow' ||
+                name == 'python_import_slow') {
               final message = event['message'];
+              final timing = name == 'python_import_slow'
+                  ? _importTiming
+                  : _discoveryTiming;
               if (message is! String ||
-                  _importTiming.matchAsPrefix(message)?.end != message.length) {
+                  timing.matchAsPrefix(message)?.end != message.length) {
                 continue;
               }
               final time = DateTime.parse(event['time'] as String).toLocal();

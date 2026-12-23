@@ -392,6 +392,11 @@ class Response:
         self.close()
 
 
+def encode_params(values):
+    from urllib.parse import urlencode
+    return urlencode(values, doseq=True)
+
+
 class Session:
     def __init__(self):
         self.headers = Headers()
@@ -401,12 +406,11 @@ class Session:
     def request(self, method, url, params=None, data=None, json=None, headers=None, timeout=12,
                 allow_redirects=True, verify=True, stream=False, proxies=None, cert=None, auth=None, cookies=None):
         import json as codec
-        from urllib.parse import urlencode
         merged = Headers()
         merged.update(self.headers)
         merged.update(headers or {})
         if params:
-            query = params if isinstance(params, str) else urlencode(params, doseq=True)
+            query = params if isinstance(params, str) else encode_params(params)
             path, sep, fragment = url.partition("#")
             url = path + ("&" if "?" in path else "?") + query + sep + fragment
         if self.cookies or cookies:
@@ -423,7 +427,7 @@ class Session:
             data = codec.dumps(json)
             merged.setdefault("Content-Type", "application/json")
         elif data is not None and not isinstance(data, (str, bytes, bytearray, memoryview)):
-            data = urlencode(data, doseq=True)
+            data = encode_params(data)
             merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
         request = {"method": method.upper(), "url": url, "headers": merged,
                    "timeout": float(timeout or 12), "redirects": bool(allow_redirects)}
@@ -529,11 +533,26 @@ def page_result(data, page):
     return {"items": items, "hasMore": more and bool(items)}
 
 
-def categories():
+def home_rows(rows):
+    if isinstance(rows, (list, tuple)):
+        for row in rows:
+            if isinstance(row, dict):
+                yield row
+
+
+def read_home():
     global category_list
-    rows = spider.homeContent(False).get("class", [])
-    category_list = [{"id": text(row["type_id"]), "name": text(row["type_name"])} for row in rows if text(row.get("type_id"))]
-    return category_list
+    data = spider.homeContent(False) or {}
+    category_list = [{"id": text(row["type_id"]), "name": text(row.get("type_name"))}
+                     for row in home_rows(data.get("class")) if text(row.get("type_id"))]
+    return data
+
+
+def discover():
+    data = read_home()
+    items = [drama(item) for item in home_rows(data.get("list"))
+             if text(item.get("vod_id")) and text(item.get("vod_name"))]
+    return {"categories": category_list, "items": items}
 
 
 def episode_key(label):
@@ -616,20 +635,26 @@ def invoke(request):
     method, args = request["method"], request["args"]
     if "script" in request:
         spider = None
-        source, category_list, detail_key = request["source"], [], None
+        source, category_list, detail_key = request["source"], None, None
         spider = load_spider(request["script"])
     if spider is None:
         raise RuntimeError("Spider 尚未初始化，请重新加载站源")
     if method == "categories":
-        return categories()
+        read_home()
+        return category_list
+    if method == "discover":
+        return discover()
     if method == "catalogPage":
         page, category = args
         if not category:
-            options = category_list or categories()
-            if options:
-                category = options[0]["id"]
-            elif hasattr(spider, "homeVideoContent"):
-                return page_result(spider.homeVideoContent() if page == 1 else {}, page)
+            if category_list is None:
+                read_home()
+            if category_list:
+                category = category_list[0]["id"]
+            elif callable(getattr(spider, "homeVideoContent", None)):
+                result = page_result((spider.homeVideoContent() or {}) if page == 1 else {}, page)
+                result["hasMore"] = False
+                return result
         return page_result(spider.categoryContent(category, page, False, {}), page)
     if method == "search":
         page, query = args

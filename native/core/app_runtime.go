@@ -125,12 +125,14 @@ type nativeInput struct {
 }
 
 type nativeCatalogResult struct {
+	Categories  []Category     `json:"categories,omitempty"`
 	Items       []LibraryDrama `json:"items"`
 	HasMore     bool           `json:"hasMore"`
 	Page        int            `json:"page"`
 	Warning     string         `json:"warning,omitempty"`
 	LocalSearch bool           `json:"localSearch"`
 	Fresh       bool           `json:"fresh"`
+	pythonLead  string
 	saveError   error
 }
 
@@ -594,7 +596,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 		}
 		return plan, err
 	case "catalog":
-		return engine.nativeCatalog(ctx, input)
+		result, err := engine.nativeCatalog(ctx, input)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("站源响应超时，请重试")
+		}
+		return result, err
 	case "cached":
 		if !ValidNativeCategory(canonicalProviderSource(input.Source), input.Category) {
 			if err := nativeSourceError(input.Source); err != nil {
@@ -727,7 +733,19 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		result.LocalSearch = true
 		return result, nil
 	}
+	if !hasProvider {
+		return result, errors.New("请选择有效站源")
+	}
+	descriptor := registered.Descriptor()
+	if descriptor.python && page == 1 {
+		var finish func()
+		ctx, finish = d.startPythonDiscovery(ctx, input.Force)
+		defer finish()
+	}
 	unlock, lockErr := engine.lockSourceCatalog(ctx, source)
+	if timing, _ := ctx.Value(pythonDiscoveryKey{}).(*pythonDiscoveryTiming); timing != nil {
+		timing.queue = time.Since(timing.start)
+	}
 	if lockErr != nil {
 		return nativeCatalogResult{}, lockErr
 	}
@@ -737,10 +755,6 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	}
 	var items []Drama
 	var err error
-	if !hasProvider {
-		return result, errors.New("请选择有效站源")
-	}
-	descriptor := registered.Descriptor()
 	allowEmptyCatalog := descriptor.AllowEmptyCatalog
 	if descriptor.ContinuousFeed {
 		engine.mu.Lock()
@@ -754,7 +768,14 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 			ctx = context.WithValue(ctx, LibraryMoreKey{}, true)
 		}
 	}
-	items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
+	if spider, ok := registered.(*jsProvider); ok && descriptor.python && category == "" {
+		items, result.HasMore, err = engine.pythonDiscoveryPage(ctx, spider, page, &result)
+	} else {
+		items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
+	}
+	if descriptor.python && ctx.Err() != nil {
+		return result, ctx.Err()
+	}
 	if err != nil && len(items) == 0 {
 		return result, err
 	}

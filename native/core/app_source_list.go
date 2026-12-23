@@ -9,6 +9,7 @@ type nativeSourceInfo struct {
 	EntryName       string `json:"entryName"`
 	Available       bool   `json:"available"`
 	OfflineOnly     bool   `json:"offlineOnly,omitempty"`
+	Python          bool   `json:"python,omitempty"`
 	Search          bool   `json:"search"`
 	Suggestions     bool   `json:"suggestions"`
 	Recommendations bool   `json:"recommendations"`
@@ -34,7 +35,7 @@ func (engine *nativeEngine) sourceList() []nativeSourceInfo {
 			ID: id, Name: descriptor.Name, Description: descriptor.Description,
 			Group: descriptor.Group, GroupName: descriptor.GroupName, EntryName: descriptor.EntryName,
 			Available: nativeSourceAvailable(id), VIPPrompt: !descriptor.SkipVIPPrompt, Adult: descriptor.Adult,
-			OfflineOnly: descriptor.offlineOnly(),
+			OfflineOnly: descriptor.offlineOnly(), Python: descriptor.python,
 		}
 		_, search := providerAs[Searcher](p)
 		_, warningSearch := providerAs[WarningSearcher](p)

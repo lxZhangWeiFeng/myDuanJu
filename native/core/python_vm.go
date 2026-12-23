@@ -503,7 +503,12 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 	finish := d.python.beginCall()
 	defer finish()
 	vm := &d.python.pythonVM
+	timing, _ := ctx.Value(pythonDiscoveryKey{}).(*pythonDiscoveryTiming)
+	started := time.Now()
 	err := vm.acquireCall(ctx, method == "resolveMedia")
+	if timing != nil {
+		timing.queue += time.Since(started)
+	}
 	if owner == nil {
 		markPythonImport(ctx, "queue")
 	}
@@ -537,7 +542,11 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 		vm.active.Store(owner)
 	}
 	if vm.runtime == nil {
+		started = time.Now()
 		err := vm.compile(ctx, d)
+		if timing != nil {
+			timing.compile += time.Since(started)
+		}
 		if owner == nil {
 			markPythonImport(ctx, "compile")
 		}
@@ -565,6 +574,10 @@ func (d *Downloader) callPython(ctx context.Context, owner *jsProvider, script [
 		vm.stopSession()
 	}
 	if vm.session == nil {
+		if timing != nil {
+			timing.starting = time.Now()
+			defer timing.finishStartup()
+		}
 		session, err := vm.start(ctx, d, true)
 		if err != nil {
 			return err

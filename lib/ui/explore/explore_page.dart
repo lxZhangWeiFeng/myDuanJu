@@ -470,6 +470,7 @@ class ExplorePageState extends State<ExplorePage> {
       feed: feed,
       items: explore.itemsIn(tab),
       selected: explore.tab.id == tab.id,
+      slow: explore.slow && feed == explore.feed,
       rankOf: (drama) => explore.rankIn(tab, drama),
       resume: explore.resumeIn(tab),
       featured: explore.featuredIn(tab),
@@ -558,7 +559,7 @@ class ExplorePageState extends State<ExplorePage> {
     final hero = _hero(explore, tab);
     final items = explore.itemsIn(tab);
     if (feed.items.isEmpty) {
-      return FadeSwitcher(child: _status(feed, inset));
+      return FadeSwitcher(child: _status(explore, feed, inset));
     }
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     final desktop = AppScope.formFactorOf(context) == FormFactor.window;
@@ -596,8 +597,10 @@ class ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  Widget _status(DramaFeed feed, double inset) {
-    if (feed.loading) {
+  Widget _status(ExploreFeed explore, DramaFeed feed, double inset) {
+    final slow = explore.slow && feed == explore.feed;
+    final inactive = explore.source?.python == true && feed != explore.feed;
+    if (inactive || feed.loading && !slow) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
       return DramaGridSkeleton(
         key: const ValueKey('loading'),
@@ -606,15 +609,15 @@ class ExplorePageState extends State<ExplorePage> {
         sourceId: _explore?.source?.id,
       );
     }
-    if (feed.error.isNotEmpty) {
-      final source = _explore?.source;
+    if (slow || feed.error.isNotEmpty) {
+      final source = explore.source;
       return StatusView(
-        key: const ValueKey('error'),
-        title: tr('暂时无法加载'),
-        message: feed.error,
-        icon: Icons.cloud_off_rounded,
-        action: tr('重试'),
-        onAction: () => feed.reload(force: true),
+        key: ValueKey(slow ? 'slow' : 'error'),
+        title: slow ? tr('仍在加载站源') : tr('暂时无法加载'),
+        message: slow ? tr('正在启动 Python 或等待站源响应，请稍候。') : feed.error,
+        icon: slow ? Icons.hourglass_top_rounded : Icons.cloud_off_rounded,
+        action: slow ? null : tr('重试'),
+        onAction: slow ? null : () => feed.reload(force: true),
         secondaryActions: [
           if (widget.store.sources.length > 1)
             StatusAction(
@@ -624,7 +627,8 @@ class ExplorePageState extends State<ExplorePage> {
                   ? null
                   : (anchor) => pickSource(anchor, widget.store),
             ),
-          if (source != null &&
+          if (!slow &&
+              source != null &&
               widget.store.profile.admin &&
               !widget.store.locked)
             StatusAction(
@@ -726,7 +730,9 @@ class ExplorePageState extends State<ExplorePage> {
         return Stack(
           children: [
             AutoLoadMore(
-              feed: feed,
+              feed: explore.source?.python == true && feed != explore.feed
+                  ? null
+                  : feed,
               child: television
                   ? scroll
                   : PullRefresh(

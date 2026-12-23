@@ -35,6 +35,7 @@ class AndroidExploreFeed extends StatelessWidget {
     required this.onMore,
     required this.onScroll,
     required this.selected,
+    this.slow = false,
     this.rankOf,
     this.resume,
     this.featured,
@@ -56,6 +57,7 @@ class AndroidExploreFeed extends StatelessWidget {
   final ValueChanged<Drama> onMore;
   final ValueChanged<double> onScroll;
   final bool selected;
+  final bool slow;
   final int? Function(Drama)? rankOf;
   final WatchEntry? resume;
   final Drama? featured;
@@ -67,6 +69,8 @@ class AndroidExploreFeed extends StatelessWidget {
     final inset = cinePageInset(context);
     final bottom = AndroidShellMetrics.bottomClearanceOf(context);
     final hasHero = resume != null || featured != null;
+    final inactive = source.python && !selected;
+    final skeleton = feed.items.isEmpty && (inactive || feed.loading && !slow);
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: (notification) {
         if (notification.depth == 0 &&
@@ -76,13 +80,13 @@ class AndroidExploreFeed extends StatelessWidget {
         return false;
       },
       child: AutoLoadMore(
-        feed: feed,
+        feed: inactive ? null : feed,
         child: PullRefresh(
           key: refreshKey,
           edgeOffset: top,
           onRefresh: onRefresh,
           child: CineShimmerScope(
-            animate: selected && feed.loading && feed.items.isEmpty,
+            animate: selected && skeleton,
             child: CustomScrollView(
               key: scrollKey,
               controller: controller,
@@ -117,7 +121,7 @@ class AndroidExploreFeed extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (feed.items.isEmpty && !feed.loading)
+                if (feed.items.isEmpty && !skeleton)
                   SliverPadding(
                     padding: EdgeInsets.only(bottom: bottom),
                     sliver: SliverFillRemaining(
@@ -132,7 +136,7 @@ class AndroidExploreFeed extends StatelessWidget {
                       store: store,
                       sourceId: source.id,
                       items: items,
-                      loading: feed.loading && feed.items.isEmpty,
+                      loading: skeleton,
                       rankOf: rankOf,
                       animateSkeleton: selected,
                       onOpen: onOpen,
@@ -200,27 +204,42 @@ class AndroidExploreFeed extends StatelessWidget {
     final error = feed.error.isNotEmpty;
     final uninstall = onUninstall;
     final switchSource = onSwitchSource;
+    final switchAction = switchSource == null
+        ? null
+        : CineEmptyAction(
+            label: tr('切换站源'),
+            icon: Icons.public_rounded,
+            onPressed: switchSource,
+          );
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         CineEmptyState(
-          title: error ? tr('暂时无法加载') : tr('这里还没有剧'),
-          description: error ? feed.error : tr('换一个分类看看'),
-          icon: error ? Icons.cloud_off_rounded : Icons.inbox_outlined,
-          primaryAction: CineEmptyAction(
-            label: error ? tr('重试') : tr('刷新'),
-            icon: Icons.refresh_rounded,
-            onPressed: () => feed.reload(force: true),
-          ),
-          secondaryAction: error && switchSource != null
-              ? CineEmptyAction(
-                  label: tr('切换站源'),
-                  icon: Icons.public_rounded,
-                  onPressed: switchSource,
-                )
-              : null,
+          title: slow
+              ? tr('仍在加载站源')
+              : error
+              ? tr('暂时无法加载')
+              : tr('这里还没有剧'),
+          description: slow
+              ? tr('正在启动 Python 或等待站源响应，请稍候。')
+              : error
+              ? feed.error
+              : tr('换一个分类看看'),
+          icon: slow
+              ? Icons.hourglass_top_rounded
+              : error
+              ? Icons.cloud_off_rounded
+              : Icons.inbox_outlined,
+          primaryAction: slow
+              ? switchAction
+              : CineEmptyAction(
+                  label: error ? tr('重试') : tr('刷新'),
+                  icon: Icons.refresh_rounded,
+                  onPressed: () => feed.reload(force: true),
+                ),
+          secondaryAction: !slow && error ? switchAction : null,
         ),
-        if (error && uninstall != null)
+        if (!slow && error && uninstall != null)
           TextButton.icon(
             onPressed: uninstall,
             style: TextButton.styleFrom(minimumSize: const Size(44, 36)),
