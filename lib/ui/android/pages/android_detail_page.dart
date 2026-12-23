@@ -179,7 +179,6 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       MediaQuery.textScalerOf(context).scale(18.5) * 1.22 + 12,
     );
     final padding = MediaQuery.paddingOf(context);
-    final top = padding.top + toolbar;
     final height = MediaQuery.sizeOf(context).height;
     final immersive =
         details.allowed &&
@@ -188,13 +187,24 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 AndroidDetailStage.landscapeInlineWidth &&
             CoverAspectCache.classify(ratio) == CoverOrientation.landscape
         ? DetailLandscapeLayout(
-            width: width,
-            screenHeight: height,
+            width: width - padding.horizontal,
+            screenHeight: height - padding.bottom,
             ratio: ratio,
             statusBarHeight: padding.top,
             toolbarHeight: toolbar,
+            titleHeight: math.max(
+              44.0,
+              DetailLandscapeLayout.measureTitleHeight(
+                context,
+                details.drama.title,
+                design.displayTitle,
+                width: width - padding.horizontal - 2 * inset,
+                maxLines: 5,
+              ),
+            ),
           )
         : null;
+    final top = immersive == null ? padding.top + toolbar : 0.0;
     final inShell = AndroidShellMetrics.maybeOf(context) != null;
     final good = details.allowed;
     final back = CineRoundAction(
@@ -218,6 +228,17 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     ];
     return Scaffold(
       backgroundColor: design.canvas,
+      appBar: immersive == null
+          ? null
+          : DetailLandscapeToolbar(
+              layout: immersive,
+              scroll: _scroll,
+              title: details.drama.title,
+              leading: back,
+              actions: actions,
+              inset: inset,
+              android: true,
+            ),
       extendBody: true,
       bottomNavigationBar: !good || inShell
           ? null
@@ -255,67 +276,47 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                     ),
             ),
           ),
-          PositionedDirectional(
-            top: 0,
-            start: 0,
-            end: 0,
-            child: immersive != null
-                ? DetailLandscapeToolbar(
-                    layout: immersive,
-                    scroll: _scroll,
-                    title: details.drama.title,
-                    leading: (
-                      icon: back.icon,
-                      label: back.label,
-                      onPressed: back.onPressed,
-                    ),
-                    actions: [
-                      for (final action in actions)
-                        (
-                          icon: action.icon,
-                          label: action.label,
-                          onPressed: action.onPressed,
-                        ),
-                    ],
-                    inset: inset,
-                    android: true,
-                  )
-                : ListenableBuilder(
-                    listenable: _glassOffset,
-                    builder: (context, _) => CineGlassAppBar(
-                      title: good
-                          ? ValueListenableBuilder<double>(
-                              valueListenable: _titleProgress,
-                              builder: (context, progress, _) {
-                                final opacity = Motion.reduced(context)
-                                    ? (progress > .5 ? 1.0 : 0.0)
-                                    : Curves.easeOut.transform(progress);
-                                return ExcludeSemantics(
-                                  excluding: opacity < .5,
-                                  child: Opacity(
-                                    opacity: opacity,
-                                    child: Semantics(
-                                      header: true,
-                                      child: Text(
-                                        details.drama.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
+          if (immersive == null)
+            PositionedDirectional(
+              top: 0,
+              start: 0,
+              end: 0,
+              child: ListenableBuilder(
+                listenable: _glassOffset,
+                builder: (context, _) => CineGlassAppBar(
+                  title: good
+                      ? ValueListenableBuilder<double>(
+                          valueListenable: _titleProgress,
+                          builder: (context, progress, _) {
+                            final opacity = Motion.reduced(context)
+                                ? (progress > .5 ? 1.0 : 0.0)
+                                : Curves.easeOut.transform(progress);
+                            return ExcludeSemantics(
+                              excluding: opacity < .5,
+                              child: Opacity(
+                                opacity: opacity,
+                                child: Semantics(
+                                  header: true,
+                                  child: Text(
+                                    details.drama.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                );
-                              },
-                            )
-                          : const SizedBox.shrink(),
-                      leading: back,
-                      actions: actions,
-                      scrollOffset: _glassOffset.value,
-                      tierOverride: cinePageGlassTier(context),
-                      toolbarHeight: toolbar,
-                      horizontalPadding: inset,
-                    ),
-                  ),
-          ),
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                      : const SizedBox.shrink(),
+                  leading: back,
+                  actions: actions,
+                  scrollOffset: _glassOffset.value,
+                  tierOverride: cinePageGlassTier(context),
+                  toolbarHeight: toolbar,
+                  horizontalPadding: inset,
+                ),
+              ),
+            ),
         ],
       ),
     );

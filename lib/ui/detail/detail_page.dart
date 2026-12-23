@@ -842,6 +842,13 @@ class _DetailPageState extends State<DetailPage> {
   String _detailCoverTag(Drama drama) =>
       'detail-cover:${identityHashCode(this)}:${drama.id}';
 
+  TextStyle _phoneHeroTitleStyle(_Metrics metrics) => TextStyle(
+    fontSize: metrics.title,
+    fontWeight: FontWeight.w800,
+    height: 1.25,
+    letterSpacing: -.2,
+  );
+
   Widget _phoneHeroHeader(
     DramaDetails details,
     _Metrics m,
@@ -858,15 +865,7 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Semantics(
           header: true,
-          child: _copyableTitle(
-            drama.title,
-            TextStyle(
-              fontSize: m.title,
-              fontWeight: FontWeight.w800,
-              height: 1.25,
-              letterSpacing: -.2,
-            ),
-          ),
+          child: _copyableTitle(drama.title, _phoneHeroTitleStyle(m)),
         ),
         TranslatedText(
           drama.title,
@@ -1241,25 +1240,32 @@ class _DetailPageState extends State<DetailPage> {
     final colors = Theme.of(context).colorScheme;
     final padding = MediaQuery.paddingOf(context);
     final height = MediaQuery.sizeOf(context).height;
+    final left = padding.left;
+    final right = padding.right;
+    final gutters = EdgeInsets.only(left: 16 + left, right: 16 + right);
+    final drama = details.drama;
     final immersive =
         DetailLandscapeLayout.supportsViewport(width, height) &&
             CoverAspectCache.classify(ratio) == CoverOrientation.landscape
         ? DetailLandscapeLayout(
-            width: width,
-            screenHeight: height,
+            width: width - padding.horizontal,
+            screenHeight: height - padding.bottom,
             ratio: ratio,
             statusBarHeight: padding.top,
             toolbarHeight: math.max(
               kToolbarHeight,
               MediaQuery.textScalerOf(context).scale(17) * 1.25 + 8,
             ),
+            titleHeight: DetailLandscapeLayout.measureTitleHeight(
+              context,
+              drama.title,
+              _phoneHeroTitleStyle(m),
+              width: width - gutters.horizontal,
+              maxLines: 3,
+            ),
           )
         : null;
-    final top = immersive?.toolbarBottom ?? padding.top + kToolbarHeight;
-    final left = padding.left;
-    final right = padding.right;
-    final gutters = EdgeInsets.only(left: 16 + left, right: 16 + right);
-    final drama = details.drama;
+    final top = immersive == null ? padding.top + kToolbarHeight : 0.0;
     final progressCard = _phoneProgressCard(details);
     final extras = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1411,45 +1417,49 @@ class _DetailPageState extends State<DetailPage> {
         ],
       ),
     );
+    Widget toolbarAction(
+      IconData icon,
+      String label,
+      VoidCallback? onPressed,
+    ) => FocusRing(
+      radius: 24,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 22),
+        style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+      ),
+    );
+
     return Scaffold(
       backgroundColor: immersive == null ? null : colors.surface,
       extendBodyBehindAppBar: immersive == null,
-      appBar: immersive == null ? _phoneAppBar(details, kToolbarHeight) : null,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          scroll,
-          if (immersive != null)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: DetailLandscapeToolbar(
-                layout: immersive,
-                scroll: _phoneScroll,
-                title: drama.title,
-                inset: 12,
-                leading: (
-                  icon: Icons.arrow_back_rounded,
-                  label: MaterialLocalizations.of(context).backButtonTooltip,
-                  onPressed: () => Navigator.maybePop(context),
-                ),
-                actions: [
-                  (
-                    icon: Icons.refresh_rounded,
-                    label: tr('更新剧集信息'),
-                    onPressed: details.loading ? null : _refresh,
-                  ),
-                  (
-                    icon: Icons.more_horiz_rounded,
-                    label: tr('更多操作'),
-                    onPressed: () => _phoneMore(details),
-                  ),
-                ],
+      appBar: immersive == null
+          ? _phoneAppBar(details, kToolbarHeight)
+          : DetailLandscapeToolbar(
+              layout: immersive,
+              scroll: _phoneScroll,
+              title: drama.title,
+              inset: 12,
+              leading: toolbarAction(
+                Icons.arrow_back_rounded,
+                MaterialLocalizations.of(context).backButtonTooltip,
+                () => Navigator.maybePop(context),
               ),
+              actions: [
+                toolbarAction(
+                  Icons.refresh_rounded,
+                  tr('更新剧集信息'),
+                  details.loading ? null : _refresh,
+                ),
+                toolbarAction(
+                  Icons.more_horiz_rounded,
+                  tr('更多操作'),
+                  () => _phoneMore(details),
+                ),
+              ],
             ),
-        ],
-      ),
+      body: scroll,
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

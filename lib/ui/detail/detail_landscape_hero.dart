@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
-import '../android/components/cine_cards.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
@@ -17,31 +15,55 @@ class DetailLandscapeLayout {
     required double width,
     required double screenHeight,
     required double ratio,
-    required this.statusBarHeight,
+    required double statusBarHeight,
     required this.toolbarHeight,
-  }) : height = (width / ratio.clamp(1.35, 2.0)).clamp(
-         math.min(210 + statusBarHeight, screenHeight * .44),
-         screenHeight * .44,
+    required this.titleHeight,
+  }) : height = math.min(
+         width / ratio.clamp(1.18, 2.4),
+         math.max(
+           120.0,
+           (screenHeight - statusBarHeight - toolbarHeight) * .46,
+         ),
        );
 
   final double height;
-  final double statusBarHeight;
   final double toolbarHeight;
+  final double titleHeight;
 
   static bool supportsViewport(double width, double height) =>
       height >= 480 && width < 660 && width <= height;
 
-  double get toolbarBottom => statusBarHeight + toolbarHeight;
-  double get titleTop => math.max(
-    toolbarBottom + 8,
-    height - (height - toolbarBottom - 12).clamp(0.0, 20.0),
-  );
+  static const titleGap = 12.0;
 
-  double toolbarProgress(double pixels) {
-    final end = math.max(1.0, height - toolbarBottom);
-    final start = math.max(0.0, end - 80);
-    return ((pixels - start) / (end - start)).clamp(0.0, 1.0);
+  static double measureTitleHeight(
+    BuildContext context,
+    String title,
+    TextStyle style, {
+    required double width,
+    required int maxLines,
+  }) {
+    final textStyle =
+        Theme.of(context).textTheme.bodyMedium?.merge(style) ?? style;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: MediaQuery.boldTextOf(context)
+            ? textStyle.copyWith(fontWeight: FontWeight.bold)
+            : textStyle,
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: maxLines,
+      ellipsis: '…',
+    )..layout(maxWidth: math.max(0.0, width));
+    final height = painter.height;
+    painter.dispose();
+    return height;
   }
+
+  double toolbarProgress(double pixels) =>
+      pixels >= height + titleGap + titleHeight ? 1 : 0;
 }
 
 class DetailLandscapeHero extends StatelessWidget {
@@ -64,7 +86,6 @@ class DetailLandscapeHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = MediaQuery.highContrastOf(context);
     final label = tr('查看高清封面');
     final image = RepaintBoundary(
       child: FocusRing(
@@ -87,8 +108,8 @@ class DetailLandscapeHero extends StatelessWidget {
                     drama: drama,
                     radius: 0,
                     details: false,
-                    alignment: const Alignment(0, -.15),
-                    measureAspect: true,
+                    fit: BoxFit.contain,
+                    smartFill: true,
                     adaptiveDecode: true,
                   ),
                 ),
@@ -98,111 +119,49 @@ class DetailLandscapeHero extends StatelessWidget {
         ),
       ),
     );
-    final upperFade = IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0, .56, 1],
-            colors: [
-              highContrast ? const Color(0xB3000000) : const Color(0x7A000000),
-              highContrast ? const Color(0x65000000) : const Color(0x28000000),
-              Colors.transparent,
-            ],
-          ),
-        ),
-      ),
-    );
-    final lowerFade = IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0, .23, .53, .78, 1],
-            colors: [
-              canvas.withValues(alpha: 0),
-              canvas.withValues(alpha: highContrast ? .24 : .10),
-              canvas.withValues(alpha: highContrast ? .72 : .46),
-              canvas.withValues(alpha: highContrast ? .98 : .91),
-              canvas,
-            ],
-          ),
-        ),
-      ),
-    );
     Widget artwork(BuildContext context, double pixels, Widget? image) {
-      final shift = math.max(0, pixels) * .30;
-      final cover = ClipRect(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Transform.translate(offset: Offset(0, shift), child: image),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: math.min(layout.height, layout.statusBarHeight + 64),
-              child: upperFade,
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: layout.height * .42,
-              child: lowerFade,
-            ),
-          ],
-        ),
-      );
-      final pull = math.min(0.0, pixels);
-      return Transform.translate(
-        offset: Offset(0, pull),
-        child: Transform.scale(
-          scale: 1 + (-pull / math.max(1, layout.height)).clamp(0.0, .18),
-          alignment: Alignment.topCenter,
-          child: cover,
-        ),
-      );
+      if (pixels < 0) {
+        final zoom = (-pixels * .35 / math.max(1.0, layout.height)).clamp(
+          0.0,
+          .08,
+        );
+        return Transform.scale(scale: 1 + zoom, child: image);
+      }
+      return Transform.translate(offset: Offset(0, pixels * .30), child: image);
     }
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: layout.height),
-      child: Stack(
-        clipBehavior: Clip.none,
+    return ColoredBox(
+      color: canvas,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: DetailLandscapeLayout.titleGap,
         children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: layout.height,
-            child: Motion.reduced(context)
-                ? artwork(context, 0, image)
-                : _DetailScrollValue(
-                    scroll: scroll,
-                    project: (pixels) => math.min(pixels, layout.height),
-                    builder: artwork,
-                    child: image,
-                  ),
+          SafeArea(
+            top: false,
+            bottom: false,
+            child: SizedBox(
+              height: layout.height,
+              child: ClipRect(
+                child: Motion.reduced(context)
+                    ? image
+                    : _DetailScrollValue(
+                        scroll: scroll,
+                        project: (pixels) => math.min(pixels, layout.height),
+                        builder: artwork,
+                        child: image,
+                      ),
+              ),
+            ),
           ),
-          Padding(
-            padding: EdgeInsets.only(top: layout.titleTop),
-            child: title,
-          ),
+          title,
         ],
       ),
     );
   }
 }
 
-typedef DetailToolbarAction = ({
-  IconData icon,
-  String label,
-  VoidCallback? onPressed,
-});
-
-class DetailLandscapeToolbar extends StatelessWidget {
+class DetailLandscapeToolbar extends StatelessWidget
+    implements PreferredSizeWidget {
   const DetailLandscapeToolbar({
     super.key,
     required this.layout,
@@ -217,133 +176,74 @@ class DetailLandscapeToolbar extends StatelessWidget {
   final DetailLandscapeLayout layout;
   final ScrollController scroll;
   final String title;
-  final DetailToolbarAction leading;
-  final List<DetailToolbarAction> actions;
+  final Widget leading;
+  final List<Widget> actions;
   final double inset;
   final bool android;
+
+  @override
+  Size get preferredSize => Size.fromHeight(layout.toolbarHeight);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final design = android ? AndroidDesign.of(context) : null;
-    final highContrast = MediaQuery.highContrastOf(context);
-    final reduced = Motion.reduced(context);
-    return RepaintBoundary(
-      child: _DetailScrollValue(
+    return AppBar(
+      toolbarHeight: layout.toolbarHeight,
+      backgroundColor: colors.surface,
+      foregroundColor: colors.onSurface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      leadingWidth: inset + (android ? 40 : 48),
+      leading: Padding(
+        padding: EdgeInsetsDirectional.only(start: inset),
+        child: Center(child: leading),
+      ),
+      titleSpacing: android ? CineSpace.spaceXXS : 8,
+      titleTextStyle: design?.pageTitle ?? theme.textTheme.titleMedium,
+      title: _DetailScrollValue(
         scroll: scroll,
-        project: (pixels) {
-          final progress = layout.toolbarProgress(pixels);
-          return reduced ? (progress >= .5 ? 1 : 0) : progress;
-        },
-        builder: (context, progress, _) {
-          final fade = Curves.easeOutCubic.transform(progress);
-          final brightness = fade < .78 ? Brightness.dark : theme.brightness;
-          final foreground = Color.lerp(
-            Colors.white,
-            design?.textPrimary ?? colors.onSurface,
-            fade,
-          )!;
-          final buttonFill = Color.lerp(
-            highContrast ? const Color(0xE6000000) : const Color(0x76000000),
-            design?.surfaceElevated ?? Colors.transparent,
-            fade,
-          )!;
-          final buttonBorder = Color.lerp(
-            const Color(0x44FFFFFF),
-            design?.hairline ?? Colors.transparent,
-            fade,
-          )!;
-          Widget action(DetailToolbarAction action) => FocusRing(
-            radius: 24,
-            child: IconButton(
-              tooltip: action.label,
-              onPressed: action.onPressed,
-              icon: Icon(action.icon, size: 21),
-              style: IconButton.styleFrom(
-                minimumSize: const Size.square(44),
-                backgroundColor: buttonFill,
-                disabledBackgroundColor: buttonFill,
-                foregroundColor: foreground,
-                disabledForegroundColor: foreground.withValues(alpha: .45),
-                side: BorderSide(color: buttonBorder, width: .7),
+        project: layout.toolbarProgress,
+        builder: (context, progress, _) => AnimatedSwitcher(
+          duration: Motion.of(context, Motion.short),
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [...previousChildren, ?currentChild],
+          ),
+          child: Text(
+            progress == 0 ? tr('详情') : title,
+            key: ValueKey(progress),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+      actionsPadding: EdgeInsetsDirectional.only(end: inset),
+      actions: android && actions.isNotEmpty
+          ? [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: CineSpace.spaceXXS,
+                children: actions,
               ),
-            ),
-          );
-          final headline = ExcludeSemantics(
-            excluding: progress < .5,
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: (design?.pageTitle ?? theme.textTheme.titleMedium)
-                  ?.copyWith(
-                    color: (design?.textPrimary ?? colors.onSurface).withValues(
-                      alpha: fade,
-                    ),
-                  ),
-            ),
-          );
-          final back = action(leading);
-          final buttons = actions.map(action).toList(growable: false);
-          if (android) {
-            return CineGlassAppBar(
-              title: headline,
-              leading: back,
-              actions: buttons,
-              horizontalPadding: inset,
-              toolbarHeight: layout.toolbarHeight,
-              scrollOffset: 36 * progress,
-              tierOverride: highContrast
-                  ? GlassTier.accessibleSolid
-                  : GlassTier.tintedGlass,
-              overlayBrightness: brightness,
-            );
-          }
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              statusBarBrightness: brightness,
-              statusBarIconBrightness: brightness == Brightness.dark
-                  ? Brightness.light
-                  : Brightness.dark,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainer.withValues(alpha: fade),
-                border: fade > 0
-                    ? Border(
-                        bottom: BorderSide(
-                          color: colors.outlineVariant.withValues(
-                            alpha: fade * .45,
-                          ),
-                          width: .5,
-                        ),
-                      )
-                    : null,
-              ),
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: inset),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: layout.toolbarHeight,
-                    ),
-                    child: Row(
-                      spacing: 4,
-                      children: [
-                        back,
-                        Expanded(child: headline),
-                        ...buttons,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
+            ]
+          : actions,
+      flexibleSpace: _DetailScrollValue(
+        scroll: scroll,
+        project: (pixels) => pixels > 4 ? 1 : 0,
+        builder: (context, progress, _) => Align(
+          alignment: Alignment.bottomCenter,
+          child: Divider(
+            height: .75,
+            thickness: .75,
+            color: progress == 0
+                ? Colors.transparent
+                : design?.hairline ?? colors.outlineVariant,
+          ),
+        ),
       ),
     );
   }

@@ -32,52 +32,56 @@ void main() {
       AppScope(
         repository: repository,
         child: MaterialApp(
-          home: Scaffold(
-            body: ValueListenableBuilder<double>(
-              valueListenable: ratio,
-              builder: (context, value, _) {
-                final layout = DetailLandscapeLayout(
-                  width: 420,
-                  screenHeight: 720,
-                  ratio: value,
-                  statusBarHeight: 0,
-                  toolbarHeight: 56,
-                );
-                return Stack(
-                  children: [
-                    SingleChildScrollView(
-                      controller: scroll,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          DetailLandscapeHero(
-                            drama: item,
-                            layout: layout,
-                            scroll: scroll,
-                            canvas: Colors.white,
-                            heroTag: 'cover',
-                            title: Text(item.title),
-                          ),
-                          const SizedBox(height: 1000),
-                        ],
+          home: ValueListenableBuilder<double>(
+            valueListenable: ratio,
+            builder: (context, value, _) {
+              const width = 420.0;
+              final layout = DetailLandscapeLayout(
+                width: width,
+                screenHeight: 720,
+                ratio: value,
+                statusBarHeight: 0,
+                toolbarHeight: kToolbarHeight,
+                titleHeight: DetailLandscapeLayout.measureTitleHeight(
+                  context,
+                  item.title,
+                  const TextStyle(),
+                  width: width,
+                  maxLines: 1,
+                ),
+              );
+              return Scaffold(
+                appBar: DetailLandscapeToolbar(
+                  layout: layout,
+                  scroll: scroll,
+                  title: item.title,
+                  leading: const IconButton(
+                    tooltip: '返回',
+                    onPressed: null,
+                    icon: Icon(Icons.arrow_back),
+                  ),
+                  actions: const [],
+                  inset: 12,
+                ),
+                body: SingleChildScrollView(
+                  controller: scroll,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DetailLandscapeHero(
+                        drama: item,
+                        layout: layout,
+                        scroll: scroll,
+                        canvas: Colors.white,
+                        heroTag: 'cover',
+                        title: Text(item.title, maxLines: 1),
                       ),
-                    ),
-                    DetailLandscapeToolbar(
-                      layout: layout,
-                      scroll: scroll,
-                      title: item.title,
-                      leading: (
-                        icon: Icons.arrow_back,
-                        label: '返回',
-                        onPressed: null,
-                      ),
-                      actions: const [],
-                      inset: 12,
-                    ),
-                  ],
-                );
-              },
-            ),
+                      const SizedBox(height: 1000),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
