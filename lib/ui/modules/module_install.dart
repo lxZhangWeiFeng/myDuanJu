@@ -53,19 +53,39 @@ Future<bool> configurePythonModuleRuntime(
   BuildContext context,
   AppRepository repository, {
   required bool Function() canContinue,
-  bool importing = true,
   ValueChanged<String?>? onProgress,
-  ValueChanged<bool>? onDone,
+  ValueChanged<PythonRuntimeInfo>? onStatus,
 }) async {
   if (!context.mounted || !canContinue()) return false;
   if (Platform.isIOS) throw AppFailure(tr('当前环境不支持 Python 站源'));
   final info = await repository.pythonRuntime();
   if (!context.mounted || !canContinue()) return false;
-  if (importing && info.installed) return true;
+  onStatus?.call(info);
+  if (info.installed) return true;
+  final result = await changePythonModuleRuntime(
+    context,
+    repository,
+    info,
+    canContinue: canContinue,
+    onProgress: onProgress,
+  );
+  if (result == null || !context.mounted || !canContinue()) return false;
+  onStatus?.call(result);
+  return result.installed;
+}
+
+Future<PythonRuntimeInfo?> changePythonModuleRuntime(
+  BuildContext context,
+  AppRepository repository,
+  PythonRuntimeInfo info, {
+  required bool Function() canContinue,
+  ValueChanged<String?>? onProgress,
+}) async {
+  if (!context.mounted || !canContinue()) return null;
   final size = (info.bytes / (1024 * 1024)).toStringAsFixed(1);
   final title = info.installed ? tr('删除 Python 运行环境？') : tr('下载 Python 运行环境？');
   final message = info.installed
-      ? tr('删除 Python {0} 可释放约 {1} MiB。已安装的 Python 站源会保留，重新下载运行环境后即可使用。', [
+      ? tr('删除 Python {0} 可释放约 {1} MiB。已安装的站源会保留，兼容的站源可在重新下载后继续使用。', [
           info.version,
           size,
         ])
@@ -106,7 +126,7 @@ Future<bool> configurePythonModuleRuntime(
             ],
           ),
         );
-  if (accepted != true || !context.mounted || !canContinue()) return false;
+  if (accepted != true || !context.mounted || !canContinue()) return null;
   final progress = info.installed ? tr('正在删除运行环境…') : tr('正在下载并校验运行环境…');
   if (onProgress == null) {
     ScaffoldMessenger.maybeOf(
@@ -118,9 +138,7 @@ Future<bool> configurePythonModuleRuntime(
     final result = await repository.pythonRuntime(
       command: info.installed ? 'remove' : 'install',
     );
-    if (!context.mounted || !canContinue()) return false;
-    onDone?.call(result.installed);
-    return result.installed;
+    return context.mounted && canContinue() ? result : null;
   } finally {
     if (context.mounted) onProgress?.call(null);
   }

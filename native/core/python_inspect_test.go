@@ -24,7 +24,7 @@ func TestPythonInspectStructure(t *testing.T) {
 		name, code string
 		want       pythonPreview
 	}{
-		{"fixture", testPythonSpider, pythonPreview{"离线测试", true}},
+		{"fixture", testPythonSpider, pythonPreview{Name: "离线测试", Search: true}},
 		{"minimal", minimalPythonSpider, pythonPreview{}},
 		{"comments and blocks", `# class Spider(Fake):
 s = "class Spider: # fake"
@@ -55,15 +55,15 @@ class Spider(
                'name'
     async def searchContent(self): return response
 class Spider: pass
-`, pythonPreview{"real#name", false}},
+`, pythonPreview{Name: "real#name"}},
 		{"last method wins", testPythonSpider + `    def getName(self): return 'first'; return 'second'; return self.name
     def searchContent(self): pass
-`, pythonPreview{"second", false}},
-		{"tabs and BOM", "\ufeff" + strings.ReplaceAll(strings.ReplaceAll(testPythonSpider, "    ", "\t"), "\n", "\r\n"), pythonPreview{"离线测试", true}},
+`, pythonPreview{Name: "second"}},
+		{"tabs and BOM", "\ufeff" + strings.ReplaceAll(strings.ReplaceAll(testPythonSpider, "    ", "\t"), "\n", "\r\n"), pythonPreview{Name: "离线测试", Search: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := inspectPython([]byte(tc.code))
-			if err != nil || got != tc.want {
+			if err != nil || got.Name != tc.want.Name || got.Search != tc.want.Search || !validPythonRequirements(got.Requirements) {
 				t.Fatalf("got %+v, %v, want %+v", got, err, tc.want)
 			}
 		})
@@ -129,7 +129,7 @@ func TestPythonInspectSyntax(t *testing.T) {
 			t.Errorf("%s: %v", invalid, err)
 		}
 	}
-	for _, uncertain := range []string{`    def getName(self): return '\N{SNOWMAN}'`, `    def getName(self): return (name := 'value')`, `    def searchContent(self): return lambda: {}`, `    def getName(self): return f"{name["a"]}"`, `    def typed[T](self): pass`, `    x =`, `    def searchContent(self): return {'list':}`, `    def getName(self): return ???`, `    def method(,self): pass`, `    def method(self): return broken code`, `    def method(self, a=): pass`, `    def method(self, 42): pass`, `    def getName(self): return 'a' b'b'`, "\tdef method(self): pass"} {
+	for _, uncertain := range []string{`    def getName(self): return '\N{SNOWMAN}'`, `    def getName(self): return (a.b := 'value')`, `    def getName(self): return f"{name["a"]}"`, `    def getName(self): return f"{name:{width}}"`, `    def typed[T](self): pass`, `    x =`, `    def searchContent(self): return {'list':}`, `    def getName(self): return ???`, `    def method(,self): pass`, `    def method(self): return broken code`, `    def method(self, a=): pass`, `    def method(self, 42): pass`, `    def getName(self): return 'a' b'b'`, "\tdef method(self): pass"} {
 		if _, err := inspectPython([]byte(minimalPythonSpider + uncertain)); !errors.Is(err, errPythonInspect) {
 			t.Errorf("%s: %v", uncertain, err)
 		}
@@ -144,6 +144,8 @@ func TestPythonInspectStatementBoundaries(t *testing.T) {
 		`else: pass`, `elif x: pass`, `except: pass`, `finally: pass`, `try: pass`, `for x in: pass`, `for in items: pass`, `for x: pass`,
 		"if a: pass\n        x = 1\n        else: pass", "if a:\n            if b: pass\n        elif: pass",
 		`return f"{x + * 1}"`, `return f"{a 1}"`, `return {1:2, 3}`, `x = a[1:2:3:4]`,
+		`x = (a :=)`, `x = (self.a := 42)`, `x = a := 42`, `if m := : pass`, `if x := y := 1: pass`,
+		`from a import ()`, `from a import (x,,)`, `from a import (*)`, `from a import (x as,)`, `raise X from`,
 		`x = 1 + not 2`, `x = a == not b`, `f(**kwargs, x)`, `return {**row for row in rows}`, `from a import b.c`,
 		`class X(x for x in xs): pass`, `x = [x for x in lambda: a]`, `x = {**a if b else c}`, `x = {**not a}`,
 		`with a as a,: pass`, `x = f"{lambda: a:02}"`, `x = f"\{"`, `x = rf"\}"`,
@@ -183,10 +185,116 @@ func TestPythonInspectStatementBoundaries(t *testing.T) {
 	}
 }
 
+const pythonCommonSyntax = `    def getName(self): return (name := 'dynamic')
+    def searchContent(self, key): return (result := {'list': []})
+    def read(self, link):
+        from urllib.parse import (quote, unquote as decode,)
+        if m := self.find(link): return decode(m)
+        if (text := self.fetch(link)) is None: raise ValueError('empty') from None
+`
+
+const pythonExtendedSyntax = `    def parse(self, rows, /, transform=lambda a, b=1, *args, **kwargs: a+b, *, limit: int = 1):
+        global cache, last
+        cache = last = {}
+        结果: list = []
+        total: int
+        from .helpers import normalize
+        assert limit > 0, "limit"
+        assert rows
+        for i, (k, v) in enumerate(rows):
+            [a, *rest] = v
+            a, *b, (c, *d) = v
+            结果 += [transform(i, a)]
+            del cache[k], (b, [c, d])
+        with open("a") as x, open("b") as y:
+            结果.append(normalize(x, y))
+        with (a() as [x, *others], b() as y,): pass
+        labels = [y := f(x) for row in rows for x in row if x if x > 0]
+        scores = {(z := f(x)): z for x in labels if (ok := x > 0)}
+        filtered = set(x for row in rows if row for x in row if x)
+        key = call(lambda a, b: a+b, value := filtered)
+        last = f"{{{key!r}}} {key!s:>10} {key!a} {key != limit!r}"
+        return (lambda: 0)()
+    def pages(self, seed, /):
+        def next_page():
+            nonlocal seed, total, page
+            seed += 1
+            total += seed
+        total, page = 0, 1
+        yield
+        yield next_page()
+        previous = yield seed, total
+        yield from previous
+    async def fetch(self, session, *, retries):
+        result = await session.get(retries)
+        async with session as client, client.open() as response:
+            async for item in response:
+                yield await response.read(item)
+        return
+`
+
+func TestPythonInspectExtendedSyntax(t *testing.T) {
+	got, err := inspectPython([]byte(minimalPythonSpider + pythonExtendedSyntax))
+	if err != nil {
+		t.Fatalf("常见语法未通过静态检查：%v", err)
+	}
+	if got.Requirements == nil || !slices.Equal(got.Requirements.Imports, []pythonImport{{Name: ".helpers", Conditional: true}}) {
+		t.Fatalf("相对导入未正确登记：%+v", got.Requirements)
+	}
+}
+
+func TestPythonInspectRejectsInvalidExtendedSyntax(t *testing.T) {
+	for _, body := range []string{
+		`del 1`, `del [a, *b]`, `del`,
+		`global a,`, `global self`, "x = 1\n        global x", "x = f'{value}'\n        global value",
+		`nonlocal missing`, "global x\n        nonlocal x", "global x\n        x: int",
+		`assert`, `assert a,`, `assert a, b, c`,
+		`yield from`, `yield from a, b`, `x = await fetch()`, `async for x in y: pass`,
+		`a = b += 1`, `a += b = 1`, `a, b += 1`, `[a] += 1`, `a, b: int = seq`, `x: = 1`, `x: int = y = 1`,
+		`*a, *b = x`, `[*a, (*b, *c)] = x`, `[a, *1] = x`, `*a = x`, `(*a) = x`, `for x, (*a, *b) in rows: pass`,
+		strings.Repeat("a, ", 256) + "*rest = rows",
+		`fn = lambda a, b=: b`, `fn = lambda a=1, b: b`, `fn = lambda a, a: a`, `fn = lambda *, **kw: kw`, `fn = lambda *args=1: args`,
+		`def f(*, ): pass`, `def f(a, /, /): pass`, `def f(a=1, /, b): pass`, `def f(*args, /): pass`,
+		`def f(*args, *, name): pass`, `def f(*, **kw): pass`, `def f(a, /, *, a): pass`, `def f(/, a): pass`,
+		`def f(K, K): pass`, `ⸯ = 1`,
+		`with a() as x, b() as 1: pass`, `with ((a() as x, b() as y)): pass`, `with a(), b(),: pass`, `with (a() as *x): pass`,
+		`res = [x for row in rows for x in if x]`, `res = [x for row in rows for x in row if x if]`,
+		`res = f"{x!q}"`, `res = f"{x!r!s}"`, `res = f"{x!r >10}"`, `res = f"{!r}"`, `res = f"{x + !r}"`,
+		`a := 1`, `f(x := 1, arg=2, arg=3)`, `f(arg=x := 1)`, `f(*x := 1)`,
+		`res = [x := 1 for x in xs]`, `res = [y := 1 for x in xs for y in x]`, `res = [x for x, (y, z) in xs if (z := 1)]`,
+		`res = [x for x in (y := xs)]`, `res = [[x := 1 for y in ys] for x in xs]`, `res = [x for x in xs if y := x]`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			script := strings.Replace(minimalPythonSpider, "homeContent(self): pass", "homeContent(self):\n        "+body, 1)
+			if _, err := inspectPython([]byte(script)); err == nil {
+				t.Fatal("非法语法通过静态检查")
+			}
+		})
+	}
+	for _, statement := range []string{
+		"yield 1", "return 1", "await f()", "nonlocal x",
+		"class C:\n    result = [y := x for x in xs]",
+		"async def f():\n    yield from xs",
+		"async def f():\n    yield 1\n    return 2",
+		"async def f():\n    return 2\n    yield 1",
+		"async def f():\n    return await -f()",
+		"async def f():\n    return lambda: await f()",
+		"def f():\n    x = 1\n    def g():\n        global x\n        def h():\n            nonlocal x",
+	} {
+		t.Run(statement, func(t *testing.T) {
+			if _, err := inspectPython([]byte(minimalPythonSpider + statement)); err == nil {
+				t.Fatal("非法作用域通过静态检查")
+			}
+		})
+	}
+}
+
 func TestPythonInspectAgainstCPython(t *testing.T) {
 	engine := pythonTestEngine(t)
 	d := engine.downloader
-	for _, extra := range []string{
+	examples := []string{
+		pythonCommonSyntax,
+		pythonExtendedSyntax,
 		`    def getName(self): return "\777"`,
 		`    def getName(self): return ("\u679c" '🍎')
     def searchContent(self): "doc"; return {"li" "st": ([]), "p": 1}`,
@@ -194,7 +302,8 @@ func TestPythonInspectAgainstCPython(t *testing.T) {
     def searchContent(self): return {'list': [] for k in items}`,
 		`    def getName(self): return "alpha"; return 1
     def searchContent(self): pass; return None`,
-	} {
+	}
+	for _, extra := range examples {
 		script := []byte(minimalPythonSpider + extra)
 		got, err := inspectPython(script)
 		if err != nil {
@@ -204,19 +313,28 @@ func TestPythonInspectAgainstCPython(t *testing.T) {
 		if err := d.callPython(t.Context(), nil, script, "inspect", nil, &want); err != nil {
 			t.Fatal(err)
 		}
-		if got != want {
+		if got.Name != want.Name || got.Search != want.Search ||
+			!validPythonRequirements(want.Requirements) || !slices.Equal(got.Requirements.Imports, want.Requirements.Imports) ||
+			got.Requirements.Dynamic != want.Requirements.Dynamic || got.Requirements.Incomplete != want.Requirements.Incomplete {
 			t.Errorf("%s: got %+v, CPython %+v", extra, got, want)
 		}
 	}
 	program := d.python.program
-	if program == nil || d.python.session != nil || d.python.idle == nil {
-		t.Fatal("预览应回收临时会话，保留编译缓存并进入空闲计时")
+	inspector := d.python.inspector
+	if program == nil || d.python.session != nil || d.python.idle == nil || inspector.session == nil || inspector.idle == nil || inspector.checks != len(examples) || d.python.dependenciesLoaded {
+		t.Fatal("预检应复用独立会话，不加载共享依赖")
 	}
-	for _, extra := range []string{`    def getName(self): return (x := 'dynamic')`, `    def searchContent(self): return lambda: {}`} {
+	for _, extra := range []string{`    def getName(self): return (x := 'dynamic')`, `    def searchContent(self):
+        match query:
+            case _: return []
+`} {
 		got, err := d.previewPython(t.Context(), []byte(minimalPythonSpider+extra))
 		if err != nil || got.Name != "" || got.Search != strings.Contains(extra, "searchContent") {
 			t.Fatalf("fallback: %+v %v", got, err)
 		}
+	}
+	if d.python.inspector.session != inspector.session || d.python.inspector.checks != len(examples)+1 {
+		t.Fatal("常见赋值表达式应走静态路径，复杂表达式应复用预检会话")
 	}
 	for _, invalid := range []string{"x =", "return {'list':}", "x = 1 2", "if a == == b: pass", "else: pass", "for x in: pass"} {
 		script := strings.Replace(minimalPythonSpider, "homeContent(self): pass", "homeContent(self):\n        "+invalid, 1)
@@ -224,8 +342,8 @@ func TestPythonInspectAgainstCPython(t *testing.T) {
 			t.Fatalf("语法回退失败：%s，%v", invalid, err)
 		}
 	}
-	if d.python.program != program || d.python.session != nil || d.python.idle == nil {
-		t.Fatal("静态回退未复用编译结果或未关闭临时会话")
+	if d.python.program != program || d.python.session != nil || d.python.idle == nil || d.python.inspector.session != inspector.session {
+		t.Fatal("语法错误后未复用编译结果或预检会话")
 	}
 }
 
@@ -258,6 +376,8 @@ func TestPreparePythonWithoutVM(t *testing.T) {
 	}{
 		{testPythonSpider, "离线测试", "", true},
 		{minimalPythonSpider, "fixture", "", false},
+		{minimalPythonSpider + pythonCommonSyntax, "fixture", "", true},
+		{minimalPythonSpider + pythonExtendedSyntax, "fixture", "", false},
 		{"# class Spider:", "", "未找到 Spider", false},
 		{"class Spider: pass", "", "缺少 Spider.homeContent", false},
 		{minimalPythonSpider + "s='", "", "SyntaxError", false},
@@ -284,6 +404,29 @@ func TestPreparePythonWithoutVM(t *testing.T) {
 	}
 }
 
+func TestPythonPreviewOnlyCachesInspection(t *testing.T) {
+	e := pythonFastEngine(t)
+	d, ctx := e.downloader, t.Context()
+	script := []byte(minimalPythonSpider)
+	first, err := e.stagePythonScript(ctx, script, "first", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.stagePythonScript(ctx, script, "second", nil)
+	if err != nil || first.Name != "first" || second.Name != "second" || first.Token == second.Token || first.ID == second.ID || len(d.python.previews.order) != 1 {
+		t.Fatalf("重复导入时复用了文件名或安装令牌：%+v %+v %v", first, second, err)
+	}
+	if err := e.discardModulePackages([]string{first.Token, second.Token}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(d.pythonPath(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := e.stagePythonScript(ctx, script, "third", nil); !errors.Is(err, errPythonInvalid) || info.Token != "" {
+		t.Fatal("预检缓存绕过了运行包校验", info, err)
+	}
+}
+
 func TestPythonInspectDesktopFixtures(t *testing.T) {
 	dir := os.Getenv("GUO_PYTHON_TEST_SCRIPTS")
 	if dir == "" {
@@ -302,9 +445,13 @@ func TestPythonInspectDesktopFixtures(t *testing.T) {
 }
 
 func BenchmarkPythonInspect(b *testing.B) {
-	for _, size := range []int{1, 50} {
-		script := []byte(strings.Repeat(testPythonSpider, size))
-		b.Run(map[int]string{1: "small", 50: "large"}[size], func(b *testing.B) {
+	for _, fixture := range []struct{ name, code string }{
+		{"small", testPythonSpider},
+		{"large", strings.Repeat(testPythonSpider, 50)},
+		{"extended", minimalPythonSpider + pythonExtendedSyntax},
+	} {
+		script := []byte(fixture.code)
+		b.Run(fixture.name, func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(script)))
 			for b.Loop() {

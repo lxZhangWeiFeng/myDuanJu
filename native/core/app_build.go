@@ -13,8 +13,13 @@ func nativeSourceError(source string) error {
 	if !ok {
 		return errNativeBuildSource
 	}
-	if descriptor.loadError != nil && descriptor.loadError() != nil {
-		return errModuleLoad
+	if descriptor.loadError != nil {
+		if err := descriptor.loadError(); err != nil {
+			if errors.Is(err, errPythonMissing) {
+				return errPythonMissing
+			}
+			return errModuleLoad
+		}
 	}
 	return nil
 }

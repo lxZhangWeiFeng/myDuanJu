@@ -163,18 +163,35 @@ abstract final class _NativeWorkers {
 }
 
 class AppFailure implements Exception {
-  AppFailure(this.message, {this.code = '', this.retryAt});
+  AppFailure(
+    this.message, {
+    this.code = '',
+    this.retryAt,
+    this.pythonDiagnostic,
+  });
 
   factory AppFailure.fromNative(Map<String, dynamic> response) {
     final retryAt = response['retryAt'];
+    final code = response['code'] as String? ?? '';
+    final raw = tr(response['error'] as String? ?? '读取失败，请重试');
+    final diagnostic = PythonDiagnostic.read(
+      code,
+      response['pythonDependency'],
+    );
     return AppFailure(
-      tr(response['error'] as String? ?? '读取失败，请重试'),
-      code: response['code'] as String? ?? '',
+      diagnostic == null
+          ? raw
+          : diagnostic.isSourceIssue && raw != diagnostic.message
+          ? '${diagnostic.message}\n$raw'
+          : diagnostic.message,
+      code: code,
       retryAt: retryAt is String ? DateTime.tryParse(retryAt) : null,
+      pythonDiagnostic: diagnostic,
     );
   }
 
   final DateTime? retryAt;
+  final PythonDiagnostic? pythonDiagnostic;
   final String message;
   final String code;
   @override
@@ -278,7 +295,25 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
+  Future<void> warmPythonImport() async {}
   Future<PythonRuntimeInfo> pythonRuntime({String command = 'status'}) async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<List<PythonSourceCheck>> checkPythonCompatibility() async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<List<PythonDependencyInfo>> pythonDependencies() async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<PythonDependencyPreview> preparePythonDependency({
+    String name = '',
+    String version = '',
+    String file = '',
+    String filename = '',
+    String sha256 = '',
+  }) async => throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<void> installPythonDependency(PythonDependencyPreview preview) async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<void> discardPythonDependency(String token) async =>
+      throw AppFailure(tr('当前环境不支持 Python 站源'));
+  Future<void> removePythonDependency(String id) async =>
       throw AppFailure(tr('当前环境不支持 Python 站源'));
   Future<SourceModule> preparePythonModule(
     String file,
@@ -787,8 +822,16 @@ class NativeRepository extends AppRepository {
     bool browse = false,
     bool playback = false,
   }) {
-    if (!SourceSite.isAvailable(source) &&
-        !(playback && SourceSite.byId(source).offlineOnly)) {
+    final site = SourceSite.byId(source);
+    if (!site.available && !(playback && site.offlineOnly)) {
+      if (site.offlineOnly) {
+        const diagnostic = PythonDiagnostic(PythonDiagnostic.runtimeMissing);
+        throw AppFailure(
+          diagnostic.message,
+          code: diagnostic.code,
+          pythonDiagnostic: diagnostic,
+        );
+      }
       throw AppFailure(tr('当前版本不包含此站源'));
     }
     if (access == null) return;
@@ -1195,6 +1238,11 @@ class NativeRepository extends AppRepository {
       if (!input.containsKey('incognito') && access != null) {
         input['incognito'] = access!.locked ? 'off' : access!.incognitoBrowse;
       }
+      final preparing =
+          action == 'preparePythonModule' || action == 'prepareModule';
+      if (epoch != null && preparing) {
+        input['profileEpoch'] = epoch;
+      }
       final body = jsonEncode(input);
       final response = await _request(body).timeout(
         timeout ??
@@ -1212,7 +1260,11 @@ class NativeRepository extends AppRepository {
       );
       if (response['ok'] != true) {
         final sources = response['sources'];
-        if (response['code'] == 'module_load' &&
+        if ({
+              'module_load',
+              PythonDiagnostic.runtimeMissing,
+              PythonDiagnostic.runtimeInvalid,
+            }.contains(response['code']) &&
             epoch == access?.profileEpoch &&
             sources is List) {
           _installSources(sources);
@@ -1221,6 +1273,16 @@ class NativeRepository extends AppRepository {
       }
       final data = response['data'];
       if (!unrestricted && epoch != access?.profileEpoch) {
+        if (preparing && data is Map && data['token'] is String) {
+          try {
+            await _request(
+              jsonEncode({
+                'action': 'discardModulePackages',
+                'tokens': [data['token']],
+              }),
+            ).timeout(const Duration(seconds: 10));
+          } catch (_) {}
+        }
         if (data is Map && data['session'] is String) {
           await release(data['session'] as String);
         }
@@ -1438,6 +1500,74 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<List<PythonSourceCheck>> checkPythonCompatibility() async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'checkPythonCompatibility',
+    }, timeout: const Duration(seconds: 190));
+    return [
+      for (final item in result['items'] as List? ?? const [])
+        if (item is Map<String, dynamic>) PythonSourceCheck.fromJson(item),
+    ];
+  }
+
+  Future<Map<String, dynamic>> _pythonDependencyRequest(
+    String command, [
+    Map<String, dynamic> fields = const {},
+  ]) async {
+    _adminPermission();
+    return _call({
+      'action': 'pythonDependencies',
+      'command': command,
+      ...fields,
+    }, timeout: const Duration(seconds: 190));
+  }
+
+  @override
+  Future<List<PythonDependencyInfo>> pythonDependencies() async {
+    final result = await _pythonDependencyRequest('list');
+    return [
+      for (final item in result['items'] as List? ?? const [])
+        if (item is Map<String, dynamic>) PythonDependencyInfo.fromJson(item),
+    ];
+  }
+
+  @override
+  Future<PythonDependencyPreview> preparePythonDependency({
+    String name = '',
+    String version = '',
+    String file = '',
+    String filename = '',
+    String sha256 = '',
+  }) async => PythonDependencyPreview.fromJson(
+    await _pythonDependencyRequest('prepare', {
+      'package': name,
+      'version': version,
+      'file': file,
+      'filename': filename,
+      'sha256': sha256,
+    }),
+  );
+
+  @override
+  Future<void> installPythonDependency(PythonDependencyPreview preview) async {
+    await _pythonDependencyRequest('install', {
+      'token': preview.token,
+      'sha256': preview.dependency.sha256,
+    });
+  }
+
+  @override
+  Future<void> discardPythonDependency(String token) async {
+    await _pythonDependencyRequest('discard', {'token': token});
+  }
+
+  @override
+  Future<void> removePythonDependency(String id) async {
+    await _pythonDependencyRequest('remove', {'package': id});
+  }
+
+  @override
   Future<SourceModule> preparePythonModule(String file, String filename) async {
     _adminPermission();
     return SourceModule.fromJson(
@@ -1528,6 +1658,13 @@ class NativeRepository extends AppRepository {
       DiaryService.add('[Video] $message');
       DiaryService.add('[Video] 写入诊断文件失败');
     }
+  }
+
+  @override
+  Future<void> warmPythonImport() async {
+    if (!_initialized || Platform.isIOS || lowMemory) return;
+    _adminPermission();
+    await _call({'action': 'warmPythonImport'});
   }
 
   Future<void> releasePythonMemory() async {

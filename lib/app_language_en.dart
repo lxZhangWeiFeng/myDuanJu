@@ -1,11 +1,139 @@
 const englishTexts = <String, String>{
   '官方仓库': 'Official repository',
   '订阅源': 'Repositories',
+  'PY 沙箱': 'PY Sandbox',
+  '导入 Python 站源，管理运行环境与共享依赖':
+      'Import Python sources and manage the runtime and shared dependencies',
+  '导入 Python 站源': 'Import a Python source',
+  '选择本地 .py 文件': 'Choose a local .py file',
+  '请选择 .py 站源文件': 'Choose a .py source file',
+  'Python 站源文件为空或超过 512 KiB':
+      'The Python source file is empty or larger than 512 KiB',
+  'Python 站源文件超过 512 KiB': 'The Python source file is larger than 512 KiB',
+  '正在检查 Python 站源…': 'Checking the Python source…',
+  'Python 运行环境': 'Python runtime',
+  '未安装': 'Not installed',
+  '正在检查运行环境…': 'Checking the runtime…',
+  '无法读取运行环境状态': 'Could not check the runtime status',
+  '无法读取运行环境状态：{0}': 'Could not check the runtime status: {0}',
+  '下载运行环境': 'Download runtime',
+  '删除运行环境': 'Remove runtime',
   '当前环境不支持 Python 站源': 'Python sources are not supported on this platform',
+  'iOS 暂不支持 Python 站源': 'Python sources are not supported on iOS',
+  '仅支持部分 Spider 脚本，不会自动安装缺失的第三方库。请只导入可信文件。':
+      'Only some Spider scripts are supported. Missing third-party libraries are not installed automatically. Only import files you trust.',
+  '依赖预检': 'Dependency check',
+  '从 PyPI 安装依赖': 'Install a dependency from PyPI',
+  '按发行包名和版本安装纯 Python wheel':
+      'Install a pure Python wheel by distribution name and version',
+  '导入本地 wheel': 'Import a local wheel',
+  '使用发布方的 SHA-256 校验': 'Verify using the publisher’s SHA-256',
+  '请先下载运行环境': 'Download the runtime first',
+  '已安装的 Python 依赖': 'Installed Python dependencies',
+  '没有已安装的 Python 依赖': 'No Python dependencies are installed',
+  '查看或删除共享依赖': 'View or remove shared dependencies',
+  '选择依赖以删除。删除后不会卸载站源。':
+      'Choose a dependency to remove. Sources will remain installed.',
+  '其他 Python 站源也将无法使用此依赖。':
+      'This dependency will no longer be available to any Python source.',
+  '已安装共享依赖 {0}': 'Installed shared dependency {0}',
+  '已删除共享依赖 {0}': 'Removed shared dependency {0}',
+  '检查依赖包': 'Check package',
+  '请填写可信发布方公布的 SHA-256，仅核对自己计算的摘要不能验证来源。':
+      'Use the SHA-256 published by a trusted publisher. A checksum calculated from your own copy does not verify its origin.',
+  '请填写 PyPI 上的发行包名和明确版本。发行包名可能与脚本里的导入名不同。':
+      'Enter the PyPI distribution name and an exact version. The distribution name may differ from the script’s import name.',
+  'PyPI 发行包名': 'PyPI distribution name',
+  '版本号': 'Version',
+  '请选择发布方提供的 .whl 文件': 'Choose a .whl file from the publisher',
+  'Python wheel 为空或超过 8 MiB': 'The Python wheel is empty or larger than 8 MiB',
+  '正在校验 Python 依赖包…': 'Verifying the Python dependency…',
+  '正在从 PyPI 下载并校验依赖…': 'Downloading and verifying the dependency from PyPI…',
+  '正在安装 Python 依赖…': 'Installing the Python dependency…',
+  '正在读取已安装的 Python 依赖…': 'Reading installed Python dependencies…',
+  '正在删除 Python 依赖…': 'Removing the Python dependency…',
+  '已核对 PyPI 公布的 SHA-256。': 'Verified against the SHA-256 published by PyPI.',
+  '已核对输入的 SHA-256。': 'Verified against the SHA-256 you entered.',
+  '提供的导入名：{0}': 'Provided import names: {0}',
+  '包声明的 Python 版本要求：{0}': 'Declared Python version requirement: {0}',
+  '包声明的其他依赖（不会自动安装）：{0}':
+      'Other declared dependencies (not installed automatically): {0}',
+  '仅显示部分依赖声明': 'Only some declared dependencies are shown',
+  '将替换当前安装的版本：{0}': 'Replaces the installed version: {0}',
+  '此依赖由所有 Python 站源共享。只安装可信依赖；通过校验不代表库的接口一定兼容 WASI。':
+      'All Python sources share this dependency. Install only packages you trust. Verification does not guarantee WASI compatibility.',
+  '替换 {0}？': 'Replace {0}?',
+  '替换': 'Replace',
+  'Python wheel 文件或元数据无效': 'The Python wheel or its metadata is invalid',
+  '仅支持与当前沙箱兼容的纯 Python wheel，不支持原生扩展或源码包':
+      'Only pure Python wheels compatible with this sandbox are supported. Native extensions and source archives are not supported.',
+  'Python wheel 含不支持的文件布局或安装脚本入口':
+      'The wheel contains an unsupported file layout or startup hook',
+  'Python wheel 超过体积或文件数量限制': 'The wheel exceeds its size or file count limit',
+  'Python wheel 的 SHA-256 校验失败': 'Python wheel SHA-256 verification failed',
+  '请使用发布时的纯 Python .whl 文件名': 'Keep the published pure Python .whl filename',
+  'Python 依赖安装预览已失效，请重新选择':
+      'The dependency preview has expired. Select the package again.',
+  '共享 Python 依赖已达数量或空间上限': 'The shared dependency limit has been reached',
+  '已安装的 Python 依赖无效，请删除后重新安装':
+      'This installed Python dependency is invalid. Remove it and install it again.',
+  '请填写发布方提供的 64 位 SHA-256': 'Enter the 64-character SHA-256 from the publisher',
+  '请填写 PyPI 发行包名和明确版本号': 'Enter a PyPI distribution name and an exact version',
+  'PyPI 未找到此依赖版本': 'PyPI does not have this dependency version',
+  '此版本在 PyPI 没有可用的纯 Python wheel':
+      'This release has no usable pure Python wheel on PyPI',
+  'PyPI 依赖版本信息无效': 'PyPI dependency release metadata is invalid',
+  'PyPI 依赖下载地址无效': 'Invalid PyPI dependency download address',
+  'PyPI 依赖下载重定向无效': 'Invalid PyPI dependency download redirect',
+  '未知的 Python 依赖操作': 'Unknown Python dependency operation',
+  '仍要更新': 'Update anyway',
+  '仍要安装': 'Install anyway',
+  '检查 Python 站源兼容性': 'Check Python source compatibility',
+  '静态检查已安装的站源，不执行脚本': 'Inspect installed sources without running their scripts',
+  '正在检查已安装的 Python 站源…': 'Checking installed Python sources…',
+  '没有已安装的 Python 站源': 'No Python sources are installed',
+  '已检查 {0} 个 Python 站源，{1} 个有异常或不可用的导入。':
+      'Checked {0} Python sources. {1} had errors or unavailable imports.',
+  '未发现不可用的静态导入。': 'No unavailable static imports were found.',
+  '顶层导入不可用：{0}': 'Unavailable top-level imports: {0}',
+  '条件或延迟导入不可用：{0}': 'Unavailable conditional or deferred imports: {0}',
+  '运行环境未就绪，暂无法核对库是否可用。':
+      'The runtime is not ready, so library availability could not be checked.',
+  '存在未完全检查的导入，仍需实际运行验证。':
+      'Some imports could not be fully checked. Run the source to verify it.',
+  '{0} 等 {1} 项': '{0} and more ({1} total)',
+  '目标运行包：CPython WASI {0}': 'Target runtime: CPython WASI {0}',
+  '运行包未提供': 'Not provided by the runtime',
+  '运行包中找到': 'Found in the runtime',
+  '内置兼容接口': 'Built-in compatibility interfaces',
+  '由共享依赖提供': 'Provided by shared dependencies',
+  '未核对的导入项': 'Unchecked imports',
+  '单文件站源不支持的相对导入': 'Relative imports are not supported for single-file sources',
+  '静态检查不执行脚本，不能验证库的功能或实际运行结果。':
+      'Static checks do not run scripts or verify library functionality or runtime behavior.',
+  '本次启动最近一次运行异常：{0}': 'Last runtime issue in this session: {0}',
+  '最近运行异常：{0}': 'Last runtime issue: {0}',
+  'PY 沙箱缺少站源依赖，请安装兼容的依赖或更换站源版本。':
+      'PY Sandbox is missing a source dependency. Install a compatible dependency or use a different source version.',
+  'PY 沙箱缺少模块「{0}」，请安装兼容的依赖或更换站源版本。':
+      'PY Sandbox is missing the module "{0}". Install a compatible dependency or use a different source version.',
+  'Python 模块导入失败，可能使用了沙箱未提供的接口。':
+      'A Python import failed. It may rely on an interface not provided by the sandbox.',
+  'Python 站源需要当前 WASI 环境无法加载的原生扩展。':
+      'The source requires a native extension that this WASI runtime cannot load.',
+  'Python 站源存在语法错误。': 'The Python source contains a syntax error.',
+  'Python 站源文件或清单无效，请重新导入':
+      'The Python source script or manifest is invalid. Import it again.',
+  '请在「模块 → 手动 → PY 沙箱」下载 Python 运行环境':
+      'Download the Python runtime in Modules → Manual → PY Sandbox',
+  'Python 运行环境校验失败，请重新下载':
+      'Python runtime verification failed. Download it again.',
+  '{0} 有不可用的导入，请到 PY 沙箱检查。':
+      'Some imports are unavailable for {0}. See PY Sandbox for details.',
   '删除 Python 运行环境？': 'Remove the Python runtime?',
   '下载 Python 运行环境？': 'Download the Python runtime?',
-  '删除 Python {0} 可释放约 {1} MiB。已安装的 Python 站源会保留，重新下载运行环境后即可使用。':
-      'Removing Python {0} frees about {1} MiB. Installed Python sources are kept and will work again after downloading the runtime.',
+  '删除 Python {0} 可释放约 {1} MiB。已安装的站源会保留，兼容的站源可在重新下载后继续使用。':
+      'Removing Python {0} frees about {1} MiB. Installed sources are kept. Compatible sources will work again after downloading the runtime.',
   '将从 GitHub 下载 Python {0}，约 {1} MiB，所有 Python 站源共用。仅支持部分 Spider 脚本，请只导入可信文件。':
       'Download Python {0} from GitHub (about {1} MiB) for all Python sources. Only some Spider scripts are supported. Import only files you trust.',
   '正在删除运行环境…': 'Removing the runtime…',

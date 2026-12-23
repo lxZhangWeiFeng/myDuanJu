@@ -1,7 +1,10 @@
 import 'app_language.dart';
 import 'module_repositories.dart';
+import 'python_compatibility.dart';
 
 export 'module_repositories.dart';
+export 'python_compatibility.dart';
+export 'python_dependencies.dart';
 
 class DynamicHostPolicy {
   const DynamicHostPolicy({
@@ -64,6 +67,7 @@ class SourceModule {
     this.previous = '',
     this.token = '',
     this.error = '',
+    this.pythonCompatibility,
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -85,7 +89,8 @@ class SourceModule {
     installed: json['installed'] == true,
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
-    error: json['error'] as String? ?? '',
+    error: tr(json['error'] as String? ?? ''),
+    pythonCompatibility: PythonCompatibility.read(json['pythonCompatibility']),
   );
   final String id;
   final String name;
@@ -102,6 +107,7 @@ class SourceModule {
   final String previous;
   final String token;
   final String error;
+  final PythonCompatibility? pythonCompatibility;
 }
 
 class ModuleBundleItem {

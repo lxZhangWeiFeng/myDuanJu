@@ -406,7 +406,7 @@ func TestPythonHostLimits(t *testing.T) {
 	}
 }
 
-func pythonTestEngine(t *testing.T) *nativeEngine {
+func pythonTestEngine(t testing.TB) *nativeEngine {
 	t.Helper()
 	path := os.Getenv("GUO_PYTHON_TEST_ZIP")
 	if path == "" {

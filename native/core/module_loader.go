@@ -61,6 +61,7 @@ type ModuleManifest struct {
 	Description       string              `json:"description"`
 	Runtime           string              `json:"runtime"`
 	PythonSHA256      string              `json:"pythonSha256,omitempty"`
+	PythonRequires    *pythonRequirements `json:"pythonRequires,omitempty"`
 	API               int                 `json:"api"`
 	Hosts             []string            `json:"hosts"`
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
@@ -87,6 +88,7 @@ type ModuleManifest struct {
 type jsModule struct {
 	pythonRuntime  *pythonRuntime
 	pythonPlaying  atomic.Int32
+	pythonIssue    atomic.Pointer[pythonDiagnostic]
 	manifest       ModuleManifest
 	directory      string
 	entryInfo      os.FileInfo
@@ -173,37 +175,50 @@ func readModule(directory string) (*jsModule, error) {
 	return readModuleFiles(directory, true)
 }
 
-func readModuleFiles(directory string, compileJS bool) (*jsModule, error) {
+func readModuleDefinition(directory string) (*jsModule, error) {
 	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
 	if err != nil {
 		return nil, err
 	}
 	manifest, capabilities, err := parseModuleManifest(raw, true)
+	return &jsModule{manifest: manifest, directory: directory, capabilities: capabilities}, err
+}
+
+func (module *jsModule) statEntry() error {
+	entry := module.manifest.entryName()
+	info, err := os.Stat(filepath.Join(module.directory, entry))
 	if err != nil {
-		return nil, err
-	}
-	entry := manifest.entryName()
-	info, err := os.Stat(filepath.Join(directory, entry))
-	if err != nil {
-		return nil, err
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s 不是常规文件", entry)
+		return fmt.Errorf("%s 不是常规文件", entry)
 	}
 	if entry == pythonEntry && (info.Size() == 0 || info.Size() > pythonScriptLimit) {
-		return nil, errPythonScript
+		return errPythonScript
 	}
 	if info.Size() > moduleEntryBytes {
-		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
+		return fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
-	if compileJS && entry == moduleEntry {
+	module.entryInfo = info
+	return nil
+}
+
+func readModuleFiles(directory string, compileJS bool) (*jsModule, error) {
+	module, err := readModuleDefinition(directory)
+	if err != nil {
+		return nil, err
+	}
+	if err := module.statEntry(); err != nil {
+		return nil, err
+	}
+	if compileJS && module.manifest.entryName() == moduleEntry {
 		code, err := os.ReadFile(filepath.Join(directory, moduleEntry))
 		if err != nil {
 			return nil, err
 		}
-		return compileJSModule(manifest, capabilities, code)
+		return compileJSModule(module.manifest, module.capabilities, code)
 	}
-	return &jsModule{manifest: manifest, directory: directory, entryInfo: info, capabilities: capabilities}, nil
+	return module, nil
 }
 
 func (manifest *ModuleManifest) entryName() string {

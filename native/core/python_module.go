@@ -150,6 +150,9 @@ func parsePythonManifest(saved ModuleManifest) (ModuleManifest, map[reflect.Type
 	} else if saved.ID != manifest.ID || len(saved.Version) != 18 || !strings.HasPrefix(saved.Version, "1.0.0+") {
 		return manifest, nil, errPythonScript
 	}
+	if validPythonRequirements(saved.PythonRequires) {
+		manifest.PythonRequires = saved.PythonRequires
+	}
 	var capabilities map[reflect.Type]bool
 	if search {
 		capabilities = map[reflect.Type]bool{}
@@ -194,6 +197,8 @@ func (module *jsModule) readPythonScript() ([]byte, error) {
 }
 
 func (engine *nativeEngine) preparePythonModule(ctx context.Context, file, filename string) (nativeModuleInfo, error) {
+	ctx, finish := engine.downloader.timePythonImport(ctx)
+	defer finish()
 	if filename == "" {
 		filename = filepath.Base(file)
 	}
@@ -210,6 +215,7 @@ func (engine *nativeEngine) preparePythonModule(ctx context.Context, file, filen
 		return nativeModuleInfo{}, errors.New("请选择常规 Python 文件")
 	}
 	script, err := readLimitedBody(handle, pythonScriptLimit)
+	markPythonImport(ctx, "read")
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
@@ -233,6 +239,7 @@ func (engine *nativeEngine) stagePythonScript(ctx context.Context, script []byte
 		return nativeModuleInfo{}, errors.New("Python 站源名称无效")
 	}
 	manifest := pythonManifest(name, script, preview.Search)
+	manifest.PythonRequires = preview.Requirements
 	if entry != nil {
 		manifest.ID, manifest.Version = entry.ID, entry.Version
 		manifest.PythonSHA256 = fmt.Sprintf("%x", sha256.Sum256(script))
@@ -242,10 +249,26 @@ func (engine *nativeEngine) stagePythonScript(ctx context.Context, script []byte
 		return nativeModuleInfo{}, err
 	}
 	packed, err := zipModuleEntry(raw, script, pythonEntry)
+	markPythonImport(ctx, "pack")
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
-	return engine.stageValidatedModule(packed, manifest)
+	check := engine.downloader.pythonImportInventory(ctx).check(preview.Requirements)
+	markPythonImport(ctx, "inventory")
+	if err := ctx.Err(); err != nil {
+		return nativeModuleInfo{}, err
+	}
+	info, err := engine.stageValidatedModule(packed, manifest)
+	markPythonImport(ctx, "stage")
+	if err != nil {
+		return nativeModuleInfo{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = engine.discardModulePackages([]string{info.Token})
+		return nativeModuleInfo{}, err
+	}
+	info.PythonCheck = check
+	return info, nil
 }
 
 type pythonRequest struct {
@@ -388,7 +411,14 @@ func (p *jsProvider) callSpider(ctx context.Context, method string, result any, 
 	if !ok {
 		return errPythonMissing
 	}
+	revision := d.python.dependencyRevision.Load()
 	if err := d.callPython(ctx, p, nil, method, args, result); err != nil {
+		if diagnostic := pythonErrorDiagnostic(err); diagnostic != nil && revision == d.python.dependencyRevision.Load() &&
+			diagnostic.isSourceIssue() && d.cacheScope(ctx, p.module.manifest.ID) == nativeCacheDisk {
+			issue := *diagnostic
+			issue.revision = revision
+			p.module.pythonIssue.Store(&issue)
+		}
 		return err
 	}
 	switch value := result.(type) {

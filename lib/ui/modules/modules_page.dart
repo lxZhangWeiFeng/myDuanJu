@@ -25,6 +25,7 @@ import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../settings/settings_rows.dart';
 import '../settings/source_account_view.dart';
+import '../shell/app_shell.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/bar_button.dart';
@@ -40,7 +41,9 @@ import 'module_repository_dialog.dart';
 import 'module_uninstall.dart';
 
 part '../android/pages/android_modules_page.dart';
+part 'python_dependency_install.dart';
 part 'python_module_install.dart';
+part 'python_sandbox_page.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -142,16 +145,6 @@ class _ModulesPageState extends State<ModulesPage>
   bool _indexLoading = false;
   bool _managingRepositories = false;
   bool _busy = false;
-  String? _pythonImportProgress;
-  String? _pythonRuntimeProgress;
-
-  void _showPythonProgress({String? importing, String? runtime}) {
-    if (!mounted) return;
-    setState(() {
-      _pythonImportProgress = importing;
-      _pythonRuntimeProgress = runtime;
-    });
-  }
 
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
@@ -274,6 +267,15 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
+  Future<void> _openPythonSandbox() => _run(() {
+    final repository = _repository;
+    final store = _store;
+    return openPage<void>(
+      context,
+      (_) => _PythonSandboxPage(repository: repository, store: store),
+    );
+  });
+
   Future<void> _run(Future<void> Function() work) async {
     if (!mounted || !_canInstall) return;
     setState(() => _busy = true);
@@ -291,11 +293,17 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _installIndexed(ModuleIndexEntry entry) => _run(() async {
     final epoch = _store.profileEpoch;
-    if (entry.isPython && !await _configurePython(epoch, importing: true)) {
+    bool canContinue() => mounted && _canManageModules(_store, epoch);
+    final repository = _repository;
+    if (entry.isPython &&
+        !await configurePythonModuleRuntime(
+          context,
+          repository,
+          canContinue: canContinue,
+        )) {
       return;
     }
-    if (!_canContinuePython(epoch)) return;
-    final repository = _repository;
+    if (!canContinue()) return;
     final module = await repository.prepareModule(
       indexed: entry.id,
       repositoryId: entry.repositoryId,
@@ -304,7 +312,7 @@ class _ModulesPageState extends State<ModulesPage>
       bundled: entry.bundled,
     );
     try {
-      if (_canContinuePython(epoch)) await _install(module, entry: entry);
+      if (canContinue()) await _install(module, entry: entry);
     } finally {
       try {
         await repository.discardModulePackages([module.token]);
@@ -313,25 +321,16 @@ class _ModulesPageState extends State<ModulesPage>
   });
 
   Future<void> _install(SourceModule module, {ModuleIndexEntry? entry}) async {
-    if (!mounted || !_store.profile.admin || _store.locked) return;
-    final epoch = _store.profileEpoch;
-    final accepted = await showDialog<bool>(
-      context: context,
-      animationStyle: cineDialogAnimation(context),
-      builder: (_) =>
-          _ModuleDialog(module: module, install: true, entry: entry),
+    if (!mounted) return;
+    final message = await _installPreparedModule(
+      context,
+      _repository,
+      _store,
+      module,
+      entry: entry,
     );
-    if (accepted != true ||
-        !mounted ||
-        _store.profileEpoch != epoch ||
-        _store.locked) {
-      return;
-    }
-    _show(await _applyInstall(module) ?? tr('{0} 已安装', [module.name]));
+    if (message != null) _show(message);
   }
-
-  Future<String?> _applyInstall(SourceModule module) =>
-      applyModuleInstall(_repository, _store, module);
 
   Future<void> _installAll(
     List<ModuleIndexEntry> entries, {
@@ -1203,23 +1202,17 @@ class _ModulesPageState extends State<ModulesPage>
           ),
         ],
       ),
-      if (!Platform.isIOS)
-        GroupCard(
-          children: [
-            SettingsTile(
-              title: tr('导入 Python 站源'),
-              subtitle: _pythonImportProgress ?? tr('选择本地 .py 文件'),
-              enabled: enabled,
-              onTap: enabled ? _installPython : null,
-            ),
-            SettingsTile(
-              title: tr('Python 运行环境'),
-              subtitle: _pythonRuntimeProgress ?? tr('下载或删除共享运行环境'),
-              enabled: enabled,
-              onTap: enabled ? _managePython : null,
-            ),
-          ],
-        ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            icon: Icons.code_rounded,
+            title: tr('PY 沙箱'),
+            subtitle: tr('导入 Python 站源，管理运行环境与共享依赖'),
+            enabled: enabled,
+            onTap: enabled ? _openPythonSandbox : null,
+          ),
+        ],
+      ),
       GroupCard(
         children: [
           SettingsTile(
@@ -1613,6 +1606,14 @@ List<(String, String, int, bool, bool)> _moduleFacts(
     ),
     (tr('标识'), module.id, 1, false, false),
     if (module.isPython) (tr('运行时'), 'Python', 1, false, false),
+    if (module.pythonCompatibility case final report?)
+      (
+        tr('依赖预检'),
+        _pythonCheckSummary(report),
+        4,
+        report.hasUnavailable,
+        false,
+      ),
     if (entry != null && entry.repositoryLabel.isNotEmpty)
       (tr('订阅源'), entry.repositoryLabel, 1, false, false),
     if (entry != null && entry.repositoryUrl.isNotEmpty)
@@ -1857,6 +1858,33 @@ class _FullTextDialogState extends State<_FullTextDialog> {
   );
 }
 
+bool _canManageModules(LocalStore store, int epoch) =>
+    store.profileEpoch == epoch && !store.locked && store.profile.admin;
+
+Future<String?> _installPreparedModule(
+  BuildContext context,
+  AppRepository repository,
+  LocalStore store,
+  SourceModule module, {
+  ModuleIndexEntry? entry,
+}) async {
+  final epoch = store.profileEpoch;
+  if (!context.mounted || !_canManageModules(store, epoch)) return null;
+  final accepted = await showDialog<bool>(
+    context: context,
+    animationStyle: cineDialogAnimation(context),
+    builder: (_) => _ModuleDialog(module: module, install: true, entry: entry),
+  );
+  if (accepted != true ||
+      !context.mounted ||
+      !_canManageModules(store, epoch)) {
+    return null;
+  }
+  final notice = await applyModuleInstall(repository, store, module);
+  if (!context.mounted || !_canManageModules(store, epoch)) return null;
+  return notice ?? tr('{0} 已安装', [module.name]);
+}
+
 class _ModuleDialog extends StatelessWidget {
   const _ModuleDialog({
     required this.module,
@@ -1874,6 +1902,14 @@ class _ModuleDialog extends StatelessWidget {
         : module.installed
         ? tr('更新 {0}？', [module.name])
         : tr('安装 {0}？', [module.name]);
+    final missing =
+        module.pythonCompatibility
+            ?.unavailable(conditional: false)
+            .isNotEmpty ==
+        true;
+    final action = module.installed
+        ? (missing ? tr('仍要更新') : tr('更新'))
+        : (missing ? tr('仍要安装') : tr('安装'));
     if (isAndroidUi(context)) {
       return CineDialogPanel(
         title: title,
@@ -1890,7 +1926,7 @@ class _ModuleDialog extends StatelessWidget {
                   onPressed: () => Navigator.pop(context, false),
                 ),
                 CineActionPill(
-                  label: module.installed ? tr('更新') : tr('安装'),
+                  label: action,
                   onPressed: () => Navigator.pop(context, true),
                 ),
               ]
@@ -1914,7 +1950,7 @@ class _ModuleDialog extends StatelessWidget {
             radius: 20,
             child: FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(module.installed ? tr('更新') : tr('安装')),
+              child: Text(action),
             ),
           ),
         ] else

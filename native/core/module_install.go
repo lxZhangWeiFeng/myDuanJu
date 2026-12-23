@@ -52,6 +52,7 @@ type nativeModuleInfo struct {
 	Installed    bool                      `json:"installed"`
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
+	PythonCheck  *pythonCompatibility      `json:"pythonCompatibility,omitempty"`
 	Error        string                    `json:"error,omitempty"`
 }
 

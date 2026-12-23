@@ -26,7 +26,11 @@ const (
 	pythonEntry         = "main.py"
 )
 
-var errPythonMissing = errors.New("请在「站源模块 → 手动」下载 Python 运行环境")
+var (
+	errPythonMissing     = newPythonFailure(pythonRuntimeMissing, "请在「模块 → 手动 → PY 沙箱」下载 Python 运行环境")
+	errPythonInvalid     = newPythonFailure(pythonRuntimeInvalid, "Python 运行环境校验失败，请重新下载")
+	errPythonUnsupported = newPythonFailure(pythonUnsupported, "iOS 暂不支持 Python 站源")
+)
 
 type pythonFileFingerprint struct {
 	path    string
@@ -49,8 +53,12 @@ type pythonRuntime struct {
 	closed              bool
 	cancel              context.CancelFunc
 	warmup              *pythonWarmup
+	foreground          int
 	ready               atomic.Bool
 	lowMemory           atomic.Bool
+	dependencyRevision  atomic.Uint64
+	previews            pythonPreviewCache
+	inventory           pythonInventoryCache
 	pythonVM
 }
 
@@ -81,11 +89,34 @@ func (r *pythonRuntime) shutdown() {
 	r.close()
 }
 
+func (r *pythonRuntime) beginCall() func() {
+	r.state.Lock()
+	r.foreground++
+	if r.warmup != nil {
+		r.warmup.cancel()
+	}
+	r.state.Unlock()
+	return func() {
+		r.state.Lock()
+		r.foreground--
+		r.state.Unlock()
+	}
+}
+
+func (engine *nativeEngine) warmPythonIfIdle() {
+	engine.mu.Lock()
+	idle := len(engine.playbacks) == 0
+	engine.mu.Unlock()
+	if idle && engine.downloader.pythonRuntime().ready.Load() {
+		engine.downloader.warmPython()
+	}
+}
+
 func (d *Downloader) warmPython() {
 	r := &d.python
 	r.state.Lock()
 	defer r.state.Unlock()
-	if r.closed || !r.ready.Load() || r.lowMemory.Load() || r.warmup != nil {
+	if r.closed || !r.ready.Load() || r.lowMemory.Load() || r.warmup != nil || r.foreground != 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -106,18 +137,23 @@ func (d *Downloader) warmPython() {
 }
 
 func (r *pythonRuntime) close() {
+	r.previews.clear()
+	r.inventory.clear()
 	r.state.Lock()
 	warmup := r.warmup
-	r.warmup = nil
-	r.state.Unlock()
 	if warmup != nil {
 		warmup.cancel()
+	}
+	r.state.Unlock()
+	if warmup != nil {
 		<-warmup.done
 	}
 	r.pythonVM.close()
 }
 
 func (r *pythonRuntime) releaseMemory() {
+	r.previews.clear()
+	r.inventory.clear()
 	r.state.Lock()
 	if r.warmup != nil {
 		r.warmup.cancel()
@@ -133,7 +169,7 @@ func verifyPython(reader io.Reader) error {
 		return err
 	}
 	if size != pythonBytes || fmt.Sprintf("%x", hash.Sum(nil)) != pythonDigest {
-		return errors.New("Python 运行环境校验失败，请重新下载")
+		return errPythonInvalid
 	}
 	return nil
 }
@@ -182,7 +218,7 @@ func (d *Downloader) openPython() (*os.File, error) {
 	}
 	if !info.Mode().IsRegular() || info.Size() != pythonBytes {
 		file.Close()
-		return nil, errors.New("Python 运行环境校验失败，请重新下载")
+		return nil, errPythonInvalid
 	}
 	if err := d.python.verifyOpenedFile(file, path, info); err != nil {
 		file.Close()
@@ -260,7 +296,7 @@ func (d *Downloader) downloadPythonFrom(ctx context.Context, address string) ([]
 		return nil, err
 	}
 	if resp.ContentLength > 0 && resp.ContentLength != pythonBytes {
-		return nil, errors.New("Python 运行环境校验失败，请重新下载")
+		return nil, errPythonInvalid
 	}
 	return readPythonArchive(resp.Body)
 }
@@ -299,7 +335,7 @@ func (d *Downloader) installPython(ctx context.Context) error {
 
 func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command string) (map[string]any, error) {
 	if runtime.GOOS == "ios" {
-		return nil, errors.New("iOS 暂不支持 Python 站源")
+		return nil, errPythonUnsupported
 	}
 	d := engine.downloader
 	r := &d.python
@@ -339,7 +375,7 @@ func (engine *nativeEngine) managePythonRuntime(ctx context.Context, command str
 			if err := d.installPython(ctx); err != nil {
 				return nil, err
 			}
-			d.warmPython()
+			engine.warmPythonIfIdle()
 		}
 	}
 	return map[string]any{"installed": r.ready.Load(), "version": pythonVersion, "bytes": pythonBytes, "sources": engine.sourceList()}, nil

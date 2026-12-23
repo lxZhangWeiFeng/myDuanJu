@@ -129,6 +129,8 @@ func (engine *nativeEngine) fetchRepositoryFiles(ctx context.Context, repo Modul
 }
 
 func (engine *nativeEngine) prepareRepositoryPython(ctx context.Context, entry moduleIndexEntry) (nativeModuleInfo, error) {
+	ctx, finish := engine.downloader.timePythonImport(ctx)
+	defer finish()
 	var script []byte
 	var err error
 	if entry.scriptURL != "" {
@@ -140,6 +142,7 @@ func (engine *nativeEngine) prepareRepositoryPython(ctx context.Context, entry m
 			script, err = pythonPackageScript(data)
 		}
 	}
+	markPythonImport(ctx, "download")
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}

@@ -8,6 +8,10 @@ class DiaryService {
   static const int maxEntries = 500;
   static String? nativeLogPath;
   static String _nativeText = '';
+  static final _importTiming = RegExp(
+    r'^total=[0-9]+ms(?: (?:read|download|verify|static|cachedOrJoined|'
+    r'queue|compile|startAndInspect|inspect|pack|inventory|stage)=[0-9]+ms)+$',
+  );
   static int _clears = 0;
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
@@ -69,6 +73,14 @@ class DiaryService {
             } else if (name == 'video.decoder') {
               final time = DateTime.parse(event['time'] as String).toLocal();
               lines.add('[${_clock(time)}] [Video] ${event['message']}');
+            } else if (name == 'python_import_slow') {
+              final message = event['message'];
+              if (message is! String ||
+                  _importTiming.matchAsPrefix(message)?.end != message.length) {
+                continue;
+              }
+              final time = DateTime.parse(event['time'] as String).toLocal();
+              lines.add('[${_clock(time)}] [Python] $name $message');
             }
           } catch (_) {}
         }
@@ -79,9 +91,13 @@ class DiaryService {
       }
     }
     if (clears != _clears) return;
-    _nativeText = lines
+    final latest = lines
         .skip(lines.length > 500 ? lines.length - 500 : 0)
         .join('\n');
+    if (_nativeText != latest) {
+      _nativeText = latest;
+      revision.value++;
+    }
   }
 
   static String _nativeLine(Map<String, dynamic> event, String name) {

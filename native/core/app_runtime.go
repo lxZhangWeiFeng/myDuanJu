@@ -75,6 +75,7 @@ type LibraryDrama struct {
 }
 
 type nativeInput struct {
+	ProfileEpoch    uint64                  `json:"profileEpoch"`
 	Message         string                  `json:"message"`
 	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
 	Settings        nativeResourceSettings  `json:"settings"`
@@ -109,6 +110,8 @@ type nativeInput struct {
 	Repositories    []ModuleRepository      `json:"repositories"`
 	UpdatesOnly     bool                    `json:"updatesOnly"`
 	Version         string                  `json:"version"`
+	PackageName     string                  `json:"package"`
+	SHA256          string                  `json:"sha256"`
 	Since           string                  `json:"since"`
 	Account         json.RawMessage         `json:"account"`
 	Device          string                  `json:"device"`
@@ -356,6 +359,14 @@ func NativeRequest(raw string) (result string) {
 		}
 		if errors.Is(err, errModuleLoad) {
 			envelope["code"] = "module_load"
+		}
+		if diagnostic := pythonErrorDiagnostic(err); diagnostic != nil {
+			envelope["code"] = diagnostic.Code
+			if diagnostic.Dependency != "" {
+				envelope["pythonDependency"] = diagnostic.Dependency
+			}
+		}
+		if errors.Is(err, errModuleLoad) || errors.Is(err, errPythonMissing) || errors.Is(err, errPythonInvalid) {
 			nativeState.Lock()
 			engine := nativeState.engine
 			nativeState.Unlock()
@@ -419,7 +430,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
-	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" || input.Action == "prepareModule" {
+	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" || input.Action == "prepareModule" || input.Action == "checkPythonCompatibility" || input.Action == "pythonDependencies" {
 		duration = 3 * time.Minute
 	} else if input.Action == "moduleIndex" {
 		duration = 90 * time.Second
@@ -454,6 +465,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resetNetwork":
 		engine.resetNetwork()
+		return true, nil
+	case "warmPythonImport":
+		engine.warmPythonIfIdle()
 		return true, nil
 	case "releasePythonMemory":
 		engine.downloader.python.releaseMemory()
@@ -498,9 +512,16 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.moduleStore(ctx, moduleIndexOptions{force: input.Force, updatesOnly: input.UpdatesOnly, repositoryID: input.RepositoryID})
 	case "pythonRuntime":
 		return engine.managePythonRuntime(ctx, input.Command)
+	case "pythonDependencies":
+		return engine.managePythonDependencies(ctx, input)
+	case "checkPythonCompatibility":
+		items, err := engine.checkPythonCompatibility(ctx)
+		return map[string]any{"items": items}, err
 	case "preparePythonModule":
+		ctx = context.WithValue(ctx, pythonPreviewScopeKey{}, input.ProfileEpoch)
 		return engine.preparePythonModule(ctx, input.File, input.Filename)
 	case "prepareModule":
+		ctx = context.WithValue(ctx, pythonPreviewScopeKey{}, input.ProfileEpoch)
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled, input.RepositoryID, input.RepositoryURL, input.Version)
 	case "prepareModuleBundle":
 		items, err := engine.prepareModuleBundle(ctx, input.File)

@@ -2,12 +2,13 @@ package core
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var errPythonInspect = errors.New("需要 Python 语法检查")
@@ -15,7 +16,7 @@ var errPythonInspect = errors.New("需要 Python 语法检查")
 var pythonNumber = regexp.MustCompile(`^(?:0[xX](?:_?[0-9a-fA-F])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+|(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?[jJ]?)`)
 
 func pythonSyntax(message string) error {
-	return fmt.Errorf("Python 站源：SyntaxError: %s", message)
+	return newPythonFailure(pythonInvalidSyntax, "Python 站源：SyntaxError: "+message)
 }
 
 type pythonToken struct {
@@ -42,6 +43,22 @@ func (ts pythonTokens) unwrap() pythonTokens {
 	return ts
 }
 
+func (ts pythonTokens) expressionSeparator(sep string) int {
+	parameters := 0
+	for i := 0; i < len(ts); i += ts[i].span {
+		text := ts[i].text
+		if parameters == 0 && text == sep {
+			return i
+		}
+		if text == "lambda" {
+			parameters++
+		} else if text == ":" && parameters > 0 {
+			parameters--
+		}
+	}
+	return -1
+}
+
 type pythonLexer struct {
 	rest       string
 	line       pythonTokens
@@ -65,6 +82,19 @@ func pythonIdentifierLength(s string) int {
 		}
 	}
 	return len(s)
+}
+
+func pythonStaticIdentifier(s string) bool {
+	nonASCII := false
+	for _, r := range s {
+		if r >= utf8.RuneSelf {
+			if !unicode.IsLetter(r) || unicode.Is(unicode.Pattern_Syntax, r) {
+				return false
+			}
+			nonASCII = true
+		}
+	}
+	return !nonASCII || norm.NFKC.String(s) == s
 }
 
 func pythonQuote(c byte) bool { return c == '\'' || c == '"' }
@@ -102,52 +132,20 @@ func pythonStringEnd(s string, prefix int) (int, error) {
 	if len(s) >= prefix+3 && s[prefix+1] == quote[0] && s[prefix+2] == quote[0] {
 		quote = s[prefix : prefix+3]
 	}
-	var brackets []byte
-	fieldStart, formatStart := -1, -1
 	for i := prefix + len(quote); i < len(s); i++ {
 		c := s[i]
 		if binary && c >= utf8.RuneSelf {
 			return 0, errPythonInspect
 		}
-		if fieldStart >= 0 {
-			switch {
-			case c == quote[0] || c == '#' || c == '\\' || c == '\n':
-				return 0, errPythonInspect
-			case pythonQuote(c):
-				n, err := pythonStringEnd(s[i:], 0)
-				if err != nil {
-					return 0, errPythonInspect
-				}
-				i += n - 1
-			case c == ':' && len(brackets) == 0 && formatStart < 0:
-				formatStart = i
-			case c == '}' && len(brackets) == 0:
-				end := i
-				if formatStart >= 0 {
-					end = formatStart
-				}
-				if !pythonFormatField(s[fieldStart:end]) {
-					return 0, errPythonInspect
-				}
-				fieldStart, formatStart = -1, -1
-			case c == '(' || c == '[' || c == '{':
-				if formatStart >= 0 {
-					return 0, errPythonInspect
-				}
-				brackets = append(brackets, c)
-			case c == ')' || c == ']' || c == '}':
-				if len(brackets) == 0 || brackets[len(brackets)-1] != pythonOpening(c) {
-					return 0, errPythonInspect
-				}
-				brackets = brackets[:len(brackets)-1]
-			}
-			continue
-		}
 		if formatted && (c == '{' || c == '}') {
 			if i+1 < len(s) && s[i+1] == c {
 				i++
 			} else if c == '{' {
-				fieldStart = i + 1
+				n := pythonFStringFieldEnd(s[i+1:], quote[0])
+				if n < 0 {
+					return 0, errPythonInspect
+				}
+				i += n + 1
 			} else {
 				return 0, errPythonInspect
 			}
@@ -184,6 +182,60 @@ func pythonStringEnd(s string, prefix int) (int, error) {
 		return 0, errPythonInspect
 	}
 	return 0, pythonSyntax("字符串未闭合")
+}
+
+func pythonFStringFieldEnd(s string, quote byte) int {
+	var brackets []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == quote || c == '#' || c == '\\' || c == '\n':
+			return -1
+		case pythonQuote(c):
+			n, err := pythonStringEnd(s[i:], 0)
+			if err != nil {
+				return -1
+			}
+			i += n - 1
+		case c == '!' && i+1 < len(s) && s[i+1] == '=':
+			i++
+		case len(brackets) == 0 && (c == '}' || c == ':' || c == '!'):
+			if !pythonFormatField(s[:i]) {
+				return -1
+			}
+			return pythonFStringFieldSuffix(s, i, quote)
+		case c == '(' || c == '[' || c == '{':
+			brackets = append(brackets, c)
+		case c == ')' || c == ']' || c == '}':
+			if len(brackets) == 0 || brackets[len(brackets)-1] != pythonOpening(c) {
+				return -1
+			}
+			brackets = brackets[:len(brackets)-1]
+		}
+	}
+	return -1
+}
+
+func pythonFStringFieldSuffix(s string, i int, quote byte) int {
+	if s[i] == '!' {
+		if i+2 >= len(s) || !strings.ContainsRune("rsa", rune(s[i+1])) {
+			return -1
+		}
+		i += 2
+	}
+	if s[i] == ':' {
+		for i++; i < len(s); i++ {
+			if s[i] == '}' {
+				return i
+			}
+			if s[i] == quote || s[i] == '{' || s[i] == '\\' || s[i] == '\n' {
+				return -1
+			}
+		}
+	} else if s[i] == '}' {
+		return i
+	}
+	return -1
 }
 
 func pythonEscape(s string) (rune, int, error) {
@@ -335,12 +387,15 @@ func (lex *pythonLexer) next() (int, pythonTokens, error) {
 				}
 				n = end
 			case id > 0:
+				if !pythonStaticIdentifier(s[:id]) {
+					return 0, nil, errPythonInspect
+				}
 				n = id
 			case strings.HasPrefix(s, "..."):
 				n = 3
 			case c >= '0' && c <= '9' || c == '.' && len(s) > 1 && s[1] >= '0' && s[1] <= '9':
 				n = len(pythonNumber.FindString(s))
-				if n < len(s) && pythonIdentifierLength(s[n:]) > 0 {
+				if n > 4300 || n < len(s) && pythonIdentifierLength(s[n:]) > 0 {
 					return 0, nil, errPythonInspect
 				}
 				if c == '0' && n > 1 && !strings.ContainsAny(s[:n], "xXoObB.eEjJ") && strings.Trim(s[:n], "0_") != "" {

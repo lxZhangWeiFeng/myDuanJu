@@ -305,42 +305,6 @@ def install_crypto():
     padding.pad, padding.unpad = pad, unpad
 
 
-def has_search(method):
-    import _ast
-    if method is None:
-        return False
-    body = [node for node in method.body if not (isinstance(node, _ast.Expr) and isinstance(node.value, _ast.Constant))]
-    if not body or (len(body) == 1 and isinstance(body[0], _ast.Pass)):
-        return False
-    if len(body) != 1 or not isinstance(body[0], _ast.Return):
-        return True
-    result = body[0].value
-    if not isinstance(result, _ast.Dict):
-        return result is not None and not isinstance(result, _ast.Constant)
-    for key, value in zip(result.keys, result.values):
-        if isinstance(key, _ast.Constant) and key.value == "list":
-            return not (isinstance(value, _ast.List) and not value.elts)
-    return bool(result.keys)
-
-
-def inspect_script(script):
-    import _ast
-    tree = compile(script, "main.py", "exec", _ast.PyCF_ONLY_AST)
-    spider = next((node for node in tree.body if isinstance(node, _ast.ClassDef) and node.name == "Spider"), None)
-    if not spider:
-        raise ValueError("未找到 Spider 类")
-    methods = {node.name: node for node in spider.body if isinstance(node, _ast.FunctionDef)}
-    for name in ("homeContent", "categoryContent", "detailContent", "playerContent"):
-        if name not in methods:
-            raise ValueError("缺少 Spider." + name)
-    title = ""
-    if "getName" in methods:
-        for node in methods["getName"].body:
-            if isinstance(node, _ast.Return) and isinstance(node.value, _ast.Constant) and isinstance(node.value.value, str):
-                title = node.value.value
-    return {"name": title, "search": has_search(methods.get("searchContent"))}
-
-
 class RequestException(OSError):
     def __init__(self, message, response=None):
         super().__init__(message)
@@ -537,6 +501,8 @@ def load_spider(code):
     base = sys.modules["base"] = type(sys)("base")
     base.spider = sys.modules["base.spider"] = type(sys)("base.spider")
     base.spider.Spider = BaseSpider
+    import os
+    sys.path.extend(filter(None, os.environ.get("GUOAPP_PYTHON_DEPS", "").split(":")))
     scope = {"__name__": "main", "__file__": "main.py"}
     exec(compile(code, "main.py", "exec"), scope)
     instance = scope["Spider"]()
@@ -648,8 +614,6 @@ def media(key, flag, token):
 def invoke(request):
     global spider, source, category_list, detail_key
     method, args = request["method"], request["args"]
-    if method == "inspect":
-        return inspect_script(request["script"])
     if "script" in request:
         spider = None
         source, category_list, detail_key = request["source"], [], None
@@ -677,11 +641,33 @@ def invoke(request):
     raise ValueError("不支持的站源接口")
 
 
+def failure(error):
+    message = str(error)
+    code, dependency = "", None
+    if isinstance(error, ModuleNotFoundError):
+        code, dependency = "python_dependency_missing", error.name
+    elif isinstance(error, SyntaxError):
+        code = "python_syntax"
+    elif isinstance(error, (ImportError, OSError)):
+        text = message.lower()
+        if any(marker in text for marker in ("dynamic loading", "dlopen(", "cannot open shared object file",
+                                             "dynamic module does not define", "wrong elf class", "invalid elf header",
+                                             "extension modules are not supported")):
+            code = "python_native_extension"
+        elif isinstance(error, ImportError):
+            code = "python_import_failed"
+        if isinstance(error, ImportError):
+            dependency = error.name
+    return {
+        "error": f"{type(error).__name__}: {message}",
+        "errorCode": code,
+        "dependency": dependency if isinstance(dependency, str) else "",
+        "fatal": spider is None or not isinstance(error, Exception) or isinstance(error, (MemoryError, SystemError, RecursionError)),
+    }
+
+
 while line := input_stream.readline():
     try:
         send({"result": invoke(json.loads(line))})
     except BaseException as error:
-        send({
-            "error": f"{type(error).__name__}: {error}",
-            "fatal": spider is None or not isinstance(error, Exception) or isinstance(error, (MemoryError, SystemError, RecursionError)),
-        })
+        send(failure(error))
