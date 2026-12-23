@@ -583,7 +583,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             child: SizedBox(
               width: 150,
               height: 225,
-              child: DramaCover(drama: drama, radius: 10, details: false),
+              child: DramaCover(
+                drama: drama,
+                radius: 10,
+                details: false,
+                adaptiveDecode: true,
+              ),
             ),
           ),
         ),

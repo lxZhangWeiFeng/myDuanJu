@@ -1499,7 +1499,7 @@ class _DetailPageState extends State<DetailPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: desktop ? 20 : 18,
           children: [
-            _cover(drama, m, preview: true),
+            _cover(drama, m, preview: true, adaptiveDecode: true),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1722,10 +1722,19 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _cover(Drama drama, _Metrics m, {bool preview = false}) {
+  Widget _cover(
+    Drama drama,
+    _Metrics m, {
+    bool preview = false,
+    bool adaptiveDecode = false,
+  }) {
     final cover = SizedBox.fromSize(
       size: m.cover,
-      child: DramaCover(drama: drama, radius: m.coverRadius),
+      child: DramaCover(
+        drama: drama,
+        radius: m.coverRadius,
+        adaptiveDecode: adaptiveDecode,
+      ),
     );
     return DecoratedBox(
       decoration: BoxDecoration(

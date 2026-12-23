@@ -122,6 +122,7 @@ class CineLibraryPoster extends StatelessWidget {
                       radius: 0,
                       details: false,
                       smartFill: isAndroidPhoneUi(context),
+                      adaptiveDecode: true,
                     ),
                     if (badge case final badge?)
                       PositionedDirectional(

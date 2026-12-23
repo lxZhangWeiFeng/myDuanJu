@@ -51,8 +51,11 @@ class CineDramaSliver extends StatelessWidget {
         final aspect = sourceId == null
             ? 2 / 3
             : CoverAspectCache.instance.aspectForSource(sourceId!);
-        final wideArt =
-            CoverAspectCache.classify(aspect) == CoverOrientation.landscape;
+        final orientation = CoverAspectCache.classify(aspect);
+        final wideArt = orientation == CoverOrientation.landscape;
+        final posterRatio = orientation == CoverOrientation.portrait
+            ? CinePosterTile.aspectRatio
+            : aspect;
         final phone = isAndroidPhoneUi(context);
         final layout = phoneLayoutForAspect(store.phoneListLayout, aspect);
         if (phone && layout == PhoneListLayout.cards && !gridOnly) {
@@ -79,11 +82,16 @@ class CineDramaSliver extends StatelessWidget {
             crossAxisCount: columns,
             crossAxisSpacing: gap,
             mainAxisSpacing: gap,
-            mainAxisExtent: CinePosterTile.extentFor(context, tileWidth),
+            mainAxisExtent: CinePosterTile.extentFor(
+              context,
+              tileWidth,
+              coverAspectRatio: posterRatio,
+            ),
           ),
           itemBuilder: (context, index) {
             if (loading) {
               return CinePosterSkeleton(
+                coverAspectRatio: posterRatio,
                 announceLoading: index == 0,
                 animate: animate,
               );
@@ -93,20 +101,22 @@ class CineDramaSliver extends StatelessWidget {
               if (drama.category.isNotEmpty) drama.category,
               if (drama.score.isNotEmpty) '★ ${drama.score}',
             ];
-            return CinePosterTile(
+            return CoverAspectBuilder(
               key: ValueKey(drama.id),
               drama: drama,
-              rank: rankOf?.call(drama),
-              subtitle: stats.join(' · '),
-              sourceLabel: labelSources
-                  ? SourceSite.byId(drama.source).name
-                  : null,
-              watched: store.watched(drama.id) != null,
-              smartFill:
-                  CoverAspectCache.instance.orientationOfDrama(drama) ==
-                  CoverOrientation.landscape,
-              onTap: () => onOpen(drama),
-              onLongPress: () => onMore(drama),
+              builder: (context, ratio) => CinePosterTile(
+                drama: drama,
+                rank: rankOf?.call(drama),
+                subtitle: stats.join(' · '),
+                sourceLabel: labelSources
+                    ? SourceSite.byId(drama.source).name
+                    : null,
+                watched: store.watched(drama.id) != null,
+                coverAspectRatio: posterRatio,
+                smartFill: CoverAspectCache.classify(ratio) != orientation,
+                onTap: () => onOpen(drama),
+                onLongPress: () => onMore(drama),
+              ),
             );
           },
         );

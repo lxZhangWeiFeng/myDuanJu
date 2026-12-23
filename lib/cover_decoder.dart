@@ -14,6 +14,13 @@ class CoverDecoder {
   CoverDecoder({MediaExecutor Function()? createExecutor})
     : _createExecutor = createExecutor ?? FFmpegExecutor.new;
   static const _workers = 3;
+  static const _maxSide = 1440;
+
+  static String _filters(String orientation) => [
+    if (orientation.isNotEmpty) orientation,
+    "scale=w='min($_maxSide,iw)':h='min($_maxSide,ih)':force_original_aspect_ratio=decrease",
+  ].join(',');
+
   final MediaExecutor Function() _createExecutor;
   final _pending = <String, Future<String>>{};
   final _queue = <Future<void> Function()>[];
@@ -35,7 +42,7 @@ class CoverDecoder {
     );
     final key =
         '${path.basenameWithoutExtension(original)}-${stat.modified.microsecondsSinceEpoch}-${stat.size}';
-    final target = File(path.join(directory.path, '$key.jpg'));
+    final target = File(path.join(directory.path, '$key-$_maxSide.jpg'));
     if (!force && await _isJPEG(target)) {
       await target.setLastModified(DateTime.now());
       return target.path;
@@ -88,11 +95,7 @@ class CoverDecoder {
     final executor = _createExecutor();
     Future<void>? work;
     try {
-      final orientation = prepared['filters'] as String? ?? '';
-      final filters = [
-        if (orientation.isNotEmpty) orientation,
-        "scale=w='min(800,iw)':h='min(800,ih)':force_original_aspect_ratio=decrease",
-      ].join(',');
+      final filters = _filters(prepared['filters'] as String? ?? '');
       work = executor.run([
         '-max_alloc',
         '67108864',
@@ -203,11 +206,7 @@ class CoverDecoder {
     Future<void>? work;
     try {
       await target.parent.create(recursive: true);
-      final orientation = prepared['filters'] as String? ?? '';
-      final filters = [
-        if (orientation.isNotEmpty) orientation,
-        "scale=w='min(800,iw)':h='min(800,ih)':force_original_aspect_ratio=decrease",
-      ].join(',');
+      final filters = _filters(prepared['filters'] as String? ?? '');
       work = executor.run([
         '-max_alloc',
         '67108864',

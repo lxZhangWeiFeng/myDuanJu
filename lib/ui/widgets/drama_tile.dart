@@ -159,12 +159,14 @@ class DramaTile extends StatelessWidget {
     this.asCard = false,
     this.coverFit = BoxFit.cover,
     this.coverAspectRatio = 2 / 3,
+    this.measureCoverAspect = false,
   });
   final Drama drama;
   final VoidCallback onTap;
   final bool asCard;
   final BoxFit coverFit;
   final double coverAspectRatio;
+  final bool measureCoverAspect;
   final bool showScore;
   final bool exploreBlur;
   final bool watched;
@@ -204,7 +206,9 @@ class DramaTile extends StatelessWidget {
     drama: drama,
     radius: _coverRadius,
     fit: coverFit,
+    measureAspect: measureCoverAspect,
     smartFill: AppScope.isMobilePhone(context),
+    adaptiveDecode: true,
     rank: rank,
     sourceTag: sourceTag,
     showScore: showScore,
@@ -597,6 +601,7 @@ class ProgressPoster extends StatelessWidget {
               radius: _coverRadius,
               details: false,
               smartFill: smartFill,
+              adaptiveDecode: true,
             ),
             if (tag case final tag?)
               Positioned(

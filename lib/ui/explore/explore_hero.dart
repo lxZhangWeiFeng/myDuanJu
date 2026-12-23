@@ -355,6 +355,7 @@ class ExploreHero extends StatelessWidget {
                               details: false,
                               exploreBlur: true,
                               smartFill: phone,
+                              adaptiveDecode: true,
                             ),
                           ),
                         ),

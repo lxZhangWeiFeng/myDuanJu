@@ -41,9 +41,10 @@ class CinePosterTile extends StatelessWidget {
     this.sourceLabel,
     this.rank,
     this.watched = false,
-    this.smartFill = false,
+    this.coverAspectRatio = aspectRatio,
     this.showMetadata = true,
     this.exploreBlur = true,
+    this.smartFill = false,
   });
 
   final Drama drama;
@@ -53,19 +54,21 @@ class CinePosterTile extends StatelessWidget {
   final String? sourceLabel;
   final int? rank;
   final bool watched;
-  final bool smartFill;
+  final double coverAspectRatio;
   final bool showMetadata;
   final bool exploreBlur;
+  final bool smartFill;
 
   static const aspectRatio = 3 / 4.2;
 
   static double extentFor(
     BuildContext context,
     double width, {
+    double coverAspectRatio = aspectRatio,
     bool showMetadata = true,
   }) {
     final design = AndroidDesign.of(context);
-    return (width / aspectRatio +
+    return (width / coverAspectRatio +
             CineSpace.spaceXS +
             2 * _lineHeight(context, design.cardTitle) +
             (showMetadata
@@ -90,15 +93,15 @@ class CinePosterTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AspectRatio(
-            aspectRatio: aspectRatio,
+            aspectRatio: coverAspectRatio,
             child: _PosterArtwork(
               drama: drama,
               rank: rank,
               caption: _episodeCaption(drama),
               sourceLabel: sourceLabel,
               watched: watched,
-              smartFill: smartFill,
               exploreBlur: exploreBlur,
+              smartFill: smartFill,
               borderRadius: _posterRadius,
             ),
           ),
@@ -219,14 +222,15 @@ class CineMagazineCard extends StatelessWidget {
         portrait &&
         effectiveWidth >= 300 &&
         MediaQuery.textScalerOf(context).scale(14) < 24;
+    final coverAspectRatio = ratio.clamp(0.58, 2.1);
     final cover = AspectRatio(
-      aspectRatio: ratio.clamp(0.58, 2.1),
+      aspectRatio: coverAspectRatio,
       child: _PosterArtwork(
         drama: drama,
         rank: rank,
         watched: watched,
         exploreBlur: exploreBlur,
-        smartFill: true,
+        smartFill: ratio != coverAspectRatio,
         borderRadius: portrait ? _posterRadius : BorderRadius.zero,
       ),
     );
@@ -418,9 +422,9 @@ class _PosterArtwork extends StatelessWidget {
     required this.drama,
     required this.rank,
     required this.exploreBlur,
+    required this.smartFill,
     required this.borderRadius,
     this.caption = '',
-    this.smartFill = false,
     this.sourceLabel,
     this.watched = false,
   });
@@ -428,9 +432,9 @@ class _PosterArtwork extends StatelessWidget {
   final Drama drama;
   final int? rank;
   final bool exploreBlur;
+  final bool smartFill;
   final BorderRadius borderRadius;
   final String caption;
-  final bool smartFill;
   final String? sourceLabel;
   final bool watched;
 
@@ -447,6 +451,7 @@ class _PosterArtwork extends StatelessWidget {
             radius: 0,
             details: false,
             exploreBlur: exploreBlur,
+            measureAspect: true,
             smartFill: smartFill,
             adaptiveDecode: true,
           ),
@@ -732,11 +737,13 @@ class _CineShimmerState extends State<CineShimmer>
 class CinePosterSkeleton extends StatelessWidget {
   const CinePosterSkeleton({
     super.key,
+    this.coverAspectRatio = CinePosterTile.aspectRatio,
     this.showMetadata = true,
     this.animate = true,
     this.announceLoading = false,
   });
 
+  final double coverAspectRatio;
   final bool showMetadata;
   final bool animate;
   final bool announceLoading;
@@ -766,7 +773,7 @@ class CinePosterSkeleton extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AspectRatio(
-            aspectRatio: CinePosterTile.aspectRatio,
+            aspectRatio: coverAspectRatio,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: design.shimmerBase,

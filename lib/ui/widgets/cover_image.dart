@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -467,10 +469,71 @@ class _CoverFileImage extends FileImage {
   int get hashCode => Object.hash(super.hashCode, revision);
 }
 
+const _maxDecodeSide = 1440;
+const _maxSmartCrop = 1.28;
+
+typedef _CoverCropKey = ({Object source, int width, int height});
+
+class _CroppedCoverImage extends ImageProvider<_CoverCropKey> {
+  const _CroppedCoverImage(this.source, this.width, this.height);
+
+  final ImageProvider<Object> source;
+  final int width;
+  final int height;
+
+  @override
+  Future<_CoverCropKey> obtainKey(ImageConfiguration configuration) => source
+      .obtainKey(configuration)
+      .then((key) => (source: key, width: width, height: height));
+
+  TargetImageSize _targetSize(int imageWidth, int imageHeight) {
+    if (imageWidth <= 0 || imageHeight <= 0) return const TargetImageSize();
+    final coverScale = math.max(width / imageWidth, height / imageHeight);
+    final scale = math.min(
+      coverScale,
+      _maxDecodeSide / math.max(imageWidth, imageHeight),
+    );
+    return TargetImageSize(
+      width: (imageWidth * scale).ceil().clamp(
+        1,
+        math.min(imageWidth, _maxDecodeSide),
+      ),
+      height: (imageHeight * scale).ceil().clamp(
+        1,
+        math.min(imageHeight, _maxDecodeSide),
+      ),
+    );
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    _CoverCropKey key,
+    ImageDecoderCallback decode,
+  ) {
+    final stream = source.loadImage(
+      key.source,
+      (buffer, {getTargetSize}) => decode(buffer, getTargetSize: _targetSize),
+    );
+    stream.addEphemeralErrorListener((_, _) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+    });
+    return stream;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CroppedCoverImage &&
+      source == other.source &&
+      width == other.width &&
+      height == other.height;
+
+  @override
+  int get hashCode => Object.hash(source, width, height);
+}
+
 class _CoverImageState extends State<CoverImage> {
   static const _decodeWidth = 440;
-  static const _decodeStep = 128;
-  static const _maxDecodeSide = 1440;
+  static const _decodeStep = 96;
   CoverRequest? _request;
   Future<CoverAsset>? _asset;
   CoverAsset? _known;
@@ -682,11 +745,13 @@ class _CoverImageState extends State<CoverImage> {
     },
   );
 
-  static int _decodeSide(double pixels) =>
-      ((pixels / _decodeStep).ceil() * _decodeStep).clamp(
-        _decodeStep,
-        _maxDecodeSide,
-      );
+  static int _decodeSide(double pixels) {
+    final target = math.min(pixels, _maxDecodeSide);
+    return ((target / _decodeStep).ceil() * _decodeStep).clamp(
+      _decodeStep,
+      _maxDecodeSide,
+    );
+  }
 
   ImageProvider _imageProvider(CoverAsset asset, {Size? pixels}) {
     final ImageProvider<Object> provider = switch (asset.bytes) {
@@ -697,10 +762,15 @@ class _CoverImageState extends State<CoverImage> {
     if (pixels == null || !pixels.isFinite || pixels.isEmpty) {
       return ResizeImage(provider, width: _decodeWidth);
     }
+    final width = _decodeSide(pixels.width);
+    final height = _decodeSide(pixels.height);
+    if (widget.fit == BoxFit.cover) {
+      return _CroppedCoverImage(provider, width, height);
+    }
     return ResizeImage(
       provider,
-      width: _decodeSide(pixels.width),
-      height: _decodeSide(pixels.height),
+      width: width,
+      height: height,
       policy: ResizeImagePolicy.fit,
     );
   }
@@ -744,7 +814,7 @@ class _CoverImageState extends State<CoverImage> {
     final scale = ratio / size.aspectRatio;
     if (widget.fit == BoxFit.contain
         ? (scale - 1).abs() < .02
-        : scale >= .78 && scale <= 1.28) {
+        : scale >= 1 / _maxSmartCrop && scale <= _maxSmartCrop) {
       return foreground(widget.fit);
     }
 

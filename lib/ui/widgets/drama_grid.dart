@@ -142,7 +142,7 @@ class DramaSliverGrid extends StatelessWidget {
       };
       int? findItem(Key key) =>
           key is ValueKey<String> ? indexById[key.value] : null;
-      final aspectRatio = layout != null && uniformSource
+      final aspectRatio = uniformSource
           ? CoverAspectCache.instance.aspectForSource(sourceId)
           : 2 / 3;
       final grid = asCard
@@ -178,6 +178,7 @@ class DramaSliverGrid extends StatelessWidget {
             exploreBlur: exploreBlur,
             asCard: asCard,
             coverAspectRatio: aspectRatio,
+            measureCoverAspect: uniformSource,
             onTap: () => onOpen(drama),
             onMore: onMore == null ? null : () => onMore!(drama),
           ),
@@ -410,7 +411,7 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
               ? widget.phoneLayout
               : null;
           final sourceId = widget.sourceId;
-          final aspectRatio = layout != null && sourceId != null
+          final aspectRatio = sourceId != null
               ? CoverAspectCache.instance.aspectForSource(sourceId)
               : 2 / 3;
           final grid = layout == PhoneListLayout.cards
