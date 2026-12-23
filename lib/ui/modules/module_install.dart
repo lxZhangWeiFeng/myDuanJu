@@ -5,6 +5,7 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../module_install_queue.dart';
 import '../../module_updates.dart';
 import '../../source_modules.dart';
 import '../android/components/cine_cards.dart';
@@ -155,39 +156,28 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
 }) async {
   final failures = <String>[];
   final notices = <String>[];
-  final unused = <String>[];
   var succeeded = 0;
-  Future<bool>? python;
-  bool allowed() => context.mounted && (canContinue?.call() ?? true);
-  for (final entry in entries) {
-    if (!allowed()) break;
-    SourceModule? module;
-    try {
-      if (entry.isPython &&
-          !await (python ??= configurePythonModuleRuntime(
-            context,
-            repository,
-            canContinue: allowed,
-          ))) {
-        failures.add(tr('{0}：{1}', [entry.name, tr('未安装 Python 运行环境')]));
-        continue;
-      }
-      if (!allowed()) break;
-      module = await repository.prepareModule(
-        indexed: entry.id,
-        repositoryId: entry.repositoryId,
-        repositoryUrl: entry.bundled ? '' : entry.repositoryUrl,
-        version: entry.bundled ? '' : entry.version,
-        bundled: entry.bundled,
-      );
-      if (!allowed()) {
-        unused.add(module.token);
-        break;
-      }
+  if (!context.mounted) return (succeeded: 0, failed: 0, message: '');
+  final epoch = store.profileEpoch;
+  bool allowed() =>
+      context.mounted &&
+      store.profileEpoch == epoch &&
+      !store.locked &&
+      store.profile.admin &&
+      (canContinue?.call() ?? true);
+  await runModuleInstallQueue(
+    repository,
+    entries,
+    canContinue: allowed,
+    serial: AppScope.maybeOf(context)?.lowPower == true,
+    ensurePython: () =>
+        configurePythonModuleRuntime(context, repository, canContinue: allowed),
+    onFailure: (entry, failure) =>
+        failures.add(tr('{0}：{1}', [entry.name, failure])),
+    install: (entry, module) async {
       if (module.adult && !entry.adult) {
-        unused.add(module.token);
         failures.add(tr('{0} 实际为限制级，与索引标注不符，请单独确认安装。', [entry.name]));
-        continue;
+        return false;
       }
       final warning = await applyModuleInstall(
         repository,
@@ -197,16 +187,12 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
       );
       succeeded++;
       if (warning != null) notices.add(warning);
-    } catch (failure) {
-      if (module != null) unused.add(module.token);
-      failures.add(tr('{0}：{1}', [entry.name, failure]));
-    }
-  }
-  if (unused.isNotEmpty) {
-    try {
-      await repository.discardModulePackages(unused);
-    } catch (_) {}
-  }
+      if (module.pythonCompatibility?.hasUnavailable == true) {
+        notices.add(tr('{0} 有不可用的导入，请到 PY 沙箱检查。', [module.name]));
+      }
+      return true;
+    },
+  );
   final message = succeeded == 0 && failures.isNotEmpty
       ? tr('站源{0}失败：{1}', [verb ?? tr('安装'), failures.join(tr('；'))])
       : [

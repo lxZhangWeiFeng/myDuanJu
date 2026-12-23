@@ -68,11 +68,13 @@ type moduleRepositoryStatus struct {
 }
 
 type moduleRepositories struct {
-	mu      sync.Mutex
-	config  []ModuleRepository
-	cache   map[string]cachedRepositoryIndex
-	pending map[string]*pendingRepositoryIndex
-	slots   chan struct{}
+	mu           sync.Mutex
+	config       []ModuleRepository
+	cache        map[string]cachedRepositoryIndex
+	pending      map[string]*pendingRepositoryIndex
+	slots        chan struct{}
+	assetHost    string
+	assetExpires time.Time
 }
 
 func httpModuleURL(address string) (*url.URL, error) {

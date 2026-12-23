@@ -320,6 +320,10 @@ func (engine *nativeEngine) fetchLimited(ctx context.Context, address string, li
 }
 
 func (engine *nativeEngine) fetchLimitedResource(ctx context.Context, address string, limit int, headerTimeout time.Duration) ([]byte, string, error) {
+	return engine.fetchResourceWithHeaders(ctx, address, limit, headerTimeout, nil)
+}
+
+func (engine *nativeEngine) fetchResourceWithHeaders(ctx context.Context, address string, limit int, headerTimeout time.Duration, headers chan struct{}) ([]byte, string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, "", err
@@ -348,6 +352,9 @@ func (engine *nativeEngine) fetchLimitedResource(ctx context.Context, address st
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	if headers != nil {
+		close(headers)
 	}
 	if response.Request != nil && response.Request.URL != nil {
 		address = response.Request.URL.String()

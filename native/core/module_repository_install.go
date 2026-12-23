@@ -15,6 +15,7 @@ import (
 const (
 	moduleAssetMirrorBudget  = 30 * time.Second
 	moduleAssetHeaderTimeout = 4 * time.Second
+	moduleAssetHedgeDelay    = 800 * time.Millisecond
 )
 
 func (engine *nativeEngine) prepareRepositoryModule(ctx context.Context, id, repositoryID string, expected ...string) (nativeModuleInfo, error) {
@@ -83,6 +84,9 @@ func (engine *nativeEngine) fetchRepositoryAsset(ctx context.Context, address, d
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	if len(candidates) > 1 && moduleIndexHash.MatchString(digest) && !engine.downloader.python.lowMemory.Load() {
+		return engine.fetchVerifiedMirror(ctx, candidates, digest, limit)
+	}
 	var failure error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
@@ -98,6 +102,90 @@ func (engine *nativeEngine) fetchRepositoryAsset(ctx context.Context, address, d
 		failure = err
 	}
 	return nil, failure
+}
+
+func (engine *nativeEngine) fetchVerifiedMirror(ctx context.Context, candidates []string, digest string, limit int) ([]byte, error) {
+	r := &engine.repositories
+	r.mu.Lock()
+	if time.Now().Before(r.assetExpires) {
+		for i, candidate := range candidates {
+			if u, err := httpModuleURL(candidate); err == nil && u.Host == r.assetHost {
+				copy(candidates[1:i+1], candidates[:i])
+				candidates[0] = candidate
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	type result struct {
+		address string
+		data    []byte
+		err     error
+	}
+	results := make(chan result, 2)
+	pending := make(map[string]chan struct{}, 2)
+	reading := func() bool {
+		for _, headers := range pending {
+			select {
+			case <-headers:
+				return true
+			default:
+			}
+		}
+		return false
+	}
+	var hedge <-chan time.Time
+	launch := func() {
+		address := candidates[0]
+		candidates = candidates[1:]
+		headers := make(chan struct{})
+		pending[address] = headers
+		hedge = nil
+		if len(pending) == 1 && len(candidates) > 0 {
+			hedge = time.After(moduleAssetHedgeDelay)
+		}
+		go func() {
+			data, _, err := engine.fetchResourceWithHeaders(ctx, address, limit, moduleAssetHeaderTimeout, headers)
+			if err == nil && !verifyModuleDigest(data, digest) {
+				err = errors.New("文件校验不符")
+			}
+			results <- result{address, data, err}
+		}()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	launch()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-hedge:
+			hedge = nil
+			if !reading() && ctx.Err() == nil {
+				launch()
+			}
+		case response := <-results:
+			delete(pending, response.address)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if response.err == nil {
+				if u, err := httpModuleURL(response.address); err == nil {
+					r.mu.Lock()
+					r.assetHost, r.assetExpires = u.Host, time.Now().Add(5*time.Minute)
+					r.mu.Unlock()
+				}
+				return response.data, nil
+			}
+			if len(candidates) > 0 && !reading() {
+				launch()
+			}
+			if len(pending) == 0 {
+				return nil, response.err
+			}
+		}
+	}
 }
 
 func (engine *nativeEngine) fetchRepositoryFiles(ctx context.Context, repo ModuleRepository, index repositoryIndex, entry moduleIndexEntry) ([]byte, error) {

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -27,10 +28,14 @@ func TestPrepareRepositoryAssetFallbackAfterHeaderTimeout(t *testing.T) {
 	const script = "class Spider: pass"
 	synctest.Test(t, func(t *testing.T) {
 		started := time.Now()
+		var mu sync.Mutex
 		var calls []string
 		e := &nativeEngine{downloader: &Downloader{client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			mu.Lock()
 			calls = append(calls, request.URL.String())
-			switch len(calls) {
+			attempt := len(calls)
+			mu.Unlock()
+			switch attempt {
 			case 1, 2, 3:
 				<-request.Context().Done()
 				return nil, context.Cause(request.Context())
@@ -57,8 +62,45 @@ func TestPrepareRepositoryAssetFallbackAfterHeaderTimeout(t *testing.T) {
 		if err != nil || string(data) != script || !slices.Equal(calls, repositoryAddresses(raw)[:5]) {
 			t.Fatalf("asset = %q, requests = %v, error = %v", data, calls, err)
 		}
-		if elapsed := time.Since(started); elapsed != 17*time.Second {
-			t.Fatalf("asset elapsed = %v, want 3 header timeouts plus the body download", elapsed)
+		if elapsed := time.Since(started); elapsed != moduleAssetHeaderTimeout+moduleAssetHedgeDelay+5*time.Second {
+			t.Fatalf("asset elapsed = %v, want two overlapping header timeouts plus the body download", elapsed)
+		}
+	})
+}
+
+func TestVerifiedMirrorCancellationAndPreference(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const address = "https://raw.githubusercontent.com/owner/example/main/source.py"
+		urls := repositoryAddresses(address)
+		const code = "verified"
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(code)))
+		var active, count atomic.Int32
+		var cancelled atomic.Bool
+		e := &nativeEngine{downloader: &Downloader{client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			count.Add(1)
+			if active.Add(1) > 2 {
+				t.Error("超过两路镜像")
+			}
+			defer active.Add(-1)
+			switch req.URL.String() {
+			case urls[0]:
+				<-req.Context().Done()
+				cancelled.Store(true)
+				return nil, req.Context().Err()
+			case urls[1]:
+				return testHTTPResponse(req, 200, nil, "incorrect"), nil
+			case urls[2]:
+				return testHTTPResponse(req, 200, nil, code), nil
+			}
+			return nil, errors.New("unexpected URL")
+		})}}}
+		start := time.Now()
+		for i := range 2 {
+			data, err := e.fetchRepositoryAsset(t.Context(), address, digest, pythonScriptLimit)
+			synctest.Wait()
+			if err != nil || string(data) != code || !cancelled.Load() || count.Load() != int32(3+i) || active.Load() != 0 || time.Since(start) != moduleAssetHedgeDelay {
+				t.Fatalf("data=%q err=%v requests=%d active=%d time=%v", data, err, count.Load(), active.Load(), time.Since(start))
+			}
 		}
 	})
 }
