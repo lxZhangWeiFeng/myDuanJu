@@ -381,11 +381,15 @@ func (p *jsProvider) pythonPlayback(task Task) pythonPlayback {
 }
 
 func (play pythonPlayback) resolve(ctx context.Context, start int) (ProviderMedia, error) {
+	return play.resolveRange(ctx, start, len(play.routes))
+}
+
+func (play pythonPlayback) resolveRange(ctx context.Context, start, end int) (ProviderMedia, error) {
 	if err := play.owner.module.loadError(); err != nil {
 		return ProviderMedia{}, err
 	}
 	last := errors.New("该集没有其他可用的播放线路")
-	for i := start; i < len(play.routes); i++ {
+	for i := max(0, start); i < min(end, len(play.routes)); i++ {
 		if err := ctx.Err(); err != nil {
 			return ProviderMedia{}, err
 		}

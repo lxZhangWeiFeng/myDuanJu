@@ -8,6 +8,8 @@ import '../../../drama_feed.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
 import '../../../search_clipboard.dart';
+import '../../../source_health.dart';
+import '../../search/aggregate_results.dart';
 import '../../theme/android_design.dart';
 import '../../widgets/drama_grid.dart';
 import '../components/cine_browse.dart';
@@ -36,6 +38,11 @@ class AndroidSearchPage<T> extends StatefulWidget {
     required this.results,
     required this.aggregate,
     required this.resultSource,
+    required this.grouped,
+    required this.onPresentation,
+    required this.groupsFor,
+    required this.health,
+    required this.onLoadMore,
     required this.onScope,
     required this.onChanged,
     required this.onSubmit,
@@ -65,6 +72,11 @@ class AndroidSearchPage<T> extends StatefulWidget {
   final DramaFeed? results;
   final AggregateSearchProgress? aggregate;
   final String resultSource;
+  final bool grouped;
+  final ValueChanged<bool> onPresentation;
+  final List<AggregateDramaGroup> Function(AggregateSearchProgress) groupsFor;
+  final SourceHealthRegistry health;
+  final Future<void> Function() onLoadMore;
   final ValueChanged<T> onScope;
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmit;
@@ -201,6 +213,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                 widget.store.historyListenable,
                 widget.store.layoutListenable,
                 widget.store.preferencesListenable,
+                widget.health,
               ]),
               builder: (context, _) {
                 final feed = widget.results;
@@ -285,7 +298,11 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                 );
                 return AutoLoadMore(
                   feed: suggestions ? null : feed,
-                  child: scroll,
+                  child: AggregatePaging(
+                    progress: suggestions ? null : widget.aggregate,
+                    loadMore: widget.onLoadMore,
+                    child: scroll,
+                  ),
                 );
               },
             ),
@@ -432,7 +449,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
     double inset,
   ) {
     final sources = progress.matches;
-    final current = sources.containsKey(widget.resultSource)
+    final current = !widget.grouped && sources.containsKey(widget.resultSource)
         ? widget.resultSource
         : '';
     final items = progress.resultsFor(current);
@@ -441,7 +458,14 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         inset,
         _AggregateProgress(progress: progress, onRetry: widget.onRetryFailed),
       ),
-      if (sources.length > 1 || current.isNotEmpty)
+      _block(
+        inset,
+        AggregatePresentationToggle(
+          grouped: widget.grouped,
+          onChanged: widget.onPresentation,
+        ),
+      ),
+      if (!widget.grouped && (sources.length > 1 || current.isNotEmpty))
         SliverToBoxAdapter(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -467,7 +491,15 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             ),
           ),
         ),
-      if (items.isNotEmpty || !progress.complete)
+      if (items.isNotEmpty && widget.grouped)
+        SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: inset),
+          sliver: AggregateGroupSliver(
+            groups: widget.groupsFor(progress),
+            onOpen: widget.onOpen,
+          ),
+        )
+      else if (items.isNotEmpty || !progress.complete)
         _grid(
           inset,
           items: items,
@@ -480,6 +512,14 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
           inset,
           _emptyResult(failed: progress.failedSources == progress.totalSources),
         ),
+      _block(
+        inset,
+        AggregateMoreButton(
+          progress: progress,
+          loadMore: widget.onLoadMore,
+          retry: widget.onRetryFailed,
+        ),
+      ),
     ];
   }
 

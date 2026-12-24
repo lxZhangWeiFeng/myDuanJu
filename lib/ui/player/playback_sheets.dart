@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../media_controls.dart';
+import '../../local_store.dart';
+import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../android/components/cine_pressable.dart';
@@ -15,6 +17,7 @@ import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
+import 'source_switch_drawer.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
 
@@ -89,6 +92,35 @@ Future<void> showPlayerSheet(
     ),
   );
 }
+
+Future<void> showPlaybackRoutes(
+  BuildContext context,
+  PlaybackSession session,
+) => showPlayerSheet(
+  context,
+  (_) => SourceSwitchDrawer(
+    store: session.store,
+    drama: session.detail.drama,
+    session: session,
+  ),
+);
+
+Future<void> showDetailRoutes(
+  BuildContext context,
+  LocalStore store,
+  Drama drama, {
+  required ValueChanged<Drama> onDrama,
+  VoidCallback? onStart,
+}) => showPlayerSheet(
+  context,
+  (_) => SourceSwitchDrawer(
+    store: store,
+    drama: drama,
+    onStart: onStart,
+    onDrama: onDrama,
+  ),
+  dark: false,
+);
 
 class SheetHeader extends StatelessWidget {
   const SheetHeader({super.key, required this.children});
@@ -321,6 +353,11 @@ class PlaybackSettingsList extends StatelessWidget {
       return ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
         children: [
+          ListTile(
+            leading: const Icon(Icons.swap_horiz_rounded),
+            title: Text(tr('线路与换源')),
+            onTap: () => showPlaybackRoutes(context, session),
+          ),
           if (cine) ...[
             for (final section in sections)
               _SettingsGroup(

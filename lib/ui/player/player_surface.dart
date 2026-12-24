@@ -979,6 +979,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 selected: session.sleepAt != null || session.sleepAtEpisodeEnd,
                 onPressed: () => _tabletOptions(_Popup.sleep),
               ),
+              AndroidPlayerRouteAction(
+                onPressed: () => _withTabletSheet(
+                  () => showPlaybackRoutes(context, _session),
+                ),
+              ),
               AndroidPlayerAction(
                 icon: Icons.settings_rounded,
                 label: tr('播放设置'),
@@ -1128,7 +1133,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final speed = '${_session.speed}x';
-    var room = width - _iconSlot * 4 - 8 - _textWidth(clock, clockStyle);
+    var room = width - _iconSlot * 5 - 8 - _textWidth(clock, clockStyle);
     bool fits(double slot) {
       if (room < slot) {
         room = 0;
@@ -1265,6 +1270,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             widget.onWide,
             color: widget.wide ? colors.primary : null,
           ),
+        _icon(Icons.swap_horiz_rounded, tr('线路与换源'), () {
+          _close();
+          unawaited(
+            _withTabletSheet(() => showPlaybackRoutes(context, _session)),
+          );
+        }),
         _icon(
           widget.fullscreen
               ? Icons.fullscreen_exit_rounded

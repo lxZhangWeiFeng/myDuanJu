@@ -123,9 +123,12 @@ type nativeInput struct {
 	Credential      string                  `json:"credential"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
-	StoreValue      json.RawMessage         `json:"value"`
-	StoreFiles      map[string]json.RawMessage `json:"files"`
-	Flush           bool                    `json:"flush"`
+
+	StoreValue json.RawMessage            `json:"value"`
+	StoreFiles map[string]json.RawMessage `json:"files"`
+	Flush      bool                       `json:"flush"`
+
+	SourceIDs []string `json:"sourceIds"`
 }
 
 type nativeCatalogResult struct {
@@ -508,6 +511,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "modules":
 		items, err := engine.modules()
 		return map[string]any{"items": items}, err
+	case "checkSourceHealth":
+		items, err := engine.checkSourceHealth(ctx, input.SourceIDs)
+		return map[string]any{"items": items}, err
 	case "moduleRepositories":
 		return map[string]any{"repositories": engine.moduleRepositoryStatuses()}, nil
 	case "saveModuleRepository":
@@ -659,14 +665,20 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativeFollowCheck(ctx, input.Drama)
 	case "followSeasons":
 		return engine.nativeFollowSeasons(ctx, input.Drama)
-	case "resolve", "fallback":
+	case "resolve", "fallback", "switchRoute":
 		playback, finish, err := engine.nativeBeginPlayback(ctx, input.Sequence)
 		if err != nil {
 			return nil, err
 		}
 		defer finish()
-		if input.Action == "fallback" {
+		switch input.Action {
+		case "fallback":
 			return engine.nativeNextPlayback(playback, input.Session)
+		case "switchRoute":
+			if input.Index < 0 {
+				return nil, errors.New("该集没有其他可用的播放线路")
+			}
+			return engine.nativePlaybackRoute(playback, input.Session, input.Index)
 		}
 		return engine.nativeResolve(playback, input)
 	case "cancelPlayback":

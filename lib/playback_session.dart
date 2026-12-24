@@ -73,6 +73,23 @@ String _diagnosticPlaybackTarget(String? address) {
   return 'remote';
 }
 
+int alignedEpisodeIndex(List<Episode> episodes, int number) {
+  var best = -1;
+  for (var i = 0; i < episodes.length; i++) {
+    final candidate = episodes[i].number;
+    if (candidate == number) return i;
+    if (best < 0 ||
+        (candidate - number).abs() < (episodes[best].number - number).abs() ||
+        (candidate - number).abs() == (episodes[best].number - number).abs() &&
+            candidate < episodes[best].number) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+typedef SourceSwitchResult = ({int requestedEpisode, int playedEpisode});
+
 class PlaybackSession extends ChangeNotifier {
   PlaybackSession({
     required this.repository,
@@ -390,6 +407,7 @@ class PlaybackSession extends ChangeNotifier {
   int _sleepMinutes = 0;
   bool _sleepAtEpisodeEnd = false;
   bool _advancingSeason = false;
+  bool _switchingPlayback = false;
   Future<void> _operations = Future<void>.value();
   Future<void> _rates = Future<void>.value();
   int _index;
@@ -978,6 +996,119 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   bool get switchingSeason => _advancingSeason;
+  bool get switchingPlayback => _switchingPlayback;
+  int get routeIndex => _plan?.routeIndex ?? 0;
+  int get routeCount => _plan?.routeCount ?? 0;
+
+  Future<bool> switchRoute(int routeIndex) async {
+    final current = _plan;
+    final ticket = _generation;
+    if (!_current(ticket) ||
+        _loading ||
+        _locked ||
+        _advancingSeason ||
+        _switchingPlayback ||
+        current == null ||
+        routeIndex < 0 ||
+        routeIndex >= current.routeCount) {
+      return false;
+    }
+    if (routeIndex == current.routeIndex) return true;
+    _switchingPlayback = true;
+    _notify();
+    try {
+      final prepared = await repository.switchRoute(current, routeIndex);
+      if (!_current(ticket) || !identical(current, _plan) || _locked) {
+        await _release(prepared.session);
+        return false;
+      }
+      await play(
+        _index,
+        position: currentPosition,
+        playWhenReady: _playIntent,
+        preparedPlan: prepared,
+      );
+      return _usable && identical(_plan, prepared) && _error == null;
+    } finally {
+      _switchingPlayback = false;
+      _notify();
+    }
+  }
+
+  Future<SourceSwitchResult?> switchSourceDrama(Drama targetDrama) async {
+    final ticket = _generation;
+    final origin = detail.drama;
+    if (!_current(ticket) ||
+        _loading ||
+        _locked ||
+        _advancingSeason ||
+        _switchingPlayback ||
+        targetDrama.source == origin.source ||
+        !store.canBrowse ||
+        !store.allowsSource(targetDrama.source) ||
+        (SourceSite.byId(targetDrama.source).adult &&
+            !SourceSite.byId(origin.source).adult)) {
+      return null;
+    }
+    final requestedEpisode = episode.number;
+    _switchingPlayback = true;
+    _notify();
+    PlaybackPlan? prepared;
+    try {
+      final target = await repository.detail(targetDrama);
+      if (!_current(ticket) ||
+          _locked ||
+          !store.canBrowse ||
+          !store.allowsSource(targetDrama.source) ||
+          target.drama.source != targetDrama.source ||
+          target.drama.id != targetDrama.id) {
+        return null;
+      }
+      final index = alignedEpisodeIndex(target.episodes, requestedEpisode);
+      if (index < 0) throw AppFailure(tr('目标站源暂无可播放分集'));
+      final targetEpisode = target.episodes[index];
+      prepared = await repository.resolve(
+        target.drama,
+        targetEpisode,
+        quality: _quality,
+      );
+      if (!_current(ticket) ||
+          _locked ||
+          !store.canBrowse ||
+          !store.allowsSource(targetDrama.source)) {
+        return null;
+      }
+      final position = currentPosition;
+      final playWhenReady = _playIntent;
+      final previousProgress = _progressSnapshot();
+      if (previousProgress != null) {
+        unawaited(_saveProgressSnapshot(previousProgress, quiet: false));
+      }
+      _dropStandby();
+      _dropQueuedNext();
+      _openedIndex = -1;
+      detail = target;
+      _index = index;
+      _online = false;
+      final plan = prepared;
+      prepared = null;
+      await play(
+        index,
+        position: position,
+        playWhenReady: playWhenReady,
+        preparedPlan: plan,
+      );
+      if (!_usable || !identical(_plan, plan) || _error != null) return null;
+      return (
+        requestedEpisode: requestedEpisode,
+        playedEpisode: targetEpisode.number,
+      );
+    } finally {
+      if (prepared != null) await _release(prepared.session);
+      _switchingPlayback = false;
+      _notify();
+    }
+  }
 
   Future<void> _playNextSeason() async {
     final season = detail.nextSeason;
@@ -993,7 +1124,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<bool> _switchSeason(DramaSeason season, {required bool resume}) async {
-    if (_advancingSeason || !_usable) return false;
+    if (_advancingSeason || _switchingPlayback || !_usable) return false;
     _advancingSeason = true;
     final ticket = _generation;
     _dropStandby();
@@ -1239,21 +1370,27 @@ class PlaybackSession extends ChangeNotifier {
     double position = 0,
     PlaybackRecoveryAction? recovery,
     bool playWhenReady = true,
+    PlaybackPlan? preparedPlan,
   }) async {
-    if (!_usable || index < 0 || index >= detail.episodes.length) return;
+    if (!_usable || index < 0 || index >= detail.episodes.length) {
+      if (preparedPlan != null) await _release(preparedPlan.session);
+      return;
+    }
     _queueRetryAt = DateTime(2000);
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
     if (index != _index) _online = false;
-    if (recovery == null &&
+    if (preparedPlan == null &&
+        recovery == null &&
         position == 0 &&
         _standbyOpen &&
         _standbyIndex == index &&
         !_online) {
       return _swap(index, playWhenReady);
     }
-    if (recovery == null &&
+    if (preparedPlan == null &&
+        recovery == null &&
         position == 0 &&
         _queuedPlan != null &&
         _queuedIndex == index &&
@@ -1275,14 +1412,16 @@ class PlaybackSession extends ChangeNotifier {
     }
     _dropStandby();
     _dropQueuedNext();
-    final warmed = recovery == null
-        ? _preloader.take(
-            detail.drama,
-            detail.episodes[index],
-            quality: _quality,
-            online: _online,
-          )
-        : null;
+    final warmed =
+        preparedPlan ??
+        (recovery == null
+            ? _preloader.take(
+                detail.drama,
+                detail.episodes[index],
+                quality: _quality,
+                online: _online,
+              )
+            : null);
     _preloader.clear();
     final ticket = ++_generation;
     _seekSequence++;
@@ -1417,7 +1556,9 @@ class PlaybackSession extends ChangeNotifier {
       }
     } finally {
       if (_openingVideoGeneration == ticket) _openingVideoGeneration = null;
-      if (warmed != null && !installed) await _release(warmed.session);
+      if (warmed != null && !installed && !identical(warmed, prepared)) {
+        await _release(warmed.session);
+      }
       if (retained != null) await _release(retained!.session);
     }
   }

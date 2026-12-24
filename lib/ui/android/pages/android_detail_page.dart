@@ -33,6 +33,7 @@ class AndroidDetailPage extends StatefulWidget {
     required this.canDownload,
     required this.canSearchTags,
     required this.onRefresh,
+    required this.onRoutes,
     required this.onEpisode,
     required this.onSeason,
     required this.onSearchTag,
@@ -48,6 +49,7 @@ class AndroidDetailPage extends StatefulWidget {
   final bool canDownload;
   final bool canSearchTags;
   final Future<void> Function() onRefresh;
+  final VoidCallback onRoutes;
   final ValueChanged<int> onEpisode;
   final ValueChanged<DramaSeason> onSeason;
   final ValueChanged<String> onSearchTag;
@@ -218,6 +220,11 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     );
     final actions = [
       if (good) ...[
+        CineRoundAction(
+          icon: Icons.swap_horiz_rounded,
+          label: tr('线路与换源'),
+          onPressed: widget.onRoutes,
+        ),
         CineRoundAction(
           icon: Icons.refresh_rounded,
           label: tr('刷新'),

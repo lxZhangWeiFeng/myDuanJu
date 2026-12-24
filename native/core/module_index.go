@@ -27,6 +27,13 @@ const (
 	moduleIndexLimit        = 400
 )
 
+var releaseMirrorPrefixes = []string{
+	"https://gh-proxy.org/",
+	"https://gh-proxy.com/",
+	"https://edgeone.gh-proxy.org/",
+	"https://ghfast.top/",
+}
+
 var (
 	moduleFileAddresses = append(append([]string{"https://raw.githubusercontent.com/%s/%s/%s"}, jsDelivrModuleAddresses("%s", "%s", "%s")...), githubMirrors("https://raw.githubusercontent.com/%s/%s/%s")...)
 	moduleIndexRepo     = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)

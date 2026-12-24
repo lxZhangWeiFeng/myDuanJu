@@ -1075,6 +1075,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
+  Future<void> _openRoutes() => showPlaybackRoutes(context, _session);
+
   Widget _androidHeader() => Row(
     spacing: 2,
     children: [
@@ -1092,6 +1094,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           episode: _session.episode.label,
         ),
       ),
+      AndroidPlayerRouteAction(onPressed: _openRoutes),
       AndroidPlayerAction(
         icon: Icons.more_vert_rounded,
         label: tr('播放设置'),
@@ -1254,6 +1257,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           drama: session.detail.drama,
           color: Colors.white,
           activeColor: Theme.of(context).colorScheme.primaryFixedDim,
+        ),
+        IconButton(
+          onPressed: _openRoutes,
+          icon: const Icon(Icons.swap_horiz_rounded),
+          color: Colors.white,
+          tooltip: tr('线路与换源'),
         ),
         IconButton(
           onPressed: () {

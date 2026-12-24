@@ -8,6 +8,37 @@ import (
 	"time"
 )
 
+func TestNativePlaybackRouteSelection(t *testing.T) {
+	engine := &nativeEngine{downloader: &Downloader{}}
+	ctx := t.Context()
+	stream, err := engine.streamServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.server.Close() })
+	choice := nativePlaybackChoices(ProviderMedia{
+		URL:      "https://media.example/main.m3u8",
+		Variants: []ProviderMedia{{URL: "https://media.example/backup.m3u8"}},
+	}, 0)
+	choice.index = 1
+	current, err := engine.nativeOpenPlayback(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.nativeReleasePlayback(current.Session)
+	selected, err := engine.nativePlaybackRoute(ctx, current.Session, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.nativeReleasePlayback(selected.Session)
+	if selected.Session == current.Session || selected.RouteIndex != 0 || selected.RouteCount != 2 || engine.playbacks[current.Session].index != 1 {
+		t.Fatalf("selected %+v from %+v", selected, current)
+	}
+	if _, err := engine.nativePlaybackRoute(ctx, current.Session, 2); err == nil {
+		t.Fatal("accepted unavailable route index")
+	}
+}
+
 func TestPlaybackReopensUnreachableLoopback(t *testing.T) {
 	ctx := context.Background()
 	engine := &nativeEngine{downloader: &Downloader{}}

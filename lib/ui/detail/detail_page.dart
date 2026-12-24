@@ -10,6 +10,7 @@ import '../../drama_details.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../playback_session.dart';
 import '../../source_account.dart';
 import '../android/pages/android_detail_page.dart';
 import '../app_scope.dart';
@@ -17,6 +18,7 @@ import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../player/playback_sheets.dart';
 import '../search/search_page.dart';
 import '../settings/source_account_view.dart';
 import '../shell/app_shell.dart';
@@ -177,10 +179,12 @@ class DetailPage extends StatefulWidget {
     required this.store,
     required this.drama,
     this.autoplay = false,
+    this.resumeFrom,
   });
   final LocalStore store;
   final Drama drama;
   final bool autoplay;
+  final ({int episode, double position})? resumeFrom;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -314,7 +318,27 @@ class _DetailPageState extends State<DetailPage> {
     if (_ready && details.allowed) {
       if (_direct) await _awaitVideoSize();
       if (!mounted) return;
-      final watched = await _play(details.resumeIndex, resume: true);
+      final from = widget.resumeFrom;
+      final index = from == null
+          ? details.resumeIndex
+          : alignedEpisodeIndex(details.episodes, from.episode);
+      if (from != null && details.episodes[index].number != from.episode) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              tr('目标站源没有第 {0} 集，已切到第 {1} 集', [
+                from.episode,
+                details.episodes[index].number,
+              ]),
+            ),
+          ),
+        );
+      }
+      final watched = await _play(
+        index,
+        resume: true,
+        positionOverride: from?.position,
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (_direct && watched) {
         Navigator.pop(context);
@@ -430,7 +454,11 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
-  Future<bool> _play(int index, {bool resume = false}) async {
+  Future<bool> _play(
+    int index, {
+    bool resume = false,
+    double? positionOverride,
+  }) async {
     _cancelPreopen();
     if (_watching || _confirmingVip) return false;
     final details = _details!;
@@ -441,7 +469,7 @@ class _DetailPageState extends State<DetailPage> {
       return false;
     }
     if (!mounted || !details.allowed) return false;
-    final position = _startAt(index, resume: resume);
+    final position = positionOverride ?? _startAt(index, resume: resume);
     final background = AppScope.of(context).backgroundPlayback;
     final docked = background?.takeMatching(
       details.drama.id,
@@ -455,7 +483,9 @@ class _DetailPageState extends State<DetailPage> {
       _handle = null;
       handle = docked;
       handle.session.syncSeasons(details.seasons);
-      if (index != handle.session.index || !resume) {
+      if (index != handle.session.index ||
+          !resume ||
+          positionOverride != null) {
         handle.session.start(index, position: position);
       } else if (handle.session.paused) {
         handle.session.setPlaying(true);
@@ -611,6 +641,7 @@ class _DetailPageState extends State<DetailPage> {
       canDownload: canDownload,
       canSearchTags: _canSearchTag(SourceSite.byId(drama.source)),
       onRefresh: _refresh,
+      onRoutes: () => _routes(details),
       onEpisode: (index) {
         if (details.allowed && index >= 0 && index < details.episodes.length) {
           unawaited(_play(index));
@@ -641,6 +672,45 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  void _routes(DramaDetails details) {
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    unawaited(
+      showDetailRoutes(
+        context,
+        store,
+        details.drama,
+        onStart: _ready
+            ? () => unawaited(_play(details.resumeIndex, resume: true))
+            : null,
+        onDrama: (target) {
+          if (!mounted ||
+              epoch != store.profileEpoch ||
+              !store.allowsSource(target.source)) {
+            return;
+          }
+          final watch = details.watch;
+          final episode =
+              watch?.episode ?? details.episodes.firstOrNull?.number ?? 1;
+          final position = watch != null && !watch.finished
+              ? watch.position
+              : 0.0;
+          unawaited(
+            openPage<void>(
+              context,
+              (_) => DetailPage(
+                store: store,
+                drama: target,
+                autoplay: true,
+                resumeFrom: (episode: episode, position: position),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _loginForDetails(DramaDetails details) async {
     final drama = details.drama;
     final account = await showSourceAccountLogin(context, source: drama.source);
@@ -662,6 +732,11 @@ class _DetailPageState extends State<DetailPage> {
             : Colors.transparent,
       ),
       actions: [
+        IconButton(
+          icon: const Icon(Icons.swap_horiz_rounded),
+          tooltip: tr('线路与换源'),
+          onPressed: details.allowed ? () => _routes(details) : null,
+        ),
         IconButton(
           tooltip: tr('更新剧集信息'),
           onPressed: details.loading ? null : _refresh,
@@ -771,6 +846,11 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
       actions: [
+        IconButton(
+          icon: const Icon(Icons.swap_horiz_rounded),
+          tooltip: tr('线路与换源'),
+          onPressed: details.allowed ? () => _routes(details) : null,
+        ),
         ValueListenableBuilder<bool>(
           valueListenable: _phoneBarTitle,
           builder: (context, shown, _) => Center(
@@ -1449,6 +1529,11 @@ class _DetailPageState extends State<DetailPage> {
                 () => Navigator.maybePop(context),
               ),
               actions: [
+                toolbarAction(
+                  Icons.swap_horiz_rounded,
+                  tr('线路与换源'),
+                  () => _routes(details),
+                ),
                 toolbarAction(
                   Icons.refresh_rounded,
                   tr('更新剧集信息'),

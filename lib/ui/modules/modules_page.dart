@@ -33,6 +33,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
 import '../widgets/search_field.dart';
+import '../widgets/source_health_badge.dart';
 import 'installed_module_widgets.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_bundle_install.dart';
@@ -1295,6 +1296,14 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
+  List<String> get _healthIds => [
+    for (final source in SourceSite.allValues)
+      if (!_store.locked &&
+          _store.profile.allows(source.id) &&
+          _store.sourceEnabled(source.id))
+        source.id,
+  ];
+
   _ModulesTab get _activeTab => _visibleTabs[_tabs.index];
 
   Widget _tabView(_ModulesTab tab) => switch (tab) {
@@ -1454,6 +1463,8 @@ class _ModulesPageState extends State<ModulesPage>
                   ),
                 ),
               ),
+              if (_activeTab == _ModulesTab.installed)
+                SourceHealthButton(ids: _healthIds, iconOnly: true),
               ?_repositoriesButton(),
               ?_refreshButton(),
             ],
@@ -1518,6 +1529,8 @@ class _ModulesPageState extends State<ModulesPage>
             appBar: AppBar(
               title: Text(tr('模块')),
               actions: [
+                if (_activeTab == _ModulesTab.installed)
+                  SourceHealthButton(ids: _healthIds, iconOnly: true),
                 ?_repositoriesButton(),
                 ?_refreshButton(),
                 const SizedBox(width: 8),

@@ -394,6 +394,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     }
   }
 
+  Future<void> _openRoutes() {
+    _hideTimer?.cancel();
+    return showPlaybackRoutes(context, _session).whenComplete(() {
+      if (mounted) _scheduleHide();
+    });
+  }
+
   Future<void> _openSettings() {
     _hideTimer?.cancel();
     return showPlayerSheet(
@@ -893,6 +900,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   onPressed: onMiniWindow,
                 ),
               if (!full && session.error != null) fullscreen,
+              AndroidPlayerRouteAction(onPressed: _openRoutes),
               AndroidPlayerAction(
                 icon: Icons.settings_rounded,
                 label: tr('播放设置'),
@@ -1101,6 +1109,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   tr('小窗'),
                   onMiniWindow,
                 ),
+              _icon(Icons.swap_horiz_rounded, tr('线路与换源'), _openRoutes),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
           ),

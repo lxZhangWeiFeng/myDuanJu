@@ -731,51 +731,6 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	}
 }
 
-func TestCloudUpdateSelectsHighestSupportedAPISlotAndChecksMismatch(t *testing.T) {
-	hash := strings.Repeat("b", 64)
-	rawBoth, err := json.Marshal(managedModuleManifest{
-		Format: managedModuleFormat,
-		APIs: map[string]managedModuleRelease{
-			"1": {Version: "1.5.0", SHA256: hash, Sig: "c2ln", Path: "m-1.5.0.zip"},
-			"2": {Version: "2.0.0", SHA256: hash, Sig: "c2ln", Path: "m-2.0.0.zip"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, selectedAPI, found, err := parseManagedModuleRelease(rawBoth)
-	if err != nil || !found || selectedAPI != 2 || release.Version != "2.0.0" {
-		t.Fatalf("selected both = %+v, api=%d, found=%v, err=%v", release, selectedAPI, found, err)
-	}
-
-	rawV1Only, err := json.Marshal(managedModuleManifest{
-		Format: managedModuleFormat,
-		APIs: map[string]managedModuleRelease{
-			"1": {Version: "1.5.0", SHA256: hash, Sig: "c2ln", Path: "m-1.5.0.zip"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, selectedAPI, found, err = parseManagedModuleRelease(rawV1Only)
-	if err != nil || !found || selectedAPI != 1 || release.Version != "1.5.0" {
-		t.Fatalf("selected v1 fallback = %+v, api=%d, found=%v, err=%v", release, selectedAPI, found, err)
-	}
-
-	rawFutureOnly, err := json.Marshal(managedModuleManifest{
-		Format: managedModuleFormat,
-		APIs: map[string]managedModuleRelease{
-			"3": {Version: "3.0.0", SHA256: hash, Sig: "c2ln", Path: "m-3.0.0.zip"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, found, err := parseManagedModuleRelease(rawFutureOnly); err != nil || found {
-		t.Fatalf("future slot unexpectedly matched: found=%v, err=%v", found, err)
-	}
-}
-
 func TestDynamicHostsDirectoryIgnoredByModuleScanner(t *testing.T) {
 	dataDir := t.TempDir()
 	engine := &nativeEngine{

@@ -21,6 +21,14 @@ class _PlaybackRepository extends FakeRepository {
   final released = <String>[];
   final preloaded = <int>[];
   var fallbacks = 0;
+  final manualRoutes = <int>[];
+
+  @override
+  Future<PlaybackPlan> switchRoute(PlaybackPlan current, int index) async {
+    manualRoutes.add(index);
+    return _plan(route: index);
+  }
+
   var resolveFailure = '';
   AppFailure? preloadFailure;
   var _sessions = 0;
@@ -232,6 +240,105 @@ Future<void> _settle(FakePlayer player) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'manual route selection can return to the first route without losing position',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+      player.progress(_seconds(24.5), duration: _seconds(100));
+      expect(session.routeCount, 2);
+      expect(await session.switchRoute(1), isTrue);
+      expect(session.routeIndex, 1);
+      expect(player.opened.last.start, _seconds(24.5));
+      player.progress(_seconds(28), duration: _seconds(100));
+      expect(await session.switchRoute(0), isTrue);
+      expect(session.routeIndex, 0);
+      expect(player.opened.last.start, _seconds(28));
+      expect(await session.switchRoute(2), isFalse);
+      expect(repository.manualRoutes, [1, 0]);
+    },
+  );
+
+  test(
+    'cross-source playback aligns by episode number and carries settings and position',
+    () async {
+      final previous = SourceSite.allValues;
+      addTearDown(() => SourceSite.install(previous));
+      SourceSite.install([
+        const SourceSite('hongguo', '红果', ''),
+        const SourceSite('other', '其他源', ''),
+        const SourceSite('nearest', '相邻源', ''),
+      ]);
+      final target = drama('show', source: 'other', title: _show.title);
+      final nearest = drama('show', source: 'nearest', title: _show.title);
+      final repository = _PlaybackRepository()
+        ..details[target.id] = DramaDetail(target, [
+          Episode({'id': 'e4'}, 4),
+          Episode({'id': 'e2'}, 2),
+        ])
+        ..details[nearest.id] = DramaDetail(nearest, [
+          Episode({'id': 'e3'}, 3),
+          Episode({'id': 'e1'}, 1),
+        ]);
+      final store = await openStore();
+      final (session, player) = await _open(repository, store, index: 1);
+      await session.setSpeed(1.5);
+      await session.toggleDanmaku();
+      final danmaku = session.danmakuEnabled;
+      player.progress(_seconds(31.25), duration: _seconds(100));
+      expect(await session.switchSourceDrama(target), (
+        requestedEpisode: 2,
+        playedEpisode: 2,
+      ));
+      expect(session.detail.drama.id, target.id);
+      expect(session.index, 1);
+      expect(player.opened.last.start, _seconds(31.25));
+      expect(session.speed, 1.5);
+      expect(player.rates.last, 1.5);
+      expect(session.danmakuEnabled, danmaku);
+      expect(store.watched(_show.id)?.episode, 2);
+      expect(await session.switchSourceDrama(nearest), (
+        requestedEpisode: 2,
+        playedEpisode: 1,
+      ));
+      expect(session.episode.number, 1);
+      expect(player.opened.last.start, _seconds(31.25));
+    },
+  );
+
+  test(
+    'ineligible or failed target does not stop the current playback',
+    () async {
+      final previous = SourceSite.allValues;
+      addTearDown(() => SourceSite.install(previous));
+      SourceSite.install([
+        const SourceSite('hongguo', '红果', ''),
+        const SourceSite('other', '其他源', ''),
+        const SourceSite('adult', '限制源', '', adult: true),
+      ]);
+      final store = await openStore();
+      final target = drama('show', source: 'other', title: _show.title);
+      final repository = _PlaybackRepository()
+        ..details[target.id] = dramaDetail(target, count: 3);
+      final (session, player) = await _open(repository, store);
+      final stops = player.stops;
+      expect(
+        await session.switchSourceDrama(drama('show', source: 'adult')),
+        isNull,
+      );
+      repository.resolveFailure = '目标不可用';
+      await expectLater(
+        session.switchSourceDrama(target),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(session.detail.drama.id, _show.id);
+      expect(player.opened, hasLength(1));
+      expect(player.stops, stops);
+      expect(session.switchingPlayback, isFalse);
+    },
+  );
 
   test('blocked words saved elsewhere reach the playing session', () async {
     final store = await openStore();

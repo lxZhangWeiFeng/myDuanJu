@@ -22,6 +22,7 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'source_account.dart';
+import 'source_health.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
 import 'local_store_persistence.dart';
@@ -294,6 +295,9 @@ abstract class AppRepository {
     ResourceSettings settings,
   ) async => throw AppFailure(tr('当前环境不支持资源设置'));
   final catalogUpdates = CatalogUpdates();
+  late final sourceHealth = SourceHealthRegistry(checkSourceHealth);
+  Future<List<SourceHealth>> checkSourceHealth(List<String> ids) async =>
+      const [];
   final _downloadListeners = <VoidCallback>[];
   void addDownloadListener(VoidCallback listener) =>
       _downloadListeners.add(listener);
@@ -524,6 +528,8 @@ abstract class AppRepository {
   });
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> fallback(PlaybackPlan current);
+  Future<PlaybackPlan> switchRoute(PlaybackPlan current, int index) =>
+      throw AppFailure(tr('该集没有其他可用的播放线路'));
   Future<void> cancelPlayback();
   Future<void> release(String session);
 }
@@ -2049,6 +2055,43 @@ class NativeRepository extends AppRepository {
           'sequence': ++_playbackSequence,
         }),
       );
+  @override
+  Future<PlaybackPlan> switchRoute(PlaybackPlan current, int index) async =>
+      PlaybackPlan.fromJson(
+        await _call({
+          'action': 'switchRoute',
+          'session': current.session,
+          'index': index,
+          'sequence': ++_playbackSequence,
+        }),
+      );
+
+  @override
+  Future<List<SourceHealth>> checkSourceHealth(List<String> ids) async {
+    final store = access;
+    final requested = ids.toSet();
+    final sources = store == null
+        ? requested.toList()
+        : [
+            for (final site in SourceSite.allValues)
+              if (!store.locked &&
+                  (store.canBrowse || store.profile.admin) &&
+                  store.profile.allows(site.id) &&
+                  store.sourceEnabled(site.id) &&
+                  (requested.isEmpty || requested.contains(site.id)))
+                site.id,
+          ];
+    if (store != null && sources.isEmpty) return const [];
+    final data = await _call({
+      'action': 'checkSourceHealth',
+      'sourceIds': sources,
+    });
+    return [
+      for (final item in (data['items'] as List? ?? []).whereType<Map>())
+        SourceHealth.fromJson(item),
+    ];
+  }
+
   @override
   Future<void> cancelPlayback() async {
     await _call({'action': 'cancelPlayback', 'sequence': ++_playbackSequence});

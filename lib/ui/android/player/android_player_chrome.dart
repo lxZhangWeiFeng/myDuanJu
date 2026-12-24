@@ -321,6 +321,20 @@ class AndroidPlayerAction extends StatelessWidget {
   }
 }
 
+class AndroidPlayerRouteAction extends StatelessWidget {
+  const AndroidPlayerRouteAction({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => AndroidPlayerAction(
+    icon: Icons.swap_horiz_rounded,
+    label: tr('线路与换源'),
+    glass: false,
+    onPressed: onPressed,
+  );
+}
+
 class AndroidPlayerFollowAction extends StatelessWidget {
   const AndroidPlayerFollowAction({
     super.key,

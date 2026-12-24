@@ -114,6 +114,17 @@ void main() {
     }
   });
 
+  test('aggregate comparison and route switching messages are translated', () {
+    applyLanguage('en');
+    expect(tr('{0} 源 · 最高 {1} 集', [3, 24]), '3 sources · Up to 24 episodes');
+    expect(
+      tr('目标站源没有第 {0} 集，已切到第 {1} 集', [8, 7]),
+      'Episode 8 is unavailable on this source. Switched to episode 7.',
+    );
+    expect(tr('站源测速排行'), 'Source speed ranking');
+    expect(tr('搜索更多站源'), 'Search more sources');
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

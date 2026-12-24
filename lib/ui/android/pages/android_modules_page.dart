@@ -7,6 +7,8 @@ extension _AndroidModulePresentation on _ModulesPageState {
     busy: _busy,
     scrollKey: _activeTab,
     actions: [
+      if (_activeTab == _ModulesTab.installed)
+        SourceHealthButton(ids: _healthIds, iconOnly: true),
       if (_activeTab == _ModulesTab.online) ...[
         CineRoundAction(
           icon: Icons.rss_feed_rounded,
@@ -357,6 +359,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
                     runSpacing: 4,
                     children: [
                       CineBadge(label: version),
+                      if (enabled) SourceHealthBadge(id: module.id),
                       if (group.isNotEmpty) CineBadge(label: group),
                       if (module.adult)
                         CineBadge(

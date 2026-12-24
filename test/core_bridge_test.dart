@@ -65,6 +65,51 @@ Matcher _failure(Object message) => throwsA(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'health checks send only enabled permitted IDs and parse native results',
+    () async {
+      installSourceFixture();
+      final previous = SourceSite.allValues;
+      addTearDown(() => SourceSite.install(previous));
+      SourceSite.install([
+        const SourceSite('hongguo', '红果', ''),
+        const SourceSite('disabled', '停用', ''),
+      ]);
+      final store = await openStore();
+      await store.setSourceEnabled('disabled', false);
+      final requests = <Map>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          requests.add(jsonDecode(body) as Map);
+          return {
+            'ok': true,
+            'data': {
+              'items': [
+                {
+                  'id': 'hongguo',
+                  'status': 'healthy',
+                  'latencyMs': 48,
+                  'checkedAt': 1700000000000,
+                },
+              ],
+            },
+          };
+        },
+      )..access = store;
+      final results = await repository.checkSourceHealth([
+        'hongguo',
+        'disabled',
+        'unknown',
+      ]);
+      expect(requests.single['action'], 'checkSourceHealth');
+      expect(requests.single['sourceIds'], ['hongguo']);
+      expect(results.single.latencyMs, 48);
+      expect(results.single.checkedAt.millisecondsSinceEpoch, 1700000000000);
+      expect(await repository.checkSourceHealth(['disabled']), isEmpty);
+      expect(requests, hasLength(1));
+    },
+  );
+
   test('native worker pool caps active workers and queues requests', () async {
     var spawned = 0;
     var active = 0;

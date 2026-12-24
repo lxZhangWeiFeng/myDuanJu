@@ -12,6 +12,7 @@ import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import '../widgets/source_health_badge.dart';
 
 final _moduleMenuStyle = IconButton.styleFrom(
   minimumSize: const Size.square(48),
@@ -98,6 +99,7 @@ class InstalledModuleCard extends StatelessWidget {
                                   ? tr('未标注')
                                   : tr('v{0}', [module.version]),
                             ),
+                            if (enabled) SourceHealthBadge(id: module.id),
                             if (group.isNotEmpty) ModuleBadge(label: group),
                             if (module.adult)
                               ModuleBadge(

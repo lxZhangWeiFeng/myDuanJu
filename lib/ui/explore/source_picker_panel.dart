@@ -15,6 +15,7 @@ import '../modules/module_uninstall.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/search_field.dart';
+import '../widgets/source_health_badge.dart';
 import 'source_quick_sheet.dart';
 
 class SourcePickerPanel extends StatefulWidget {
@@ -303,6 +304,11 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
       ],
     );
     final actions = [
+      if (!_organizing)
+        SourceHealthButton(
+          ids: widget.store.sources.map((site) => site.id).toList(),
+          iconOnly: true,
+        ),
       if (_canManage)
         FocusRing(
           radius: 999,
@@ -467,6 +473,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
     if (isAndroidUi(context)) {
       return AndroidSourcePicker(
         sources: filtered,
+        healthIds: sources.map((site) => site.id).toList(),
         current: widget.store.source,
         selected: _selected,
         pinned: widget.store.pinnedSources,
@@ -750,6 +757,8 @@ class _SourceCellState extends State<_SourceCell> {
                           ),
                         ),
                       ),
+                      if (!widget.organizing)
+                        SourceHealthBadge(id: widget.source.id, compact: true),
                     ],
                   ),
                 ),

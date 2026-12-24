@@ -19,6 +19,89 @@ Drama item(String source, [String id = 'a', String description = '']) => Drama(
 Future<void> tick() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test('normalizes width, punctuation, and trailing title decorations', () {
+    expect(normalizeDramaTitle('　ＡＢＣ·归来！（１０８０Ｐ）国语 完整版　'), 'abc归来');
+    expect(normalizeDramaTitle('归来 HD 1080P'), '归来');
+    expect(normalizeDramaTitle('The HD Club 2'), 'thehdclub2');
+    expect(normalizeDramaTitle('归来：第二季'), isNot(normalizeDramaTitle('归来')));
+  });
+
+  test(
+    'groups titles, retains one candidate per source, and ranks by episodes then completion',
+    () {
+      Drama candidate(
+        String source,
+        String id,
+        int episodes, [
+        String status = '',
+        String title = '归来',
+      ]) => Drama(
+        id: '$source:$id',
+        source: source,
+        title: title,
+        episodes: episodes,
+        releaseStatus: status,
+      );
+      final grouped = groupAggregateDramas(
+        [
+          candidate('current', 'short', 12),
+          candidate('current', 'long', 48, 'ongoing', '归来 HD'),
+          candidate('other', 'complete', 48, 'finished', '归来（完整版）'),
+          candidate('adult', 'slower', 48, 'finished'),
+          candidate('other', 'unrelated', 55, '', '归来第二季'),
+        ],
+        pinned: {'current', 'adult'},
+        compareHealth: (a, b) =>
+            (a == 'other' ? 0 : 1).compareTo(b == 'other' ? 0 : 1),
+      );
+      expect(grouped, hasLength(2));
+      final group = grouped.first;
+      expect(group.sourceCount, 3);
+      expect(group.maxEpisodes, 48);
+      expect(group.bestDrama.id, 'other:complete');
+      expect(group.candidates.map((d) => d.id), [
+        'other:complete',
+        'adult:slower',
+        'current:long',
+      ]);
+    },
+  );
+
+  test(
+    'pagination keeps prior matches, visits only open sources, and retries the failed page',
+    () async {
+      final snapshots = <AggregateSearchProgress>[];
+      final requested = <(String, int)>[];
+      var failPage = true;
+      final search = AggregateSearch(
+        load: (site, _, _) async =>
+            CatalogPage([item(site.id)], hasMore: site.id == current.id),
+        loadPage: (site, _, page, _) async {
+          requested.add((site.id, page));
+          if (page == 2 && failPage) throw StateError('temporary');
+          return CatalogPage([
+            item(site.id, 'a', '更新'),
+            item(site.id, 'p$page'),
+          ], hasMore: page == 2);
+        },
+      );
+      await search.start('剧', [current, other], onProgress: snapshots.add);
+      expect(snapshots.last.hasMore, isTrue);
+      await search.loadMore();
+      expect(snapshots.last.failedSources, 1);
+      expect(snapshots.last.totalResults, 2);
+      failPage = false;
+      await search.retryFailed();
+      expect(snapshots.last.resultsFor(current.id).first.description, '更新');
+      expect(snapshots.last.totalResults, 3);
+      await search.loadMore();
+      expect(requested, [('current', 2), ('current', 2), ('current', 3)]);
+      expect(snapshots.last.totalResults, 4);
+      expect(snapshots.last.hasMore, isFalse);
+      expect(snapshots.any((progress) => progress.loadingMore), isTrue);
+    },
+  );
+
   test(
     'protects regular scopes and intersects pins with authorized sources',
     () {

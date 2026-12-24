@@ -271,6 +271,10 @@ func (engine *nativeEngine) attachLocalPlayback(ctx context.Context, plan native
 }
 
 func (engine *nativeEngine) nativeNextPlayback(ctx context.Context, session string) (nativePlan, error) {
+	return engine.nativePlaybackRoute(ctx, session, -1)
+}
+
+func (engine *nativeEngine) nativePlaybackRoute(ctx context.Context, session string, index int) (nativePlan, error) {
 	engine.mu.Lock()
 	choice, exists := engine.playbacks[session]
 	engine.mu.Unlock()
@@ -281,14 +285,23 @@ func (engine *nativeEngine) nativeNextPlayback(ctx context.Context, session stri
 		if current, ok := engine.downloader.provider(choice.source); !ok || current != play.owner {
 			return nativePlan{}, errors.New("站源模块已更换，请重新解析播放")
 		}
-		media, err := play.resolve(ctx, play.index+1)
+		var media ProviderMedia
+		var err error
+		if index < 0 {
+			media, err = play.resolve(ctx, play.index+1)
+		} else {
+			media, err = play.resolveRange(ctx, index, index+1)
+		}
 		if err != nil {
 			return nativePlan{}, err
 		}
 		choice.media = []ProviderMedia{media}
 		return engine.nativeOpenPlayback(ctx, choice)
 	}
-	choice.index++
+	if index < 0 {
+		index = choice.index + 1
+	}
+	choice.index = index
 	return engine.nativeOpenPlayback(ctx, choice)
 }
 

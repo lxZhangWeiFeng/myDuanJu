@@ -27,6 +27,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+import 'aggregate_results.dart';
 
 Future<void> showSearchDramaActions(
   BuildContext context,
@@ -94,9 +95,23 @@ class _SearchPageState extends State<SearchPage> {
       _repository,
       site,
     ).search(query, scope: _searchScope, timeout: timeout),
+    loadPage: (site, query, page, timeout) => SourceCatalog(
+      _repository,
+      site,
+    ).search(query, page: page, scope: _searchScope, timeout: timeout),
   );
   AggregateSearchProgress? _aggregateProgress;
   String _resultSource = '';
+  bool _grouped = true;
+
+  void _selectPresentation(bool grouped) => setState(() => _grouped = grouped);
+
+  List<AggregateDramaGroup> _groups(AggregateSearchProgress progress) =>
+      groupAggregateDramas(
+        progress.resultsFor(''),
+        pinned: widget.store.pinnedSources,
+        compareHealth: _repository.sourceHealth.compare,
+      );
   DramaFeed? _results;
   String _submitted = '';
   List<String> _suggestions = const [];
@@ -519,6 +534,11 @@ class _SearchPageState extends State<SearchPage> {
     results: _results,
     aggregate: _aggregateProgress,
     resultSource: _resultSource,
+    grouped: _grouped,
+    onPresentation: _selectPresentation,
+    groupsFor: _groups,
+    health: _repository.sourceHealth,
+    onLoadMore: _aggregate.loadMore,
     onScope: _selectScope,
     onChanged: _changed,
     onSubmit: _submit,
@@ -744,7 +764,7 @@ class _SearchPageState extends State<SearchPage> {
   ) {
     final inset = _resultInset(context);
     final television = AppScope.of(context).television;
-    final items = progress.resultsFor(_resultSource);
+    final items = progress.resultsFor(_grouped ? '' : _resultSource);
     final sources = progress.matches.keys.toList();
     final caption = progress.complete
         ? tr('在 {0} 个站源中找到 {1} 个结果', [sources.length, progress.totalResults])
@@ -760,6 +780,7 @@ class _SearchPageState extends State<SearchPage> {
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
       listenable: Listenable.merge([
+        _repository.sourceHealth,
         widget.store.appearanceListenable,
         widget.store.sessionListenable,
         widget.store.historyListenable,
@@ -767,94 +788,122 @@ class _SearchPageState extends State<SearchPage> {
         widget.store.preferencesListenable,
       ]),
       builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) => CustomScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
-              sliver: SliverToBoxAdapter(
-                child: Semantics(
-                  liveRegion: progress.complete,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
-                    children: [
-                      Text(caption, style: theme.textTheme.titleSmall),
-                      if (!progress.complete)
-                        LinearProgressIndicator(
-                          value:
-                              progress.searchedSources / progress.totalSources,
+        builder: (context, constraints) => AggregatePaging(
+          progress: progress,
+          loadMore: _aggregate.loadMore,
+          child: CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Semantics(
+                    liveRegion: progress.complete,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(caption, style: theme.textTheme.titleSmall),
+                        AggregatePresentationToggle(
+                          grouped: _grouped,
+                          onChanged: _selectPresentation,
                         ),
-                      if (failed > 0 || _protectsAdult)
-                        DefaultTextStyle.merge(
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurfaceVariant,
+                        if (!progress.complete)
+                          LinearProgressIndicator(
+                            value:
+                                progress.searchedSources /
+                                progress.totalSources,
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (failed > 0)
-                                Text(tr('{0} 个站源未能完成搜索', [failed])),
-                              if (_protectsAdult) Text(tr('当前仅搜索非限制级站源')),
-                            ],
+                        if (failed > 0 || _protectsAdult)
+                          DefaultTextStyle.merge(
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (failed > 0)
+                                  Text(tr('{0} 个站源未能完成搜索', [failed])),
+                                if (_protectsAdult) Text(tr('当前仅搜索非限制级站源')),
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (sources.length > 1)
-              SliverToBoxAdapter(
-                child: FilterPills<String>(
-                  groupLabel: tr('按结果站源筛选'),
-                  padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
-                  values: ['', ...sources],
-                  selected: _resultSource,
-                  labelOf: (id) =>
-                      id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
-                  onSelect: (id) => setState(() => _resultSource = id),
+              if (!_grouped && sources.length > 1)
+                SliverToBoxAdapter(
+                  child: FilterPills<String>(
+                    groupLabel: tr('按结果站源筛选'),
+                    padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                    values: ['', ...sources],
+                    selected: _resultSource,
+                    labelOf: (id) =>
+                        id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
+                    onSelect: (id) => setState(() => _resultSource = id),
+                  ),
                 ),
-              ),
-            if (items.isNotEmpty)
+              if (items.isNotEmpty && _grouped)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: AggregateGroupSliver(
+                    groups: _groups(progress),
+                    onOpen: _open,
+                  ),
+                )
+              else if (items.isNotEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
+                  sliver: DramaSliverGrid(
+                    width: constraints.maxWidth - inset * 2,
+                    phoneLayout: widget.store.phoneListLayout,
+                    items: items,
+                    sourceTagOf: (drama) => SourceSite.byId(drama.source).name,
+                    watchedOf: (drama) =>
+                        widget.store.watched(drama.id) != null,
+                    exploreBlur: true,
+                    autofocus: television,
+                    onOpen: _open,
+                    onMore: (drama) =>
+                        showSearchDramaActions(context, widget.store, drama),
+                  ),
+                )
+              else if (!progress.complete)
+                SliverFillRemaining(
+                  child: DramaGridSkeleton(
+                    padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+                    phoneLayout: widget.store.phoneListLayout,
+                  ),
+                )
+              else
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: StatusView(
+                    title: failed == progress.totalSources
+                        ? tr('搜索失败')
+                        : tr('没有找到「{0}」', [_submitted]),
+                    message: failed == 0 ? tr('换个关键词试试') : null,
+                    icon: failed == progress.totalSources
+                        ? Icons.cloud_off_rounded
+                        : Icons.search_off_rounded,
+                    action: failed == 0 ? null : tr('重试'),
+                    onAction: failed == 0 ? null : _aggregate.retryFailed,
+                  ),
+                ),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, 4, inset, bottomPad),
-                sliver: DramaSliverGrid(
-                  width: constraints.maxWidth - inset * 2,
-                  phoneLayout: widget.store.phoneListLayout,
-                  items: items,
-                  sourceTagOf: (drama) => SourceSite.byId(drama.source).name,
-                  watchedOf: (drama) => widget.store.watched(drama.id) != null,
-                  exploreBlur: true,
-                  autofocus: television,
-                  onOpen: _open,
-                  onMore: (drama) =>
-                      showSearchDramaActions(context, widget.store, drama),
-                ),
-              )
-            else if (!progress.complete)
-              SliverFillRemaining(
-                child: DramaGridSkeleton(
-                  padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
-                  phoneLayout: widget.store.phoneListLayout,
-                ),
-              )
-            else
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: StatusView(
-                  title: failed == progress.totalSources
-                      ? tr('搜索失败')
-                      : tr('没有找到「{0}」', [_submitted]),
-                  message: failed == 0 ? tr('换个关键词试试') : null,
-                  icon: failed == progress.totalSources
-                      ? Icons.cloud_off_rounded
-                      : Icons.search_off_rounded,
-                  action: failed == 0 ? null : tr('重试'),
-                  onAction: failed == 0 ? null : () => _startSearch(_submitted),
+                padding: EdgeInsets.only(bottom: bottomPad),
+                sliver: SliverToBoxAdapter(
+                  child: AggregateMoreButton(
+                    progress: progress,
+                    loadMore: _aggregate.loadMore,
+                    retry: _aggregate.retryFailed,
+                  ),
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );

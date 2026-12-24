@@ -4,6 +4,7 @@ import '../../../app_language.dart';
 import '../../../models.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
+import '../../widgets/source_health_badge.dart';
 import '../components/cine_browse.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_pressable.dart';
@@ -14,6 +15,7 @@ class AndroidSourcePicker extends StatelessWidget {
   const AndroidSourcePicker({
     super.key,
     required this.sources,
+    required this.healthIds,
     required this.current,
     required this.selected,
     required this.pinned,
@@ -32,6 +34,7 @@ class AndroidSourcePicker extends StatelessWidget {
   });
 
   final List<SourceSite> sources;
+  final List<String> healthIds;
   final String current;
   final Set<String> selected;
   final Set<String> pinned;
@@ -122,6 +125,8 @@ class AndroidSourcePicker extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!organizing)
+                SourceHealthButton(ids: healthIds, iconOnly: true),
               CineRoundAction(
                 icon: Icons.close_rounded,
                 label: tr('关闭面板'),
@@ -315,6 +320,7 @@ class _SourceChip extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (checked == null) SourceHealthBadge(id: site.id, compact: true),
             if (site.adult)
               Icon(Icons.lock_outline_rounded, size: 12, color: colors.error),
           ],
