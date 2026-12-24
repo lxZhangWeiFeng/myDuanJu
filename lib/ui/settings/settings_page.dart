@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
-import '../../app_update.dart';
+import '../../app_build.dart';
 import '../../local_store.dart';
 import '../../playback_preferences.dart';
 import '../../resource_settings_editor.dart';
@@ -327,7 +327,15 @@ class _SettingsPageState extends State<SettingsPage> {
     return Scaffold(
       appBar: AppBar(title: Text(tr('设置'))),
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
+        listenable: Listenable.merge([
+          widget.store.appearanceListenable,
+          widget.store.sessionListenable,
+          widget.store.sourceListenable,
+          widget.store.layoutListenable,
+          widget.store.historyListenable,
+          widget.store.preferencesListenable,
+          ?scope.webDavSync,
+        ]),
         builder: (context, _) => ListView.separated(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
           itemCount: sections.length,

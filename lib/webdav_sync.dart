@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import 'app_language.dart';
+import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_store.dart';
+import 'resource_settings.dart';
 import 'webdav_client.dart';
 import 'webdav_sync_data.dart';
 
@@ -34,22 +37,25 @@ class WebDavSyncResult {
 class WebDavSyncController extends ChangeNotifier {
   WebDavSyncController(
     this.store, {
+    AppRepository? repository,
     WebDavClient Function(WebDavConfig config)? clientFactory,
     DateTime Function()? clock,
     this.startDelay = const Duration(seconds: 2),
     this.debounceDelay = const Duration(seconds: 8),
     this.resumeCooldown = const Duration(seconds: 60),
-  }) : _clientFactory = clientFactory ?? WebDavClient.new,
+  }) : _repository = repository,
+       _clientFactory = clientFactory,
        _clock = clock ?? DateTime.now,
        _knownEpoch = store.profileEpoch {
-    _loadConfig();
-    store.addListener(_onStoreChanged);
+    _configReady = _loadConfig();
+    store.sessionListenable.addListener(_onStoreChanged);
     store.addSyncListener(_onSyncDataChanged);
     if (_canAutoSync) _schedule(startDelay);
   }
 
   final LocalStore store;
-  final WebDavClient Function(WebDavConfig config) _clientFactory;
+  final AppRepository? _repository;
+  final WebDavClient Function(WebDavConfig config)? _clientFactory;
   final DateTime Function() _clock;
   final Duration startDelay;
   final Duration debounceDelay;
@@ -67,6 +73,8 @@ class WebDavSyncController extends ChangeNotifier {
   String? _etagProfile;
   Timer? _timer;
   Future<void>? _active;
+  late final Future<void> _configReady;
+  ResourceSettings? _networkSettings;
 
   WebDavConfig get config => _config;
   DateTime? get lastSyncAt => _lastSyncAt;
@@ -76,23 +84,59 @@ class WebDavSyncController extends ChangeNotifier {
   bool get _canAutoSync =>
       !_disposed && !store.locked && _config.configured && _config.autoSync;
 
-  void _loadConfig() {
+  Future<void> _loadConfig() async {
     final raw = store.preferences.getString(_configKey);
+    var loaded = const WebDavConfig();
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
-          _config = WebDavConfig.fromJson(Map<String, dynamic>.from(decoded));
+          loaded = WebDavConfig.fromJson(Map<String, dynamic>.from(decoded));
         }
       } catch (_) {
-        _config = const WebDavConfig();
+        loaded = const WebDavConfig();
       }
     }
+    if (_repository != null) {
+      try {
+        if (loaded.password.isNotEmpty) {
+          await _repository.saveWebDavCredential(loaded.password);
+          loaded = loaded.copyWith(password: '');
+          await store.preferences.setString(
+            _configKey,
+            jsonEncode(loaded.toJson()),
+          );
+        }
+        final credential = await _repository.loadWebDavCredential();
+        if (loaded.password.isEmpty && credential.isNotEmpty) {
+          loaded = loaded.copyWith(password: credential);
+        }
+      } catch (_) {}
+    }
+    _config = loaded;
     final lastMs = store.preferences.getInt(_lastSyncKey);
     if (lastMs != null && lastMs > 0) {
       _lastSyncAt = DateTime.fromMillisecondsSinceEpoch(lastMs);
     }
+    if (_canAutoSync) _schedule(startDelay);
+    _notify();
   }
+
+  Future<void> _refreshNetworkSettings() async {
+    final repository = _repository;
+    if (repository == null) return;
+    try {
+      _networkSettings = await repository.resourceSettings();
+    } catch (_) {}
+  }
+
+  WebDavClient _client(WebDavConfig config) =>
+      _clientFactory?.call(config) ??
+      WebDavClient(
+        config,
+        proxyMode: _networkSettings?.proxyMode ?? 'auto',
+        proxyUrl: _networkSettings?.proxyUrl ?? '',
+      );
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -144,20 +188,35 @@ class WebDavSyncController extends ChangeNotifier {
   }
 
   Future<void> testConnection(WebDavConfig candidate) async {
+    await _configReady;
     candidate.validate();
-    await _clientFactory(candidate).testConnection();
+    await _refreshNetworkSettings();
+    await _client(candidate).testConnection();
   }
+
+  Future<void> _saveStoredConfig(WebDavConfig config) =>
+      store.preferences.setString(
+        _configKey,
+        jsonEncode(
+          (_repository == null ? config : config.copyWith(password: ''))
+              .toJson(),
+        ),
+      );
 
   Future<void> saveConfig(WebDavConfig next) async {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
+    await _configReady;
     next.validate();
     final cleaned = next.copyWith(
       url: next.url.trim(),
       directory: next.directory.trim(),
     );
-    await store.preferences.setString(_configKey, jsonEncode(cleaned.toJson()));
+    if (_repository != null) {
+      await _repository.saveWebDavCredential(cleaned.password);
+    }
+    await _saveStoredConfig(cleaned);
     _config = cleaned;
     _etag = null;
     _etagProfile = null;
@@ -171,8 +230,9 @@ class WebDavSyncController extends ChangeNotifier {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
+    await _configReady;
     final next = _config.copyWith(autoSync: enabled);
-    await store.preferences.setString(_configKey, jsonEncode(next.toJson()));
+    await _saveStoredConfig(next);
     _config = next;
     _timer?.cancel();
     _timer = null;
@@ -184,8 +244,10 @@ class WebDavSyncController extends ChangeNotifier {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
+    await _configReady;
     _timer?.cancel();
     _timer = null;
+    await _repository?.saveWebDavCredential('');
     await store.preferences.remove(_configKey);
     await store.preferences.remove(_lastSyncKey);
     _config = const WebDavConfig();
@@ -197,16 +259,25 @@ class WebDavSyncController extends ChangeNotifier {
     _notify();
   }
 
-  Future<WebDavSyncResult> syncNow() => _runExclusive(() => _sync(manual: true));
+  Future<WebDavSyncResult> syncNow() =>
+      _runExclusive(() => _sync(manual: true));
 
   Future<void> pushOverwrite() => _runExclusive(() async {
+    await _configReady;
+    await _refreshNetworkSettings();
     _requireReady();
     final config = _config;
     final profileId = store.profile.id;
     final fileName = _fileName(profileId);
     final startSeq = _localMutationSeq;
     final snapshot = await store.exportSyncSnapshot();
-    final etag = await _clientFactory(config).upload(fileName, snapshot.encode());
+    final client = _client(config);
+    final remote = await client.download(fileName);
+    final etag = await client.upload(
+      fileName,
+      snapshot.encode(),
+      ifMatch: remote.notFound ? null : remote.etag,
+    );
     _etag = etag;
     _etagProfile = profileId;
     if (_localMutationSeq == startSeq) _dirty = false;
@@ -215,12 +286,14 @@ class WebDavSyncController extends ChangeNotifier {
   });
 
   Future<void> pullOverwrite() => _runExclusive(() async {
+    await _configReady;
+    await _refreshNetworkSettings();
     _requireReady();
     final config = _config;
     final epoch = store.profileEpoch;
     final profileId = store.profile.id;
     final fileName = _fileName(profileId);
-    final downloaded = await _clientFactory(config).download(fileName);
+    final downloaded = await _client(config).download(fileName);
     if (downloaded.notFound || downloaded.content == null) {
       throw WebDavException(tr('云端暂无当前用户的同步记录'));
     }
@@ -275,61 +348,83 @@ class WebDavSyncController extends ChangeNotifier {
   }
 
   Future<WebDavSyncResult> _sync({required bool manual}) async {
+    await _configReady;
+    await _refreshNetworkSettings();
     _requireReady();
     final config = _config;
     final epoch = store.profileEpoch;
     final profileId = store.profile.id;
     final fileName = _fileName(profileId);
-    final client = _clientFactory(config);
+    final client = _client(config);
     final startSeq = _localMutationSeq;
+    var downloadedAny = false;
+    var uploadedAny = false;
 
-    final canConditional =
-        !manual && !_dirty && _etag != null && _etagProfile == profileId;
-    final remoteResult = await client.download(
-      fileName,
-      ifNoneMatch: canConditional ? _etag : null,
-    );
-    if (remoteResult.notModified) {
-      _etag = remoteResult.etag ?? _etag;
-      _etagProfile = profileId;
-      await _recordSuccess();
-      return const WebDavSyncResult(skipped: true);
-    }
+    for (var attempt = 0; attempt <= 2; attempt++) {
+      final canConditional =
+          attempt == 0 &&
+          !manual &&
+          !_dirty &&
+          _etag != null &&
+          _etagProfile == profileId;
+      final remoteResult = await client.download(
+        fileName,
+        ifNoneMatch: canConditional ? _etag : null,
+      );
+      if (remoteResult.notModified) {
+        _etag = remoteResult.etag ?? _etag;
+        _etagProfile = profileId;
+        await _recordSuccess();
+        return const WebDavSyncResult(skipped: true);
+      }
 
-    final local = await store.exportSyncSnapshot();
-    if (store.locked || store.profileEpoch != epoch) {
-      return const WebDavSyncResult(skipped: true);
-    }
-    final remote = remoteResult.notFound
-        ? SyncSnapshot.empty()
-        : SyncSnapshot.decode(remoteResult.content!);
-    final merged = mergeSyncSnapshots(local, remote, now: _clock());
-
-    var downloaded = false;
-    var uploaded = false;
-    if (merged.localChanged) {
-      final applied = await store.applySyncSnapshot(merged.merged, epoch: epoch);
-      if (!applied) return const WebDavSyncResult(skipped: true);
-      downloaded = true;
-    }
-    if (remoteResult.notFound || merged.remoteChanged) {
-      final newEtag = await client.upload(fileName, merged.merged.encode());
-      _etag = newEtag;
-      _etagProfile = profileId;
-      uploaded = true;
-    } else {
-      _etag = remoteResult.etag;
-      _etagProfile = profileId;
+      final local = await store.exportSyncSnapshot();
+      if (store.locked || store.profileEpoch != epoch) {
+        return const WebDavSyncResult(skipped: true);
+      }
+      final remote = remoteResult.notFound
+          ? SyncSnapshot.empty()
+          : SyncSnapshot.decode(remoteResult.content!);
+      final merged = mergeSyncSnapshots(local, remote, now: _clock());
+      if (merged.localChanged) {
+        final applied = await store.applySyncSnapshot(
+          merged.merged,
+          epoch: epoch,
+        );
+        if (!applied) return const WebDavSyncResult(skipped: true);
+        downloadedAny = true;
+      }
+      if (remoteResult.notFound || merged.remoteChanged) {
+        try {
+          _etag = await client.upload(
+            fileName,
+            merged.merged.encode(),
+            ifMatch: remoteResult.notFound ? null : remoteResult.etag,
+          );
+          _etagProfile = profileId;
+          uploadedAny = true;
+        } on WebDavException catch (failure) {
+          if (failure.statusCode == HttpStatus.preconditionFailed &&
+              attempt < 2) {
+            continue;
+          }
+          rethrow;
+        }
+      } else {
+        _etag = remoteResult.etag;
+        _etagProfile = profileId;
+      }
+      break;
     }
 
     if (_localMutationSeq == startSeq) _dirty = false;
     await _recordSuccess();
-    if (downloaded || uploaded) {
+    if (downloadedAny || uploadedAny) {
       DiaryService.add(
-        '[WebDAV] 同步完成（$fileName，拉取：$downloaded，上传：$uploaded）',
+        '[WebDAV] 同步完成（$fileName，拉取：$downloadedAny，上传：$uploadedAny）',
       );
     }
-    return WebDavSyncResult(downloaded: downloaded, uploaded: uploaded);
+    return WebDavSyncResult(downloaded: downloadedAny, uploaded: uploadedAny);
   }
 
   Future<void> _recordSuccess() async {
@@ -345,7 +440,7 @@ class WebDavSyncController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
-    store.removeListener(_onStoreChanged);
+    store.sessionListenable.removeListener(_onStoreChanged);
     store.removeSyncListener(_onSyncDataChanged);
     super.dispose();
   }

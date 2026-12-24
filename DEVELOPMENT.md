@@ -113,7 +113,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - Python 条目写 `"runtime":"python"`，可用 `scriptUrl` 指向 UTF-8 脚本，或用 `packageUrl` 指向含 `main.py` 的 ZIP。`sha256`（选填）校验对应脚本或 ZIP，安装时重新生成清单，沿用本地导入的静态检查、共享运行环境和公网端点限制。
 - 订阅资源有 SHA-256 且存在多个候选地址时，首选地址 800 毫秒未返回成功响应头可加发一路请求，按摘要校验后选用。无摘要时保留原顺序。批量安装最多同时准备两项，按选择顺序逐项写入；低功耗时串行准备。
 - 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。私有 Android / Windows 自测工作流也默认内置红果；需要在私有仓库配置对此模块仓库有读取权限的同名 Secret。仅测试外观时，可以手动运行工作流并关闭 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。
-- 内置模块云更新：应用启动后在后台静默检查内置模块的云更新（`native/core/module_cloud_update.go`，不受「启动时检查更新」开关影响，用户主动卸载的不装回）。地址在编译期由环境变量 `MODULE_UPDATE_URL`（逗号分隔，未设时回退 `UPDATE_SERVER_URL`，即先走日本 VPS 反代再切 Cloudflare Worker）和签名公钥 `MODULE_UPDATE_PUBLIC_KEY`（Base64 编码的 32 字节 Ed25519 公钥）经 `scripts/app_build.py` 注入 Go。客户端请求 `GET /v1/modules/<id>/latest.json`（带请求头 `X-App-Client: guoapp`）按支持的 `api` 槽位从高到低匹配，远端版本更高时下载 zip 并核对 SHA-256、Ed25519 签名与包内 `api` 槽位一致性，校验通过后原子热替换并保留模块状态。Worker（`worker/`）提供同构的 `GET` 分发与带 `Authorization: Bearer <MODULE_PUBLISH_TOKEN>` 的 `PUT` 上传接口，包体存于 D1 表 `module_packages`。
+- 内置模块由安装包版本更新，不再从独立云端接口热更新；用户可通过在线订阅源检查已安装站源模块更新。
 - 清单：`id`（小写字母、数字、`_`、`-`，最长 32 个字符，须与文件夹同名）、`name`、`version`、`description`、`runtime`（只支持 `js`）、`api`（支持 `1` 或 `2`）、`adult`（必填，是否限制级内容，`true` 或 `false`）、`hosts`（允许请求的静态域名，`*.example.com` 匹配子域名）、`dynamicHosts`（可选，需 `api: 2`，支持 `discovered` 导航页背书模式与 `script` 脚本注册模式：`mode`、`sources`（`discovered` 必填，支持域名、`*.suffix` 或精确 `https://` URL 前缀，且须已被 `hosts` 覆盖）、`max`（默认 `4`，上限 `8`）、`httpsOnly`（默认 `true`）、`includeSubdomains`（默认 `false`））、`capabilities`（可选能力，见下表）、`rankings`（榜单列表，每项 `id`、`name`、`description`）。`mediaAuthPaths`（声明 `mediaAuth` 时必填，见下表）。其余可选字段对应站源描述：`allowEmptyCatalog`、`group`、`groupName`、`entryName`、`skipVipPrompt`、`aliases`、`hostSuffixes`、`baseUrl`、`noHostRotation`、`keepDetailEpisodes`、`continuousFeed`、`browserFingerprint`。
 - 入口：`main.js` 是 CommonJS，用 `module.exports` 导出 `categories(force)`、`catalogPage(page, category)`、`detail(sourceId)`、`resolveMedia(task)`，以及可选的 `validCategory(category)`。`categories` 只取到部分分类时返回 `{ items, incomplete: true }`，应用稍后会重取；`catalogPage` 和 `search` 返回 `{ items, hasMore, warning }`，有剧集又有 `warning` 时作为提示显示。函数必须同步返回，不能是异步函数。需要用户登录时抛出带 `loginRequired = true` 属性的 `Error`。
 - 分集：`detail` 返回的分集可带 `mediaType: "audio"` 标明是音频，播放时显示封面并隐藏画面比例；未声明时，文件只有音轨也按音频处理。多数分集的 `title` 不是「第 N 集」这类序号时，选集改为单列显示标题。
@@ -175,23 +175,10 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 
 Android 签名只用仓库 Secrets：`SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`，另需仓库变量 `SIGNING_CERT_SHA256`（证书 SHA-256，冒号和大小写不限），缺任意一项都会失败。CI 通过环境变量把签名传给 Gradle；本机读 `android/key.properties`（不入库）。
 
-包名默认为 `com.todayHappy.app`，可用环境变量 `PACKAGE_NAME` 覆盖（正式发布 CI 取同名仓库变量，私有自测 CI 使用默认包名）。应用显示名为 WYKDJ；安装包前缀、Windows 可执行文件和使用统计的构建标识仍为 `guoapp`。新包名使用独立的应用数据目录，不会自动迁移原版的数据。
+包名默认为 `com.todayHappy.app`，可用环境变量 `PACKAGE_NAME` 覆盖（正式发布 CI 取同名仓库变量，私有自测 CI 使用默认包名）。应用显示名为 WYKDJ；安装包前缀和 Windows 可执行文件仍为 `guoapp`。新包名使用独立的应用数据目录，不会自动迁移原版的数据。
 
 Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，ProductName 为包名，`path_provider` 据此拼出应用支持目录。删除不影响使用的缓存（`covers-v1/`、`catalogs.json`、`rankings.json`）放在 `getApplicationCacheDirectory()` 给出的目录，Windows 为 `%LOCALAPPDATA%\<包名>`，便携版为 `userdata\cache`；初始化时由 `moveLegacyNativeCache` 把数据目录里的旧缓存搬过去，新增缓存文件要写进 `cacheDirectory` 并加到这份清单。站源的 `CatalogState`（红果设备、辅助设备和列表游标）不算缓存，存在数据目录的 `provider-states.json`，旧版写在 `catalogs.json` 里的会在首次启动时迁出。旧版数据在 `%APPDATA%\真果鉴\真果鉴`，`lib/windows_data_migration.dart` 在启动最早阶段检查：新目录为空且旧目录存在时整个改名移入；新目录已有内容或移动失败都不处理，失败写入日志。Android TV 横幅 `tv_banner.png` 只有图标不带文字，改名不用重新生成。
 
-关于页的重建版 GitHub、Telegram 交流群组和更新频道链接分别取环境变量 `PROJECT_URL`、`TELEGRAM_GROUP_URL`、`TELEGRAM_CHANNEL_URL`（CI 取同名仓库变量），由 `scripts/app_build.py` 作为 `--dart-define` 传给 Flutter；没设的链接在关于页不显示，直接 `flutter run` 时需自行加 `--dart-define`。`PROJECT_URL` 同时注入 Go 的 `nativeProjectURL`，检查更新只接受 `{PROJECT_URL}/releases/` 开头的发布页，没设时启动不提示更新，手动检查更新会提示没有配置。
-
-## 检查更新与使用统计
-
-接收端是 Cloudflare Worker `guoapp-update`（`worker/`，D1 数据库 `guoapp-stats`），地址在编译期由环境变量 `UPDATE_SERVER_URL` 经 `scripts/app_build.py` 注入 Go（CI 取仓库变量 `UPDATE_SERVER_URL`），没设时检查更新和使用统计都不发请求，fork 和本地构建默认不会连到这里。变量可填逗号分隔的多个地址，Go 按顺序尝试，前一个连不上或返回错误时换下一个；CI 里先填国内可直连的中转服务器，再填 Worker。Go 核心（`native/core/app_update.go`）的 `checkUpdate` 请求 `GET /v1/latest`，只读不写；`reportUsage` 请求 `POST /v1/ping`，按北京时间日期和随机编号在 `pings` 表里每天记一行。两者分别由设置里的「启动时检查更新」和「匿名使用统计」控制。各平台点「更新」都只打开发布页，应用内不下载安装包。Worker 每小时从 GitHub 读取最新 Release 写入 `meta` 表。改 Worker 后在 `worker/` 下运行 `npx wrangler deploy`。
-
-在 `worker/` 下查询（`--remote` 查线上库）：
-
-~~~sh
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT day, COUNT(*) AS users FROM pings GROUP BY day ORDER BY day DESC LIMIT 30"   # 日活
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings WHERE day >= date('now', '-30 days')"          # 近 30 天活跃
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings"                                               # 累计装机
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT platform, build, version, COUNT(*) FROM pings WHERE day = date('now', '+8 hours') GROUP BY 1, 2, 3 ORDER BY 4 DESC"  # 今日分布
-~~~
+关于页的 GitHub、Telegram 交流群组和更新频道链接分别取环境变量 `PROJECT_URL`、`TELEGRAM_GROUP_URL`、`TELEGRAM_CHANNEL_URL`（CI 取同名仓库变量），由 `scripts/app_build.py` 作为 `--dart-define` 传给 Flutter；没设的链接在关于页不显示，直接 `flutter run` 时需自行加 `--dart-define`。
 
 应用显示名：Android 在 `android/app/build.gradle.kts`，Windows 在 `windows/runner/app_branding.cmake`，iOS 和 macOS 的 `Info.plist` 读取 `APP_DISPLAY_NAME`，macOS 在 `scripts/package_release.py` 打包时还会设置包名并重新签名。各平台图标基于 `scripts/brand_icon.svg`，用 `python scripts/generate_brand_assets.py` 重新生成（需 Pillow 和 resvg-py）。macOS 关闭了 App Sandbox，以便本地播放代理和自选下载目录正常工作；系统代理由 `MainFlutterWindow.swift` 的 `duanju/device` 通道读取。

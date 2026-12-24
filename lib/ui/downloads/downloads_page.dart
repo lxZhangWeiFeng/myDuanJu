@@ -208,7 +208,6 @@ class _DownloadsPageState extends State<DownloadsPage>
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.store,
       widget.downloads,
       widget.converter,
       widget.merges,

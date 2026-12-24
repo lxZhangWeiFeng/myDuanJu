@@ -81,7 +81,16 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
   Widget _androidMenu(BuildContext context) {
     final scope = AppScope.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.store, _editor!, ?scope.webDavSync]),
+      listenable: Listenable.merge([
+        widget.store.appearanceListenable,
+        widget.store.sessionListenable,
+        widget.store.sourceListenable,
+        widget.store.layoutListenable,
+        widget.store.historyListenable,
+        widget.store.preferencesListenable,
+        _editor!,
+        ?scope.webDavSync,
+      ]),
       builder: (context, _) => CineSettingsPane(
         title: tr('设置'),
         scrollKey: 'settings-home',

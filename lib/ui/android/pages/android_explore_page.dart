@@ -8,6 +8,8 @@ import '../../../models.dart';
 import '../../cover_blur.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
+import '../../widgets/cover_image.dart';
+import '../../widgets/drama_grid.dart';
 import '../../widgets/translated_text.dart';
 import '../components/cine_browse.dart';
 import '../components/cine_cards.dart';
@@ -77,7 +79,7 @@ class AndroidExplorePage extends StatelessWidget {
           haptic: CineHaptic.selection,
           onPressed: blur.onToggle,
         ),
-      if (source != null && isAndroidPhoneUi(context)) _layoutButton(),
+      if (source != null && isAndroidPhoneUi(context)) _layoutButton(source.id),
       if (onOpenSearch != null)
         CineRoundAction(
           icon: Icons.search_rounded,
@@ -131,20 +133,29 @@ class AndroidExplorePage extends StatelessWidget {
     );
   }
 
-  Widget _layoutButton() {
-    final layout = store.phoneListLayout;
-    final (icon, label) = switch (layout) {
-      PhoneListLayout.threeColumns => (Icons.grid_on_rounded, tr('三列海报')),
-      PhoneListLayout.twoColumns => (Icons.grid_view_rounded, tr('两列海报')),
-      PhoneListLayout.cards => (Icons.view_agenda_outlined, tr('单列大图')),
-    };
-    return CineRoundAction(
-      icon: icon,
-      label: '${tr('手机列表布局')} · $label',
-      haptic: CineHaptic.none,
-      onPressed: () => onLayoutChanged(layout),
-    );
-  }
+  Widget _layoutButton(String sourceId) => ListenableBuilder(
+    listenable: Listenable.merge([
+      CoverAspectCache.instance.sourceChanges,
+      store.layoutListenable,
+    ]),
+    builder: (context, _) {
+      final layout = phoneLayoutForAspect(
+        store.phoneListLayout,
+        CoverAspectCache.instance.aspectForSource(sourceId),
+      );
+      final (icon, label) = switch (layout) {
+        PhoneListLayout.threeColumns => (Icons.grid_on_rounded, tr('三列海报')),
+        PhoneListLayout.twoColumns => (Icons.grid_view_rounded, tr('两列海报')),
+        PhoneListLayout.cards => (Icons.view_agenda_outlined, tr('单列大图')),
+      };
+      return CineRoundAction(
+        icon: icon,
+        label: '${tr('手机列表布局')} · $label',
+        haptic: CineHaptic.none,
+        onPressed: () => onLayoutChanged(layout),
+      );
+    },
+  );
 
   Widget _noSource(BuildContext context, double top) {
     final installed = SourceSite.allValues.isNotEmpty;

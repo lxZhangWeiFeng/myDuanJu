@@ -340,7 +340,11 @@ class AndroidPlayerFollowAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([
+      store.followListenable,
+      store.sessionListenable,
+      store.sourceListenable,
+    ]),
     builder: (context, _) {
       final followed = store.isFavorite(drama.id);
       return AndroidPlayerAction(

@@ -37,7 +37,11 @@ Future<void> showDramaQuickActions(
   final form = AppScope.formFactorOf(context);
   final animation = Motion.reduced(context) ? AnimationStyle.noAnimation : null;
   Widget content(BuildContext panel) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([
+      store.sessionListenable,
+      store.sourceListenable,
+      store.followListenable,
+    ]),
     builder: (context, _) => allowed()
         ? _QuickMenu(
             drama: drama,
@@ -56,7 +60,11 @@ Future<void> showDramaQuickActions(
           useRootNavigator: true,
           constraints: const BoxConstraints(maxWidth: 560),
           builder: (panel) => ListenableBuilder(
-            listenable: store,
+            listenable: Listenable.merge([
+              store.sessionListenable,
+              store.sourceListenable,
+              store.followListenable,
+            ]),
             builder: (context, _) => !allowed()
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

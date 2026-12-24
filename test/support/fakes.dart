@@ -74,7 +74,7 @@ class MemoryFiles extends LocalFiles {
       contents[name] == null ? null : jsonDecode(contents[name]!);
 
   @override
-  Future<void> write(String name, Object? value) async =>
+  Future<void> write(String name, Object? value, {bool flush = true}) async =>
       contents[name] = jsonEncode(value);
 
   @override

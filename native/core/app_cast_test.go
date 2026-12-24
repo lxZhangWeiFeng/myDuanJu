@@ -5,8 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -136,6 +139,65 @@ func TestCastStreamServesLanAddresses(t *testing.T) {
 		if response.StatusCode != http.StatusOK || !strings.HasPrefix(lines[2], prefix+"/"+token+"/") {
 			t.Fatalf("从 %s 取到的播放列表是 %d %s", address, response.StatusCode, body)
 		}
+	}
+}
+
+func TestCastLocalFileServesRangeAndProtectedSession(t *testing.T) {
+	stream, err := newNativeStreamServer(&Downloader{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.server.Close()
+
+	file := filepath.Join(t.TempDir(), "Episode.MP4")
+	if err := os.WriteFile(file, []byte("abcdefgh"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	local, token := stream.nativeOpenLocalFile("hongguo", file)
+	request, err := http.NewRequest(http.MethodGet, local, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Range", "bytes=2-5")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusPartialContent || string(body) != "cdef" {
+		t.Fatalf("本地投屏 Range 响应是 %d %q", response.StatusCode, body)
+	}
+
+	stream.mu.Lock()
+	session := stream.sessions[token]
+	if session != nil {
+		session.lastUsed = time.Now().Add(-11 * time.Minute)
+	}
+	stream.mu.Unlock()
+	if session == nil {
+		t.Fatal("本地投屏没有创建流会话")
+	}
+	_, otherToken := stream.nativeOpen("online", ProviderMedia{URL: "https://media.example/other.mp4"})
+	defer stream.nativeRelease(otherToken)
+	stream.mu.Lock()
+	_, found := stream.sessions[token]
+	stream.mu.Unlock()
+	if !found {
+		t.Fatal("受保护的本地投屏会话被空闲驱逐")
+	}
+
+	stream.nativeRelease(token)
+	select {
+	case <-session.ctx.Done():
+	default:
+		t.Fatal("nativeRelease 没有取消本地投屏会话")
+	}
+	stream.mu.Lock()
+	_, found = stream.sessions[token]
+	stream.mu.Unlock()
+	if found {
+		t.Fatal("nativeRelease 后本地投屏会话仍然存在")
 	}
 }
 

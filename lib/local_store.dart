@@ -12,6 +12,7 @@ import 'follow_state.dart';
 import 'local_files.dart';
 import 'local_profiles.dart';
 import 'local_snapshot.dart';
+import 'local_store_persistence.dart';
 import 'models.dart';
 import 'module_repositories.dart';
 import 'playback_preferences.dart';
@@ -46,16 +47,21 @@ Map<String, String> get incognitoBrowseModes => {
   'adult': tr('仅限制级'),
   'all': tr('全部'),
 };
+const _retiredKeys = {
+  'checkUpdates',
+  'shareUsage',
+  'usageAnalytics',
+  'ignoredUpdate',
+  'ignoredUpdateVersion',
+};
 const _movedFlags = {
   'followSystemColor': 'followSystemColor',
-  'checkUpdates': 'checkUpdates',
-  'shareUsage': 'shareUsage',
   'autoExport': 'exportAfterDownload',
   'deleteAfterAutoExport': 'deleteAfterAutoExport',
   'deleteAfterManualExport': 'deleteAfterManualExport',
   'televisionKeyboard': 'televisionKeyboard',
 };
-const _movedTexts = {'themeColor', 'ignoredUpdate'};
+const _movedTexts = {'themeColor'};
 const _backupFlagDefaults = {
   'followSystemColor': true,
   'televisionKeyboard': false,
@@ -65,11 +71,9 @@ const _backupFlagDefaults = {
   'translateContent': false,
   'blurCoversButton': true,
   'blurAllCovers': true,
-  'checkUpdates': true,
   'exportAfterDownload': false,
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
-  'shareUsage': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
@@ -80,8 +84,22 @@ String _userFile(String id, String name) => 'users/$id/$name.json';
 List<Object?> _list(Object? value) => value is List ? value : const [];
 Map<String, Object?> _map(Object? value) =>
     value is Map ? Map<String, Object?>.from(value) : {};
-Iterable<Map<String, dynamic>> _rows(Object? value) =>
-    _list(value).whereType<Map>().map(Map<String, dynamic>.from);
+Iterable<Map<String, dynamic>> _rows(
+  Object? value, {
+  void Function()? onInvalid,
+}) sync* {
+  for (final row in _list(value)) {
+    if (row is! Map) {
+      onInvalid?.call();
+      continue;
+    }
+    try {
+      yield Map<String, dynamic>.from(row);
+    } catch (_) {
+      onInvalid?.call();
+    }
+  }
+}
 
 Set<String> _limitedSourceIds(Iterable<String> ids) {
   final limited = <String>{};
@@ -166,23 +184,38 @@ bool _sameFollowState(FollowState a, FollowState b) =>
         _sameSeriesSeasons(a.seriesSeasons, b.seriesSeasons) &&
         sameSeriesCatalog(a.seriesCatalog, b.seriesCatalog);
 
+enum _StoreChannel {
+  appearance,
+  session,
+  history,
+  follow,
+  search,
+  source,
+  layout,
+  preferences,
+}
+
+class _StoreSignal extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
 class LocalStore extends ChangeNotifier {
   LocalStore._(
     this.preferences,
-    this.files,
+    this._persistence,
     this._pinHasher,
     this._moduleBackup,
   );
 
   static Future<LocalStore> open(
     SharedPreferences preferences,
-    LocalFiles files, {
+    LocalStorePersistence persistence, {
     Future<String> Function(String, String)? pinHasher,
     ModuleRepositoryBackup? moduleBackup,
   }) async {
     final store = LocalStore._(
       preferences,
-      files,
+      persistence,
       pinHasher ?? hashProfilePin,
       moduleBackup,
     );
@@ -191,12 +224,18 @@ class LocalStore extends ChangeNotifier {
   }
 
   final SharedPreferences preferences;
-  final LocalFiles files;
+  final LocalStorePersistence _persistence;
   final ModuleRepositoryBackup? _moduleBackup;
+  LocalFiles get files => switch (_persistence) {
+    final LocalFiles files => files,
+    _ => throw StateError(tr('当前持久化实现不支持 LocalFiles 访问')),
+  };
+  LocalStorePersistence get persistence => _persistence;
   final Future<String> Function(String pin, String salt) _pinHasher;
   final Map<String, WatchEntry> _history = {};
-  ({int sourceRevision, List<WatchEntry> entries})? _historyCache;
+  ({int sourceRevision, int epoch, List<WatchEntry> entries})? _historyCache;
   Map<String, Drama> _favorites = {};
+  ({int sourceRevision, int epoch, List<Drama> entries})? _favoritesCache;
   Map<String, FollowState> _followStates = {};
   Map<String, FollowCheck> _followChecks = {};
   SyncMeta _syncMeta = const SyncMeta();
@@ -216,6 +255,29 @@ class LocalStore extends ChangeNotifier {
   int _epoch = 0;
   int _failures = 0;
   DateTime _retryAfter = DateTime(2000);
+  final _appearanceChanges = _StoreSignal();
+  final _sessionChanges = _StoreSignal();
+  final _historyChanges = _StoreSignal();
+  final _followChanges = _StoreSignal();
+  final _searchChanges = _StoreSignal();
+  final _sourceChanges = _StoreSignal();
+  final _layoutChanges = _StoreSignal();
+  final _preferenceChanges = _StoreSignal();
+  final _recoveredCorruptFiles = <String>[];
+  int _recoveredCorruptRecordCount = 0;
+
+  Listenable get appearanceListenable => _appearanceChanges;
+  Listenable get sessionListenable => _sessionChanges;
+  Listenable get historyListenable => _historyChanges;
+  Listenable get followListenable => _followChanges;
+  Listenable get searchListenable => _searchChanges;
+  Listenable get sourceListenable => _sourceChanges;
+  Listenable get layoutListenable => _layoutChanges;
+  Listenable get preferencesListenable => _preferenceChanges;
+
+  List<String> get recoveredCorruptFiles =>
+      List.unmodifiable(_recoveredCorruptFiles);
+  int get recoveredCorruptRecordCount => _recoveredCorruptRecordCount;
 
   Future<void> _initialize() async {
     try {
@@ -228,17 +290,18 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _load() async {
     try {
-      if (!await files.exists()) await _migrate();
+      if (!await _persistence.exists()) await _migrate();
     } on FileSystemException {
       rethrow;
     } catch (_) {
       _block(_blocked);
       return;
     }
-    _settings = await _readMap(_settingsFile);
+    _settings = (await _readMap(_settingsFile))
+      ..removeWhere((key, _) => _retiredKeys.contains(key));
     SourceSite.arrange(sourceOrder);
     try {
-      final users = await files.read(_usersFile);
+      final users = await _persistence.read(_usersFile);
       if (users is! Map) throw FormatException(tr('用户配置无效'));
       _profiles = _readProfiles(users['profiles']);
       _current = users['active'] is String
@@ -350,7 +413,7 @@ class LocalStore extends ChangeNotifier {
         },
       });
     }
-    await files.replaceAll(contents);
+    await _persistence.replaceAll(contents);
     await _removeLegacy();
   }
 
@@ -366,13 +429,20 @@ class LocalStore extends ChangeNotifier {
 
   Future<Object?> _readFile(String name) async {
     try {
-      return await files.read(name);
+      return await _persistence.read(name);
     } on FormatException {
-      DiaryService.add('[存储] $name 内容无法解析，已改名保留，按空记录继续');
-      await files.quarantine(name).catchError((Object _) {});
+      if (name.endsWith('/history.json') || name.endsWith('/favorites.json')) {
+        if (!_recoveredCorruptFiles.contains(name)) {
+          _recoveredCorruptFiles.add(name);
+        }
+      }
+      DiaryService.add('[存储] $name 内容无法解析，已改名保留，等待重新读取');
+      await _persistence.quarantine(name).catchError((Object _) {});
       return null;
     }
   }
+
+  void _countCorruptRecord() => _recoveredCorruptRecordCount++;
 
   Future<Map<String, Object?>> _readMap(String name) async =>
       _map(await _readFile(name));
@@ -394,6 +464,7 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _loadUser() async {
     _historyCache = null;
+    _favoritesCache = null;
     _history.clear();
     _favorites.clear();
     _followStates.clear();
@@ -420,20 +491,27 @@ class LocalStore extends ChangeNotifier {
         !SourceSite.isAdult(savedSource)) {
       _lastNonAdultSource = savedSource;
     }
-    for (final row in _rows(loaded[1])) {
+    for (final row in _rows(loaded[1], onInvalid: _countCorruptRecord)) {
       try {
         final entry = WatchEntry.fromJson(row);
         _history[entry.drama.id] = entry;
-      } catch (_) {}
+      } catch (_) {
+        _countCorruptRecord();
+      }
     }
     _historyCache = null;
     final collection =
         loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
-    for (final row in _rows(collection.favorites)) {
+    for (final row in _rows(
+      collection.favorites,
+      onInvalid: _countCorruptRecord,
+    )) {
       try {
         final drama = Drama.fromJson(row);
         _favorites[drama.id] = drama;
-      } catch (_) {}
+      } catch (_) {
+        _countCorruptRecord();
+      }
     }
     for (final drama in _favorites.values) {
       try {
@@ -478,6 +556,7 @@ class LocalStore extends ChangeNotifier {
     _current = 'default';
     _forceLogin = null;
     _history.clear();
+    _favoritesCache = null;
     _favorites.clear();
     _followStates.clear();
     _followChecks = {};
@@ -489,9 +568,47 @@ class LocalStore extends ChangeNotifier {
     _historyCache = null;
   }
 
-  void _notify() {
-    _historyCache = null;
-    if (!_disposed) notifyListeners();
+  void _notify([Set<_StoreChannel> channels = const {}]) {
+    if (channels.isEmpty ||
+        channels.any(
+          (channel) =>
+              channel == _StoreChannel.history ||
+              channel == _StoreChannel.session ||
+              channel == _StoreChannel.source,
+        )) {
+      _historyCache = null;
+    }
+    if (channels.isEmpty ||
+        channels.any(
+          (channel) =>
+              channel == _StoreChannel.follow ||
+              channel == _StoreChannel.session ||
+              channel == _StoreChannel.source,
+        )) {
+      _favoritesCache = null;
+    }
+    if (_disposed) return;
+    notifyListeners();
+    for (final channel in channels) {
+      switch (channel) {
+        case _StoreChannel.appearance:
+          _appearanceChanges.emit();
+        case _StoreChannel.session:
+          _sessionChanges.emit();
+        case _StoreChannel.history:
+          _historyChanges.emit();
+        case _StoreChannel.follow:
+          _followChanges.emit();
+        case _StoreChannel.search:
+          _searchChanges.emit();
+        case _StoreChannel.source:
+          _sourceChanges.emit();
+        case _StoreChannel.layout:
+          _layoutChanges.emit();
+        case _StoreChannel.preferences:
+          _preferenceChanges.emit();
+      }
+    }
   }
 
   void addSyncListener(void Function(bool immediate) listener) {
@@ -509,7 +626,11 @@ class LocalStore extends ChangeNotifier {
     }
   }
 
-  void sourcesChanged() => _notify();
+  void sourcesChanged() => _notify({
+    _StoreChannel.source,
+    _StoreChannel.history,
+    _StoreChannel.follow,
+  });
 
   ({Map<String, int> follows, Map<String, int> history})
   missingSourceRecords() {
@@ -532,9 +653,7 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _write(String name, Object? value, {bool flush = true}) async {
     try {
-      await (flush
-          ? files.write(name, value)
-          : files.writeUnflushed(name, value));
+      await _persistence.write(name, value, flush: flush);
     } catch (_) {
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
@@ -623,10 +742,14 @@ class LocalStore extends ChangeNotifier {
         for (final entry in switches.entries)
           if (!ids.contains(entry.key)) entry.key: entry.value,
       };
-      await _saveSettings({
-        ..._settings,
-        'sourceSwitches': _limitSourceSwitches(updated),
-      });
+      await _saveSettings(
+        {..._settings, 'sourceSwitches': _limitSourceSwitches(updated)},
+        channels: {
+          _StoreChannel.source,
+          _StoreChannel.history,
+          _StoreChannel.follow,
+        },
+      );
     });
   }
 
@@ -644,7 +767,10 @@ class LocalStore extends ChangeNotifier {
         if (ids.length > _maxSourceSettings) {
           throw StateError(tr('置顶站源最多 {0} 个', [_maxSourceSettings]));
         }
-        await _saveSettings({..._settings, 'pinnedSources': ids.toList()});
+        await _saveSettings(
+          {..._settings, 'pinnedSources': ids.toList()},
+          channels: {_StoreChannel.source},
+        );
       });
 
   Map<String, String> get _sourceGroups {
@@ -682,7 +808,10 @@ class LocalStore extends ChangeNotifier {
         if (groups.length > _maxSourceSettings) {
           throw StateError(tr('最多为 {0} 个站源设置分组', [_maxSourceSettings]));
         }
-        await _saveSettings({..._settings, 'sourceGroups': groups});
+        await _saveSettings(
+          {..._settings, 'sourceGroups': groups},
+          channels: {_StoreChannel.source},
+        );
       });
 
   List<String> get sourceOrder => _limitedSourceIds(
@@ -698,7 +827,10 @@ class LocalStore extends ChangeNotifier {
         ...order,
         ...sourceOrder,
       }.take(_maxSourceSettings).toList();
-      await _saveSettings({..._settings, 'sourceOrder': merged});
+      await _saveSettings(
+        {..._settings, 'sourceOrder': merged},
+        channels: {_StoreChannel.source},
+      );
     });
   }
 
@@ -747,7 +879,9 @@ class LocalStore extends ChangeNotifier {
   List<WatchEntry> get history {
     final revision = SourceSite.revision;
     final cached = _historyCache;
-    if (cached != null && cached.sourceRevision == revision) {
+    if (cached != null &&
+        cached.sourceRevision == revision &&
+        cached.epoch == _epoch) {
       return cached.entries;
     }
     final entries =
@@ -756,15 +890,40 @@ class LocalStore extends ChangeNotifier {
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     final sorted = List<WatchEntry>.unmodifiable(entries);
-    _historyCache = (sourceRevision: revision, entries: sorted);
+    _historyCache = (sourceRevision: revision, epoch: _epoch, entries: sorted);
     return sorted;
   }
 
-  List<Drama> get favorites => _favorites.values
-      .where((drama) => allowsSource(drama.source))
-      .toList()
-      .reversed
-      .toList();
+  List<Drama> get favorites {
+    final revision = SourceSite.revision;
+    final cached = _favoritesCache;
+    if (cached != null &&
+        cached.sourceRevision == revision &&
+        cached.epoch == _epoch) {
+      return cached.entries;
+    }
+    final entries = <Drama>[
+      for (final drama in _favorites.values)
+        if (allowsSource(drama.source)) drama,
+    ];
+    for (
+      var left = 0, right = entries.length - 1;
+      left < right;
+      left++, right--
+    ) {
+      final current = entries[left];
+      entries[left] = entries[right];
+      entries[right] = current;
+    }
+    final sorted = List<Drama>.unmodifiable(entries);
+    _favoritesCache = (
+      sourceRevision: revision,
+      epoch: _epoch,
+      entries: sorted,
+    );
+    return sorted;
+  }
+
   WatchEntry? watched(String id) {
     final entry = _history[id];
     return entry != null && allowsPlaybackSource(entry.drama.source)
@@ -839,18 +998,12 @@ class LocalStore extends ChangeNotifier {
     },
   };
   bool get blurAllCovers => _backupFlag('blurAllCovers');
-  bool get checkUpdates => _backupFlag('checkUpdates');
   bool get autoExport => _backupFlag('exportAfterDownload');
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
-  bool get shareUsage => _backupFlag('shareUsage');
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
-  };
-  String get ignoredUpdate => switch (_settings['ignoredUpdate']) {
-    final String version => version,
-    _ => '',
   };
 
   String get incognitoBrowse {
@@ -913,24 +1066,36 @@ class LocalStore extends ChangeNotifier {
     ).whereType<String>().take(webDavMaxRecentSearches).toList();
   }
 
-  Future<void> _saveSettings(Map<String, Object?> settings) async {
+  Future<void> _saveSettings(
+    Map<String, Object?> settings, {
+    Set<_StoreChannel> channels = const {},
+  }) async {
     await _write(_settingsFile, settings);
     _settings = settings;
     SourceSite.arrange(sourceOrder);
-    _notify();
+    _notify(channels);
   }
 
-  Future<void> _setting(String key, Object value) =>
-      _queue(() => _saveSettings({..._settings, key: value}));
+  Future<void> _setting(
+    String key,
+    Object value, {
+    Set<_StoreChannel> channels = const {},
+  }) => _queue(
+    () => _saveSettings({..._settings, key: value}, channels: channels),
+  );
 
-  Future<void> _userSetting(String key, Object value) {
+  Future<void> _userSetting(
+    String key,
+    Object value, {
+    Set<_StoreChannel> channels = const {},
+  }) {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
       final settings = {..._userSettings, key: value};
       await _write(_userFile(_current, 'settings'), settings);
       _userSettings = settings;
-      _notify();
+      _notify(channels);
     });
   }
 
@@ -969,7 +1134,7 @@ class LocalStore extends ChangeNotifier {
           searchDeletedAt: searchDeleted,
         ),
       );
-      _notify();
+      _notify({_StoreChannel.search});
       _notifySync(immediate: true);
     });
   }
@@ -994,7 +1159,7 @@ class LocalStore extends ChangeNotifier {
           searchClearedAt: clearedAt,
         ),
       );
-      _notify();
+      _notify({_StoreChannel.search});
       _notifySync(immediate: true);
     });
   }
@@ -1027,7 +1192,7 @@ class LocalStore extends ChangeNotifier {
           ),
         );
       }
-      _notify();
+      _notify({_StoreChannel.search});
       _notifySync(immediate: true);
     });
   }
@@ -1036,7 +1201,7 @@ class LocalStore extends ChangeNotifier {
     _requireAdmin();
     await _saveUsers(_profiles, _current, value);
     _forceLogin = value;
-    _notify();
+    _notify({_StoreChannel.session});
   });
 
   Future<void> setSource(String value) {
@@ -1049,7 +1214,7 @@ class LocalStore extends ChangeNotifier {
       if (!allowsSource(value)) throw StateError(tr('当前用户没有此站源权限'));
       if (isIncognito(value)) {
         _incognitoSource = value;
-        _notify();
+        _notify({_StoreChannel.source});
         return;
       }
       final settings = {..._userSettings, 'source': value};
@@ -1057,7 +1222,7 @@ class LocalStore extends ChangeNotifier {
       _userSettings = settings;
       _incognitoSource = null;
       if (!SourceSite.isAdult(value)) _lastNonAdultSource = value;
-      _notify();
+      _notify({_StoreChannel.source});
     });
   }
 
@@ -1093,83 +1258,114 @@ class LocalStore extends ChangeNotifier {
               isIncognito(nextTransient)
           ? nextTransient
           : null;
-      _notify();
+      _notify({_StoreChannel.source, _StoreChannel.session});
     });
   }
 
   Future<void> setDisplayMode(String value) => _displayModes.contains(value)
-      ? _setting('displayMode', value)
+      ? _setting('displayMode', value, channels: {_StoreChannel.appearance})
       : Future.value();
   Future<void> setThemeMode(String value) => _themeModes.contains(value)
-      ? _setting('themeMode', value)
+      ? _setting('themeMode', value, channels: {_StoreChannel.appearance})
       : Future.value();
-  Future<void> setLanguage(String value) =>
-      _languages.contains(value) ? _setting('language', value) : Future.value();
-  Future<void> setFollowSystemColor(bool value) =>
-      _setting('followSystemColor', value);
+  Future<void> setLanguage(String value) => _languages.contains(value)
+      ? _setting('language', value, channels: {_StoreChannel.appearance})
+      : Future.value();
+  Future<void> setFollowSystemColor(bool value) => _setting(
+    'followSystemColor',
+    value,
+    channels: {_StoreChannel.appearance},
+  );
   Future<void> setThemeColor(ThemeColor value) =>
-      _setting('themeColor', value.name);
+      _setting('themeColor', value.name, channels: {_StoreChannel.appearance});
   Future<void> setSideBarExpanded(bool value) => _queue(() async {
     await preferences.setBool('sideBarExpanded', value);
-    _notify();
+    _notify({_StoreChannel.layout});
   });
   Future<void> setPlayerWide(bool value) => _queue(() async {
     await preferences.setBool('playerWide', value);
-    _notify();
+    _notify({_StoreChannel.layout});
   });
-  Future<void> setPlayerVolume(double value) =>
-      _queue(() => preferences.setDouble('playerVolume', value));
+  Future<void> setPlayerVolume(double value) => _queue(() async {
+    await preferences.setDouble('playerVolume', value);
+    _notify({_StoreChannel.preferences});
+  });
   Future<void> setMiniWindow(
     ({double left, double top, double extent}) value,
-  ) => _queue(
-    () => preferences.setString(
+  ) => _queue(() async {
+    await preferences.setString(
       'miniWindow',
       '${value.left},${value.top},${value.extent}',
-    ),
+    );
+    _notify({_StoreChannel.preferences});
+  });
+  Future<void> setTelevisionKeyboard(bool value) => _setting(
+    'televisionKeyboard',
+    value,
+    channels: {_StoreChannel.preferences},
   );
-  Future<void> setTelevisionKeyboard(bool value) =>
-      _setting('televisionKeyboard', value);
-  Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
-  Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
+  Future<void> setHistoryTab(bool value) =>
+      _setting('historyTab', value, channels: {_StoreChannel.history});
+  Future<void> setExploreBanner(bool value) =>
+      _setting('exploreBanner', value, channels: {_StoreChannel.layout});
   Future<void> setPhoneListLayout(PhoneListLayout value) =>
-      _setting('phoneListLayout', value.name);
-  Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
+      _setting('phoneListLayout', value.name, channels: {_StoreChannel.layout});
+  Future<void> setPureBlack(bool value) =>
+      _setting('pureBlack', value, channels: {_StoreChannel.appearance});
   Future<void> setGlassEffectMode(String mode) =>
       _glassEffectModes.contains(mode)
       ? _queue(() async {
           await preferences.setString('glassEffectMode', mode);
-          _notify();
+          _notify({_StoreChannel.appearance});
         })
       : Future.value();
   Future<void> setTranslateContent(bool value) =>
-      _setting('translateContent', value);
+      _setting('translateContent', value, channels: {_StoreChannel.appearance});
   Future<void> setBlurCoversButton(bool value) =>
-      _setting('blurCoversButton', value);
+      _setting('blurCoversButton', value, channels: {_StoreChannel.appearance});
   Future<void> setBlurCoversLaunch(String value) =>
       coverBlurLaunchModes.containsKey(value)
-      ? _setting('blurCoversLaunch', value)
+      ? _setting(
+          'blurCoversLaunch',
+          value,
+          channels: {_StoreChannel.appearance},
+        )
       : Future.value();
-  Future<void> setBlurAllCovers(bool value) => _setting('blurAllCovers', value);
-  Future<void> setCheckUpdates(bool value) => _setting('checkUpdates', value);
-  Future<void> setAutoExport(bool value) =>
-      _setting('exportAfterDownload', value);
-  Future<void> setDeleteAfterAutoExport(bool value) =>
-      _setting('deleteAfterAutoExport', value);
-  Future<void> setDeleteAfterManualExport(bool value) =>
-      _setting('deleteAfterManualExport', value);
-  Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
+  Future<void> setBlurAllCovers(bool value) =>
+      _setting('blurAllCovers', value, channels: {_StoreChannel.appearance});
+  Future<void> setAutoExport(bool value) => _setting(
+    'exportAfterDownload',
+    value,
+    channels: {_StoreChannel.preferences},
+  );
+  Future<void> setDeleteAfterAutoExport(bool value) => _setting(
+    'deleteAfterAutoExport',
+    value,
+    channels: {_StoreChannel.preferences},
+  );
+  Future<void> setDeleteAfterManualExport(bool value) => _setting(
+    'deleteAfterManualExport',
+    value,
+    channels: {_StoreChannel.preferences},
+  );
   Future<void> setAcceptedTerms(int version) =>
-      _setting('acceptedTerms', version);
-  Future<void> setIgnoredUpdate(String version) =>
-      _setting('ignoredUpdate', version);
+      _setting('acceptedTerms', version, channels: {_StoreChannel.session});
   Future<void> setPlaybackPreferences(PlaybackPreferences value) {
     PlaybackPreferences.fromJson(value.toJson());
-    return _userSetting('playback', value.toJson());
+    return _userSetting(
+      'playback',
+      value.toJson(),
+      channels: {_StoreChannel.preferences},
+    );
   }
 
   Future<void> setDownloadPreferences(DownloadPreferences value) {
     DownloadPreferences.fromJson(value.toJson());
-    return _userSetting('downloadPreferences', value.toJson());
+    return _userSetting(
+      'downloadPreferences',
+      value.toJson(),
+      channels: {_StoreChannel.preferences},
+    );
   }
 
   Future<void> _saveFavorites(
@@ -1183,6 +1379,7 @@ class LocalStore extends ChangeNotifier {
       },
     });
     _favorites = favorites;
+    _favoritesCache = null;
     _followStates = states;
   }
 
@@ -1247,7 +1444,7 @@ class LocalStore extends ChangeNotifier {
           favoriteDeletedAt: favDeleted,
         ),
       );
-      _notify();
+      _notify({_StoreChannel.follow});
       _notifySync(immediate: true);
     });
   }
@@ -1374,7 +1571,7 @@ class LocalStore extends ChangeNotifier {
           favoriteDeletedAt: favDeleted,
         ),
       );
-      _notify();
+      _notify({_StoreChannel.follow});
       _notifySync(immediate: true);
     });
   }
@@ -1405,7 +1602,7 @@ class LocalStore extends ChangeNotifier {
       }
       if (!changed) return;
       await _saveFavorites(_favorites, states);
-      _notify();
+      _notify({_StoreChannel.follow});
       _notifySync(immediate: true);
     });
   }
@@ -1461,7 +1658,7 @@ class LocalStore extends ChangeNotifier {
       }
       if (!changed) return;
       await _saveFavorites(_favorites, states);
-      _notify();
+      _notify({_StoreChannel.follow});
       _notifySync(immediate: false);
     });
   }
@@ -1526,12 +1723,18 @@ class LocalStore extends ChangeNotifier {
           states[item.key] = marked;
         }
       }
-      if (!identical(states, _followStates) ||
-          !identical(favorites, _favorites)) {
+      final followChanged =
+          !identical(states, _followStates) ||
+          !identical(favorites, _favorites);
+      if (followChanged) {
         await _saveFavorites(favorites, states);
         changed = true;
       }
-      if (changed) _notify();
+      if (changed) {
+        final channels = <_StoreChannel>{_StoreChannel.history};
+        if (followChanged) channels.add(_StoreChannel.follow);
+        _notify(channels);
+      }
       _notifySync(immediate: !quiet);
     });
   }
@@ -1551,7 +1754,7 @@ class LocalStore extends ChangeNotifier {
           historyDeletedAt: const {},
         ),
       );
-      _notify();
+      _notify({_StoreChannel.history});
       _notifySync(immediate: true);
     });
   }
@@ -1576,7 +1779,7 @@ class LocalStore extends ChangeNotifier {
         _history.values.where((entry) => !removed.contains(entry.drama.id)),
       );
       await _saveSyncMeta(_syncMeta.copyWith(historyDeletedAt: historyDeleted));
-      _notify();
+      _notify({_StoreChannel.history});
       _notifySync(immediate: true);
     });
   }
@@ -1628,7 +1831,11 @@ class LocalStore extends ChangeNotifier {
         await _saveFavorites(favorites, states);
       }
       if (historyChanged) await _saveHistory(history.values);
-      _notify();
+      final channels = <_StoreChannel>{
+        if (historyChanged) _StoreChannel.history,
+        if (favoritesChanged || statesChanged) _StoreChannel.follow,
+      };
+      _notify(channels);
       _notifySync(immediate: false);
     });
   }
@@ -1704,8 +1911,13 @@ class LocalStore extends ChangeNotifier {
         );
       _userSettings = nextUserSettings;
       _syncMeta = prunedMeta;
+      _favoritesCache = null;
       applied = true;
-      _notify();
+      _notify({
+        _StoreChannel.history,
+        _StoreChannel.follow,
+        _StoreChannel.search,
+      });
     });
     return applied;
   }
@@ -1754,7 +1966,14 @@ class LocalStore extends ChangeNotifier {
       _block(_unreadable);
     }
     _epoch++;
-    _notify();
+    _notify({
+      _StoreChannel.session,
+      _StoreChannel.history,
+      _StoreChannel.follow,
+      _StoreChannel.search,
+      _StoreChannel.source,
+      _StoreChannel.preferences,
+    });
   });
   void lock() {
     if (!profile.protected) return;
@@ -1762,7 +1981,14 @@ class LocalStore extends ChangeNotifier {
     _incognitoSource = null;
     _lastNonAdultSource = null;
     _epoch++;
-    _notify();
+    _notify({
+      _StoreChannel.session,
+      _StoreChannel.history,
+      _StoreChannel.follow,
+      _StoreChannel.search,
+      _StoreChannel.source,
+      _StoreChannel.preferences,
+    });
   }
 
   Future<void> saveProfile({
@@ -1824,7 +2050,14 @@ class LocalStore extends ChangeNotifier {
         );
     await _saveUsers(profiles, _current, _forceLogin);
     _profiles = profiles;
-    _notify();
+    _notify({
+      _StoreChannel.session,
+      if (targetId == _current) ...{
+        _StoreChannel.history,
+        _StoreChannel.follow,
+        _StoreChannel.source,
+      },
+    });
   });
   Future<void> deleteProfile(String id) => _queue(() async {
     _requireAdmin();
@@ -1832,8 +2065,8 @@ class LocalStore extends ChangeNotifier {
     final profiles = _profiles.where((profile) => profile.id != id).toList();
     await _saveUsers(profiles, _current, _forceLogin);
     _profiles = profiles;
-    await files.remove('users/$id').catchError((Object _) {});
-    _notify();
+    await _persistence.remove('users/$id').catchError((Object _) {});
+    _notify({_StoreChannel.session});
   });
 
   Future<String> exportBackup({Iterable<String> modules = const []}) async {
@@ -1906,6 +2139,7 @@ class LocalStore extends ChangeNotifier {
     if (data['schema'] != 1 || data['app'] != 'zhenguojian') {
       throw FormatException(tr('不支持的备份格式'));
     }
+    data.removeWhere((key, _) => _retiredKeys.contains(key));
     final profiles = _readProfiles(data['profiles']);
     if (data.containsKey('themeMode') &&
         !_themeModes.contains(data['themeMode'])) {
@@ -2104,7 +2338,7 @@ class LocalStore extends ChangeNotifier {
       });
     }
     try {
-      await files.replaceAll(contents);
+      await _persistence.replaceAll(contents);
     } catch (_) {
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
@@ -2114,7 +2348,16 @@ class LocalStore extends ChangeNotifier {
       if (data['modules'] case final List modules) ...modules.cast<String>(),
     ]);
     _epoch++;
-    _notify();
+    _notify({
+      _StoreChannel.appearance,
+      _StoreChannel.session,
+      _StoreChannel.history,
+      _StoreChannel.follow,
+      _StoreChannel.search,
+      _StoreChannel.source,
+      _StoreChannel.layout,
+      _StoreChannel.preferences,
+    });
   }
 
   Future<void> importBackup(String content) => _queue(() async {
@@ -2125,7 +2368,7 @@ class LocalStore extends ChangeNotifier {
   Future<LocalProfile?> _originalAdmin() async {
     Object? records;
     try {
-      final users = await files.read(_usersFile);
+      final users = await _persistence.read(_usersFile);
       if (users is Map) records = users['profiles'];
     } catch (_) {}
     if (records == null) {
@@ -2178,7 +2421,7 @@ class LocalStore extends ChangeNotifier {
         for (final key in preferences.getKeys())
           if (LocalSnapshot.legacy(key)) key: preferences.get(key),
       },
-      'files': await files.dump(),
+      'files': await _persistence.dump(),
     });
   }
 
@@ -2197,7 +2440,16 @@ class LocalStore extends ChangeNotifier {
     } else {
       _epoch++;
     }
-    _notify();
+    _notify({
+      _StoreChannel.appearance,
+      _StoreChannel.session,
+      _StoreChannel.history,
+      _StoreChannel.follow,
+      _StoreChannel.search,
+      _StoreChannel.source,
+      _StoreChannel.layout,
+      _StoreChannel.preferences,
+    });
   });
 
   Future<void> _queue(Future<void> Function() action) {
@@ -2211,6 +2463,14 @@ class LocalStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _syncListeners.clear();
+    _appearanceChanges.dispose();
+    _sessionChanges.dispose();
+    _historyChanges.dispose();
+    _followChanges.dispose();
+    _searchChanges.dispose();
+    _sourceChanges.dispose();
+    _layoutChanges.dispose();
+    _preferenceChanges.dispose();
     super.dispose();
   }
 }

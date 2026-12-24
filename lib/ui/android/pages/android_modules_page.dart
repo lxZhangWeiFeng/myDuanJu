@@ -413,7 +413,10 @@ extension _AndroidModulePresentation on _ModulesPageState {
       useRootNavigator: true,
       constraints: const BoxConstraints(maxWidth: 560),
       builder: (context) => ListenableBuilder(
-        listenable: _store,
+        listenable: Listenable.merge([
+          _store.sessionListenable,
+          _store.sourceListenable,
+        ]),
         builder: (context, _) {
           final enabled = _store.sourceEnabled(module.id);
           final toggle = _toggleFor(module);

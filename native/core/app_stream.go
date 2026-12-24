@@ -13,7 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -61,6 +63,7 @@ type nativeStreamSession struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	lastUsed     time.Time
+	protected    bool
 	diagnosticID string
 	cencKey      []byte
 	cencAuto     bool
@@ -212,7 +215,34 @@ func recordStreamListener(d *Downloader, event string, port int, err error) {
 	})
 }
 
-func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia) (string, string) {
+func (stream *nativeStreamServer) nativeRegisterSession(token string, session *nativeStreamSession) {
+	stream.mu.Lock()
+	for id, old := range stream.sessions {
+		if !old.protected && time.Since(old.lastUsed) > 10*time.Minute {
+			stream.nativeCancel(old, "idle_expired")
+			delete(stream.sessions, id)
+		}
+	}
+	if len(stream.sessions) >= 8 {
+		oldest := ""
+		for id, old := range stream.sessions {
+			if old.protected {
+				continue
+			}
+			if oldest == "" || old.lastUsed.Before(stream.sessions[oldest].lastUsed) {
+				oldest = id
+			}
+		}
+		if oldest != "" {
+			stream.nativeCancel(stream.sessions[oldest], "capacity_eviction")
+			delete(stream.sessions, oldest)
+		}
+	}
+	stream.sessions[token] = session
+	stream.mu.Unlock()
+}
+
+func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia, protected ...bool) (string, string) {
 	tokenBytes := make([]byte, 24)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		panic(err)
@@ -222,26 +252,8 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 	stream.listenerMu.Lock()
 	origin := stream.address
 	stream.listenerMu.Unlock()
-	session := &nativeStreamSession{origin: origin, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
-	stream.mu.Lock()
-	for id, old := range stream.sessions {
-		if time.Since(old.lastUsed) > 10*time.Minute {
-			stream.nativeCancel(old, "idle_expired")
-			delete(stream.sessions, id)
-		}
-	}
-	if len(stream.sessions) >= 8 {
-		oldest := ""
-		for id, old := range stream.sessions {
-			if oldest == "" || old.lastUsed.Before(stream.sessions[oldest].lastUsed) {
-				oldest = id
-			}
-		}
-		stream.nativeCancel(stream.sessions[oldest], "capacity_eviction")
-		delete(stream.sessions, oldest)
-	}
-	stream.sessions[token] = session
-	stream.mu.Unlock()
+	session := &nativeStreamSession{origin: origin, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), protected: len(protected) > 0 && protected[0], credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
+	stream.nativeRegisterSession(token, session)
 	entry := nativeStreamAsset{kind: "media", address: media.URL, contentType: "video/mp4"}
 	parsedURL, parseErr := url.Parse(media.URL)
 	isHLS := media.Playlist != "" || (parseErr == nil && strings.HasSuffix(strings.ToLower(parsedURL.Path), ".m3u8"))
@@ -258,11 +270,44 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 	return stream.nativeAsset(token, session, entry), token
 }
 
+func (stream *nativeStreamServer) nativeOpenLocalFile(source, file string) (string, string) {
+	tokenBytes := make([]byte, 24)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		panic(err)
+	}
+	token := hex.EncodeToString(tokenBytes)
+	ctx, cancel := context.WithCancel(context.Background())
+	stream.listenerMu.Lock()
+	origin := stream.address
+	stream.listenerMu.Unlock()
+	session := &nativeStreamSession{
+		origin:       origin,
+		assets:       map[string]nativeStreamAsset{},
+		ctx:          ctx,
+		cancel:       cancel,
+		lastUsed:     time.Now(),
+		protected:    true,
+		source:       source,
+		diagnosticID: nativeStreamID(token),
+	}
+	stream.nativeRegisterSession(token, session)
+	asset := nativeStreamAsset{kind: "local_file", localFile: file, contentType: "video/mp4"}
+	return stream.nativeAsset(token, session, asset), token
+}
+
 func (stream *nativeStreamServer) nativeCancel(session *nativeStreamSession, reason string) {
 	if reason != "release" {
 		stream.nativeLog(nativeStreamDiagnostic{session: session.diagnosticID, source: session.source}, "session_cancel", "", "reason="+reason, 0, "")
 	}
 	session.cancel()
+}
+
+func (stream *nativeStreamServer) nativeTouch(token string) {
+	stream.mu.Lock()
+	if session := stream.sessions[token]; session != nil {
+		session.lastUsed = time.Now()
+	}
+	stream.mu.Unlock()
 }
 
 func (stream *nativeStreamServer) nativeRelease(token string) {
@@ -435,6 +480,22 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	writer.Header().Set("Cache-Control", "no-store")
+	if asset.kind == "local_file" {
+		file, err := os.Open(asset.localFile)
+		if err != nil {
+			http.NotFound(writer, request)
+			return
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Header().Set("Content-Type", "video/mp4")
+		http.ServeContent(writer, request, filepath.Base(asset.localFile), info.ModTime(), file)
+		return
+	}
 	if len(session.cencKey) > 0 && asset.kind == "media" && (session.cencAuto || request.URL.Query().Get("decrypt") == "1") {
 		stream.nativeServeDecrypted(ctx, writer, request, session, asset)
 		return

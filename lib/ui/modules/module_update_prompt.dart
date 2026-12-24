@@ -16,11 +16,7 @@ Future<void> checkModuleUpdatesAtStartup(
   BuildContext context,
   LocalStore store,
 ) async {
-  bool allowed() =>
-      context.mounted &&
-      store.profile.admin &&
-      !store.locked &&
-      store.checkUpdates;
+  bool allowed() => context.mounted && store.profile.admin && !store.locked;
   if (_checked || _checking || !allowed()) return;
   _checking = true;
   final epoch = store.profileEpoch;

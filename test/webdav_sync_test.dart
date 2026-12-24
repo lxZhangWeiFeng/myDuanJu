@@ -23,6 +23,8 @@ class _FakeWebDavServer {
   int _rev = 0;
   int getRequests = 0;
   int putRequests = 0;
+  bool conflictNextPut = false;
+  String? conflictContent;
 
   String get baseUrl => 'http://127.0.0.1:${_server.port}/dav/';
 
@@ -84,7 +86,8 @@ class _FakeWebDavServer {
           await request.response.close();
           return;
         }
-        if (request.headers.value(HttpHeaders.ifNoneMatchHeader) == entry.etag) {
+        if (request.headers.value(HttpHeaders.ifNoneMatchHeader) ==
+            entry.etag) {
           request.response
             ..statusCode = HttpStatus.notModified
             ..headers.set(HttpHeaders.etagHeader, entry.etag);
@@ -107,6 +110,21 @@ class _FakeWebDavServer {
           return;
         }
         final content = await utf8.decoder.bind(request).join();
+        if (conflictNextPut && conflictContent != null) {
+          conflictNextPut = false;
+          final remoteEtag = '"v${++_rev}"';
+          files[reqPath] = (content: conflictContent!, etag: remoteEtag);
+          request.response.statusCode = HttpStatus.preconditionFailed;
+          await request.response.close();
+          return;
+        }
+        final current = files[reqPath];
+        final ifMatch = request.headers.value(HttpHeaders.ifMatchHeader);
+        if (ifMatch != null && (current == null || current.etag != ifMatch)) {
+          request.response.statusCode = HttpStatus.preconditionFailed;
+          await request.response.close();
+          return;
+        }
         final etag = '"v${++_rev}"';
         files[reqPath] = (content: content, etag: etag);
         request.response
@@ -120,130 +138,229 @@ class _FakeWebDavServer {
   }
 }
 
+class _CredentialRepository extends FakeRepository {
+  String credential = '';
+  final savedCredentials = <String>[];
+
+  @override
+  Future<String> loadWebDavCredential() async => credential;
+
+  @override
+  Future<void> saveWebDavCredential(String value) async {
+    savedCredentials.add(value);
+    credential = value;
+  }
+}
+
 Future<LocalStore> _newStore() => openStore(const {}, null, temporaryFiles());
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
 
-  test('WebDavClient tests connection, creates nested folder, uploads and handles 304', () async {
-    final server = await _FakeWebDavServer.start();
-    addTearDown(server.close);
+  test(
+    'WebDavClient tests connection, creates nested folder, uploads and handles 304',
+    () async {
+      final server = await _FakeWebDavServer.start();
+      addTearDown(server.close);
 
-    final config = WebDavConfig(
-      url: server.baseUrl,
-      directory: 'guoapp/sub',
-      username: 'alice',
-      password: 'secret',
-    );
-    final client = WebDavClient(config);
+      final config = WebDavConfig(
+        url: server.baseUrl,
+        directory: 'guoapp/sub',
+        username: 'alice',
+        password: 'secret',
+      );
+      final client = WebDavClient(config);
 
-    await client.testConnection();
-    expect(server.collections, contains('/dav/guoapp/'));
-    expect(server.collections, contains('/dav/guoapp/sub/'));
+      await client.testConnection();
+      expect(server.collections, contains('/dav/guoapp/'));
+      expect(server.collections, contains('/dav/guoapp/sub/'));
 
-    final missing = await client.download('sync-default.json');
-    expect(missing.notFound, isTrue);
+      final missing = await client.download('sync-default.json');
+      expect(missing.notFound, isTrue);
 
-    final etag = await client.upload('sync-default.json', '{"hello":1}');
-    expect(etag, isNotNull);
+      final etag = await client.upload('sync-default.json', '{"hello":1}');
+      expect(etag, isNotNull);
 
-    final downloaded = await client.download('sync-default.json');
-    expect(downloaded.content, '{"hello":1}');
-    expect(downloaded.etag, etag);
+      final downloaded = await client.download('sync-default.json');
+      expect(downloaded.content, '{"hello":1}');
+      expect(downloaded.etag, etag);
 
-    final cached = await client.download(
-      'sync-default.json',
-      ifNoneMatch: etag,
-    );
-    expect(cached.notModified, isTrue);
+      final cached = await client.download(
+        'sync-default.json',
+        ifNoneMatch: etag,
+      );
+      expect(cached.notModified, isTrue);
 
-    final wrongPass = WebDavClient(config.copyWith(password: 'wrong'));
-    await expectLater(
-      wrongPass.testConnection(),
-      throwsA(
-        isA<WebDavException>().having((e) => e.statusCode, 'status', 401),
-      ),
-    );
-  });
+      final wrongPass = WebDavClient(config.copyWith(password: 'wrong'));
+      await expectLater(
+        wrongPass.testConnection(),
+        throwsA(
+          isA<WebDavException>().having((e) => e.statusCode, 'status', 401),
+        ),
+      );
+    },
+  );
 
-  test('two devices bidirectionally merge follows, unfollows, states and watch history', () async {
-    final server = await _FakeWebDavServer.start();
-    addTearDown(server.close);
+  test(
+    'two devices bidirectionally merge follows, unfollows, states and watch history',
+    () async {
+      final server = await _FakeWebDavServer.start();
+      addTearDown(server.close);
 
-    final storeA = await _newStore();
-    final storeB = await _newStore();
+      final storeA = await _newStore();
+      final storeB = await _newStore();
 
-    final config = WebDavConfig(
-      url: server.baseUrl,
-      directory: 'guoapp',
-      username: 'alice',
-      password: 'secret',
-      autoSync: false,
-    );
-    final syncA = WebDavSyncController(storeA);
-    final syncB = WebDavSyncController(storeB);
-    addTearDown(() {
-      syncA.dispose();
-      syncB.dispose();
-    });
+      final config = WebDavConfig(
+        url: server.baseUrl,
+        directory: 'guoapp',
+        username: 'alice',
+        password: 'secret',
+        autoSync: false,
+      );
+      final syncA = WebDavSyncController(storeA);
+      final syncB = WebDavSyncController(storeB);
+      addTearDown(() {
+        syncA.dispose();
+        syncB.dispose();
+      });
 
-    await syncA.saveConfig(config);
-    await syncB.saveConfig(config);
+      await syncA.saveConfig(config);
+      await syncB.saveConfig(config);
 
-    final drama1 = drama('1', title: '第一部', episodes: 50);
-    final drama2 = drama('2', title: '第二部', episodes: 40);
-    final drama3 = drama('3', title: '第三部', episodes: 60);
+      final drama1 = drama('1', title: '第一部', episodes: 50);
+      final drama2 = drama('2', title: '第二部', episodes: 40);
+      final drama3 = drama('3', title: '第三部', episodes: 60);
 
-    await storeA.toggleFavorite(drama1);
-    await storeA.toggleFavorite(drama2);
-    await storeA.saveWatch(
-      WatchEntry(
-        drama: drama1,
-        episode: 3,
-        position: 25,
-        duration: 100,
-        updatedAt: DateTime.utc(2026, 11, 30, 10, 0),
-      ),
-    );
+      await storeA.toggleFavorite(drama1);
+      await storeA.toggleFavorite(drama2);
+      await storeA.saveWatch(
+        WatchEntry(
+          drama: drama1,
+          episode: 3,
+          position: 25,
+          duration: 100,
+          updatedAt: DateTime.utc(2026, 11, 30, 10, 0),
+        ),
+      );
 
-    final firstUpload = await syncA.syncNow();
-    expect(firstUpload.uploaded, isTrue);
-    expect(firstUpload.downloaded, isFalse);
+      final firstUpload = await syncA.syncNow();
+      expect(firstUpload.uploaded, isTrue);
+      expect(firstUpload.downloaded, isFalse);
 
-    final bPull = await syncB.syncNow();
-    expect(bPull.downloaded, isTrue);
-    expect(storeB.favorites.map((d) => d.id).toSet(), {drama1.id, drama2.id});
-    expect(storeB.watched(drama1.id)?.episode, 3);
+      final bPull = await syncB.syncNow();
+      expect(bPull.downloaded, isTrue);
+      expect(storeB.favorites.map((d) => d.id).toSet(), {drama1.id, drama2.id});
+      expect(storeB.watched(drama1.id)?.episode, 3);
 
-    await storeB.toggleFavorite(drama2);
-    await storeB.toggleFavorite(drama3);
-    await storeB.refreshDrama(drama('1', title: '第一部', episodes: 58));
-    await storeB.markUpdatesRead(drama1.id);
-    await storeB.saveWatch(
-      WatchEntry(
-        drama: drama1,
-        episode: 6,
-        position: 40,
-        duration: 100,
-        updatedAt: DateTime.utc(2026, 11, 30, 11, 0),
-      ),
-    );
+      await storeB.toggleFavorite(drama2);
+      await storeB.toggleFavorite(drama3);
+      await storeB.refreshDrama(drama('1', title: '第一部', episodes: 58));
+      await storeB.markUpdatesRead(drama1.id);
+      await storeB.saveWatch(
+        WatchEntry(
+          drama: drama1,
+          episode: 6,
+          position: 40,
+          duration: 100,
+          updatedAt: DateTime.utc(2026, 11, 30, 11, 0),
+        ),
+      );
 
-    await syncB.syncNow();
+      await syncB.syncNow();
 
-    final aMerge = await syncA.syncNow();
-    expect(aMerge.downloaded, isTrue);
-    expect(storeA.favorites.map((d) => d.id).toSet(), {drama1.id, drama3.id});
-    expect(storeA.isFavorite(drama2.id), isFalse);
-    expect(storeA.watched(drama1.id)?.episode, 6);
-    expect(storeA.following(drama1.id)?.knownEpisodes, 58);
-    expect(storeA.following(drama1.id)?.readEpisodes, 58);
+      final aMerge = await syncA.syncNow();
+      expect(aMerge.downloaded, isTrue);
+      expect(storeA.favorites.map((d) => d.id).toSet(), {drama1.id, drama3.id});
+      expect(storeA.isFavorite(drama2.id), isFalse);
+      expect(storeA.watched(drama1.id)?.episode, 6);
+      expect(storeA.following(drama1.id)?.knownEpisodes, 58);
+      expect(storeA.following(drama1.id)?.readEpisodes, 58);
 
-    final backupJson = await storeA.exportBackup();
-    expect(backupJson, isNot(contains('secret')));
-    expect(backupJson, isNot(contains(server.baseUrl)));
-  });
+      final backupJson = await storeA.exportBackup();
+      expect(backupJson, isNot(contains('secret')));
+      expect(backupJson, isNot(contains(server.baseUrl)));
+    },
+  );
+
+  test(
+    '412 conflict re-downloads, merges, and retries with the new ETag',
+    () async {
+      final server = await _FakeWebDavServer.start();
+      addTearDown(server.close);
+
+      final localStore = await _newStore();
+      final remoteStore = await _newStore();
+      final controller = WebDavSyncController(localStore);
+      addTearDown(controller.dispose);
+      final config = WebDavConfig(
+        url: server.baseUrl,
+        directory: 'guoapp',
+        username: 'alice',
+        password: 'secret',
+        autoSync: false,
+      );
+      await controller.saveConfig(config);
+
+      final first = drama('first');
+      final localOnly = drama('local-only');
+      final remoteOnly = drama('remote-only');
+      await localStore.toggleFavorite(first);
+      await controller.syncNow();
+
+      await remoteStore.toggleFavorite(first);
+      await remoteStore.toggleFavorite(remoteOnly);
+      server.conflictContent = (await remoteStore.exportSyncSnapshot())
+          .encode();
+      await localStore.toggleFavorite(localOnly);
+      server.conflictNextPut = true;
+
+      final result = await controller.syncNow();
+      expect(result.downloaded, isTrue);
+      expect(result.uploaded, isTrue);
+      expect(server.putRequests, greaterThanOrEqualTo(3));
+      expect(localStore.favorites.map((item) => item.id).toSet(), {
+        first.id,
+        localOnly.id,
+        remoteOnly.id,
+      });
+    },
+  );
+
+  test(
+    'credential migration clears the preference and notifies after loading',
+    () async {
+      final server = await _FakeWebDavServer.start(password: 'legacy-secret');
+      addTearDown(server.close);
+      final store = await _newStore();
+      final config = WebDavConfig(
+        url: server.baseUrl,
+        directory: 'guoapp',
+        username: 'alice',
+        password: 'legacy-secret',
+        autoSync: false,
+      );
+      await store.preferences.setString(
+        'webdav.config',
+        jsonEncode(config.toJson()),
+      );
+      final repository = _CredentialRepository();
+      final controller = WebDavSyncController(store, repository: repository);
+      addTearDown(controller.dispose);
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+
+      await controller.testConnection(config);
+
+      final stored =
+          jsonDecode(store.preferences.getString('webdav.config')!) as Map;
+      expect(repository.savedCredentials, ['legacy-secret']);
+      expect(repository.credential, 'legacy-secret');
+      expect(stored['password'], '');
+      expect(controller.config.password, 'legacy-secret');
+      expect(notifications, greaterThan(0));
+    },
+  );
 
   test('pushOverwrite and pullOverwrite replace target directly', () async {
     final server = await _FakeWebDavServer.start();

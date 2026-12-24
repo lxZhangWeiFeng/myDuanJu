@@ -60,7 +60,13 @@ class MinePage extends StatelessWidget {
           body: SafeArea(
             bottom: false,
             child: ListenableBuilder(
-              listenable: store,
+              listenable: Listenable.merge([
+                store.appearanceListenable,
+                store.sessionListenable,
+                store.historyListenable,
+                store.sourceListenable,
+                store.preferencesListenable,
+              ]),
               builder: (context, _) => switch (AppScope.formFactorOf(context)) {
                 FormFactor.phone => _phone(context),
                 FormFactor.pad || FormFactor.window => _wide(context),

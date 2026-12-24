@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -305,6 +307,15 @@ func castState(transport string) string {
 }
 
 func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (map[string]any, error) {
+	engine.cast.mu.Lock()
+	token := engine.cast.token
+	engine.cast.mu.Unlock()
+	engine.mu.Lock()
+	stream := engine.stream
+	engine.mu.Unlock()
+	if stream != nil {
+		stream.nativeTouch(token)
+	}
 	transport, err := castInvoke(ctx, device, "GetTransportInfo")
 	if err != nil {
 		return nil, err
@@ -338,19 +349,31 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 		return nil, errors.New("剧集信息无效")
 	}
 	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}
-	resolved, err := engine.downloader.resolveProviderMedia(ctx, task)
-	if err != nil {
-		return nil, err
-	}
-	var media *ProviderMedia
-	for _, option := range nativePlaybackChoices(resolved, input.Quality).media {
-		if IsProviderHTTPMediaURL(option.URL) {
-			media = &option
-			break
+	var localFile string
+	if engine.downloads != nil {
+		if plan, found, localErr := engine.downloads.localChapterPlan(input.Drama.ID, input.Index, input.Chapter.ID); localErr == nil && found {
+			if strings.EqualFold(filepath.Ext(plan.URL), ".mp4") {
+				if info, statErr := os.Stat(plan.URL); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					localFile = plan.URL
+				}
+			}
 		}
 	}
-	if media == nil {
-		return nil, errors.New("站源未返回有效的播放地址")
+	var media *ProviderMedia
+	if localFile == "" {
+		resolved, err := engine.downloader.resolveProviderMedia(ctx, task)
+		if err != nil {
+			return nil, err
+		}
+		for _, option := range nativePlaybackChoices(resolved, input.Quality).media {
+			if IsProviderHTTPMediaURL(option.URL) {
+				media = &option
+				break
+			}
+		}
+		if media == nil {
+			return nil, errors.New("站源未返回有效的播放地址")
+		}
 	}
 	stream, err := engine.streamServer()
 	if err != nil {
@@ -364,13 +387,18 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	if err != nil {
 		return nil, err
 	}
-	local, token := stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media)
+	var local, token string
+	if localFile != "" {
+		local, token = stream.nativeOpenLocalFile(SourceFromDramaID(input.Drama.ID), localFile)
+	} else {
+		local, token = stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media, true)
+	}
 	localURL, err := url.Parse(local)
 	if err != nil {
 		stream.nativeRelease(token)
 		return nil, err
 	}
-	if len(media.CENCKey) > 0 {
+	if media != nil && len(media.CENCKey) > 0 {
 		if err := stream.nativeDecrypt(ctx, token, *media); err != nil {
 			stream.nativeRelease(token)
 			return nil, err

@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -563,5 +565,77 @@ func BenchmarkDownloadSnapshotSinceHit(b *testing.B) {
 		if _, err := manager.snapshotSince(fp); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestTransferMediaResumesHLSAfterSignedQueryRefresh(t *testing.T) {
+	var requestedRange string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requestedRange = request.Header.Get("Range")
+		if requestedRange != "bytes=3-" {
+			t.Errorf("Range = %q, want bytes=3-", requestedRange)
+		}
+		writer.Header().Set("Content-Range", "bytes 3-8/9")
+		writer.Header().Set("Content-Length", "6")
+		writer.Header().Set("ETag", "\"stable-media\"")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write([]byte("defghi"))
+	}))
+	defer server.Close()
+
+	manager := &nativeDownloads{
+		root: t.TempDir(),
+		jobs: map[string]*nativeDownloadRecord{},
+		engine: &nativeEngine{downloader: &Downloader{client: server.Client()}},
+	}
+	playlist := "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts?token=refreshed\n#EXT-X-ENDLIST\n"
+	media := ProviderMedia{URL: server.URL + "/index.m3u8?token=refreshed", Playlist: playlist, Quality: 720}
+	bundle, err := manager.downloadBundle(context.Background(), media, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bundle.assets) != 1 {
+		t.Fatalf("bundle assets = %d, want 1", len(bundle.assets))
+	}
+	asset := bundle.assets[0]
+	directory := manager.jobDirectory(nativeDownloadJob{ID: "resume-test"})
+	target := filepath.Join(directory, asset.name)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target+".part", []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	metadata, _ := json.Marshal(nativeDownloadFileState{
+		URL:       server.URL + "/segment.ts?token=expired",
+		Validator: "\"stable-media\"",
+		Total:     9,
+	})
+	if err := os.WriteFile(target+".json", metadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previousBundle := bundle
+	previousBundle.assets = append([]nativeDownloadAsset(nil), bundle.assets...)
+	previousBundle.assets[0].address = server.URL + "/segment.ts?token=expired"
+	fingerprint := nativeDownloadBundleFingerprint("index.m3u8", ProviderMedia{
+		URL: server.URL + "/index.m3u8?token=expired", Quality: 720,
+	}, previousBundle)
+	if err := os.WriteFile(filepath.Join(directory, ".bundle"), []byte("v2:"+fingerprint), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = manager.transferMedia(context.Background(), nativeDownloadJob{ID: "resume-test", Quality: 720}, media)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requestedRange != "bytes=3-" {
+		t.Fatalf("Range request was not made: %q", requestedRange)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "abcdefghi" {
+		t.Fatalf("resumed segment = %q, want abcdefghi", data)
 	}
 }

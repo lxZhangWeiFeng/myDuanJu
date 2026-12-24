@@ -120,6 +120,7 @@ type nativeInput struct {
 	URL             string                  `json:"url"`
 	Token           string                  `json:"token"`
 	Tokens          []string                `json:"tokens"`
+	Credential      string                  `json:"credential"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
 }
@@ -476,6 +477,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil
+	case "webDavCredential":
+		return engine.webDavCredential(input.Command, input.Credential)
 	case "saveResourceSettings":
 		return engine.saveResourceSettings(input.Settings)
 	case "controlDownloadBatch":
@@ -534,8 +537,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.installModule(input.Token)
 	case "uninstallModule":
 		return engine.uninstallModule(input.Source)
-	case "updateBundledModules":
-		return engine.updateBundledModules(ctx)
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":
@@ -644,16 +645,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	case "cast":
 		return engine.nativeCast(ctx, input)
-	case "checkUpdate":
-		return engine.checkUpdate(ctx, input.Version)
-	case "resolveUpdateDownload":
-		resolved, err := engine.resolveUpdateDownload(ctx, input.URL)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]string{"url": resolved}, nil
-	case "reportUsage":
-		return true, engine.reportUsage(ctx, input.Version)
 	default:
 		return nil, errors.New("不支持的应用操作")
 	}

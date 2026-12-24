@@ -520,7 +520,10 @@ class _ModulesPageState extends State<ModulesPage>
       context: context,
       animationStyle: cineDialogAnimation(context),
       builder: (dialog) => ListenableBuilder(
-        listenable: _store,
+        listenable: Listenable.merge([
+          _store.sessionListenable,
+          _store.sourceListenable,
+        ]),
         builder: (context, _) => isAndroidUi(context)
             ? CineDialogPanel(
                 title: tr('账号管理'),
@@ -594,7 +597,10 @@ class _ModulesPageState extends State<ModulesPage>
       showDialog<void>(
         context: context,
         builder: (_) => ListenableBuilder(
-          listenable: _store,
+          listenable: Listenable.merge([
+            _store.sessionListenable,
+            _store.sourceListenable,
+          ]),
           builder: (_, _) => _ModuleMenu(
             module: module,
             update: update,
@@ -1068,7 +1074,9 @@ class _ModulesPageState extends State<ModulesPage>
     );
     return android
         ? CineGroupedCard(padding: padding, child: body)
-        : GroupCard(children: [Padding(padding: padding, child: body)]);
+        : GroupCard(
+            children: [Padding(padding: padding, child: body)],
+          );
   }
 
   Widget _catalogTab({required bool bundled, EdgeInsets? androidPadding}) {
@@ -1496,7 +1504,12 @@ class _ModulesPageState extends State<ModulesPage>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _store,
+    listenable: Listenable.merge([
+      _store.sessionListenable,
+      _store.sourceListenable,
+      _store.historyListenable,
+      _store.followListenable,
+    ]),
     builder: (context, _) => isAndroidUi(context)
         ? _androidModules(context)
         : AppScope.of(context).television

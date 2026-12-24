@@ -2,10 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'app_language.dart';
+import 'local_store_persistence.dart';
 
 import 'package:path/path.dart' as path;
 
-class LocalFiles {
+class LocalFiles implements LocalStorePersistence {
   LocalFiles(this.root);
 
   static const marker = 'users.json';
@@ -17,6 +18,16 @@ class LocalFiles {
 
   File _file(Directory directory, String name) =>
       File(path.join(directory.path, name));
+
+  Future<void> _writes = Future<void>.value();
+  static int _nextTemporaryFile = 0;
+  static int _nextCorruptFile = 0;
+
+  Future<void> _enqueueWrite(Future<void> Function() action) {
+    final next = _writes.catchError((Object _) {}).then<void>((_) => action());
+    _writes = next;
+    return next;
+  }
 
   Future<bool> _complete(Directory directory) async =>
       await _file(directory, marker).exists() ||
@@ -58,15 +69,18 @@ class LocalFiles {
   Future<void> quarantine(String name) async {
     final file = _file(root, name);
     for (final candidate in [file, File('${file.path}.bak')]) {
-      if (await candidate.exists()) {
-        await candidate.rename('${candidate.path}.corrupt');
+      if (!await candidate.exists()) continue;
+      var target = File('${candidate.path}.corrupt');
+      while (await target.exists()) {
+        target = File(
+          '${candidate.path}.${DateTime.now().microsecondsSinceEpoch}.${++_nextCorruptFile}.corrupt',
+        );
       }
+      await candidate.rename(target.path);
     }
   }
 
   Future<List<int>> load(File file) => file.readAsBytes();
-
-  bool _flushOnWrite = true;
 
   Future<void> persist(File file, String content, {bool flush = true}) =>
       file.writeAsString(content, flush: flush);
@@ -79,36 +93,36 @@ class LocalFiles {
   }) async {
     final file = _file(directory, name);
     await file.parent.create(recursive: true);
-    final temp = File('${file.path}.tmp');
-    await persist(temp, jsonEncode(value), flush: flush);
-    if (await file.exists()) await file.rename('${file.path}.bak');
-    await temp.rename(file.path);
-  }
-
-  Future<void> write(String name, Object? value) =>
-      _write(root, name, value, flush: _flushOnWrite);
-
-  Future<void> writeUnflushed(String name, Object? value) {
-    final previous = _flushOnWrite;
-    _flushOnWrite = false;
+    final temp = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.${++_nextTemporaryFile}.tmp',
+    );
     try {
-      return write(name, value);
+      await persist(temp, jsonEncode(value), flush: flush);
+      if (await file.exists()) await file.rename('${file.path}.bak');
+      await temp.rename(file.path);
     } finally {
-      _flushOnWrite = previous;
+      if (await temp.exists()) {
+        await temp.delete().catchError((Object _) {});
+      }
     }
   }
 
-  Future<void> replaceAll(Map<String, Object?> files) async {
-    if (await _staging.exists()) await _staging.delete(recursive: true);
-    for (final entry in files.entries) {
-      if (entry.key != marker) await _write(_staging, entry.key, entry.value);
-    }
-    await _write(_staging, marker, files[marker]);
-    if (await _retired.exists()) await _retired.delete(recursive: true);
-    if (await root.exists()) await root.rename(_retired.path);
-    await _staging.rename(root.path);
-    await _retired.delete(recursive: true).catchError((Object _) => _retired);
-  }
+  Future<void> write(String name, Object? value, {bool flush = true}) =>
+      _enqueueWrite(() => _write(root, name, value, flush: flush));
+
+  Future<void> replaceAll(Map<String, Object?> files) => _enqueueWrite(
+    () async {
+      if (await _staging.exists()) await _staging.delete(recursive: true);
+      for (final entry in files.entries) {
+        if (entry.key != marker) await _write(_staging, entry.key, entry.value);
+      }
+      await _write(_staging, marker, files[marker]);
+      if (await _retired.exists()) await _retired.delete(recursive: true);
+      if (await root.exists()) await root.rename(_retired.path);
+      await _staging.rename(root.path);
+      await _retired.delete(recursive: true).catchError((Object _) => _retired);
+    },
+  );
 
   Future<void> remove(String directory) async {
     final target = Directory(path.join(root.path, directory));

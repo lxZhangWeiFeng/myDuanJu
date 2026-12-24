@@ -35,25 +35,7 @@ func (stream *nativeStreamServer) nativeOpenLocalCENC(filePath string, key []byt
 		lastUsed:     time.Now(),
 		diagnosticID: nativeStreamID(token),
 	}
-	stream.mu.Lock()
-	for id, old := range stream.sessions {
-		if time.Since(old.lastUsed) > 10*time.Minute {
-			stream.nativeCancel(old, "idle_expired")
-			delete(stream.sessions, id)
-		}
-	}
-	if len(stream.sessions) >= 8 {
-		oldest := ""
-		for id, old := range stream.sessions {
-			if oldest == "" || old.lastUsed.Before(stream.sessions[oldest].lastUsed) {
-				oldest = id
-			}
-		}
-		stream.nativeCancel(stream.sessions[oldest], "capacity_eviction")
-		delete(stream.sessions, oldest)
-	}
-	stream.sessions[token] = session
-	stream.mu.Unlock()
+	stream.nativeRegisterSession(token, session)
 	entry := nativeStreamAsset{kind: "media", address: filePath, localFile: filePath, contentType: "video/mp4"}
 	return stream.nativeAsset(token, session, entry), token
 }

@@ -35,6 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -292,15 +293,6 @@ private class ExoPlayerInstance(
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
     }
 
-    private val httpFactory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(20_000)
-        .setTransferListener(transferListener)
-
-    private val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-        .setTransferListener(transferListener)
-
     private val player: ExoPlayer
     private var activeSurface: Surface? = null
     private var needsSurface = true
@@ -371,7 +363,6 @@ private class ExoPlayerInstance(
 
         player = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
@@ -388,7 +379,6 @@ private class ExoPlayerInstance(
 
     fun open(url: String, headers: Map<String, String>, startMs: Long, play: Boolean, tag: String?) {
         if (disposed) return
-        applyHeaders(headers)
         resetVideoTrackState()
         surfaceHost.resetCrop()
         lastPositionMs = -1L
@@ -398,8 +388,7 @@ private class ExoPlayerInstance(
         lastVideoHeight = 0
         lastVideoRotation = 0
         currentTag = tag
-        val item = buildMediaItem(url, tag)
-        player.setMediaItem(item, startMs)
+        player.setMediaSource(buildMediaSource(url, headers, tag), startMs)
         player.playWhenReady = play
         player.prepare()
         emit(
@@ -419,13 +408,9 @@ private class ExoPlayerInstance(
 
     fun setNext(url: String, headers: Map<String, String>, tag: String?) {
         if (disposed || player.mediaItemCount == 0) return
-        applyHeaders(headers)
-        val currentIndex = player.currentMediaItemIndex
-        val nextIndex = currentIndex + 1
-        while (player.mediaItemCount > nextIndex) {
-            player.removeMediaItem(player.mediaItemCount - 1)
-        }
-        player.addMediaItem(buildMediaItem(url, tag))
+        val source = buildMediaSource(url, headers, tag)
+        clearNext()
+        player.addMediaSource(source)
     }
 
     fun clearNext() {
@@ -553,8 +538,12 @@ private class ExoPlayerInstance(
         )
     }
 
-    private fun applyHeaders(headers: Map<String, String>) {
-        if (headers.isEmpty()) return
+    private fun buildMediaSource(url: String, headers: Map<String, String>, tag: String?): MediaSource {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setTransferListener(transferListener)
         val filtered = LinkedHashMap<String, String>()
         var userAgent: String? = null
         for ((key, value) in headers) {
@@ -565,12 +554,12 @@ private class ExoPlayerInstance(
                 filtered[key] = value
             }
         }
-        if (userAgent != null) {
-            httpFactory.setUserAgent(userAgent)
-        }
-        if (filtered.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(filtered)
-        }
+        if (userAgent != null) httpFactory.setUserAgent(userAgent)
+        if (filtered.isNotEmpty()) httpFactory.setDefaultRequestProperties(filtered)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+            .setTransferListener(transferListener)
+        return DefaultMediaSourceFactory(dataSourceFactory)
+            .createMediaSource(buildMediaItem(url, tag))
     }
 
     private fun buildMediaItem(url: String, tag: String?): MediaItem {

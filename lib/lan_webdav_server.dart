@@ -15,6 +15,7 @@ class LanWebDavServer {
   LanWebDavServer._(
     this._server,
     this.token,
+    this.pairingToken,
     this.addresses,
     this._initial,
   ) {
@@ -23,9 +24,11 @@ class LanWebDavServer {
 
   final HttpServer _server;
   final String token;
+  final String pairingToken;
   final List<String> addresses;
   final WebDavConfig _initial;
   final _received = Completer<WebDavConfig>();
+  var _pairingConsumed = false;
   var _closed = false;
 
   int get port => _server.port;
@@ -33,7 +36,8 @@ class LanWebDavServer {
   Future<WebDavConfig> get received => _received.future;
 
   List<String> get urls => [
-    for (final host in addresses) 'http://$host:$port/$token/',
+    for (final host in addresses)
+      'http://$host:$port/$token/?token=${Uri.encodeQueryComponent(pairingToken)}',
   ];
 
   static Future<LanWebDavServer> start({
@@ -47,7 +51,8 @@ class LanWebDavServer {
       0,
     );
     final token = _randomToken();
-    return LanWebDavServer._(server, token, addresses, initial);
+    final pairingToken = _randomToken();
+    return LanWebDavServer._(server, token, pairingToken, addresses, initial);
   }
 
   static String _randomToken() {
@@ -75,10 +80,14 @@ class LanWebDavServer {
       }
       final route = segments.length == 1 ? '' : segments.sublist(1).join('/');
       if (request.method == 'GET' && route.isEmpty) {
+        if (!_pairingTokenValid(request)) {
+          await _respond(request, HttpStatus.forbidden, tr('配对令牌无效'));
+          return;
+        }
         await _respond(
           request,
           HttpStatus.ok,
-          _pageHtml(token, _initial),
+          _pageHtml(token, pairingToken, _initial),
           contentType: ContentType.html,
         );
         return;
@@ -95,7 +104,14 @@ class LanWebDavServer {
     }
   }
 
+  bool _pairingTokenValid(HttpRequest request) =>
+      !_pairingConsumed && request.uri.queryParameters['token'] == pairingToken;
+
   Future<void> _handleConfig(HttpRequest request) async {
+    if (!_pairingTokenValid(request)) {
+      await _respond(request, HttpStatus.forbidden, tr('配对令牌无效'));
+      return;
+    }
     if (_received.isCompleted) {
       await _respond(request, HttpStatus.conflict, tr('已收到配置，请在目标设备确认'));
       return;
@@ -116,7 +132,9 @@ class LanWebDavServer {
       await _respond(request, HttpStatus.badRequest, tr('提交格式无效'));
       return;
     }
-    final url = decoded['url'] is String ? (decoded['url'] as String).trim() : '';
+    final url = decoded['url'] is String
+        ? (decoded['url'] as String).trim()
+        : '';
     final directory = decoded['directory'] is String
         ? (decoded['directory'] as String).trim()
         : appSlug;
@@ -143,9 +161,12 @@ class LanWebDavServer {
       await _respond(request, HttpStatus.badRequest, error.message);
       return;
     }
-    if (!_received.isCompleted) {
-      _received.complete(config);
+    if (!_pairingTokenValid(request)) {
+      await _respond(request, HttpStatus.forbidden, tr('配对令牌无效'));
+      return;
     }
+    _pairingConsumed = true;
+    _received.complete(config);
     await _respond(request, HttpStatus.ok, tr('已发送到设备，请在设备屏幕上确认保存'));
   }
 
@@ -179,7 +200,7 @@ String _escapeAttr(String value) => value
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
-String _pageHtml(String token, WebDavConfig initial) {
+String _pageHtml(String token, String pairingToken, WebDavConfig initial) {
   final hasPassword = initial.password.isNotEmpty;
   final dir = initial.directory.isEmpty && !initial.configured
       ? appSlug
@@ -228,6 +249,7 @@ button:disabled{opacity:.5;cursor:default}
 </main>
 <script>
 const base = '/$token/';
+const pairingToken = ${jsonEncode(pairingToken)};
 const hasOldPassword = ${hasPassword ? 'true' : 'false'};
 const form = document.getElementById('form');
 const btn = document.getElementById('submit');
@@ -246,7 +268,7 @@ form.onsubmit = async (e) => {
   btn.disabled = true;
   setMsg(${jsonEncode(tr('正在发送…'))}, false);
   try {
-    const res = await fetch(base + 'config', {
+    const res = await fetch(base + 'config?token=' + encodeURIComponent(pairingToken), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ url, directory, username, password, keepPassword: hasOldPassword && password.length === 0 })

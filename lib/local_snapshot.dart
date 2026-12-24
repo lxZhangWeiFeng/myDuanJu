@@ -40,15 +40,21 @@ class LocalSnapshot {
     'sourceGateOff',
     'sourceGateSalt',
     'sourceGateHash',
+    'checkUpdates',
+    'shareUsage',
+    'usageAnalytics',
+    'ignoredUpdate',
+    'ignoredUpdateVersion',
   };
   static final _retiredLibraryKey = RegExp(
     r'^(profile\.[a-zA-Z0-9_-]{1,64}\.)?(lanRecords|lanSettings|lanReceipts)$',
   );
   final SharedPreferences preferences;
-  Map<String, Object> _values = {};
+  Map<String, Object?> _values = {};
 
   static bool legacy(String key) =>
       key == storageKey ||
+      _retiredKeys.contains(key) ||
       owns(key) ||
       key.startsWith('seriesCandidates.') ||
       key.startsWith('followChecks.');
@@ -60,7 +66,7 @@ class LocalSnapshot {
         r'^profile\.[a-zA-Z0-9_-]{1,64}\.(history|favorites|followStates|seriesCandidates|mediaHistory|source|hideVip|playback|downloadPreferences|catalogView|recentSearches)$',
       ).hasMatch(key);
 
-  Map<String, Object> get values => Map.of(_values);
+  Map<String, Object?> get values => Map.of(_values);
   String? getString(String key) => _values[key] as String?;
   bool? getBool(String key) => _values[key] as bool?;
 
@@ -78,7 +84,7 @@ class LocalSnapshot {
     if (decoded['version'] != 1 || decoded['values'] is! Map) {
       throw FormatException(tr('本地配置快照无效'));
     }
-    final values = Map<String, Object>.from(decoded['values'] as Map)
+    final values = Map<String, Object?>.from(decoded['values'] as Map)
       ..removeWhere(
         (key, _) =>
             _retiredKeys.contains(key) || _retiredLibraryKey.hasMatch(key),
@@ -87,19 +93,19 @@ class LocalSnapshot {
       throw FormatException(tr('本地配置快照无效'));
     }
     _validate(values);
-    _values = values;
+    _values = Map.of(values);
   }
 
-  void _validate(Map<String, Object> values) {
+  void _validate(Map<String, Object?> values) {
     for (final entry in values.entries) {
+      if (!owns(entry.key)) continue;
       final boolean = {
         'hideVip',
         'autoExport',
         'exportPosters',
         'forceLogin',
       }.contains(entry.key.split('.').last);
-      if (!owns(entry.key) ||
-          (boolean ? entry.value is! bool : entry.value is! String)) {
+      if (boolean ? entry.value is! bool : entry.value is! String) {
         throw FormatException(tr('本地配置字段无效'));
       }
     }

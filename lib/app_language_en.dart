@@ -353,6 +353,7 @@ const englishTexts = <String, String>{
   '正在发送…': 'Sending…',
   '发送失败，请确认与目标设备在同一局域网':
       'Failed to send. Make sure you\'re on the same LAN as the target device',
+  '配对令牌无效': 'Invalid pairing token',
   '请先选择 .zip 文件': 'Choose a .zip file first',
   '正在上传…': 'Uploading…',
   '上传失败，请确认与目标设备在同一局域网':
@@ -376,6 +377,8 @@ const englishTexts = <String, String>{
   '站源无效': 'Invalid source',
   '当前用户已变更，请重试': 'The current user has changed. Please try again',
   '当前用户没有此站源权限': 'The current user doesn\'t have access to this source',
+  '当前持久化实现不支持 LocalFiles 访问':
+      'The current persistence implementation does not support LocalFiles access',
   '追剧数量已达上限，请先整理追剧':
       'You\'ve reached the follow limit. Remove some follows first',
   '仅管理员可以修改此设置': 'Only the admin can change this setting',
@@ -1393,17 +1396,9 @@ const englishTexts = <String, String>{
   '站源单独设置后，该站源的请求、播放与下载优先使用这里的方式':
       'When set per source, that source\'s requests, playback and downloads use this mode first',
   '{0} · 代理地址': '{0} · Proxy address',
-  '启动时检查更新': 'Check for updates on launch',
-  '应用或已安装站源有新版本时启动提示，可忽略指定版本':
-      'Notifies on launch when the app or installed sources have updates; specific versions can be ignored',
-  '匿名使用统计': 'Anonymous usage stats',
-  '启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数':
-      'Sends a random ID, version, platform and build on launch to count users',
   '无法打开浏览器，链接已复制': 'Can\'t open the browser; link copied',
   '播放调试日记': 'Playback debug logs',
   '查看并复制应用运行与播放器的详细事件日志': 'View and copy detailed app and player event logs',
-  '检查更新': 'Check for updates',
-  '检查中': 'Checking',
   '导出备份': 'Export backup',
   '包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件':
       'Includes local users, follows, watch history, settings, source switches and installed modules, but not video files',
@@ -1483,8 +1478,8 @@ const englishTexts = <String, String>{
       '**Do not promote or share this app, its installers, download links, or content obtained through it on any public platform (such as social media, short-video platforms, forums or public groups).**',
   '站源内容（包括其中的广告、链接、二维码、联系方式等）均由第三方提供，**请自行鉴别真伪，切勿轻信其中的充值、投资、博彩、兼职等信息**；**由此造成的任何财产损失，作者不承担任何责任**。':
       'Source content (including ads, links, QR codes and contact details) is provided by third parties. **Judge its authenticity yourself and never trust top-up, investment, gambling or side-job offers in it.** **The author is not responsible for any financial loss this causes.**',
-  '观看记录、追剧和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。':
-      'Watch history, follows, downloads and other data are stored only on this device. With "Anonymous usage stats" on, a random ID, version and platform are sent on launch to count users; you can turn this off in Settings › About.',
+  '观看记录、追剧和下载等数据只保存在本设备。':
+      'Watch history, follows, downloads and other data are stored only on this device.',
   '你应遵守所在地法律法规及各站点的服务条款，**不得将本应用用于违法或商业用途**；**因使用本应用产生的一切后果由你自行承担**。':
       'You must comply with local laws and each site\'s terms of service. **Do not use this app for illegal or commercial purposes.** **You bear all consequences of using this app.**',
   '本应用按「现状」提供，不对可用性、稳定性或适用性作任何保证，**作者不承担由此造成的任何直接或间接损失**。':
@@ -1498,21 +1493,6 @@ const englishTexts = <String, String>{
   '已勾选 {0} / {1}': '{0} / {1} checked',
   '同意并继续（{0} 秒）': 'Agree and continue ({0}s)',
   '同意并继续': 'Agree and continue',
-  '检查更新失败：{0}': 'Update check failed: {0}',
-  '检查更新失败，请稍后再试': 'Update check failed. Try again later',
-  '已是最新版本': 'You\'re up to date',
-  '发现新版本 {0}': 'New version {0} available',
-  '当前版本 {0}。': 'Current version {0}.',
-  '当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。':
-      'Current version {0}. After choosing "Don\'t remind", you can turn update checks back on in Settings › About.',
-  '不再提醒': 'Don\'t remind',
-  '忽略此版本': 'Ignore this version',
-  '忽略': 'Ignore',
-  '加速下载': 'Mirror download',
-  'GitHub 发布页': 'GitHub release',
-  '正在选择可用镜像…': 'Finding an available mirror…',
-  '镜像暂不可用，已改为打开 GitHub 发布页':
-      'Mirrors are temporarily unavailable; opening GitHub release instead',
   '正在验证…': 'Verifying…',
   '显示密码': 'Show password',
   '隐藏密码': 'Hide password',
@@ -1686,6 +1666,8 @@ const englishTexts = <String, String>{
   '同步完成，已双向合并云端与本机记录': 'Sync complete; cloud and local records merged',
   '同步完成，已拉取云端更新': 'Sync complete; pulled cloud updates',
   '同步完成，已上传本机更新': 'Sync complete; uploaded local updates',
+  '云端文件已被其他设备更新，正在重新合并':
+      'The cloud file was updated by another device; merging again',
   '同步完成，本机与云端已是最新': 'Sync complete; already up to date',
   '仅管理员可以修改 WebDAV 设置': 'Only the admin can change WebDAV settings',
   '云端暂无当前用户的同步记录': 'No cloud sync record found for the current user',

@@ -557,7 +557,10 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.store,
+    listenable: Listenable.merge([
+      widget.store.sessionListenable,
+      widget.store.sourceListenable,
+    ]),
     builder: (context, _) {
       final sources = widget.store.sources;
       if (!_canManage || _profileEpoch != widget.store.profileEpoch) {

@@ -25,63 +25,100 @@ Future<({int status, String body})> _send(
 }
 
 void main() {
-  test('serves WebDAV form without leaking old password and validates config', () async {
-    final server = await LanWebDavServer.start(
-      initial: const WebDavConfig(
-        url: 'https://dav.example.com/dav/',
-        directory: 'guoapp',
-        username: 'alice',
-        password: 'existing-secret-password',
-        autoSync: true,
-      ),
-      resolveAddresses: () async => ['127.0.0.1'],
-      bindAddress: InternetAddress.loopbackIPv4,
-    );
-    final client = HttpClient();
-    addTearDown(() async {
-      client.close(force: true);
-      await server.close();
-    });
+  test(
+    'serves WebDAV form without leaking old password and validates config',
+    () async {
+      final server = await LanWebDavServer.start(
+        initial: const WebDavConfig(
+          url: 'https://dav.example.com/dav/',
+          directory: 'guoapp',
+          username: 'alice',
+          password: 'existing-secret-password',
+          autoSync: true,
+        ),
+        resolveAddresses: () async => ['127.0.0.1'],
+        bindAddress: InternetAddress.loopbackIPv4,
+      );
+      final client = HttpClient();
+      addTearDown(() async {
+        client.close(force: true);
+        await server.close();
+      });
 
-    final base = Uri.parse(server.urls.single);
-    final wrong = await _send(client, 'GET', base.replace(path: '/wrong/'));
-    expect(wrong.status, HttpStatus.notFound);
+      final base = Uri.parse(server.urls.single);
+      final pairingToken = base.queryParameters['token'];
+      expect(pairingToken, isNotNull);
+      final wrong = await _send(client, 'GET', base.replace(path: '/wrong/'));
+      expect(wrong.status, HttpStatus.notFound);
+      final missingToken = await _send(
+        client,
+        'GET',
+        base.replace(queryParameters: const {}),
+      );
+      expect(missingToken.status, HttpStatus.forbidden);
+      final wrongToken = await _send(
+        client,
+        'GET',
+        base.replace(queryParameters: const {'token': 'wrong'}),
+      );
+      expect(wrongToken.status, HttpStatus.forbidden);
 
-    final page = await _send(client, 'GET', base);
-    expect(page.status, HttpStatus.ok);
-    expect(page.body, contains('局域网配置 WebDAV'));
-    expect(page.body, contains('https://dav.example.com/dav/'));
-    expect(page.body, isNot(contains('existing-secret-password')));
+      final page = await _send(client, 'GET', base);
+      expect(page.status, HttpStatus.ok);
+      expect(page.body, contains('局域网配置 WebDAV'));
+      expect(page.body, contains('https://dav.example.com/dav/'));
+      expect(page.body, contains(pairingToken!));
+      expect(page.body, isNot(contains('existing-secret-password')));
 
-    final bad = await _send(
-      client,
-      'POST',
-      base.resolve('config'),
-      contentType: 'application/json; charset=utf-8',
-      bytes: utf8.encode(jsonEncode({'url': 'ftp://bad.example.com'})),
-    );
-    expect(bad.status, HttpStatus.badRequest);
+      final configUri = base
+          .resolve('config')
+          .replace(queryParameters: {'token': pairingToken!});
+      final missingPostToken = await _send(
+        client,
+        'POST',
+        base.resolve('config'),
+        contentType: 'application/json; charset=utf-8',
+        bytes: utf8.encode(jsonEncode({'url': 'https://dav.example.com/'})),
+      );
+      expect(missingPostToken.status, HttpStatus.forbidden);
+      final bad = await _send(
+        client,
+        'POST',
+        configUri,
+        contentType: 'application/json; charset=utf-8',
+        bytes: utf8.encode(jsonEncode({'url': 'ftp://bad.example.com'})),
+      );
+      expect(bad.status, HttpStatus.badRequest);
 
-    final ok = await _send(
-      client,
-      'POST',
-      base.resolve('config'),
-      contentType: 'application/json; charset=utf-8',
-      bytes: utf8.encode(
-        jsonEncode({
-          'url': 'https://dav.jianguoyun.com/dav/',
-          'directory': 'xiaoguo',
-          'username': 'bob',
-          'password': '',
-          'keepPassword': true,
-        }),
-      ),
-    );
-    expect(ok.status, HttpStatus.ok);
-    final received = await server.received;
-    expect(received.url, 'https://dav.jianguoyun.com/dav/');
-    expect(received.directory, 'xiaoguo');
-    expect(received.username, 'bob');
-    expect(received.password, 'existing-secret-password');
-  });
+      final ok = await _send(
+        client,
+        'POST',
+        configUri,
+        contentType: 'application/json; charset=utf-8',
+        bytes: utf8.encode(
+          jsonEncode({
+            'url': 'https://dav.jianguoyun.com/dav/',
+            'directory': 'xiaoguo',
+            'username': 'bob',
+            'password': '',
+            'keepPassword': true,
+          }),
+        ),
+      );
+      expect(ok.status, HttpStatus.ok);
+      final replay = await _send(
+        client,
+        'POST',
+        configUri,
+        contentType: 'application/json; charset=utf-8',
+        bytes: utf8.encode(jsonEncode({'url': 'https://dav.example.com/'})),
+      );
+      expect(replay.status, HttpStatus.forbidden);
+      final received = await server.received;
+      expect(received.url, 'https://dav.jianguoyun.com/dav/');
+      expect(received.directory, 'xiaoguo');
+      expect(received.username, 'bob');
+      expect(received.password, 'existing-secret-password');
+    },
+  );
 }

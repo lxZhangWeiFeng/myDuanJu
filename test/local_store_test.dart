@@ -114,7 +114,6 @@ void main() {
         }),
         'themeColor': 'teal',
         'followSystemColor': false,
-        'checkUpdates': false,
         'sideBarExpanded': false,
         'followChecks.default': jsonEncode({
           first.id: [1000, 2],
@@ -135,7 +134,6 @@ void main() {
       expect(store.themeColor, ThemeColor.teal);
       expect(store.followSystemColor, isFalse);
       expect(store.autoExport, isTrue);
-      expect(store.checkUpdates, isFalse);
       expect(store.sideBarExpanded, isFalse);
 
       expect(store.preferences.getKeys(), {'sideBarExpanded', 'plugin_secret'});
@@ -153,6 +151,44 @@ void main() {
       expect(restarted.themeColor, ThemeColor.teal);
       expect(restarted.autoExport, isTrue);
     });
+
+    test(
+      'retired and future settings in snapshots and backups are ignored',
+      () async {
+        final store = await _open({
+          LocalSnapshot.storageKey: _snapshot({
+            'profiles': jsonEncode([
+              const LocalProfile(
+                id: 'default',
+                name: '管理员',
+                admin: true,
+              ).toJson(),
+            ]),
+            'checkUpdates': 'not-a-bool',
+            'usageAnalytics': {'enabled': true},
+            'ignoredUpdateVersion': 12,
+          }),
+          'checkUpdates': 'not-a-bool',
+          'usageAnalytics': true,
+          'ignoredUpdateVersion': 12,
+        });
+        expect(store.configurationError, isNull);
+        expect(store.preferences.getKeys(), isEmpty);
+        final backup = jsonDecode(await store.exportBackup()) as Map;
+        backup['checkUpdates'] = 'not-a-bool';
+        backup['usageAnalytics'] = {'enabled': true};
+        backup['ignoredUpdateVersion'] = 12;
+        backup['futureSetting'] = {'enabled': true};
+        ((backup['libraries'] as Map)['default'] as Map)['futureUserSetting'] =
+            {'version': 2};
+        await store.importBackup(jsonEncode(backup));
+        expect(store.configurationError, isNull);
+        expect(
+          jsonEncode(await store.files.dump()),
+          isNot(contains('usageAnalytics')),
+        );
+      },
+    );
 
     test('standalone auto export overrides an older snapshot value', () async {
       final store = await _open({
@@ -206,16 +242,18 @@ void main() {
       expect(store.sourceEnabled('huangdou'), isTrue);
     });
 
+    test('unknown future snapshot fields are ignored', () async {
+      final store = await _open({
+        LocalSnapshot.storageKey: _snapshot({
+          'favorites': jsonEncode([first.toJson()]),
+          'newerFeature': {'enabled': true},
+        }),
+      });
+      expect(store.configurationError, isNull);
+      expect(store.favorites.single.id, first.id);
+    });
+
     for (final (name, records) in [
-      (
-        'an unknown snapshot field',
-        {
-          LocalSnapshot.storageKey: _snapshot({
-            'favorites': jsonEncode([first.toJson()]),
-            'newerFeature': 'on',
-          }),
-        },
-      ),
       (
         'unreadable profiles',
         {
@@ -258,7 +296,120 @@ void main() {
     }
   });
 
+  group('state channels', () {
+    test('mutations notify only their state channel', () async {
+      final store = await _open();
+      final counts = {
+        for (final name in [
+          'appearance',
+          'session',
+          'history',
+          'follow',
+          'search',
+          'source',
+          'layout',
+          'preferences',
+        ])
+          name: 0,
+      };
+      void Function() count(String name) =>
+          () => counts[name] = counts[name]! + 1;
+      var parentNotifications = 0;
+      store.addListener(() => parentNotifications++);
+      final listeners = {
+        'appearance': count('appearance'),
+        'session': count('session'),
+        'history': count('history'),
+        'follow': count('follow'),
+        'search': count('search'),
+        'source': count('source'),
+        'layout': count('layout'),
+        'preferences': count('preferences'),
+      };
+      store.appearanceListenable.addListener(listeners['appearance']!);
+      store.sessionListenable.addListener(listeners['session']!);
+      store.historyListenable.addListener(listeners['history']!);
+      store.followListenable.addListener(listeners['follow']!);
+      store.searchListenable.addListener(listeners['search']!);
+      store.sourceListenable.addListener(listeners['source']!);
+      store.layoutListenable.addListener(listeners['layout']!);
+      store.preferencesListenable.addListener(listeners['preferences']!);
+
+      Future<void> expectOnly(
+        Future<void> Function() action,
+        String channel,
+      ) async {
+        final before = Map<String, int>.of(counts);
+        await action();
+        for (final entry in counts.entries) {
+          final expected = entry.key == channel ? 1 : 0;
+          expect(entry.value - before[entry.key]!, expected, reason: entry.key);
+        }
+      }
+
+      await expectOnly(() => store.rememberSearch('搜索词'), 'search');
+      await expectOnly(() => store.toggleFavorite(first), 'follow');
+      await expectOnly(() => store.saveWatch(watching(second)), 'history');
+      await expectOnly(() => store.setSideBarExpanded(false), 'layout');
+      expect(counts['appearance'], 0);
+      expect(counts['session'], 0);
+      expect(parentNotifications, 4);
+    });
+
+    test(
+      'favorites cache follows profile and source visibility changes',
+      () async {
+        final store = await _open();
+        await store.saveProfile(
+          name: '访客',
+          sources: ['hongguo'],
+          download: false,
+        );
+        final viewer = store.profiles.firstWhere((profile) => !profile.admin);
+        await store.switchProfile(viewer.id);
+        await store.toggleFavorite(first);
+        final viewerFavorites = store.favorites;
+        expect(store.favorites, same(viewerFavorites));
+        await store.rememberSearch('不应清理收藏缓存');
+        expect(store.favorites, same(viewerFavorites));
+
+        await store.switchProfile('default');
+        expect(store.favorites, isEmpty);
+        await store.toggleFavorite(second);
+        expect(store.favorites.map((item) => item.id), [second.id]);
+
+        await store.setSourceEnabled('hongguo', false);
+        expect(store.favorites, isEmpty);
+        await store.setSourceEnabled('hongguo', true);
+        expect(store.favorites.map((item) => item.id), [second.id]);
+
+        await store.switchProfile(viewer.id);
+        expect(store.favorites.map((item) => item.id), [first.id]);
+      },
+    );
+  });
+
   group('files', () {
+    test(
+      'concurrent writes leave valid data without temporary files',
+      () async {
+        final files = temporaryFiles();
+        await Future.wait([
+          for (var index = 0; index < 20; index++)
+            files.write('same.json', {'index': index}),
+        ]);
+        final saved = await files.read('same.json') as Map;
+        expect(saved['index'], inInclusiveRange(0, 19));
+        var temporaryFilesLeft = 0;
+        await for (final entity in files.root.list(recursive: true)) {
+          if (entity is File && entity.path.endsWith('.tmp')) {
+            temporaryFilesLeft++;
+          }
+        }
+        expect(temporaryFilesLeft, 0);
+      },
+    );
+
     test('a broken record file is set aside and the rest loads', () async {
       final store = await _open();
       await store.toggleFavorite(first);
@@ -275,7 +426,50 @@ void main() {
         _file(restarted, 'users/default/history.json.corrupt').existsSync(),
         isTrue,
       );
+      expect(restarted.recoveredCorruptFiles, ['users/default/history.json']);
+      expect(restarted.recoveredCorruptRecordCount, 0);
     });
+
+    test(
+      'a broken favorites file is reported without locking the store',
+      () async {
+        final store = await _open();
+        await store.toggleFavorite(first);
+        for (final name in ['favorites.json', 'favorites.json.bak']) {
+          _file(store, 'users/default/$name').writeAsStringSync('{broken');
+        }
+
+        final restarted = await restartStore(store);
+        expect(restarted.configurationError, isNull);
+        expect(restarted.favorites, isEmpty);
+        expect(restarted.recoveredCorruptFiles, [
+          'users/default/favorites.json',
+        ]);
+        expect(
+          _file(restarted, 'users/default/favorites.json.corrupt').existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'invalid rows are skipped and counted without locking the store',
+      () async {
+        final files = temporaryFiles();
+        final store = await openStore(const {}, null, files);
+        await files.write('users/default/history.json', [
+          watching(first).toJson(),
+          {'invalid': true},
+          'invalid row',
+        ]);
+
+        final restarted = await restartStore(store);
+        expect(restarted.configurationError, isNull);
+        expect(restarted.history.single.drama.id, first.id);
+        expect(restarted.recoveredCorruptFiles, isEmpty);
+        expect(restarted.recoveredCorruptRecordCount, 2);
+      },
+    );
 
     test('a broken file falls back to its previous version', () async {
       final store = await _open();
@@ -464,7 +658,6 @@ void main() {
       await store.setFollowSystemColor(false);
       await store.setThemeColor(ThemeColor.violet);
       await store.setAutoExport(true);
-      await store.setShareUsage(false);
       expect(store.phoneListLayout, PhoneListLayout.threeColumns);
       await store.setPhoneListLayout(PhoneListLayout.cards);
       await store.setHistoryTab(false);
@@ -477,7 +670,6 @@ void main() {
       await store.setFollowSystemColor(true);
       await store.setThemeColor(ThemeColor.blue);
       await store.setAutoExport(false);
-      await store.setShareUsage(true);
       await store.setPhoneListLayout(PhoneListLayout.twoColumns);
       await store.setHistoryTab(true);
       await store.importBackup(backup);
@@ -490,7 +682,6 @@ void main() {
       expect(restarted.followSystemColor, isFalse);
       expect(restarted.themeColor, ThemeColor.violet);
       expect(restarted.autoExport, isTrue);
-      expect(restarted.shareUsage, isFalse);
       expect(restarted.historyTab, isFalse);
       expect(restarted.preferences.getString('plugin_secret'), 'stays-local');
     });
@@ -692,7 +883,7 @@ void main() {
       ('an unknown theme mode', (data) => data['themeMode'] = 'sepia'),
       ('an unknown theme color', (data) => data['themeColor'] = 'gold'),
       ('an unknown phone list layout', (data) => data['phoneListLayout'] = 1),
-      ('a non-boolean setting', (data) => data['checkUpdates'] = 'yes'),
+      ('a non-boolean setting', (data) => data['historyTab'] = 'yes'),
       ('a malformed module list', (data) => data['modules'] = ['../x']),
       ('a malformed source order', (data) => data['sourceOrder'] = ['../x']),
       (
@@ -1013,7 +1204,7 @@ void main() {
     });
     expect(leftover, ['locked.log']);
     expect(store.preferences.getKeys(), isEmpty);
-    await store.setCheckUpdates(false);
+    await store.setHistoryTab(false);
     expect(store.files.root.existsSync(), isFalse);
   });
 }

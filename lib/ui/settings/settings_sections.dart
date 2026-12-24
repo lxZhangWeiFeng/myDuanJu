@@ -7,7 +7,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
-import '../../app_update.dart';
 import '../../core_bridge.dart';
 import '../../download_preferences.dart';
 import '../../local_store.dart';
@@ -26,7 +25,6 @@ import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
 import '../terms_page.dart';
 import '../theme/android_design.dart';
-import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -132,9 +130,34 @@ class SettingsSection extends StatelessWidget {
   Future<void> _saveResource(BuildContext context, ResourceSettings settings) =>
       saveSetting(context, () => editor.save(settings));
 
+  List<Listenable> _storeListenables() => switch (group) {
+    SettingsGroup.appearance => [
+      store.appearanceListenable,
+      store.historyListenable,
+      store.layoutListenable,
+      store.preferencesListenable,
+    ],
+    SettingsGroup.playback ||
+    SettingsGroup.danmaku ||
+    SettingsGroup.bindings => [store.preferencesListenable],
+    SettingsGroup.download => [
+      store.preferencesListenable,
+      store.sessionListenable,
+    ],
+    SettingsGroup.storage ||
+    SettingsGroup.backup ||
+    SettingsGroup.proxy => [store.sessionListenable],
+    SettingsGroup.users => [store.sessionListenable],
+    SettingsGroup.about => [
+      store.appearanceListenable,
+      store.sessionListenable,
+    ],
+    SettingsGroup.slacking || SettingsGroup.diagnostics => const [],
+  };
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, editor]),
+    listenable: Listenable.merge([..._storeListenables(), editor]),
     builder: (context, _) => group == SettingsGroup.appearance
         ? AppearanceSettings(store: store)
         : Column(
@@ -778,27 +801,12 @@ class SettingsSection extends StatelessWidget {
     final versionLabel = version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]);
     final android = isAndroidUi(context);
     return [
-      if (android) _AppIdentityCard(version: versionLabel),
-      SettingsCard(
-        children: [
-          if (!android) SettingsTile(title: appName, value: versionLabel),
-          const _UpdateCheckTile(),
-          SwitchTile(
-            title: tr('启动时检查更新'),
-            subtitle: tr('应用或已安装站源有新版本时启动提示，可忽略指定版本'),
-            value: store.checkUpdates,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setCheckUpdates(value)),
-          ),
-          SwitchTile(
-            title: tr('匿名使用统计'),
-            subtitle: tr('启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数'),
-            value: store.shareUsage,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setShareUsage(value)),
-          ),
-        ],
-      ),
+      if (android)
+        _AppIdentityCard(version: versionLabel)
+      else
+        SettingsCard(
+          children: [SettingsTile(title: appName, value: versionLabel)],
+        ),
       if (android)
         SettingsCard(
           children: [
@@ -885,34 +893,6 @@ class _AppIdentityCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _UpdateCheckTile extends StatefulWidget {
-  const _UpdateCheckTile();
-
-  @override
-  State<_UpdateCheckTile> createState() => _UpdateCheckTileState();
-}
-
-class _UpdateCheckTileState extends State<_UpdateCheckTile> {
-  var _busy = false;
-
-  Future<void> _check() async {
-    setState(() => _busy = true);
-    try {
-      await checkUpdateManually(context);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => SettingsTile(
-    title: tr('检查更新'),
-    value: _busy ? tr('检查中') : null,
-    enabled: !_busy,
-    onTap: _check,
-  );
 }
 
 class _BackupCard extends StatefulWidget {

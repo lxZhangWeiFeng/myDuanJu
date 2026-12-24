@@ -109,6 +109,19 @@ class _SearchPageState extends State<SearchPage> {
   bool _readingClipboard = false;
   bool _clearingRecent = false;
   bool _ready = false;
+  Listenable? _storeChanges;
+
+  void _attachStoreChanges() {
+    _storeChanges = Listenable.merge([
+      widget.store.sessionListenable,
+      widget.store.sourceListenable,
+    ])..addListener(_refreshAccess);
+  }
+
+  void _detachStoreChanges() {
+    _storeChanges?.removeListener(_refreshAccess);
+    _storeChanges = null;
+  }
 
   @override
   void initState() {
@@ -117,7 +130,7 @@ class _SearchPageState extends State<SearchPage> {
     if (widget.initialAggregate && _scopeOptions.contains(_SearchScope.all)) {
       _scope = _SearchScope.all;
     }
-    widget.store.addListener(_refreshAccess);
+    _attachStoreChanges();
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (ModalRoute.isCurrentOf(context) == true) {
@@ -161,7 +174,7 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
-    widget.store.removeListener(_refreshAccess);
+    _detachStoreChanges();
     _lifecycle.dispose();
     _cancelSearch();
     _results?.dispose();
@@ -251,8 +264,8 @@ class _SearchPageState extends State<SearchPage> {
   void didUpdateWidget(covariant SearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_refreshAccess);
-      widget.store.addListener(_refreshAccess);
+      _detachStoreChanges();
+      _attachStoreChanges();
     }
     if (oldWidget.store != widget.store ||
         oldWidget.source.id != widget.source.id) {
@@ -680,7 +693,13 @@ class _SearchPageState extends State<SearchPage> {
     final inset = _resultInset(context);
     return ListenableBuilder(
       key: ValueKey(('results', _submitted)),
-      listenable: widget.store,
+      listenable: Listenable.merge([
+        widget.store.appearanceListenable,
+        widget.store.sessionListenable,
+        widget.store.historyListenable,
+        widget.store.layoutListenable,
+        widget.store.preferencesListenable,
+      ]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) => AutoLoadMore(
           feed: results,
@@ -737,7 +756,13 @@ class _SearchPageState extends State<SearchPage> {
         : 24.0 + MediaQuery.paddingOf(context).bottom;
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
-      listenable: widget.store,
+      listenable: Listenable.merge([
+        widget.store.appearanceListenable,
+        widget.store.sessionListenable,
+        widget.store.historyListenable,
+        widget.store.layoutListenable,
+        widget.store.preferencesListenable,
+      ]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) => CustomScrollView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -833,7 +858,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _recent(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.store, _controller]),
+    listenable: Listenable.merge([
+      widget.store.sessionListenable,
+      widget.store.searchListenable,
+      widget.store.sourceListenable,
+      _controller,
+    ]),
     builder: (context, _) {
       final recent = widget.store.recentSearches;
       return FadeSwitcher(child: _recentContent(context, recent));

@@ -197,14 +197,16 @@ class FocusOutlineMotion extends StatefulWidget {
 }
 
 class _FocusOutlineMotionState extends State<FocusOutlineMotion>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _motion =
       AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 150),
-      )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) _outlineMoving.value = false;
-      });
+          vsync: this,
+          duration: const Duration(milliseconds: 150),
+        )
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed) _outlineMoving.value = false;
+        })
+        ..addListener(_track);
   _FocusOutlineState? _target;
   _Ring? _from;
   _Ring? _drawn;
@@ -215,11 +217,16 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _focusedOutline.addListener(_scheduleSync);
   }
 
   @override
+  void didChangeMetrics() => _track();
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _focusedOutline.removeListener(_scheduleSync);
     _motion.dispose();
     if (_outlineMoving.value) _outlineMoving.value = false;
@@ -267,7 +274,9 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
   void _track() {
     if (_sampling || _target == null) return;
     _sampling = true;
-    WidgetsBinding.instance.addPostFrameCallback(_sample);
+    WidgetsBinding.instance
+      ..addPostFrameCallback(_sample)
+      ..ensureVisualUpdate();
   }
 
   void _sample(Duration _) {
@@ -277,23 +286,28 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
     if (_motion.isAnimating || target._outline != null) {
       _drawn = _current() ?? _drawn;
     }
-    _track();
   }
 
   @override
   Widget build(BuildContext context) {
     _television = AppScope.of(context).television;
-    return Stack(
-      alignment: Alignment.topLeft,
-      fit: StackFit.passthrough,
-      children: [
-        widget.child,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(painter: _MotionPainter(this)),
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) {
+        _track();
+        return false;
+      },
+      child: Stack(
+        alignment: Alignment.topLeft,
+        fit: StackFit.passthrough,
+        children: [
+          widget.child,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(painter: _MotionPainter(this)),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

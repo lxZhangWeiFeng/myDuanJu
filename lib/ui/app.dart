@@ -83,7 +83,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..addEarlyKeyEventHandler(_scrollPage)
       ..addLateKeyEventHandler(_escape);
     if (widget.store case final store?) {
-      _webDavSync = WebDavSyncController(store);
+      _webDavSync = WebDavSyncController(store, repository: widget.repository);
     }
     _loadSystemColor();
   }
@@ -95,7 +95,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       _webDavSync?.dispose();
       _webDavSync = widget.store == null
           ? null
-          : WebDavSyncController(widget.store!);
+          : WebDavSyncController(widget.store!, repository: widget.repository);
     }
   }
 
@@ -143,29 +143,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     }
   }
 
-  static final _focusKeys = {
-    LogicalKeyboardKey.arrowUp,
-    LogicalKeyboardKey.arrowDown,
-    LogicalKeyboardKey.arrowLeft,
-    LogicalKeyboardKey.arrowRight,
-    LogicalKeyboardKey.enter,
-    LogicalKeyboardKey.numpadEnter,
-    LogicalKeyboardKey.space,
-    LogicalKeyboardKey.select,
-    LogicalKeyboardKey.gameButtonA,
-  };
-
-  KeyEventResult _blockKeyboardFocus(KeyEvent event) {
-    if (PlayerKeyClaim.isClaimed(event)) return KeyEventResult.handled;
-    if (_television) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    return key == LogicalKeyboardKey.tab ||
-            focusedTextField() == null &&
-                !keyboardControlsFocused(event) &&
-                _focusKeys.contains(key)
-        ? KeyEventResult.handled
-        : KeyEventResult.ignored;
-  }
+  KeyEventResult _blockKeyboardFocus(KeyEvent event) =>
+      PlayerKeyClaim.isClaimed(event)
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
 
   KeyEventResult _leaveTextField(KeyEvent event) {
     if (!_television || event is KeyUpEvent) return KeyEventResult.ignored;
@@ -301,7 +282,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final store = widget.store;
     return ListenableBuilder(
-      listenable: Listenable.merge([?store]),
+      listenable: Listenable.merge([
+        ?store?.appearanceListenable,
+        ?store?.sessionListenable,
+      ]),
       builder: (context, _) => _application(context, store),
     );
   }
@@ -454,7 +438,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => FocusManager.instance.highlightStrategy = television
           ? FocusHighlightStrategy.alwaysTraditional
-          : FocusHighlightStrategy.alwaysTouch,
+          : FocusHighlightStrategy.automatic,
     );
     return MaterialApp(
       navigatorKey: _navigator,

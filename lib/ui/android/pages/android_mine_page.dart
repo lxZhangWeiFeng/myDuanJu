@@ -43,7 +43,13 @@ class AndroidMinePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([
+      store.appearanceListenable,
+      store.sessionListenable,
+      store.historyListenable,
+      store.sourceListenable,
+      store.preferencesListenable,
+    ]),
     builder: (context, _) => CinePageFrame(
       title: tr('我的'),
       body: (context, top, bottom, inset) => CineCollectionScroll(

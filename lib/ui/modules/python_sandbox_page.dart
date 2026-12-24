@@ -218,7 +218,7 @@ class _PythonSandboxPageState extends State<_PythonSandboxPage> {
       context: context,
       animationStyle: cineDialogAnimation(context),
       builder: (dialog) => ListenableBuilder(
-        listenable: store,
+        listenable: store.sessionListenable,
         builder: (_, _) {
           final allowed = _canContinue();
           final title = allowed ? check.name : tr('检查 Python 站源兼容性');
@@ -422,7 +422,7 @@ class _PythonSandboxPageState extends State<_PythonSandboxPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.store,
+    listenable: widget.store.sessionListenable,
     builder: (context, _) {
       final title = tr('PY 沙箱');
       final busy = _available && _busy;

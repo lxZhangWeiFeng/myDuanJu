@@ -13,7 +13,7 @@ class DramaDetails extends ChangeNotifier {
   DramaDetails(this.repository, this.store, Drama drama)
     : _drama = repository.catalogUpdates.current(drama),
       _epoch = store.profileEpoch {
-    store.addListener(_onStoreChanged);
+    _storeChanges.addListener(_onStoreChanged);
     load();
   }
 
@@ -22,6 +22,12 @@ class DramaDetails extends ChangeNotifier {
   final AppRepository repository;
   final LocalStore store;
   final int _epoch;
+  late final _storeChanges = Listenable.merge([
+    store.sessionListenable,
+    store.historyListenable,
+    store.followListenable,
+    store.sourceListenable,
+  ]);
   Drama _drama;
   List<Episode> _episodes = const [];
   final _episodeIndices = <int, int>{};
@@ -212,7 +218,7 @@ class DramaDetails extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     unawaited(repository.cancelDetail(scope: _requestScope));
-    store.removeListener(_onStoreChanged);
+    _storeChanges.removeListener(_onStoreChanged);
     super.dispose();
   }
 }

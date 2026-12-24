@@ -192,7 +192,14 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             top: false,
             bottom: false,
             child: ListenableBuilder(
-              listenable: widget.store,
+              listenable: Listenable.merge([
+                widget.store.appearanceListenable,
+                widget.store.sessionListenable,
+                widget.store.searchListenable,
+                widget.store.historyListenable,
+                widget.store.layoutListenable,
+                widget.store.preferencesListenable,
+              ]),
               builder: (context, _) {
                 final feed = widget.results;
                 final query = _query;

@@ -11,9 +11,9 @@ class _CountingFiles extends MemoryFiles {
   var writes = 0;
 
   @override
-  Future<void> write(String name, Object? value) {
+  Future<void> write(String name, Object? value, {bool flush = true}) {
     if (name == 'settings.json') writes++;
-    return super.write(name, value);
+    return super.write(name, value, flush: flush);
   }
 }
 

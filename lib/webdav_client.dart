@@ -35,12 +35,16 @@ class WebDavClient {
     this.config, {
     Duration? timeout,
     HttpClient Function()? httpClientFactory,
+    this.proxyMode = 'auto',
+    this.proxyUrl = '',
   }) : _timeout = timeout ?? const Duration(seconds: 20),
        _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   final WebDavConfig config;
   final Duration _timeout;
   final HttpClient Function() _httpClientFactory;
+  final String proxyMode;
+  final String proxyUrl;
 
   bool get _hasCredentials =>
       config.username.isNotEmpty || config.password.isNotEmpty;
@@ -102,17 +106,18 @@ class WebDavClient {
         throw WebDavException(tr('云端同步文件过大'));
       }
       try {
-        return WebDavDownload(
-          content: utf8.decode(bytes),
-          etag: response.etag,
-        );
+        return WebDavDownload(content: utf8.decode(bytes), etag: response.etag);
       } on FormatException {
         throw WebDavException(tr('云端同步文件编码无效'));
       }
     });
   }
 
-  Future<String?> upload(String fileName, String content) async {
+  Future<String?> upload(
+    String fileName,
+    String content, {
+    String? ifMatch,
+  }) async {
     config.validate();
     final bytes = utf8.encode(content);
     if (bytes.length > webDavMaxSyncBytes) {
@@ -120,11 +125,16 @@ class WebDavClient {
     }
     return _withClient((client) async {
       final uri = config.fileUri(fileName);
+      final headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        if (ifMatch != null && ifMatch.isNotEmpty)
+          HttpHeaders.ifMatchHeader: ifMatch,
+      };
       var response = await _send(
         client,
         'PUT',
         uri,
-        headers: const {'Content-Type': 'application/json; charset=utf-8'},
+        headers: headers,
         body: bytes,
       );
       if (response.status == HttpStatus.notFound ||
@@ -134,7 +144,7 @@ class WebDavClient {
           client,
           'PUT',
           uri,
-          headers: const {'Content-Type': 'application/json; charset=utf-8'},
+          headers: headers,
           body: bytes,
         );
       }
@@ -156,6 +166,40 @@ class WebDavClient {
   Future<T> _withClient<T>(Future<T> Function(HttpClient client) action) async {
     final client = _httpClientFactory();
     client.connectionTimeout = _timeout;
+    if (proxyMode == 'direct') {
+      client.findProxy = (_) => 'DIRECT';
+    } else if (proxyMode == 'manual') {
+      final proxy = Uri.tryParse(proxyUrl);
+      final scheme = proxy?.scheme.toLowerCase();
+      if (proxy != null &&
+          proxy.host.isNotEmpty &&
+          (scheme == 'http' || scheme == 'https')) {
+        final port = proxy.hasPort
+            ? proxy.port
+            : (scheme == 'https' ? 443 : 80);
+        client.findProxy = (_) => 'PROXY ${proxy.host}:$port';
+        if (proxy.userInfo.isNotEmpty) {
+          final separator = proxy.userInfo.indexOf(':');
+          final username = separator < 0
+              ? proxy.userInfo
+              : proxy.userInfo.substring(0, separator);
+          final password = separator < 0
+              ? ''
+              : proxy.userInfo.substring(separator + 1);
+          client.addProxyCredentials(
+            proxy.host,
+            port,
+            '',
+            HttpClientBasicCredentials(
+              Uri.decodeComponent(username),
+              Uri.decodeComponent(password),
+            ),
+          );
+        }
+      } else {
+        client.findProxy = (_) => 'DIRECT';
+      }
+    }
     try {
       return await action(client).timeout(_timeout);
     } on WebDavException {
@@ -275,7 +319,10 @@ class WebDavClient {
     );
   }
 
-  Future<List<int>?> _readLimited(HttpClientResponse response, int limit) async {
+  Future<List<int>?> _readLimited(
+    HttpClientResponse response,
+    int limit,
+  ) async {
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in response) {
       if (buffer.length + chunk.length > limit) return null;
@@ -301,6 +348,11 @@ class WebDavClient {
         throw WebDavException(
           tr('WebDAV 路径不存在，请检查服务器地址'),
           statusCode: HttpStatus.notFound,
+        );
+      case HttpStatus.preconditionFailed:
+        throw WebDavException(
+          tr('云端文件已被其他设备更新，正在重新合并'),
+          statusCode: HttpStatus.preconditionFailed,
         );
       case HttpStatus.tooManyRequests:
         throw WebDavException(

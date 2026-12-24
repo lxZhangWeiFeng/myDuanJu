@@ -170,7 +170,15 @@ class _FollowPageState extends State<FollowPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.store, _query]),
+    listenable: Listenable.merge([
+      widget.store.appearanceListenable,
+      widget.store.sessionListenable,
+      widget.store.historyListenable,
+      widget.store.followListenable,
+      widget.store.sourceListenable,
+      widget.store.preferencesListenable,
+      _query,
+    ]),
     builder: (context, _) {
       final follows = widget.store.favorites;
       final sources = followedSources(follows);

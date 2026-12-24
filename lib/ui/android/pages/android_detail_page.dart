@@ -103,7 +103,11 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       useRootNavigator: true,
       constraints: const BoxConstraints(maxWidth: 560),
       builder: (panel) => ListenableBuilder(
-        listenable: store,
+        listenable: Listenable.merge([
+          store.sessionListenable,
+          store.sourceListenable,
+          store.followListenable,
+        ]),
         builder: (context, _) {
           final allowed =
               mounted && details.allowed && details.drama.id == drama.id;

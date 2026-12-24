@@ -45,7 +45,7 @@ class PlayerBindingsSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: store.preferencesListenable,
     builder: (context, _) {
       final bindings = store.playbackPreferences.desktopBindings;
       return Column(

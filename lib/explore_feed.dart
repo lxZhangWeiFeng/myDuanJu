@@ -16,12 +16,18 @@ CatalogCategory rankingTab(RankingBoard board) =>
 
 class ExploreFeed extends ChangeNotifier {
   ExploreFeed(this.repository, this.store) {
-    store.addListener(_storeChanged);
+    _storeChanges.addListener(_storeChanged);
     repository.catalogUpdates.addListener(_metadataChanged);
     _open();
   }
   final AppRepository repository;
   final LocalStore store;
+  late final _storeChanges = Listenable.merge([
+    store.sessionListenable,
+    store.historyListenable,
+    store.sourceListenable,
+    store.layoutListenable,
+  ]);
   SourceCatalog? _catalog;
   CatalogCategory _tab = CatalogCategory.all;
   DramaFeed? _feed;
@@ -255,7 +261,10 @@ class ExploreFeed extends ChangeNotifier {
       return;
     }
     _slowTimer = Timer(const Duration(seconds: 8), () {
-      if (_disposed || feed != _feed || !feed.loading || feed.items.isNotEmpty) {
+      if (_disposed ||
+          feed != _feed ||
+          !feed.loading ||
+          feed.items.isNotEmpty) {
         return;
       }
       _slow = true;
@@ -351,7 +360,7 @@ class ExploreFeed extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    store.removeListener(_storeChanged);
+    _storeChanges.removeListener(_storeChanged);
     repository.catalogUpdates.removeListener(_metadataChanged);
     _dropFeeds();
     unawaited(repository.cancelCatalog());

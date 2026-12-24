@@ -156,7 +156,14 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.store, _query]),
+    listenable: Listenable.merge([
+      widget.store.appearanceListenable,
+      widget.store.sessionListenable,
+      widget.store.historyListenable,
+      widget.store.sourceListenable,
+      widget.store.preferencesListenable,
+      _query,
+    ]),
     builder: (context, _) {
       final history = widget.store.history;
       final sources = watchedSources(history);

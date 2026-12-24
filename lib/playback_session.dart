@@ -101,9 +101,9 @@ class PlaybackSession extends ChangeNotifier {
       ..setEnabled(_danmakuEnabled)
       ..setMergeWindow(preferences.danmakuMerge)
       ..setBlockedWords(preferences.danmakuWords);
-    store.addListener(_accessChanged);
-    store.addListener(_syncDanmakuOptions);
-    store.addListener(_syncMedia);
+    _storeChanges.addListener(_accessChanged);
+    _storeChanges.addListener(_syncDanmakuOptions);
+    _storeChanges.addListener(_syncMedia);
     if (Platform.isIOS && !kReleaseMode) {
       for (final target in [_player, ?_standby]) {
         _mpvLogSubscriptions.add(
@@ -121,6 +121,11 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   static final _exitTrackedSessions = <PlaybackSession>{};
+  late final _storeChanges = Listenable.merge([
+    store.sessionListenable,
+    store.sourceListenable,
+    store.preferencesListenable,
+  ]);
   Future<void>? _disposal;
 
   static Future<void> disposeForAppExit() async {
@@ -2481,9 +2486,9 @@ class PlaybackSession extends ChangeNotifier {
     final progress = saveProgress();
     _closed = true;
     _generation++;
-    store.removeListener(_accessChanged);
-    store.removeListener(_syncDanmakuOptions);
-    store.removeListener(_syncMedia);
+    _storeChanges.removeListener(_accessChanged);
+    _storeChanges.removeListener(_syncDanmakuOptions);
+    _storeChanges.removeListener(_syncMedia);
     MediaControls.instance.release(this);
     _saveTimer?.cancel();
     _saveTimer = null;

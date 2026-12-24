@@ -75,7 +75,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
       playerVisible(WidgetsBinding.instance.lifecycleState),
     );
     _session.addListener(_changed);
-    widget.store.addListener(_sync);
+    widget.store.preferencesListenable.addListener(_sync);
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
@@ -109,8 +109,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void didUpdateWidget(covariant PlaybackPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_sync);
-      widget.store.addListener(_sync);
+      oldWidget.store.preferencesListenable.removeListener(_sync);
+      widget.store.preferencesListenable.addListener(_sync);
       _sync();
     }
   }
@@ -118,7 +118,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   @override
   void dispose() {
     _session.removeListener(_changed);
-    widget.store.removeListener(_sync);
+    widget.store.preferencesListenable.removeListener(_sync);
     _pip.removeListener(_pipChanged);
     if (_pip.onAction == _action) _pip.onAction = null;
     if (_pip.onDiagnostic == _recordPiPDiagnostic) _pip.onDiagnostic = null;

@@ -167,7 +167,10 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   Widget _phoneLayoutButton(String sourceId) => ListenableBuilder(
-    listenable: CoverAspectCache.instance.sourceChanges,
+    listenable: Listenable.merge([
+      CoverAspectCache.instance.sourceChanges,
+      widget.store.layoutListenable,
+    ]),
     builder: (context, _) {
       final layout = phoneLayoutForAspect(
         widget.store.phoneListLayout,
@@ -213,7 +216,16 @@ class ExplorePageState extends State<ExplorePage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_explore!, widget.store]),
+    listenable: Listenable.merge([
+      _explore!,
+      widget.store.appearanceListenable,
+      widget.store.sessionListenable,
+      widget.store.historyListenable,
+      widget.store.searchListenable,
+      widget.store.sourceListenable,
+      widget.store.layoutListenable,
+      widget.store.preferencesListenable,
+    ]),
     builder: (context, _) {
       final explore = _explore!;
       final source = explore.source;

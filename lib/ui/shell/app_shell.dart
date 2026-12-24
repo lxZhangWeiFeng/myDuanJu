@@ -19,8 +19,8 @@ import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
 import '../player/docked_playback_bar.dart';
-import '../update_prompt.dart';
 import '../modules/module_install.dart';
+import '../modules/module_update_prompt.dart';
 import '../widgets/bar_button.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
@@ -142,11 +142,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!mounted) return;
       _startupTasks = Timer(const Duration(milliseconds: 1700), () async {
         if (!mounted) return;
-        startBackgroundStartupTasks(context, widget.store);
         try {
           await offerRestoredModules(context, widget.store);
         } catch (_) {}
-        if (mounted) await runStartupChecks(context, widget.store);
+        if (mounted) await checkModuleUpdatesAtStartup(context, widget.store);
       });
     });
   }
@@ -365,7 +364,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.store.sessionListenable,
+      widget.store.historyListenable,
+      widget.store.sourceListenable,
+      widget.store.layoutListenable,
+    ]),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final television = AppScope.of(context).television;
     final tabs = _tabs;
     final home = tabs.first;

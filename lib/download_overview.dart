@@ -8,7 +8,7 @@ import 'models.dart';
 
 class DownloadOverview extends ChangeNotifier {
   DownloadOverview(this.repository, this.store, {this.interval = _interval}) {
-    store.addListener(_sync);
+    _storeChanges.addListener(_sync);
     repository.addDownloadListener(_onDownloadsChanged);
     _sync();
   }
@@ -17,6 +17,10 @@ class DownloadOverview extends ChangeNotifier {
   final AppRepository repository;
   final LocalStore store;
   final Duration interval;
+  late final _storeChanges = Listenable.merge([
+    store.sessionListenable,
+    store.sourceListenable,
+  ]);
   Timer? _timer;
   int? _epoch;
   String? _sourcesKey;
@@ -170,7 +174,7 @@ class DownloadOverview extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _timer = null;
-    store.removeListener(_sync);
+    _storeChanges.removeListener(_sync);
     repository.removeDownloadListener(_onDownloadsChanged);
     super.dispose();
   }

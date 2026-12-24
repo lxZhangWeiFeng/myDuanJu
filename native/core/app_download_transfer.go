@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,129 @@ type nativeDownloadFileState struct {
 	Complete  bool   `json:"complete"`
 }
 
+var nativeDownloadVolatileQueryKeys = map[string]struct{}{
+	"token": {}, "sign": {}, "sig": {}, "expires": {}, "exp": {},
+	"auth": {}, "auth_key": {}, "key": {}, "timestamp": {}, "ts": {},
+	"t": {}, "e": {}, "hdnts": {}, "policy": {}, "signature": {},
+}
+
+func nativeDownloadVolatileQueryKey(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if _, found := nativeDownloadVolatileQueryKeys[key]; found {
+		return true
+	}
+	return strings.HasPrefix(key, "x-amz-") || strings.HasPrefix(key, "x-oss-")
+}
+
+func nativeDownloadStableQuery(raw string) string {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return raw
+	}
+	for key := range values {
+		if nativeDownloadVolatileQueryKey(key) {
+			delete(values, key)
+			continue
+		}
+		sort.Strings(values[key])
+	}
+	return values.Encode()
+}
+
+func nativeDownloadStableURL(address string) string {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return address
+	}
+	parsed.RawQuery = nativeDownloadStableQuery(parsed.RawQuery)
+	parsed.ForceQuery = parsed.RawQuery != ""
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func nativeDownloadBundleFingerprint(entry string, media ProviderMedia, bundle nativeDownloadBundle) string {
+	identity := entry + "\x00" + nativeDownloadStableURL(media.URL) + "\x00" + hex.EncodeToString(media.CENCKey) + "\x00" + strconv.Itoa(bundle.quality)
+	for _, asset := range bundle.assets {
+		identity += "\x00" + asset.name + "\x00" + strconv.FormatBool(asset.key) + "\x00" + string(asset.data)
+	}
+	encoded, _ := json.Marshal(bundle.playlists)
+	identity += "\x00" + string(encoded)
+	fingerprint := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(fingerprint[:])
+}
+
+type nativeDownloadLegacyAsset struct {
+	metadataPath string
+	metadata     nativeDownloadFileState
+}
+
+func nativeDownloadScanLegacyAssets(directory string) map[string][]nativeDownloadLegacyAsset {
+	assets := map[string][]nativeDownloadLegacyAsset{}
+	metadataFiles, _ := filepath.Glob(filepath.Join(directory, "*.json"))
+	for _, metadataPath := range metadataFiles {
+		data, err := os.ReadFile(metadataPath)
+		if err != nil {
+			continue
+		}
+		var metadata nativeDownloadFileState
+		if json.Unmarshal(data, &metadata) != nil || metadata.URL == "" {
+			continue
+		}
+		key := nativeDownloadStableURL(metadata.URL)
+		assets[key] = append(assets[key], nativeDownloadLegacyAsset{
+			metadataPath: metadataPath,
+			metadata:     metadata,
+		})
+	}
+	return assets
+}
+
+func nativeDownloadMigrateAsset(target, address string, legacy map[string][]nativeDownloadLegacyAsset) {
+	key := nativeDownloadStableURL(address)
+	items, found := legacy[key]
+	if !found {
+		return
+	}
+	itemIndex := -1
+	for index, candidate := range items {
+		if _, err := os.Stat(candidate.metadataPath); err == nil {
+			itemIndex = index
+			break
+		}
+	}
+	if itemIndex < 0 {
+		return
+	}
+	item := items[itemIndex]
+	previous := strings.TrimSuffix(item.metadataPath, ".json")
+	for _, suffix := range []string{"", ".part"} {
+		oldPath, newPath := previous+suffix, target+suffix
+		if oldPath == newPath {
+			continue
+		}
+		if _, err := os.Stat(newPath); err == nil {
+			continue
+		}
+		if _, err := os.Stat(oldPath); err == nil {
+			_ = os.Rename(oldPath, newPath)
+		}
+	}
+	if item.metadata.URL != address {
+		item.metadata.URL = address
+		encoded, _ := json.Marshal(item.metadata)
+		_ = nativeDownloadWrite(target+".json", encoded)
+		if item.metadataPath != target+".json" {
+			_ = os.Remove(item.metadataPath)
+		}
+	}
+	items = append(items[:itemIndex], items[itemIndex+1:]...)
+	if len(items) == 0 {
+		delete(legacy, key)
+	} else {
+		legacy[key] = items
+	}
+}
+
 func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDownloadJob, media ProviderMedia) (nativeDownloadResult, error) {
 	ctx = providerMediaContext(ctx, media.Credentials)
 	bundle := nativeDownloadBundle{quality: media.Quality, playlists: map[string][]byte{}}
@@ -56,26 +180,28 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 		bundle.assets = []nativeDownloadAsset{{address: media.URL, name: entry}}
 	}
 	directory := manager.jobDirectory(job)
-	identity := entry + "\x00" + media.URL + "\x00" + hex.EncodeToString(media.CENCKey) + "\x00" + strconv.Itoa(bundle.quality)
-	if hls {
-		for _, asset := range bundle.assets {
-			identity += "\x00" + asset.address + "\x00" + string(asset.data)
-		}
-		encoded, _ := json.Marshal(bundle.playlists)
-		identity += "\x00" + string(encoded)
-	}
-	fingerprint := sha256.Sum256([]byte(identity))
+	fingerprint := nativeDownloadBundleFingerprint(entry, media, bundle)
 	marker := filepath.Join(directory, ".bundle")
 	previous, _ := os.ReadFile(marker)
-	if len(previous) > 0 && string(previous) != hex.EncodeToString(fingerprint[:]) {
-		if err := os.RemoveAll(directory); err != nil {
+	var legacyAssets map[string][]nativeDownloadLegacyAsset
+	if len(previous) > 0 && string(previous) != "v2:"+fingerprint {
+		legacy := len(previous) == 64
+		if legacy {
+			_, err := hex.DecodeString(string(previous))
+			if err != nil {
+				legacy = false
+			}
+		}
+		if legacy {
+			legacyAssets = nativeDownloadScanLegacyAssets(directory)
+		} else if err := os.RemoveAll(directory); err != nil {
 			return nativeDownloadResult{}, errors.New("无法替换旧的下载文件")
 		}
 	}
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nativeDownloadResult{}, errors.New("无法创建下载文件，请检查存储空间")
 	}
-	if err := nativeDownloadWrite(marker, []byte(hex.EncodeToString(fingerprint[:]))); err != nil {
+	if err := nativeDownloadWrite(marker, []byte("v2:"+fingerprint)); err != nil {
 		return nativeDownloadResult{}, err
 	}
 	var completedBytes int64
@@ -84,6 +210,9 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 			return nativeDownloadResult{}, err
 		}
 		target := filepath.Join(directory, asset.name)
+		if legacyAssets != nil {
+			nativeDownloadMigrateAsset(target, asset.address, legacyAssets)
+		}
 		var size int64
 		if asset.data != nil {
 			err = nativeDownloadWrite(target, asset.data)
@@ -147,11 +276,18 @@ func (manager *nativeDownloads) downloadFile(ctx context.Context, address, refer
 	if data, err := os.ReadFile(target + ".json"); err == nil {
 		_ = json.Unmarshal(data, &metadata)
 	}
-	if metadata.URL != address {
+	if metadata.URL != "" && nativeDownloadStableURL(metadata.URL) != nativeDownloadStableURL(address) {
 		metadata = nativeDownloadFileState{}
 	}
 	if metadata.Complete {
 		if info, err := os.Stat(target); err == nil && info.Size() == metadata.Total && info.Size() > 0 && (!key || info.Size() == 16) {
+			if metadata.URL != address {
+				metadata.URL = address
+				encoded, _ := json.Marshal(metadata)
+				if err := nativeDownloadWrite(target+".json", encoded); err != nil {
+					return 0, err
+				}
+			}
 			progress(info.Size(), info.Size())
 			return info.Size(), nil
 		}

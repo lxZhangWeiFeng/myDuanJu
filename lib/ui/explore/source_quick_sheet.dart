@@ -29,7 +29,10 @@ Future<SourceQuickAction?> showSourceQuickActions(
 
   final animation = Motion.reduced(context) ? AnimationStyle.noAnimation : null;
   Widget content(BuildContext panel) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([
+      store.sessionListenable,
+      store.sourceListenable,
+    ]),
     builder: (context, _) {
       final customGroup = store.sourceGroupOf(source.id).trim();
       return _SourceQuickMenu(
@@ -49,7 +52,10 @@ Future<SourceQuickAction?> showSourceQuickActions(
       useRootNavigator: true,
       constraints: const BoxConstraints(maxWidth: 560),
       builder: (panel) => ListenableBuilder(
-        listenable: store,
+        listenable: Listenable.merge([
+          store.sessionListenable,
+          store.sourceListenable,
+        ]),
         builder: (context, _) {
           final pinned = store.isSourcePinned(source.id);
           final customGroup = store.sourceGroupOf(source.id).trim();

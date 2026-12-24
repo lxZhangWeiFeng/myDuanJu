@@ -20,7 +20,6 @@ import 'catalog_updates.dart';
 import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
-import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
@@ -217,6 +216,8 @@ abstract class AppRepository {
   }
 
   Future<ResourceSettings> resourceSettings() async => const ResourceSettings();
+  Future<String> loadWebDavCredential() async => '';
+  Future<void> saveWebDavCredential(String credential) async {}
   Future<ResourceSettings> saveResourceSettings(
     ResourceSettings settings,
   ) async => throw AppFailure(tr('当前环境不支持资源设置'));
@@ -351,7 +352,6 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
-  Future<bool> updateBundledModules() async => false;
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(
     String source,
@@ -414,9 +414,6 @@ abstract class AppRepository {
     Episode episode, {
     int quality = 0,
   }) => resolve(drama, episode, quality: quality);
-  Future<AppUpdate?> checkUpdate(String version) async => null;
-  Future<String> resolveUpdateDownload(String url) async => url;
-  Future<void> reportUsage(String version) async {}
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
       true;
   Future<SourceAccount> sourceAccount(String source) async =>
@@ -500,6 +497,24 @@ class NativeRepository extends AppRepository {
     return ResourceSettings.fromJson(
       await _call({'action': 'resourceSettings'}),
     );
+  }
+
+  @override
+  Future<String> loadWebDavCredential() async =>
+      (await _call({
+            'action': 'webDavCredential',
+            'command': 'get',
+          }))['credential']
+          as String? ??
+      '';
+
+  @override
+  Future<void> saveWebDavCredential(String credential) async {
+    await _call({
+      'action': 'webDavCredential',
+      'command': credential.isEmpty ? 'delete' : 'save',
+      'credential': credential,
+    });
   }
 
   @override
@@ -974,29 +989,6 @@ class NativeRepository extends AppRepository {
   int _playbackSequence = DateTime.now().microsecondsSinceEpoch;
   (String, List<DownloadJob>) _downloadCache = ('', const []);
   List<DownloadJob> _visibleDownloads = const [];
-
-  @override
-  Future<AppUpdate?> checkUpdate(String version) async {
-    final result = await _call({'action': 'checkUpdate', 'version': version});
-    return result['available'] == true
-        ? AppUpdate(
-            version: result['version'] as String,
-            url: result['url'] as String,
-            downloadUrl: result['downloadUrl'] as String? ?? '',
-          )
-        : null;
-  }
-
-  @override
-  Future<String> resolveUpdateDownload(String url) async {
-    final result = await _call({'action': 'resolveUpdateDownload', 'url': url});
-    return result['url'] as String;
-  }
-
-  @override
-  Future<void> reportUsage(String version) async {
-    await _call({'action': 'reportUsage', 'version': version});
-  }
 
   @override
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
@@ -1618,16 +1610,6 @@ class NativeRepository extends AppRepository {
     _adminPermission();
     final result = await _call({'action': 'uninstallModule', 'source': id});
     _installSources(result['sources']);
-  }
-
-  @override
-  Future<bool> updateBundledModules() async {
-    final result = await _call({'action': 'updateBundledModules'});
-    if (result['updated'] == true) {
-      _installSources(result['sources']);
-      return true;
-    }
-    return false;
   }
 
   @override

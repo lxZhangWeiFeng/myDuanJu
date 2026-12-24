@@ -99,6 +99,7 @@ func nativeHLSSelect(lines []string, quality int) ([]string, int, bool) {
 }
 
 func nativeDownloadAssetName(address, extension string) string {
+	address = nativeDownloadStableURL(address)
 	digest := sha256.Sum256([]byte(address))
 	return hex.EncodeToString(digest[:16]) + extension
 }
@@ -152,7 +153,8 @@ func (manager *nativeDownloads) downloadBundle(ctx context.Context, media Provid
 		if err != nil {
 			return "", errors.New("播放列表地址无效")
 		}
-		rewrite := func(reference string, playlist, key bool) (string, error) {
+		playlistAssets := map[string]string{}
+		rewrite := func(reference string, playlist, key bool, lineIndex int) (string, error) {
 			relative, err := url.Parse(reference)
 			if err != nil {
 				return "", errors.New("分片地址无效")
@@ -191,7 +193,17 @@ func (manager *nativeDownloads) downloadBundle(ctx context.Context, media Provid
 			if key {
 				extension = ".key"
 			}
-			file := nativeDownloadAssetName(resolved, extension)
+			baseFile := nativeDownloadAssetName(resolved, extension)
+			file := baseFile
+			if previous, exists := playlistAssets[baseFile]; exists && previous != resolved {
+				file = strings.TrimSuffix(baseFile, extension) + "-" + strconv.Itoa(lineIndex) + extension
+				collision := 1
+				for assets[file] {
+					file = strings.TrimSuffix(baseFile, extension) + "-" + strconv.Itoa(lineIndex) + "-" + strconv.Itoa(collision) + extension
+					collision++
+				}
+			}
+			playlistAssets[baseFile] = resolved
 			if !assets[file] {
 				if len(assets) >= 20000 {
 					return "", errors.New("视频分片数量过多")
@@ -203,7 +215,7 @@ func (manager *nativeDownloads) downloadBundle(ctx context.Context, media Provid
 		}
 		var output []string
 		nextPlaylist := false
-		for _, line := range lines {
+		for lineIndex, line := range lines {
 			text := strings.TrimSpace(line)
 			if strings.HasPrefix(text, "#EXT-X-DEFINE:") || strings.Contains(text, "{$") {
 				return "", errors.New("暂不支持下载使用变量地址的播放列表")
@@ -219,7 +231,7 @@ func (manager *nativeDownloads) downloadBundle(ctx context.Context, media Provid
 				}
 			}
 			if text != "" && !strings.HasPrefix(text, "#") {
-				line, err = rewrite(text, nextPlaylist, false)
+				line, err = rewrite(text, nextPlaylist, false, lineIndex)
 				nextPlaylist = false
 				if err != nil {
 					return "", err
@@ -227,7 +239,7 @@ func (manager *nativeDownloads) downloadBundle(ctx context.Context, media Provid
 			} else if strings.Contains(text, "URI=") {
 				for _, match := range nativePlaylistURI.FindAllStringSubmatch(line, -1) {
 					playlist := strings.HasPrefix(text, "#EXT-X-MEDIA:")
-					local, err := rewrite(match[1], playlist, key)
+					local, err := rewrite(match[1], playlist, key, lineIndex)
 					if err != nil {
 						return "", err
 					}
