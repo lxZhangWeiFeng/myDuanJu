@@ -19,6 +19,9 @@ const (
 )
 
 func (engine *nativeEngine) prepareRepositoryModule(ctx context.Context, id, repositoryID string, expected ...string) (nativeModuleInfo, error) {
+	if repositoryID == "" {
+		return nativeModuleInfo{}, errors.New("未指定订阅源")
+	}
 	var expectedURL, expectedVersion string
 	if len(expected) > 0 {
 		expectedURL = expected[0]
@@ -34,9 +37,6 @@ func (engine *nativeEngine) prepareRepositoryModule(ctx context.Context, id, rep
 	}
 	if expectedURL != "" && expectedURL != repo.URL {
 		return nativeModuleInfo{}, errors.New("订阅源地址已变更，请刷新后重试")
-	}
-	if !repo.available() {
-		return nativeModuleInfo{}, errors.New("当前安装包未启用在线仓库")
 	}
 	index, err := engine.repositoryIndex(ctx, repo, false)
 	if err != nil {
@@ -201,7 +201,7 @@ func (engine *nativeEngine) fetchRepositoryFiles(ctx context.Context, repo Modul
 		})
 	} else {
 		mirror := 0
-		if repo.ID == officialRepositoryID {
+		if len(repo.indexAddresses()) == len(moduleFileAddresses) && index.mirror >= 0 && index.mirror < len(moduleFileAddresses) {
 			mirror = index.mirror
 		}
 		group.Go(func() {

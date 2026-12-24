@@ -1,12 +1,10 @@
 package core
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +26,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		files[name], sums[name] = data, hex.EncodeToString(sum[:])
 	}
 	entry := func(id, repo string, api int, hashes map[string]string) moduleIndexEntry {
-		return moduleIndexEntry{ID: id, Name: id, Version: "1.0.0", API: api, Repo: repo, Tag: "v1.0.0", SHA256: hashes}
+		return moduleIndexEntry{ID: id, Name: id, API: api, Repo: repo, Tag: "v1.0.0", SHA256: hashes}
 	}
 	wrong := map[string]string{moduleManifest: strings.Repeat("0", 64), moduleEntry: strings.Repeat("0", 64)}
 	index, err := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{
@@ -41,50 +39,57 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var staleHits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch {
-		case request.URL.Path == "/broken/index.json":
-			http.Error(writer, "down", http.StatusBadGateway)
-		case request.URL.Path == "/index.json":
-			_, _ = writer.Write(index)
-		case strings.HasPrefix(request.URL.Path, "/stale/"):
-			staleHits.Add(1)
-			_, _ = writer.Write([]byte("stale"))
-		case strings.HasPrefix(request.URL.Path, "/files/owner/jsexample/v1.0.0/"):
-			_, _ = writer.Write(files[filepath.Base(request.URL.Path)])
-		default:
-			http.NotFound(writer, request)
+	var rawFileHits atomic.Int32
+	var staleMirror atomic.Bool
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		address := request.URL.String()
+		switch address {
+		case formerOfficialRepositoryURL:
+			return testHTTPResponse(request, http.StatusBadGateway, nil, "down"), nil
+		case "https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json":
+			return testHTTPResponse(request, http.StatusOK, nil, string(index)), nil
 		}
-	}))
-	t.Cleanup(server.Close)
-	addresses, patterns := moduleIndexAddresses, moduleFileAddresses
-	moduleIndexAddresses = []string{server.URL + "/broken/index.json", server.URL + "/index.json"}
-	moduleFileAddresses = []string{server.URL + "/stale/%s/%s/%s", server.URL + "/files/%s/%s/%s"}
-	t.Cleanup(func() { moduleIndexAddresses, moduleFileAddresses = addresses, patterns })
-
-	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
-	ctx := context.Background()
-	indexState, err := engine.repositoryIndex(ctx, officialModuleRepository(), false)
+		if file := files[filepath.Base(request.URL.Path)]; file != nil {
+			switch {
+			case strings.HasPrefix(address, "https://cdn.jsdelivr.net/gh/owner/jsexample@v1.0.0/"):
+				if staleMirror.Load() {
+					return testHTTPResponse(request, http.StatusOK, nil, "stale"), nil
+				}
+				return testHTTPResponse(request, http.StatusOK, nil, string(file)), nil
+			case strings.HasPrefix(address, "https://raw.githubusercontent.com/owner/jsexample/v1.0.0/"):
+				rawFileHits.Add(1)
+				return testHTTPResponse(request, http.StatusOK, nil, string(file)), nil
+			}
+		}
+		return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
+	})}
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: client}, cacheDirectory: t.TempDir()}
+	ctx := t.Context()
+	states, err := engine.saveModuleRepository(ModuleRepository{Name: "手动添加", URL: formerOfficialRepositoryURL, Enabled: true})
+	if err != nil || len(states) != 1 {
+		t.Fatalf("保存原仓库链接失败：%+v，%v", states, err)
+	}
+	repo := states[0].ModuleRepository
+	indexState, err := engine.repositoryIndex(ctx, repo, false)
 	entries := indexState.items
 	if err != nil || indexState.mirror != 1 || len(entries) != 3 || entries[0].ID != "jsexample" || entries[1].ID != "renamed" || entries[2].ID != "tampered" {
 		t.Fatalf("index = %+v, %v", entries, err)
 	}
-	info, err := engine.prepareModule(ctx, "", "", "jsexample", false)
-	if err != nil || info.ID != "jsexample" || info.Token == "" || staleHits.Load() != 0 {
-		t.Fatalf("prepare = %+v, %v, stale hits %d", info, err, staleHits.Load())
+	info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID)
+	if err != nil || info.ID != "jsexample" || info.Version != "1.0.0" || info.Token == "" || rawFileHits.Load() != 0 {
+		t.Fatalf("准备模块未复用索引镜像：%+v，%v，原始地址请求 %d 次", info, err, rawFileHits.Load())
 	}
-	moduleFileAddresses = []string{server.URL + "/files/%s/%s/%s", server.URL + "/stale/%s/%s/%s"}
-	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false); err != nil || info.ID != "jsexample" || staleHits.Load() != 2 {
-		t.Fatalf("fallback prepare = %+v, %v, stale hits %d", info, err, staleHits.Load())
+	staleMirror.Store(true)
+	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID); err != nil || info.ID != "jsexample" || rawFileHits.Load() != 2 {
+		t.Fatalf("镜像文件校验失败后未回退：%+v，%v，原始地址请求 %d 次", info, err, rawFileHits.Load())
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "renamed", false); err == nil || !strings.Contains(err.Error(), "实际是模块 jsexample") {
+	if _, err := engine.prepareModule(ctx, "", "", "renamed", false, repo.ID); err == nil || !strings.Contains(err.Error(), "实际是模块 jsexample") {
 		t.Fatalf("renamed error = %v", err)
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "tampered", false); err == nil || !strings.Contains(err.Error(), "校验不符") {
+	if _, err := engine.prepareModule(ctx, "", "", "tampered", false, repo.ID); err == nil || !strings.Contains(err.Error(), "校验不符") {
 		t.Fatalf("tampered error = %v", err)
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "future", false); err == nil || !strings.Contains(err.Error(), "没有 future") {
+	if _, err := engine.prepareModule(ctx, "", "", "future", false, repo.ID); err == nil || !strings.Contains(err.Error(), "没有 future") {
 		t.Fatalf("future error = %v", err)
 	}
 
@@ -102,24 +107,25 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.Version != "0.9.0" {
 		t.Fatalf("bundled prepare = %+v, %v", info, err)
 	}
-	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false); err != nil || info.Version != "1.0.0" {
+	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID); err != nil || info.Version != "1.0.0" {
 		t.Fatalf("indexed prepare beside bundled = %+v, %v", info, err)
 	}
 	if _, err := engine.prepareModule(ctx, "", "", "renamed", true); err == nil || !strings.Contains(err.Error(), "没有内置 renamed") {
 		t.Fatalf("missing bundled error = %v", err)
 	}
-	if _, err := parseModuleIndex([]byte(`{"format": 2, "modules": []}`)); err == nil || !strings.Contains(err.Error(), "更新应用") {
+	if _, err := parseRepositoryIndex([]byte(`{"format": 2, "modules": []}`), repo.URL); err == nil || !strings.Contains(err.Error(), "更新应用") {
 		t.Fatalf("format error = %v", err)
 	}
 }
 
 func TestModuleIndexMirrorsMatchFilePatterns(t *testing.T) {
-	if len(moduleIndexAddresses) != len(moduleFileAddresses) {
-		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(moduleIndexAddresses), len(moduleFileAddresses))
+	addresses := repositoryAddresses("https://raw.githubusercontent.com/owner/repo/main/index.json")
+	if len(addresses) != len(moduleFileAddresses) {
+		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(addresses), len(moduleFileAddresses))
 	}
 }
 
-func TestModuleIndexDisabledSkipsOnlineRepository(t *testing.T) {
+func TestModuleIndexWithoutRepositoriesSkipsNetwork(t *testing.T) {
 	example := filepath.Join("..", "module_example", "jsexample")
 	manifest, err := os.ReadFile(filepath.Join(example, moduleManifest))
 	if err != nil {
@@ -131,29 +137,20 @@ func TestModuleIndexDisabledSkipsOnlineRepository(t *testing.T) {
 	}
 
 	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		hits.Add(1)
-		http.Error(writer, "should not request online index", http.StatusInternalServerError)
-	}))
-	t.Cleanup(server.Close)
+		return testHTTPResponse(request, http.StatusInternalServerError, nil, "这里不应收到请求"), nil
+	})}
 
-	addresses := moduleIndexAddresses
 	previousBundled := bundledModules
-	previousDisabled := nativeDisableOnlineModuleRepo
-	moduleIndexAddresses = []string{server.URL + "/index.json"}
 	bundledModules = fstest.MapFS{
 		"jsexample/" + moduleManifest: {Data: manifest},
 		"jsexample/" + moduleEntry:    {Data: code},
 	}
-	nativeDisableOnlineModuleRepo = "true"
-	t.Cleanup(func() {
-		moduleIndexAddresses = addresses
-		bundledModules = previousBundled
-		nativeDisableOnlineModuleRepo = previousDisabled
-	})
+	t.Cleanup(func() { bundledModules = previousBundled })
 
-	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
-	ctx := context.Background()
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: client}, cacheDirectory: t.TempDir()}
+	ctx := t.Context()
 
 	store, err := engine.moduleStore(ctx, moduleIndexOptions{})
 	if err != nil {
@@ -163,13 +160,15 @@ func TestModuleIndexDisabledSkipsOnlineRepository(t *testing.T) {
 	if len(items) != 1 || !items[0].Bundled || items[0].ID != "jsexample" {
 		t.Fatalf("store items = %+v", items)
 	}
-	if _, hasWarning := store["warning"]; hasWarning {
-		t.Fatalf("unexpected warning in disabled online repository store: %+v", store)
+	repositories := store["repositories"].([]moduleRepositoryStatus)
+	alternatives := store["alternatives"].([]moduleIndexEntry)
+	if repositories == nil || len(repositories) != 0 || alternatives == nil || len(alternatives) != 0 {
+		t.Fatalf("无订阅源时应返回两个空列表：%+v", store)
 	}
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.ID != "jsexample" {
 		t.Fatalf("bundled prepare = %+v, %v", info, err)
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "jsexample", false); err == nil || !strings.Contains(err.Error(), "未启用在线仓库") {
+	if _, err := engine.prepareModule(ctx, "", "", "jsexample", false); err == nil || !strings.Contains(err.Error(), "未指定订阅源") {
 		t.Fatalf("online prepare error = %v", err)
 	}
 	if hits.Load() != 0 {

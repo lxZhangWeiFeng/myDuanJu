@@ -318,11 +318,12 @@ void main() {
           'version': '2.0.0',
           'runtime': 'python',
           'repositoryId': 'manual',
+          'repositoryName': '我的订阅源',
         },
       ],
       'alternatives': [
         for (final (id, version, priority) in [
-          ('official', '1.2.0', 0),
+          ('community', '1.2.0', 0),
           ('custom', '1.2.0', 9),
           ('low', '1.1.0', 50),
         ])
@@ -342,16 +343,17 @@ void main() {
           'lastSyncedAt': 12000,
           'moduleCount': 3,
         },
-        for (final id in ['official', 'custom', 'low']) {'id': id},
+        for (final id in ['community', 'custom', 'low']) {'id': id, 'name': id},
       ],
     });
     expect(store.entries.single.isPython, isTrue);
+    expect(store.entries.single.repositoryLabel, '我的订阅源');
     final manual = store.repositories.first;
     expect(manual.moduleCount, 3);
     expect(manual.lastSyncedAt?.millisecondsSinceEpoch, 12000);
     expect(manual.lastError, 'HTTP 503');
     expect(manual.toJson(), isNot(contains('lastError')));
-    expect(store.repositories[1].builtIn, isTrue);
+    expect(store.repositories[1].label, 'community');
     final updates = availableModuleUpdates(
       [const SourceModule(id: 'py', name: 'Installed', version: '1.0.0')],
       store.updateEntries,
@@ -363,7 +365,14 @@ void main() {
   test('备份替换目录成功后才保存订阅源，旧版备份保留现有配置', () async {
     SharedPreferences.setMockInitialValues({});
     final files = FailingBackupFiles(temporaryFiles().root);
-    var settings = <ModuleRepository>[custom];
+    const manual = ModuleRepository(
+      id: 'manual',
+      name: '手动添加',
+      url:
+          'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
+    );
+    var settings = <ModuleRepository>[custom, manual];
+    final expected = settings.map((repo) => repo.toJson()).toList();
     final saved = <List<ModuleRepository>>[];
     final store = await LocalStore.open(
       await SharedPreferences.getInstance(),
@@ -379,15 +388,26 @@ void main() {
     addTearDown(store.dispose);
     final raw = await store.exportBackup(modules: ['restored']);
     final restored = store.validateBackup(raw);
-    expect(restored['moduleRepositories'], [custom.toJson()]);
+    expect(restored['moduleRepositories'], expected);
     final legacy = {...restored}..remove('moduleRepositories');
     await store.importBackup(jsonEncode(legacy));
     expect(saved, isEmpty);
     store.takeRestoredModules();
 
     settings = [];
-    await store.importBackup(raw);
-    expect(saved.single.single.toJson(), custom.toJson());
+    final legacyRepositories = {
+      ...restored,
+      'moduleRepositories': [
+        {'id': 'official', 'name': '旧官方仓库', 'url': manual.url},
+        ...expected,
+      ],
+    };
+    await store.importBackup(jsonEncode(legacyRepositories));
+    expect(saved.single.map((repo) => repo.toJson()), expected);
+    expect(
+      store.validateBackup(await store.exportBackup())['moduleRepositories'],
+      expected,
+    );
     expect(store.takeRestoredModules(), ['restored']);
 
     files.fail = true;
@@ -403,7 +423,7 @@ void main() {
       ),
     );
     expect(saved, hasLength(1));
-    expect(settings.single.toJson(), custom.toJson());
+    expect(settings.map((repo) => repo.toJson()), expected);
     expect(store.takeRestoredModules(), isEmpty);
   });
 
@@ -487,6 +507,20 @@ void main() {
       expect(() => readModuleRepositoryBackup(invalid), throwsFormatException);
     }
     expect(readModuleRepositoryBackup([]), isEmpty);
+  });
+
+  test('旧内置订阅源在校验前跳过，且不计入自定义上限', () {
+    final customRows = [
+      for (var i = 0; i < customModuleRepositoryLimit; i++)
+        {...custom.toJson(), 'id': 'r$i', 'url': 'https://example.com/$i'},
+    ];
+    final restored = readModuleRepositoryBackup([
+      {'id': 'official'},
+      ...customRows,
+      {'id': 'official', 'priority': '过时字段'},
+    ]);
+    expect(restored.map((repo) => repo.toJson()), customRows);
+    expect(readModuleRepositoryBackup([{'id': 'official'}]), isEmpty);
   });
 
   test(

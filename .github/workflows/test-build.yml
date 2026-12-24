@@ -15,11 +15,6 @@ on:
         type: choice
         default: all
         options: [all, arm64-v8a, armeabi-v7a, x86_64]
-      android_variant:
-        description: Android build variant (ignored for Windows-only builds)
-        type: choice
-        default: all
-        options: [all, full, no-repo]
       bundle_hongguo:
         description: Bundle Hongguo (requires read access to the module repository)
         type: boolean
@@ -122,7 +117,6 @@ jobs:
         shell: bash
         env:
           ANDROID_ABI: ${{ inputs.android_abi || 'all' }}
-          ANDROID_VARIANT: ${{ inputs.android_variant || 'all' }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.WYKDJ_ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.WYKDJ_ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: wykdj
@@ -135,9 +129,9 @@ jobs:
           (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH")
           unset ANDROID_KEYSTORE_BASE64
           if [ "$ANDROID_ABI" = all ]; then
-            python scripts/build_android.py --variant "$ANDROID_VARIANT"
+            python scripts/build_android.py
           else
-            python scripts/build_android.py --variant "$ANDROID_VARIANT" --abi "$ANDROID_ABI"
+            python scripts/build_android.py --abi "$ANDROID_ABI"
           fi
       - name: Verify WYKDJ APK signing certificate
         shell: bash

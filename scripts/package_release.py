@@ -524,7 +524,7 @@ if options.platform == 'android':
             missing = set(required) - names
             if missing:
                 raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))
-        target = output / f'{app.slug}-{package_version}{app.android_variant_suffix}-{abi}.apk'
+        target = output / f'{app.slug}-{package_version}-{abi}.apk'
         shutil.copy2(source, target)
         artifacts.append(target)
 elif options.platform == 'windows':

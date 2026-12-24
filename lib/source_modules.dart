@@ -205,8 +205,7 @@ class ModuleIndexEntry {
   final int repositoryPriority;
 
   bool get isPython => runtime == 'python';
-  String get repositoryLabel =>
-      repositoryId == officialModuleRepositoryId ? tr('官方仓库') : repositoryName;
+  String get repositoryLabel => repositoryName;
 }
 
 class ModuleStore {

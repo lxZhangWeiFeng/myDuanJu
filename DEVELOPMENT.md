@@ -29,7 +29,6 @@ flutter run
 ~~~sh
 python3 scripts/build_android.py
 python3 scripts/build_android.py --abi arm64-v8a
-python3 scripts/build_android.py --variant no-repo --abi arm64-v8a
 python scripts/build_windows.py
 python3 scripts/build_ios.py
 python3 scripts/build_macos.py
@@ -38,7 +37,7 @@ python3 scripts/build_ios.py --core-only [--simulator]
 python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 ~~~
 
-产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `guoapp-` 开头。Android 默认每次同时构建原版（`*-<abi>.apk`）与无在线仓库版（`*-no-repo-<abi>.apk`），可用 `--variant full|no-repo|all` 指定单打或全打；两种包共用包名与签名。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 出 arm64 + x86_64 通用 dmg；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/WYKDJ.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
+产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `guoapp-` 开头。Android 按 ABI 生成标准 APK（`*-<abi>.apk`），可用 `--abi` 指定架构。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 出 arm64 + x86_64 通用 dmg；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/WYKDJ.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
 
 其他脚本：`generate_brand_assets.py` 从 `brand_icon.svg` 生成各平台图标；`clear_app_data.py`、`clear_catalog_cache.py` 清理 Windows 上的应用数据和剧库缓存。
 
@@ -108,9 +107,9 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - 运行时校验依赖后，将各归档独立只读挂载到 `/guo-deps/<包名>`，并追加到 `sys.path`；静态预览不加载依赖包。拒绝原生扩展、启动钩子、需要额外安装步骤的布局及顶层导入名冲突，包括与标准库或内置兼容层重名。展示 wheel 的版本和依赖声明，不执行 `pip` 或安装脚本，不猜测发行包名，也不自动解析依赖版本。装卸后下次调用重建站源会话，预检刷新共享依赖状态；删除运行环境不清除依赖。
 - 在 `native/` 下设置 `GUO_PYTHON_TEST_ZIP` 为上述运行包的绝对路径，再运行 `go test ./... -count=1` 可执行 WASI 回归。可选设置 `GUO_PYTHON_TEST_WHEEL_DIR` 指向从 PyPI 获取的 `idna 3.10`、`mdurl 0.1.2`、`markdown-it-py 3.0.0` 纯 Python wheel，测试会校验官方摘要，并用不同站源验证实际导入。可选设置 `GUO_PYTHON_TEST_SCRIPTS` 为含两份受信任测试脚本（瓜子视频、牛牛视频）的目录，使用模拟响应验证导入与运行。
 - 多源 ZIP：用「模块 › 手动 › 导入多源 ZIP」选择，支持同包内的模块文件夹和一层单模块 ZIP，外包最多 64 MiB、400 个候选站源。预览时校验各候选，重复标识不允许勾选，未选中的模块不会安装。
-- 模块商店：读取 GitHub 组织 guoapp-modules 的 `index` 仓库里的 `index.json`（先 raw.githubusercontent.com，失败依次切换 jsDelivr 与 GitHub 代理镜像），按其中的仓库和标签下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。模块的发版和上架方式见该组织的 `template` 与 `index` 仓库。
-- 自定义订阅源：在「模块 → 在线仓库 → 订阅源」添加 HTTP(S) 索引链接。GitHub 仓库链接解析为默认分支的 `index.json`，blob/raw 链接转换为 raw 地址。订阅写入 `module-repositories.json` 并随备份恢复，删除订阅不会卸载模块。在线同标识模块先按版本比较，同版本再按订阅优先级选择；手动安装可先筛到指定仓库。
-- 第三方索引仍使用 `{"format":1,"modules":[...]}`，可选 `name` 和以索引为基准的 `baseUrl`。每项填写 `id`、`name`、`version`（`X.Y.Z`），仍支持官方散文件协议，也可用 `packageUrl`（别名 `url`）或 `manifestUrl` + `entryUrl`；地址可相对解析。ZIP 用 `sha256` 字符串校验整包，散文件用以 `manifest.json`、`main.js` 为键的哈希映射。
+- 在线订阅源由用户在「模块 → 在线仓库 → 订阅源」添加。可填 HTTP(S) 索引链接或 GitHub 文件链接，后者转换为 raw 地址。具体分支地址依次尝试原始地址、jsDelivr 和 GitHub 代理镜像。仓库主页读取 `HEAD/index.json`，跳过 CDN 镜像。订阅写入 `module-repositories.json` 并随备份恢复，删除订阅保留已安装模块。
+- 索引使用 `{"format":1,"modules":[...]}`，可选 `name` 和以索引为基准的 `baseUrl`。同一订阅源的同标识条目优先取客户端支持的最高 `api` 槽位，同槽位取较新版本。跨订阅源依次按版本、订阅优先级、`api` 选择。
+- JS 索引条目支持 `repo` + `tag`，按标签下载 `manifest.json` 与 `main.js`，并用对应的 `sha256` 映射校验。未声明 `version` 时从标签取得版本。也可用 `packageUrl`（别名 `url`）或 `manifestUrl` + `entryUrl`，这两种格式需填写 `version`（`X.Y.Z`）且支持相对地址。ZIP 用 `sha256` 字符串校验整包，散文件用以 `manifest.json`、`main.js` 为键的哈希映射。
 - Python 条目写 `"runtime":"python"`，可用 `scriptUrl` 指向 UTF-8 脚本，或用 `packageUrl` 指向含 `main.py` 的 ZIP。`sha256`（选填）校验对应脚本或 ZIP，安装时重新生成清单，沿用本地导入的静态检查、共享运行环境和公网端点限制。
 - 订阅资源有 SHA-256 且存在多个候选地址时，首选地址 800 毫秒未返回成功响应头可加发一路请求，按摘要校验后选用。无摘要时保留原顺序。批量安装最多同时准备两项，按选择顺序逐项写入；低功耗时串行准备。
 - 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。私有 Android / Windows 自测工作流也默认内置红果；需要在私有仓库配置对此模块仓库有读取权限的同名 Secret。仅测试外观时，可以手动运行工作流并关闭 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。

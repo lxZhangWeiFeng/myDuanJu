@@ -20,8 +20,6 @@ import (
 )
 
 const (
-	officialRepositoryID   = "official"
-	officialRepositoryURL  = "https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"
 	moduleRepositoriesFile = "module-repositories.json"
 	customRepositoryLimit  = 50
 	repositoryConcurrency  = 8
@@ -50,18 +48,8 @@ func (r *ModuleRepository) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func officialModuleRepository() ModuleRepository {
-	return ModuleRepository{ID: officialRepositoryID, Name: "官方仓库", URL: officialRepositoryURL, Enabled: true, AutoUpdate: true}
-}
-
-func (r ModuleRepository) available() bool {
-	return r.ID != officialRepositoryID || onlineModuleRepositoryEnabled()
-}
-
 type moduleRepositoryStatus struct {
 	ModuleRepository
-	BuiltIn      bool   `json:"builtIn"`
-	Available    bool   `json:"available"`
 	LastSyncedAt int64  `json:"lastSyncedAt,omitempty"`
 	LastError    string `json:"lastError,omitempty"`
 	ModuleCount  int    `json:"moduleCount"`
@@ -128,25 +116,22 @@ func normalizeRepositoryURL(address string) (string, error) {
 }
 
 func normalizeModuleRepositories(input []ModuleRepository) ([]ModuleRepository, error) {
-	if len(input) > customRepositoryLimit+1 {
-		return nil, errors.New("最多可添加 50 个自定义订阅源")
-	}
-	official := officialModuleRepository()
-	items := []ModuleRepository{official}
-	ids := make(map[string]bool, len(input))
-	urls := map[string]bool{official.URL: true}
+	items := []ModuleRepository{}
+	ids := map[string]bool{}
+	urls := map[string]bool{}
 	for _, repo := range input {
+		if repo.ID == "official" {
+			continue
+		}
+		if len(items) == customRepositoryLimit {
+			return nil, errors.New("最多可添加 50 个自定义订阅源")
+		}
 		if !repositoryIDPattern.MatchString(repo.ID) || repo.ID == "bundled" || ids[repo.ID] {
 			return nil, errors.New("订阅源标识无效或重复")
 		}
 		ids[repo.ID] = true
 		if repo.Priority < -9999 || repo.Priority > 9999 {
 			return nil, errors.New("订阅源优先级无效")
-		}
-		if repo.ID == official.ID {
-			official.Enabled, official.AutoUpdate, official.Priority = repo.Enabled, repo.AutoUpdate, repo.Priority
-			items[0] = official
-			continue
 		}
 		repo.Name, repo.Note = strings.TrimSpace(repo.Name), strings.TrimSpace(repo.Note)
 		if !validRepositoryName(repo.Name) {
@@ -165,9 +150,6 @@ func normalizeModuleRepositories(input []ModuleRepository) ([]ModuleRepository, 
 		urls[address] = true
 		repo.URL = address
 		items = append(items, repo)
-	}
-	if len(items) > customRepositoryLimit+1 {
-		return nil, errors.New("最多可添加 50 个自定义订阅源")
 	}
 	slices.SortStableFunc(items, func(a, b ModuleRepository) int { return cmp.Compare(b.Priority, a.Priority) })
 	return items, nil
@@ -189,7 +171,7 @@ func (engine *nativeEngine) lockModuleRepositories() *moduleRepositories {
 	r := &engine.repositories
 	r.mu.Lock()
 	if r.config == nil {
-		r.config = []ModuleRepository{officialModuleRepository()}
+		r.config = []ModuleRepository{}
 		r.cache = make(map[string]cachedRepositoryIndex)
 		r.pending = make(map[string]*pendingRepositoryIndex)
 		r.slots = make(chan struct{}, repositoryConcurrency)
@@ -218,7 +200,7 @@ func (r *moduleRepositories) find(id string) ModuleRepository {
 func (r *moduleRepositories) statuses() []moduleRepositoryStatus {
 	out := make([]moduleRepositoryStatus, 0, len(r.config))
 	for _, repo := range r.config {
-		state := moduleRepositoryStatus{ModuleRepository: repo, BuiltIn: repo.ID == officialRepositoryID, Available: repo.available()}
+		state := moduleRepositoryStatus{ModuleRepository: repo}
 		if entry, ok := r.cache[repo.ID]; ok {
 			state.LastSyncedAt, state.LastError, state.ModuleCount = entry.lastSyncedAt, entry.lastError, entry.moduleCount
 		}
@@ -288,9 +270,6 @@ func (engine *nativeEngine) saveModuleRepository(repo ModuleRepository) ([]modul
 }
 
 func (engine *nativeEngine) deleteModuleRepository(id string) ([]moduleRepositoryStatus, error) {
-	if id == officialRepositoryID {
-		return nil, errors.New("不能删除官方仓库")
-	}
 	r := engine.lockModuleRepositories()
 	defer r.mu.Unlock()
 	if r.find(id).ID == "" {
@@ -340,7 +319,7 @@ type pendingRepositoryIndex struct {
 func (engine *nativeEngine) repositoryIndex(ctx context.Context, repo ModuleRepository, force bool) (repositoryIndex, error) {
 	r := engine.lockModuleRepositories()
 	current := r.find(repo.ID)
-	if current.URL != repo.URL || !current.Enabled || !current.available() {
+	if current.URL != repo.URL || !current.Enabled {
 		r.mu.Unlock()
 		return repositoryIndex{}, errors.New("该订阅源未启用或已变更")
 	}

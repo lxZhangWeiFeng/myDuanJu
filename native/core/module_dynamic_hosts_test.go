@@ -711,7 +711,8 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{
 		"format": moduleIndexFormat,
 		"modules": []moduleIndexEntry{
-			{ID: "alpha", Name: "Alpha v1", Version: "1.9.0", API: 1, Repo: "guoapp-modules/alpha", Tag: "v1.9.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "alpha", Name: "Alpha v1", Version: "3.0.0", API: 1, Repo: "guoapp-modules/alpha", Tag: "v3.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "alpha", Name: "Alpha v2", Version: "1.0.0", API: 2, Repo: "guoapp-modules/alpha", Tag: "v1.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
 			{ID: "alpha", Name: "Alpha v2", Version: "2.0.0", API: 2, Repo: "guoapp-modules/alpha", Tag: "v2.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
 			{ID: "legacy", Name: "Legacy", Version: "1.0.0", API: 1, Repo: "guoapp-modules/legacy", Tag: "v1.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
 			{ID: "future", Name: "Future", Version: "3.0.0", API: moduleAPIVersion + 1, Repo: "guoapp-modules/future", Tag: "v3.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
@@ -720,10 +721,11 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := parseModuleIndex(raw)
+	index, err := parseRepositoryIndex(raw, "https://example.com/index.json")
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries := index.items
 	if len(entries) != 2 || entries[0].ID != "alpha" || entries[0].API != 2 || entries[0].Version != "2.0.0" || entries[1].ID != "legacy" || entries[1].API != 1 {
 		t.Fatalf("entries = %+v", entries)
 	}

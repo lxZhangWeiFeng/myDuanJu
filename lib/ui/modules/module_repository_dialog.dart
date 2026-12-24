@@ -13,7 +13,6 @@ import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
-import 'installed_module_widgets.dart';
 
 Future<bool> showModuleRepositoryManager(
   BuildContext context,
@@ -144,7 +143,6 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
   }
 
   String _status(ModuleRepository repo) {
-    if (!repo.available) return tr('当前安装包未启用官方仓库');
     if (!repo.enabled) return tr('已停用');
     if (repo.lastError.isNotEmpty) return tr('同步失败：{0}', [repo.lastError]);
     final time = repo.lastSyncedAt;
@@ -176,15 +174,11 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (repo.builtIn)
-                android
-                    ? CineBadge(label: tr('官方'))
-                    : ModuleBadge(label: tr('官方')),
               Tooltip(
                 message: tr('切换 {0} 的启停状态', [repo.label]),
                 child: Switch(
                   value: repo.active,
-                  onChanged: !repo.available || _busy
+                  onChanged: _busy
                       ? null
                       : (value) => _run(
                           () => widget.repository.saveModuleRepository(
@@ -231,8 +225,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
             ),
           SelectableText(repo.url, maxLines: 2, style: textStyle),
           if (repo.note.isNotEmpty) Text(repo.note, style: textStyle),
-          if (!repo.builtIn)
-            Text(tr('优先级：{0}', [repo.priority]), style: textStyle),
+          Text(tr('优先级：{0}', [repo.priority]), style: textStyle),
           Wrap(
             spacing: 6,
             children: [
@@ -248,23 +241,21 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
                       )
                     : null,
               ),
-              if (!repo.builtIn) ...[
-                _RepositoryIcon(
-                  Icons.edit_outlined,
-                  tr('编辑'),
-                  _busy ? null : () => _edit(repo),
-                ),
-                _RepositoryIcon(
-                  Icons.copy_rounded,
-                  tr('复制链接'),
-                  _busy ? null : () => _copyLink(repo.url),
-                ),
-                _RepositoryIcon(
-                  Icons.delete_outline_rounded,
-                  tr('删除'),
-                  _busy ? null : () => _delete(repo),
-                ),
-              ],
+              _RepositoryIcon(
+                Icons.edit_outlined,
+                tr('编辑'),
+                _busy ? null : () => _edit(repo),
+              ),
+              _RepositoryIcon(
+                Icons.copy_rounded,
+                tr('复制链接'),
+                _busy ? null : () => _copyLink(repo.url),
+              ),
+              _RepositoryIcon(
+                Icons.delete_outline_rounded,
+                tr('删除'),
+                _busy ? null : () => _delete(repo),
+              ),
             ],
           ),
         ],
@@ -278,10 +269,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
   @override
   Widget build(BuildContext context) {
     final android = isAndroidUi(context);
-    final canAdd =
-        !_busy &&
-        _repositories.where((repo) => !repo.builtIn).length <
-            customModuleRepositoryLimit;
+    final canAdd = !_busy && _repositories.length < customModuleRepositoryLimit;
     final feedback = _feedback;
     final body = SizedBox(
       width: 540,
@@ -294,13 +282,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
           children: [
             if (_busy) const LinearProgressIndicator(),
             if (feedback != null)
-              Semantics(
-                liveRegion: true,
-                child: _RepositoryFeedback(
-                  feedback.message,
-                  error: feedback.error,
-                ),
-              ),
+              _RepositoryFeedback(feedback.message, error: feedback.error),
             if (_repositories.isEmpty && feedback?.error == true)
               FocusRing(
                 radius: 20,
@@ -312,6 +294,13 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
                           changed: false,
                         ),
                   child: Text(tr('重试')),
+                ),
+              ),
+            if (_repositories.isEmpty && feedback?.error != true && !_busy)
+              const Flexible(
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: _RepositoryManagerEmptyState(),
                 ),
               ),
             if (_repositories.isNotEmpty)
@@ -349,6 +338,25 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
         ],
       ),
     );
+  }
+}
+
+class _RepositoryManagerEmptyState extends StatelessWidget {
+  const _RepositoryManagerEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final message = tr('尚未配置订阅源。请点击「新增订阅源」手动添加。');
+    return isAndroidUi(context)
+        ? CineNotice(message: message, icon: Icons.rss_feed_rounded)
+        : GroupCard(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(CineSpace.spaceMD),
+                child: Text(message),
+              ),
+            ],
+          );
   }
 }
 
@@ -451,21 +459,30 @@ class _RepositoryEditorState extends State<_RepositoryEditor> {
     String label,
     int limit, {
     bool url = false,
+    String? hint,
     TextInputType? keyboardType,
-  }) => FormTextField(
-    controller: controller,
-    decoration: isAndroidUi(context)
-        ? cineFieldDecoration(context, label: label).copyWith(counterText: '')
+  }) {
+    final decoration = isAndroidUi(context)
+        ? cineFieldDecoration(context, label: label, hint: hint)
         : InputDecoration(
             labelText: label,
+            hintText: hint,
             border: const OutlineInputBorder(),
-            counterText: '',
-          ),
-    maxLength: limit,
-    url: url,
-    keyboardType: keyboardType,
-    enabled: !_busy,
-  );
+          );
+    return FormTextField(
+      controller: controller,
+      decoration: decoration.copyWith(
+        counterText: '',
+        floatingLabelBehavior: hint != null
+            ? FloatingLabelBehavior.always
+            : null,
+      ),
+      maxLength: limit,
+      url: url,
+      keyboardType: keyboardType,
+      enabled: !_busy,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -484,7 +501,15 @@ class _RepositoryEditorState extends State<_RepositoryEditor> {
               spacing: 8,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Expanded(child: _field(_url, tr('订阅源链接'), 2048, url: true)),
+                Expanded(
+                  child: _field(
+                    _url,
+                    tr('订阅源链接'),
+                    2048,
+                    url: true,
+                    hint: 'https://example.com/index.json',
+                  ),
+                ),
                 _RepositoryIcon(
                   Icons.content_paste_rounded,
                   tr('粘贴'),
@@ -502,6 +527,7 @@ class _RepositoryEditorState extends State<_RepositoryEditor> {
                 ),
               ],
             ),
+            const _RepositoryUrlGuide(),
             _field(_note, tr('备注（选填）'), 200),
             _field(
               _priority,
@@ -553,6 +579,87 @@ class _RepositoryEditorState extends State<_RepositoryEditor> {
   );
 }
 
+class _RepositoryUrlGuide extends StatelessWidget {
+  const _RepositoryUrlGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final design = isAndroidUi(context) ? AndroidDesign.of(context) : null;
+    const padding = EdgeInsets.all(CineSpace.spaceSM);
+    final body = DefaultTextStyle.merge(
+      style:
+          design?.meta ??
+          theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: CineSpace.spaceXS,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              tr('如何填写订阅源链接'),
+              style: design?.cardTitle ?? theme.textTheme.titleSmall,
+            ),
+          ),
+          Text(
+            tr(
+              '可填写直接指向 index.json 的 HTTP 或 HTTPS 链接，也支持 GitHub 文件链接（blob / raw）和仓库主页链接。',
+            ),
+          ),
+          Text(
+            tr(
+              '建议填写具体分支下 index.json 的完整地址。GitHub 文件链接会自动转换为原始文件地址，并使用多个镜像加速。',
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: CineSpace.spaceXXS,
+            children: [
+              for (final url in const [
+                'https://raw.githubusercontent.com/owner/repo/main/index.json',
+                'https://github.com/owner/repo/blob/main/index.json',
+              ])
+                Container(
+                  padding: const EdgeInsets.all(CineSpace.spaceXS),
+                  decoration: BoxDecoration(
+                    color:
+                        design?.surfaceElevated ??
+                        theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: const BorderRadius.all(
+                      Radius.circular(CineRadius.radiusXS),
+                    ),
+                  ),
+                  child: Text(
+                    url,
+                    style: TextStyle(
+                      color: design?.textPrimary ?? theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          Text(
+            tr('仅填写仓库主页（如 {0}）时，会读取 HEAD/index.json，不使用 CDN 镜像。', [
+              'https://github.com/owner/repo',
+            ]),
+          ),
+          Text(
+            tr(
+              '填完可先点「测试连接」验证地址。测试会显示可用模块数，并在索引提供名称时自动填入空白名称。',
+            ),
+          ),
+        ],
+      ),
+    );
+    return design != null
+        ? CineGroupedCard(padding: padding, child: body)
+        : GroupCard(children: [Padding(padding: padding, child: body)]);
+  }
+}
+
 class _RepositoryDialog extends StatelessWidget {
   const _RepositoryDialog({
     required this.title,
@@ -586,14 +693,17 @@ class _RepositoryFeedback extends StatelessWidget {
   final bool error;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? CineNotice(message: message, warning: error)
-      : Text(
-          message,
-          style: TextStyle(
-            color: error ? Theme.of(context).colorScheme.error : null,
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: isAndroidUi(context)
+        ? CineNotice(message: message, warning: error)
+        : Text(
+            message,
+            style: TextStyle(
+              color: error ? Theme.of(context).colorScheme.error : null,
+            ),
           ),
-        );
+  );
 }
 
 class _RepositoryIcon extends StatelessWidget {

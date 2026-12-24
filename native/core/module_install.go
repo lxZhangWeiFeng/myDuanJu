@@ -127,11 +127,9 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 
 func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool, repository ...string) (nativeModuleInfo, error) {
 	if indexed != "" && !bundled {
-		repositoryID := officialRepositoryID
+		var repositoryID string
 		if len(repository) > 0 {
-			if repository[0] != "" {
-				repositoryID = repository[0]
-			}
+			repositoryID = repository[0]
 			repository = repository[1:]
 		}
 		return engine.prepareRepositoryModule(ctx, indexed, repositoryID, repository...)

@@ -76,6 +76,28 @@ void main() {
     expect(tr('检测到 {0} 个可用模块', [4]), 'Found 4 available modules');
   });
 
+  test('订阅源空状态和链接填写指引有完整英文翻译', () {
+    applyLanguage('en');
+    for (final message in [
+      '尚未配置订阅源。请点击「新增订阅源」手动添加。',
+      '还没有配置在线订阅源，请先手动添加订阅源。',
+      '已配置的订阅源均已停用，请在管理订阅源中启用。',
+      '未指定订阅源',
+      '如何填写订阅源链接',
+      '可填写直接指向 index.json 的 HTTP 或 HTTPS 链接，也支持 GitHub 文件链接（blob / raw）和仓库主页链接。',
+      '建议填写具体分支下 index.json 的完整地址。GitHub 文件链接会自动转换为原始文件地址，并使用多个镜像加速。',
+      '填完可先点「测试连接」验证地址。测试会显示可用模块数，并在索引提供名称时自动填入空白名称。',
+    ]) {
+      expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+    }
+    expect(
+      tr('仅填写仓库主页（如 {0}）时，会读取 HEAD/index.json，不使用 CDN 镜像。', [
+        'https://github.com/owner/repo',
+      ]),
+      'A repository homepage such as https://github.com/owner/repo loads HEAD/index.json without CDN mirrors.',
+    );
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,7 +118,36 @@ func TestPrepareRepositoryAssetMirrorBudget(t *testing.T) {
 	})
 }
 
+func TestFetchRepositoryFilesFallsBackToOriginForUnmatchedIndexMirror(t *testing.T) {
+	const origin = "https://raw.githubusercontent.com/owner/example/"
+	for _, tc := range []struct {
+		name, ref string
+		mirror    int
+	}{
+		{"仓库主页跳过 CDN 镜像", "HEAD", 1},
+		{"镜像索引为负数", "main", -1},
+		{"镜像索引越界", "main", len(moduleFileAddresses)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			engine := &nativeEngine{downloader: &Downloader{client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				if !strings.HasPrefix(request.URL.String(), origin+"v1.0.0/") {
+					t.Errorf("未优先请求原地址：%s", request.URL)
+				}
+				return testHTTPResponse(request, http.StatusOK, nil, "fixture"), nil
+			})}}}
+			repo := ModuleRepository{URL: origin + tc.ref + "/index.json"}
+			entry := moduleIndexEntry{ID: "example", Repo: "owner/example", Tag: "v1.0.0"}
+			if _, err := engine.fetchRepositoryFiles(t.Context(), repo, repositoryIndex{mirror: tc.mirror}, entry); err != nil || calls.Load() != 2 {
+				t.Fatalf("文件请求 %d 次，错误为 %v", calls.Load(), err)
+			}
+		})
+	}
+}
+
 func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
+	const origin = "https://example.com"
 	e := pythonFastEngine(t)
 	e.downloader.python.lowMemory.Store(true)
 	example := filepath.Join("..", "module_example", "jsexample")
@@ -144,13 +172,7 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	}
 	dig := func(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 	var indexHits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/redirect":
-			http.Redirect(w, r, "/config/index.json", http.StatusFound)
-		case "/config/index.json":
-			indexHits.Add(1)
-			fmt.Fprintf(w, `{"format":1,"baseUrl":"files","modules":[
+	index := fmt.Sprintf(`{"format":1,"baseUrl":"files","modules":[
     {"id":"jsexample","name":"ZIP","version":"1.0.0","url":"z.zip","sha256":%q},
     {"id":"files","name":"Files","version":"1.0.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"manifest.json":%q,"main.js":%q}},
     {"id":"older","name":"Older","version":"2.0.0","api":2,"repo":"owner/older","tag":"v2.0.0","sha256":{"manifest.json":%q,"main.js":%q}},
@@ -161,35 +183,40 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
     {"id":"bad_url","name":"Bad URL","version":"1.0.0","packageUrl":"file:///tmp/z.zip"},
     {"id":"bad_map","name":"Bad hashes","version":"1.0.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"main.js":%q}}
    ]}`, dig(packed), dig(scatterManifest), dig(code), dig(olderManifest), dig(code), dig(script), strings.Repeat("0", 64), dig(code))
+	e.downloader.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		var body string
+		switch request.URL.Path {
+		case "/redirect":
+			return testHTTPResponse(request, http.StatusFound, map[string]string{"Location": "/config/index.json"}, ""), nil
+		case "/config/index.json":
+			indexHits.Add(1)
+			body = index
 		case "/owner/older/v2.0.0/manifest.json":
-			w.Write(olderManifest)
+			body = string(olderManifest)
 		case "/config/files/z.zip":
-			w.Write(packed)
+			body = string(packed)
 		case "/config/files/manifest.json":
-			w.Write(scatterManifest)
+			body = string(scatterManifest)
 		case "/config/files/main.js", "/owner/older/v2.0.0/main.js":
-			w.Write(code)
+			body = string(code)
 		case "/config/files/source.py":
-			w.Write(script)
+			body = string(script)
 		case "/config/files/py.zip":
-			w.Write(zippedPython)
+			body = string(zippedPython)
 		case "/config/files/invalid.py":
-			fmt.Fprint(w, "class Spider: pass")
+			body = "class Spider: pass"
 		default:
-			w.WriteHeader(404)
+			return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
 		}
-	}))
-	defer server.Close()
+		return testHTTPResponse(request, http.StatusOK, nil, body), nil
+	})}
 	previous := moduleFileAddresses
-	moduleFileAddresses = []string{server.URL + "/%s/%s/%s"}
+	moduleFileAddresses = []string{origin + "/%s/%s/%s"}
 	t.Cleanup(func() { moduleFileAddresses = previous })
-	e.downloader.client = server.Client()
-	official := officialModuleRepository()
-	official.Enabled = false
-	if _, err := e.saveModuleRepositories([]ModuleRepository{official, {ID: "external", Name: "External", URL: server.URL + "/redirect", Enabled: true}}); err != nil {
+	if _, err := e.saveModuleRepositories([]ModuleRepository{{ID: "external", Name: "External", URL: origin + "/redirect", Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if probe, err := e.testModuleRepository(t.Context(), server.URL+"/config/index.json"); err != nil || probe.ModuleCount != 7 {
+	if probe, err := e.testModuleRepository(t.Context(), origin+"/config/index.json"); err != nil || probe.ModuleCount != 7 {
 		t.Fatalf("probe=%+v %v", probe, err)
 	}
 	store, err := e.moduleStore(t.Context(), moduleIndexOptions{})
@@ -202,13 +229,13 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	if _, err := prepare("older"); err == nil || !strings.Contains(err.Error(), "安装包版本与索引不符") {
 		t.Fatalf("散文件版本不一致：%v", err)
 	}
-	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", server.URL+"/old", "1.0.0"); err == nil || !strings.Contains(err.Error(), "地址已变更") {
+	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/old", "1.0.0"); err == nil || !strings.Contains(err.Error(), "地址已变更") {
 		t.Fatalf("未拒绝旧订阅源：%v", err)
 	}
-	if _, err := e.prepareModule(t.Context(), "", "", "test_python", false, "external", server.URL+"/redirect", "3.0.0"); err == nil || !strings.Contains(err.Error(), "版本已变化") {
+	if _, err := e.prepareModule(t.Context(), "", "", "test_python", false, "external", origin+"/redirect", "3.0.0"); err == nil || !strings.Contains(err.Error(), "版本已变化") {
 		t.Fatalf("未拒绝旧版本：%v", err)
 	}
-	if info, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", server.URL+"/redirect", "1.0.0"); err != nil || info.Token == "" {
+	if info, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "1.0.0"); err != nil || info.Token == "" {
 		t.Fatalf("prepare ZIP=%+v %v", info, err)
 	}
 	if info, err := prepare("files"); err != nil || info.ID != "files" || info.Token == "" {

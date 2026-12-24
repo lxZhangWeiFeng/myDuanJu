@@ -980,11 +980,14 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  Widget _repositoryPills({required bool android, required int total}) {
+  Widget _repositoryPills(
+    List<ModuleRepository> repositories, {
+    required bool android,
+    required int total,
+  }) {
     final choices = [
       ('', tr('全部 ({0})', [total])),
-      for (final repo in _index?.repositories ?? const <ModuleRepository>[])
-        if (repo.active) (repo.id, repo.label),
+      for (final repo in repositories) (repo.id, repo.label),
     ];
     final selected = _repositoryFilter.value;
     if (android) {
@@ -1031,6 +1034,43 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  Widget _repositoryEmptyState({
+    required bool android,
+    required bool configured,
+  }) {
+    final message = configured
+        ? tr('已配置的订阅源均已停用，请在管理订阅源中启用。')
+        : tr('还没有配置在线订阅源，请先手动添加订阅源。');
+    final label = tr('管理订阅源');
+    final manage = _canInstall ? _manageRepositories : null;
+    const padding = EdgeInsets.all(CineSpace.spaceMD);
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: CineSpace.spaceSM,
+      children: [
+        Text(message, style: android ? AndroidDesign.of(context).body : null),
+        if (android)
+          CineActionPill(
+            label: label,
+            icon: Icons.rss_feed_rounded,
+            onPressed: manage,
+          )
+        else
+          FocusRing(
+            radius: 20,
+            child: FilledButton.icon(
+              icon: const Icon(Icons.rss_feed_rounded),
+              label: Text(label),
+              onPressed: manage,
+            ),
+          ),
+      ],
+    );
+    return android
+        ? CineGroupedCard(padding: padding, child: body)
+        : GroupCard(children: [Padding(padding: padding, child: body)]);
+  }
+
   Widget _catalogTab({required bool bundled, EdgeInsets? androidPadding}) {
     if (bundled) {
       return _catalogList(bundled: true, androidPadding: androidPadding);
@@ -1049,13 +1089,21 @@ class _ModulesPageState extends State<ModulesPage>
     final missing = _missingSources(_store, _repository);
     final selected = bundled ? '' : _repositoryFilter.value;
     final index = _index;
+    final repositories = bundled
+        ? const <ModuleRepository>[]
+        : index?.repositories ?? const <ModuleRepository>[];
+    final activeRepositories = [
+      for (final repo in repositories)
+        if (repo.active) repo,
+    ];
     final listed = [
-      for (final entry
-          in (selected.isEmpty ? index?.entries : index?.allEntries) ??
-              const <ModuleIndexEntry>[])
-        if (entry.bundled == bundled &&
-            (selected.isEmpty || entry.repositoryId == selected))
-          entry,
+      if (bundled || activeRepositories.isNotEmpty)
+        for (final entry
+            in (selected.isEmpty ? index?.entries : index?.allEntries) ??
+                const <ModuleIndexEntry>[])
+          if (entry.bundled == bundled &&
+              (selected.isEmpty || entry.repositoryId == selected))
+            entry,
     ];
     final entries = <ModuleIndexEntry>[];
     final ordinary = <ModuleIndexEntry>[];
@@ -1066,7 +1114,8 @@ class _ModulesPageState extends State<ModulesPage>
     }
     entries.addAll(ordinary);
     final searchable =
-        !bundled && (entries.length > 6 || _repositorySearch.text.isNotEmpty);
+        activeRepositories.isNotEmpty &&
+        (entries.length > 6 || _repositorySearch.text.isNotEmpty);
     final query = searchable ? _repositorySearch.text.trim() : '';
     final shown = query.isEmpty
         ? entries
@@ -1076,22 +1125,20 @@ class _ModulesPageState extends State<ModulesPage>
     final recovery = android
         ? shown.where((entry) => missing.containsKey(entry.id)).length
         : 0;
-    final failed = bundled
-        ? const <ModuleRepository>[]
-        : [
-            for (final repo
-                in index?.repositories ?? const <ModuleRepository>[])
-              if (repo.active &&
-                  repo.lastError.isNotEmpty &&
-                  (selected.isEmpty || repo.id == selected))
-                repo,
-          ];
+    final failed = activeRepositories
+        .where(
+          (repo) =>
+              repo.lastError.isNotEmpty &&
+              (selected.isEmpty || repo.id == selected),
+        )
+        .toList();
     final installable = Platform.isIOS
         ? entries.where((entry) => !entry.isPython).toList()
         : entries;
     final header = [
-      if (!bundled)
+      if (activeRepositories.isNotEmpty)
         _repositoryPills(
+          activeRepositories,
           android: android,
           total: index?.entries.where((entry) => !entry.bundled).length ?? 0,
         ),
@@ -1139,6 +1186,11 @@ class _ModulesPageState extends State<ModulesPage>
         _moduleNotice(error, android: android, warning: true)
       else if (index == null || _modules == null)
         const _Loading()
+      else if (!bundled && activeRepositories.isEmpty)
+        _repositoryEmptyState(
+          android: android,
+          configured: repositories.isNotEmpty,
+        )
       else if (listed.isEmpty && failed.isEmpty)
         _moduleNotice(
           bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'),

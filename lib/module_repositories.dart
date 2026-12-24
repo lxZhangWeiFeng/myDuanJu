@@ -2,9 +2,6 @@ import 'dart:convert';
 
 import 'app_language.dart';
 
-const officialModuleRepositoryId = 'official';
-const officialModuleRepositoryUrl =
-    'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json';
 const customModuleRepositoryLimit = 50;
 
 final _repositoryId = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$');
@@ -67,7 +64,6 @@ class ModuleRepository {
     this.autoUpdate = true,
     this.priority = 0,
     this.note = '',
-    this.available = true,
     this.lastSyncedAt,
     this.lastError = '',
     this.moduleCount = 0,
@@ -82,7 +78,6 @@ class ModuleRepository {
         autoUpdate: json['autoUpdate'] != false,
         priority: json['priority'] as int? ?? 0,
         note: json['note'] as String? ?? '',
-        available: json['available'] != false,
         lastSyncedAt: switch (json['lastSyncedAt']) {
           final int millis when millis > 0 && millis <= 8640000000000000 =>
             DateTime.fromMillisecondsSinceEpoch(millis),
@@ -99,14 +94,12 @@ class ModuleRepository {
   final bool autoUpdate;
   final int priority;
   final String note;
-  final bool available;
   final DateTime? lastSyncedAt;
   final String lastError;
   final int moduleCount;
 
-  bool get builtIn => id == officialModuleRepositoryId;
-  bool get active => enabled && available;
-  String get label => builtIn ? tr('官方仓库') : name;
+  bool get active => enabled;
+  String get label => name;
 
   ModuleRepository withEnabled(bool value) => ModuleRepository(
     id: id,
@@ -131,15 +124,14 @@ class ModuleRepository {
 
 List<ModuleRepository> readModuleRepositoryBackup(Object? data) {
   Never invalid() => throw FormatException(tr('备份订阅源列表无效'));
-  if (data is! List || data.length > customModuleRepositoryLimit + 1) {
-    invalid();
-  }
+  if (data is! List) invalid();
   final repositories = <ModuleRepository>[];
   final ids = <String>{};
-  final urls = {officialModuleRepositoryUrl};
-  var customCount = 0;
+  final urls = <String>{};
   for (final row in data) {
-    if (row is! Map ||
+    if (row is Map && row['id'] == 'official') continue;
+    if (repositories.length == customModuleRepositoryLimit ||
+        row is! Map ||
         row['id'] is! String ||
         row['name'] is! String ||
         row['url'] is! String ||
@@ -150,14 +142,10 @@ List<ModuleRepository> readModuleRepositoryBackup(Object? data) {
       invalid();
     }
     final id = row['id'] as String;
-    final builtIn = id == officialModuleRepositoryId;
-    final rawName = (row['name'] as String).trim();
-    final name = builtIn ? '官方仓库' : rawName;
+    final name = (row['name'] as String).trim();
     final priority = row['priority'] as int? ?? 0;
     final note = (row['note'] as String? ?? '').trim();
-    final url = builtIn
-        ? officialModuleRepositoryUrl
-        : normalizeModuleRepositoryUrl(row['url'] as String);
+    final url = normalizeModuleRepositoryUrl(row['url'] as String);
     if (!_repositoryId.hasMatch(id) ||
         id == 'bundled' ||
         !ids.add(id) ||
@@ -165,11 +153,10 @@ List<ModuleRepository> readModuleRepositoryBackup(Object? data) {
         name.runes.length > 64 ||
         _invalidNameCharacter.hasMatch(name) ||
         url == null ||
-        !builtIn && !urls.add(url) ||
+        !urls.add(url) ||
         priority < -9999 ||
         priority > 9999 ||
-        note.runes.length > 200 ||
-        !builtIn && ++customCount > customModuleRepositoryLimit) {
+        note.runes.length > 200) {
       invalid();
     }
     repositories.add(
@@ -180,7 +167,7 @@ List<ModuleRepository> readModuleRepositoryBackup(Object? data) {
         enabled: row['enabled'] != false,
         autoUpdate: row['autoUpdate'] != false,
         priority: priority,
-        note: builtIn ? '' : note,
+        note: note,
       ),
     );
   }

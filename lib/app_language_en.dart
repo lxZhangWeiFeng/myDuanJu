@@ -1,5 +1,4 @@
 const englishTexts = <String, String>{
-  '官方仓库': 'Official repository',
   '订阅源': 'Repositories',
   'PY 沙箱': 'PY Sandbox',
   '导入 Python 站源，管理运行环境与共享依赖':
@@ -141,6 +140,13 @@ const englishTexts = <String, String>{
   '未安装 Python 运行环境': 'Python runtime not installed',
   '来源：{0}': 'Repository: {0}',
   '管理订阅源': 'Manage repositories',
+  '尚未配置订阅源。请点击「新增订阅源」手动添加。':
+      'No repositories configured. Select Add repository to enter a URL.',
+  '还没有配置在线订阅源，请先手动添加订阅源。':
+      'No online repositories are configured. Add a repository to browse modules.',
+  '已配置的订阅源均已停用，请在管理订阅源中启用。':
+      'All repositories are disabled. Enable one in Manage repositories.',
+  '未指定订阅源': 'No repository specified',
   '订阅源地址已变更，请刷新后重试': 'The repository URL changed. Refresh and try again.',
   '模块版本已变化，请刷新后重试': 'The module version changed. Refresh and try again.',
   '安装包版本与索引不符': 'The package version does not match the index.',
@@ -150,6 +156,15 @@ const englishTexts = <String, String>{
       '{0} repositories failed to sync. See Manage repositories for details.',
   '运行时': 'Runtime',
   '订阅源链接': 'Repository URL',
+  '如何填写订阅源链接': 'How to enter a repository URL',
+  '可填写直接指向 index.json 的 HTTP 或 HTTPS 链接，也支持 GitHub 文件链接（blob / raw）和仓库主页链接。':
+      'Enter an HTTP or HTTPS URL for index.json, a GitHub file URL (blob or raw), or a GitHub repository homepage.',
+  '建议填写具体分支下 index.json 的完整地址。GitHub 文件链接会自动转换为原始文件地址，并使用多个镜像加速。':
+      'Use the full URL to index.json on a specific branch. GitHub file links are converted to raw URLs and use multiple mirrors for faster access.',
+  '仅填写仓库主页（如 {0}）时，会读取 HEAD/index.json，不使用 CDN 镜像。':
+      'A repository homepage such as {0} loads HEAD/index.json without CDN mirrors.',
+  '填完可先点「测试连接」验证地址。测试会显示可用模块数，并在索引提供名称时自动填入空白名称。':
+      'Select Test connection to verify the URL and see the number of available modules. If the index provides a name, it fills the name field when empty.',
   'Python 运行环境已安装': 'Python runtime installed',
   'Python 运行环境已删除': 'Python runtime removed',
   '将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。':
@@ -166,11 +181,9 @@ const englishTexts = <String, String>{
   '删除订阅源 {0}？': 'Remove repository {0}?',
   '仅删除订阅源，已安装的站源模块会保留。':
       'This removes only the repository. Installed source modules are kept.',
-  '当前安装包未启用官方仓库': 'The official repository is unavailable in this build',
   '同步失败：{0}': 'Sync failed: {0}',
   '尚未同步': 'Not yet synced',
   '正常 · {0} 个模块 · {1}': 'Synced · {0} modules · {1}',
-  '官方': 'Official',
   '上次同步：{0} · {1} 个模块': 'Last sync: {0} · {1} modules',
   '优先级：{0}': 'Priority: {0}',
   '复制链接': 'Copy link',

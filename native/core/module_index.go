@@ -28,13 +28,11 @@ const (
 )
 
 var (
-	nativeDisableOnlineModuleRepo = ""
-	moduleIndexAddresses          = repositoryAddresses(officialRepositoryURL)
-	moduleFileAddresses           = append(append([]string{"https://raw.githubusercontent.com/%s/%s/%s"}, jsDelivrModuleAddresses("%s", "%s", "%s")...), githubMirrors("https://raw.githubusercontent.com/%s/%s/%s")...)
-	moduleIndexRepo               = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	moduleIndexTag                = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-	moduleIndexVersion            = regexp.MustCompile(`^\d{1,9}\.\d{1,9}\.\d{1,9}$`)
-	moduleIndexHash               = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	moduleFileAddresses = append(append([]string{"https://raw.githubusercontent.com/%s/%s/%s"}, jsDelivrModuleAddresses("%s", "%s", "%s")...), githubMirrors("https://raw.githubusercontent.com/%s/%s/%s")...)
+	moduleIndexRepo     = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	moduleIndexTag      = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	moduleIndexVersion  = regexp.MustCompile(`^\d{1,9}\.\d{1,9}\.\d{1,9}$`)
+	moduleIndexHash     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 func githubMirrors(address string) []string {
@@ -131,20 +129,15 @@ type repositoryIndex struct {
 	mirror int
 }
 
-func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
-	index, err := parseRepositoryIndex(raw, officialRepositoryURL, true)
-	return index.items, err
-}
-
-func parseRepositoryIndex(raw []byte, address string, official bool) (repositoryIndex, error) {
-	return parseRepositoryIndexForPlatform(raw, address, official, runtime.GOOS)
+func parseRepositoryIndex(raw []byte, address string) (repositoryIndex, error) {
+	return parseRepositoryIndexForPlatform(raw, address, runtime.GOOS)
 }
 
 func moduleRuntimeSupported(runtimeName, platform string) bool {
 	return runtimeName == moduleRuntimeJS || runtimeName == moduleRuntimePython && platform != "ios"
 }
 
-func parseRepositoryIndexForPlatform(raw []byte, address string, official bool, platform string) (repositoryIndex, error) {
+func parseRepositoryIndexForPlatform(raw []byte, address, platform string) (repositoryIndex, error) {
 	var input struct {
 		Format  int               `json:"format"`
 		Name    string            `json:"name"`
@@ -157,14 +150,14 @@ func parseRepositoryIndexForPlatform(raw []byte, address string, official bool, 
 	if input.Format != moduleIndexFormat {
 		return repositoryIndex{}, fmt.Errorf("索引格式为第 %d 版，请更新应用", input.Format)
 	}
-	if input.Modules == nil || !official && len(input.Modules) > moduleIndexLimit {
+	if input.Modules == nil || len(input.Modules) > moduleIndexLimit {
 		return repositoryIndex{}, errors.New("索引模块列表无效或超过 400 个")
 	}
 	base, err := httpModuleURL(address)
 	if err != nil {
 		return repositoryIndex{}, err
 	}
-	if input.BaseURL != "" && !official {
+	if input.BaseURL != "" {
 		root, err := resolveRepositoryAsset(base, input.BaseURL)
 		if err != nil {
 			return repositoryIndex{}, err
@@ -182,16 +175,12 @@ func parseRepositoryIndexForPlatform(raw []byte, address string, official bool, 
 	entries := []moduleIndexEntry{}
 	positions := map[string]int{}
 	for _, raw := range input.Modules {
-		entry, ok := parseRepositoryEntry(raw, base, official)
+		entry, ok := parseRepositoryEntry(raw, base)
 		if !ok || !moduleRuntimeSupported(entry.Runtime, platform) {
 			continue
 		}
 		if pos, exists := positions[entry.ID]; exists {
-			prefer := prefersRepositoryEntry(entry, entries[pos])
-			if official {
-				prefer = prefersIndexEntry(entry, entries[pos])
-			}
-			if prefer {
+			if prefersIndexEntry(entry, entries[pos]) {
 				entries[pos] = entry
 			}
 			continue
@@ -224,7 +213,7 @@ func resolveRepositoryAsset(base *url.URL, value string) (string, error) {
 	return u.String(), nil
 }
 
-func parseRepositoryEntry(raw []byte, base *url.URL, official bool) (moduleIndexEntry, bool) {
+func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 	var entry moduleIndexEntry
 	input := struct {
 		*moduleIndexEntry
@@ -238,7 +227,7 @@ func parseRepositoryEntry(raw []byte, base *url.URL, official bool) (moduleIndex
 	if json.Unmarshal(raw, &input) != nil {
 		return entry, false
 	}
-	if !official && (!moduleIndexVersion.MatchString(entry.Version) || len(entry.Name) > 256 || strings.ContainsAny(entry.Name, "\x00\n\r")) {
+	if len(entry.Name) > 256 || strings.ContainsAny(entry.Name, "\x00\n\r") {
 		return entry, false
 	}
 	entry.Name = strings.TrimSpace(entry.Name)
@@ -259,26 +248,30 @@ func parseRepositoryEntry(raw []byte, base *url.URL, official bool) (moduleIndex
 			return entry, false
 		}
 		for key, value := range entry.SHA256 {
-			if !official {
-				value = strings.ToLower(value)
-				entry.SHA256[key] = value
-			}
+			value = strings.ToLower(value)
 			if !moduleIndexHash.MatchString(value) {
 				return entry, false
 			}
+			entry.SHA256[key] = value
 		}
 	}
 	if input.PackageURL == "" {
 		input.PackageURL = input.URL
 	}
 	direct := input.PackageURL != "" || input.ManifestURL != "" || input.EntryURL != "" || input.ScriptURL != ""
-	if !direct || official {
-		return entry, !direct && entry.Runtime == moduleRuntimeJS && entry.usable()
+	if !direct {
+		if entry.Runtime != moduleRuntimeJS || !entry.usable() {
+			return entry, false
+		}
+		if entry.Version == "" {
+			entry.Version = strings.TrimPrefix(entry.Tag, "v")
+		}
+		return entry, true
 	}
 	if entry.API == 0 {
 		entry.API = moduleAPIVersion
 	}
-	if !moduleIDPattern.MatchString(entry.ID) || entry.Name == "" ||
+	if !moduleIndexVersion.MatchString(entry.Version) || !moduleIDPattern.MatchString(entry.ID) || entry.Name == "" ||
 		entry.API < moduleMinAPIVersion || entry.API > moduleAPIVersion {
 		return entry, false
 	}
@@ -327,9 +320,6 @@ func parseRepositoryEntry(raw []byte, base *url.URL, official bool) (moduleIndex
 }
 
 func (repo ModuleRepository) indexAddresses() []string {
-	if repo.ID == officialRepositoryID {
-		return moduleIndexAddresses
-	}
 	return repositoryAddresses(repo.URL)
 }
 
@@ -342,7 +332,6 @@ func repositoryIndexBudget(addresses []string) time.Duration {
 
 func (engine *nativeEngine) fetchRepositoryIndex(ctx context.Context, repo ModuleRepository) (repositoryIndex, error) {
 	addresses := repo.indexAddresses()
-	official := repo.ID == officialRepositoryID
 	ctx, cancel := context.WithTimeout(ctx, repositoryIndexBudget(addresses))
 	defer cancel()
 	var failures []string
@@ -358,11 +347,11 @@ func (engine *nativeEngine) fetchRepositoryIndex(ctx context.Context, repo Modul
 		raw, resolved, err := engine.fetchLimitedResource(attempt, address, moduleIndexBytes, 0)
 		stop()
 		if err == nil {
-			if official || mirror != 0 {
+			if mirror != 0 {
 				resolved = repo.URL
 			}
 			var index repositoryIndex
-			if index, err = parseRepositoryIndex(raw, resolved, official); err == nil {
+			if index, err = parseRepositoryIndex(raw, resolved); err == nil {
 				index.mirror = mirror
 				return index, nil
 			}
@@ -373,15 +362,6 @@ func (engine *nativeEngine) fetchRepositoryIndex(ctx context.Context, repo Modul
 		return repositoryIndex{}, fmt.Errorf("读取模块索引失败：%w", ctx.Err())
 	}
 	return repositoryIndex{}, fmt.Errorf("读取模块索引失败：%s", strings.Join(failures, "；"))
-}
-
-func onlineModuleRepositoryEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(nativeDisableOnlineModuleRepo)) {
-	case "1", "true", "yes":
-		return false
-	default:
-		return true
-	}
 }
 
 type moduleIndexOptions struct {
@@ -398,7 +378,7 @@ func (engine *nativeEngine) moduleStore(ctx context.Context, options moduleIndex
 	fetchErrors := make([]error, len(config))
 	var group sync.WaitGroup
 	for i, repo := range config {
-		if !repo.Enabled || !repo.available() || options.updatesOnly && !repo.AutoUpdate || options.repositoryID != "" && repo.ID != options.repositoryID {
+		if !repo.Enabled || options.updatesOnly && !repo.AutoUpdate || options.repositoryID != "" && repo.ID != options.repositoryID {
 			continue
 		}
 		group.Go(func() { fetched[i], fetchErrors[i] = engine.repositoryIndex(ctx, repo, options.force) })
@@ -435,21 +415,14 @@ func (engine *nativeEngine) moduleStore(ctx context.Context, options moduleIndex
 				continue
 			}
 			for j, state := range states {
-				if state.ID == config[i].ID && state.URL == config[i].URL && state.Enabled && state.Available {
+				if state.ID == config[i].ID && state.URL == config[i].URL && state.Enabled {
 					states[j].LastError = PublicError(err).Error()
 					break
 				}
 			}
 		}
 	}
-	result := map[string]any{"items": items, "alternatives": alternatives, "repositories": states}
-	for _, state := range states {
-		if state.ID == officialRepositoryID && state.Enabled && state.Available && state.LastError != "" && options.repositoryID == "" {
-			result["warning"] = state.LastError
-			break
-		}
-	}
-	return result, nil
+	return map[string]any{"items": items, "alternatives": alternatives, "repositories": states}, nil
 }
 
 func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIndexEntry, mirror int, name string, limit int) ([]byte, error) {

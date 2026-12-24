@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,15 +33,13 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 	}
 	t.Cleanup(func() { bundledModules = previous })
 
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		http.Error(writer, "down", http.StatusBadGateway)
-	}))
-	t.Cleanup(server.Close)
-	addresses := moduleIndexAddresses
-	moduleIndexAddresses = []string{server.URL + "/index.json"}
-	t.Cleanup(func() { moduleIndexAddresses = addresses })
-
-	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return testHTTPResponse(request, http.StatusBadGateway, nil, "down"), nil
+	})}
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: client}, cacheDirectory: t.TempDir()}
+	if _, err := engine.saveModuleRepository(ModuleRepository{Name: "离线订阅源", URL: "https://example.com/index.json", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	d := engine.downloader
 	t.Cleanup(func() {
 		if _, err := engine.uninstallModule("jsexample"); err != nil {
@@ -72,7 +69,8 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 
 	store, err := engine.moduleStore(context.Background(), moduleIndexOptions{})
 	items, _ := store["items"].([]moduleIndexEntry)
-	if err != nil || len(items) != 1 || !items[0].Bundled || items[0].Version != "1.2.0" || store["warning"] == nil {
+	states, _ := store["repositories"].([]moduleRepositoryStatus)
+	if err != nil || len(items) != 1 || !items[0].Bundled || items[0].Version != "1.2.0" || len(states) != 1 || states[0].LastError == "" || store["warning"] != nil {
 		t.Fatalf("store = %+v, %v", store, err)
 	}
 	prepared, err := engine.prepareModule(context.Background(), "", "", "jsexample", true)

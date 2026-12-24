@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,36 +18,40 @@ import (
 	"time"
 )
 
+const formerOfficialRepositoryURL = "https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"
+
 func TestRepositoryRuntimeSelection(t *testing.T) {
 	raw := []byte(`{"format":1,"modules":[
 		{"id":"shared","name":"Python","version":"3.0.0","runtime":"python","scriptUrl":"source.py"},
 		{"id":"shared","name":"JS","version":"2.0.0","packageUrl":"source.zip"}
 	]}`)
 	for platform, want := range map[string]string{"ios": "2.0.0", "android": "3.0.0"} {
-		index, err := parseRepositoryIndexForPlatform(raw, "https://example.com/index.json", false, platform)
+		index, err := parseRepositoryIndexForPlatform(raw, "https://example.com/index.json", platform)
 		if err != nil || len(index.items) != 1 || index.items[0].Version != want {
 			t.Errorf("%s 的可用版本不符：%+v %v", platform, index, err)
 		}
 	}
 }
 
-func TestRepositoryLooseEntryValidation(t *testing.T) {
-	hash := strings.Repeat("a", 64)
-	good := moduleIndexEntry{ID: "demo", Name: "Demo", Version: "1.0.0", API: moduleAPIVersion,
-		Repo: "owner/demo", Tag: "v1.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}}
+func TestRepositoryDirectEntryValidation(t *testing.T) {
+	type packageEntry struct {
+		moduleIndexEntry
+		PackageURL string `json:"packageUrl"`
+	}
+	good := packageEntry{moduleIndexEntry: moduleIndexEntry{ID: "demo", Name: "Demo", Version: "1.0.0", API: moduleAPIVersion}, PackageURL: "demo.zip"}
 	for _, invalid := range []struct{ name, version string }{
 		{"Demo", "9.0.0-beta"}, {"Demo", "9999999999.0.0"}, {strings.Repeat("a", 257), "2.0.0"},
 		{"a\x00b", "2.0.0"}, {"a\nb", "2.0.0"}, {"a\r", "2.0.0"},
 	} {
 		bad := good
 		bad.Name, bad.Version = invalid.name, invalid.version
-		raw, err := json.Marshal(map[string]any{"format": 1, "modules": []moduleIndexEntry{bad, good}})
+		raw, err := json.Marshal(map[string]any{"format": 1, "modules": []packageEntry{bad, good}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		index, err := parseRepositoryIndex(raw, "https://example.com/index.json", false)
+		index, err := parseRepositoryIndex(raw, "https://example.com/index.json")
 		if err != nil || len(index.items) != 1 || index.items[0].Version != good.Version {
-			t.Errorf("无效散文件条目遮蔽了有效版本：%+v %v", index, err)
+			t.Errorf("无效安装包条目遮蔽了有效版本：%+v %v", index, err)
 		}
 	}
 }
@@ -67,9 +70,7 @@ func TestModuleStoreDeadlineRetainsSuccessfulAndBundled(t *testing.T) {
 			}
 			return testHTTPResponse(request, 200, nil, `{"format":1,"modules":[{"id":"demo","name":"Demo","version":"1.0.0","packageUrl":"source.zip"}]}`), nil
 		})}}}
-		official := officialModuleRepository()
-		official.Enabled = false
-		_, err := e.saveModuleRepositories([]ModuleRepository{official,
+		_, err := e.saveModuleRepositories([]ModuleRepository{
 			{ID: "fast", Name: "快", URL: "https://example.com/fast", Enabled: true},
 			{ID: "slow", Name: "慢", URL: "https://example.com/slow", Enabled: true},
 		})
@@ -131,56 +132,81 @@ func TestModuleRepositoryNormalizationAndPersistence(t *testing.T) {
 		}
 	}
 	e := &nativeEngine{directory: t.TempDir()}
+	if initial := e.moduleRepositoryStatuses(); initial == nil || len(initial) != 0 {
+		t.Fatalf("初始订阅源应为空列表：%+v", initial)
+	}
 	var repo ModuleRepository
 	if err := json.Unmarshal([]byte(`{"name":"第三方","url":"https://github.com/o/repo","note":" 备注 ","priority":10}`), &repo); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := e.saveModuleRepository(repo)
-	if err != nil || len(saved) != 2 || !strings.HasPrefix(saved[0].ID, "repo_") || !saved[0].Enabled || !saved[0].AutoUpdate || saved[0].BuiltIn || saved[0].Note != "备注" {
+	if err != nil || len(saved) != 1 || !strings.HasPrefix(saved[0].ID, "repo_") || !saved[0].Enabled || !saved[0].AutoUpdate || saved[0].Note != "备注" {
 		t.Fatalf("save = %+v, %v", saved, err)
 	}
 	id := saved[0].ID
-	official := saved[1].ModuleRepository
-	official.Enabled = false
-	if _, err := e.saveModuleRepository(official); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := e.saveModuleRepository(repo); err == nil {
 		t.Fatal("accepted duplicate URL")
 	}
-	if _, err := e.deleteModuleRepository(officialRepositoryID); err == nil {
-		t.Fatal("deleted official repository")
+	repo = saved[0].ModuleRepository
+	repo.Enabled = false
+	if _, err := e.saveModuleRepository(repo); err != nil {
+		t.Fatal(err)
 	}
 	reopened := &nativeEngine{directory: e.directory}
 	loaded := reopened.moduleRepositoryStatuses()
-	if len(loaded) != 2 || loaded[0].ID != id || !loaded[1].BuiltIn || loaded[1].Enabled || loaded[0].URL != "https://raw.githubusercontent.com/o/repo/HEAD/index.json" {
+	if len(loaded) != 1 || loaded[0].ID != id || loaded[0].Enabled || loaded[0].URL != "https://raw.githubusercontent.com/o/repo/HEAD/index.json" {
 		t.Fatalf("reload = %+v", loaded)
 	}
-	tooMany := make([]ModuleRepository, 51)
-	for i := range tooMany {
-		tooMany[i] = ModuleRepository{ID: fmt.Sprintf("repo_%d", i), Name: "源", URL: fmt.Sprintf("https://example.com/%d", i)}
-	}
-	if _, err := reopened.saveModuleRepositories(tooMany); err == nil {
-		t.Fatal("accepted too many repositories")
-	}
-	if items, err := reopened.deleteModuleRepository(id); err != nil || len(items) != 1 || items[0].Enabled {
+	if items, err := reopened.deleteModuleRepository(id); err != nil || items == nil || len(items) != 0 {
 		t.Fatalf("delete = %+v, %v", items, err)
 	}
-	if _, err := os.Stat(filepath.Join(e.directory, moduleRepositoriesFile)); err != nil {
+	if raw, err := os.ReadFile(reopened.repositoryConfigPath()); err != nil || string(raw) != "[]" {
+		t.Fatalf("删除最后一个订阅源后配置为 %q，错误为 %v", raw, err)
+	}
+}
+
+func TestModuleRepositoriesIgnoreLegacyOfficialConfig(t *testing.T) {
+	engine := &nativeEngine{directory: t.TempDir()}
+	file := filepath.Join(engine.directory, moduleRepositoriesFile)
+	legacy := ModuleRepository{ID: "official", Priority: 10000, URL: formerOfficialRepositoryURL}
+	manual := ModuleRepository{ID: "manual", Name: "手动添加", URL: formerOfficialRepositoryURL, Enabled: true}
+	previous, err := json.Marshal([]ModuleRepository{legacy, manual})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if states := engine.moduleRepositoryStatuses(); len(states) != 1 || states[0].ModuleRepository != manual {
+		t.Fatalf("旧配置应只保留手动添加的订阅源：%+v", states)
+	}
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != string(previous) {
+		t.Fatalf("读取旧配置时改写了文件：%q，%v", raw, err)
+	}
+
+	repos := []ModuleRepository{legacy, manual}
+	for i := 1; i <= customRepositoryLimit; i++ {
+		repos = append(repos, ModuleRepository{ID: fmt.Sprintf("repo_%d", i), Name: "源", URL: fmt.Sprintf("https://example.com/%d", i)})
+	}
+	if saved, err := engine.saveModuleRepositories(repos[:len(repos)-1]); err != nil || len(saved) != customRepositoryLimit {
+		t.Fatalf("旧条目不应计入订阅源上限：%+v，%v", saved, err)
+	}
+	if _, err := engine.saveModuleRepositories(repos); err == nil {
+		t.Fatal("允许保存超过上限的订阅源")
+	}
+	if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), `"id":"official"`) {
+		t.Fatalf("保存时保留了旧条目：%q，%v", raw, err)
 	}
 }
 
 func TestModuleRepositoriesParallelCacheAndSelection(t *testing.T) {
-	previous := nativeDisableOnlineModuleRepo
-	nativeDisableOnlineModuleRepo = "true"
-	t.Cleanup(func() { nativeDisableOnlineModuleRepo = previous })
+	const origin = "https://example.com"
 	var fastHits, slowHits, badHits, offHits atomic.Int32
 	slowStarted, fastStarted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var slowOnce, fastOnce, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
 		case "/slow":
 			slowHits.Add(1)
 			slowOnce.Do(func() { close(slowStarted) })
@@ -192,22 +218,19 @@ func TestModuleRepositoriesParallelCacheAndSelection(t *testing.T) {
 			offHits.Add(1)
 		case "/bad":
 			badHits.Add(1)
-			w.WriteHeader(503)
-			return
+			return testHTTPResponse(request, http.StatusServiceUnavailable, nil, "down"), nil
 		default:
-			w.WriteHeader(404)
-			return
+			return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
 		}
-		fmt.Fprint(w, `{"format":1,"name":"推荐名","modules":[{"id":"shared","name":"Shared","version":"2.0.0","packageUrl":"mod.zip"}]}`)
-	}))
-	defer server.Close()
+		return testHTTPResponse(request, http.StatusOK, nil, `{"format":1,"name":"推荐名","modules":[{"id":"shared","name":"Shared","version":"2.0.0","packageUrl":"mod.zip"}]}`), nil
+	})}
 	defer unblock()
-	e := &nativeEngine{directory: t.TempDir(), downloader: &Downloader{client: server.Client()}}
+	e := &nativeEngine{directory: t.TempDir(), downloader: &Downloader{client: client}}
 	repos := []ModuleRepository{
-		{ID: "fast", Name: "高", URL: server.URL + "/fast", Enabled: true, Priority: 20},
-		{ID: "slow", Name: "低", URL: server.URL + "/slow", Enabled: true, AutoUpdate: true},
-		{ID: "bad", Name: "故障", URL: server.URL + "/bad", Enabled: true},
-		{ID: "off", Name: "关闭", URL: server.URL + "/off", AutoUpdate: true},
+		{ID: "fast", Name: "高", URL: origin + "/fast", Enabled: true, Priority: 20},
+		{ID: "slow", Name: "低", URL: origin + "/slow", Enabled: true, AutoUpdate: true},
+		{ID: "bad", Name: "故障", URL: origin + "/bad", Enabled: true},
+		{ID: "off", Name: "关闭", URL: origin + "/off", AutoUpdate: true},
 	}
 	if _, err := e.saveModuleRepositories(repos); err != nil {
 		t.Fatal(err)
@@ -259,16 +282,54 @@ func TestModuleRepositoriesParallelCacheAndSelection(t *testing.T) {
 	if forced.err != nil || fastHits.Load() != 2 || slowHits.Load() != 1 {
 		t.Fatalf("force = %+v, hits %d %d", forced, fastHits.Load(), slowHits.Load())
 	}
-	if probe, err := e.testModuleRepository(t.Context(), server.URL+"/fast"); err != nil || probe.Name != "推荐名" || probe.ModuleCount != 1 || len(e.moduleRepositoryStatuses()) != 5 {
+	if probe, err := e.testModuleRepository(t.Context(), origin+"/fast"); err != nil || probe.Name != "推荐名" || probe.ModuleCount != 1 || len(e.moduleRepositoryStatuses()) != 4 {
 		t.Fatalf("probe = %+v %v", probe, err)
 	}
-	repos[0].URL = server.URL + "/renamed"
+	repos[0].URL = origin + "/renamed"
 	if _, err := e.saveModuleRepository(repos[0]); err != nil {
 		t.Fatal(err)
 	}
 	newer := <-fetch(moduleIndexOptions{})
 	if newer.err != nil || newer.data["items"].([]moduleIndexEntry)[0].RepositoryID != "slow" {
 		t.Fatalf("old URL index reused: %+v", newer)
+	}
+}
+
+func TestModuleStorePrefersVersionThenRepositoryPriorityThenAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name, secondVersion string
+		firstPriority       int
+		winner              string
+	}{
+		{"版本优先于订阅源优先级", "2.0.0", 10, "second"},
+		{"同版本优先选择高优先级订阅源", "1.0.0", 10, "first"},
+		{"同版本同优先级选择更高 API", "1.0.0", 0, "second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &nativeEngine{directory: t.TempDir(), downloader: &Downloader{client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				version, api := "1.0.0", moduleMinAPIVersion
+				if request.URL.Path == "/second" {
+					version, api = tc.secondVersion, moduleAPIVersion
+				}
+				body := fmt.Sprintf(`{"format":1,"modules":[{"id":"shared","name":"Shared","version":%q,"api":%d,"packageUrl":"module.zip"}]}`, version, api)
+				return testHTTPResponse(request, 200, nil, body), nil
+			})}}}
+			if _, err := engine.saveModuleRepositories([]ModuleRepository{
+				{ID: "first", Name: "一", URL: "https://example.com/first", Enabled: true, Priority: tc.firstPriority},
+				{ID: "second", Name: "二", URL: "https://example.com/second", Enabled: true},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			store, err := engine.moduleStore(t.Context(), moduleIndexOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := store["items"].([]moduleIndexEntry)
+			alts := store["alternatives"].([]moduleIndexEntry)
+			if len(items) == 0 || items[len(items)-1].RepositoryID != tc.winner || len(alts) != 1 || alts[0].RepositoryID == tc.winner {
+				t.Fatalf("同标识模块合并结果不符：%+v", store)
+			}
+		})
 	}
 }
 
@@ -282,7 +343,7 @@ func TestModuleRepositoryGitHubMirrorUsesOriginalBase(t *testing.T) {
 	}
 	const raw = "https://raw.githubusercontent.com/owner/example/main/path/index.json"
 	const mirror = "https://cdn.jsdelivr.net/gh/owner/example@main/path/index.json"
-	if addresses := repositoryAddresses(raw); len(addresses) != len(moduleIndexAddresses) || addresses[1] != mirror {
+	if addresses := repositoryAddresses(raw); len(addresses) != len(moduleFileAddresses) || addresses[1] != mirror {
 		t.Fatalf("mirror order = %v", addresses)
 	}
 	if len(repositoryAddresses(raw+"?token=private")) != 1 {
@@ -339,19 +400,16 @@ func TestModuleRepositoryConcurrencyLimit(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		started <- struct{}{}
 		<-release
-		fmt.Fprint(w, `{"format":1,"modules":[]}`)
-	}))
-	defer server.Close()
+		return testHTTPResponse(request, http.StatusOK, nil, `{"format":1,"modules":[]}`), nil
+	})}
 	defer unblock()
-	e := &nativeEngine{directory: t.TempDir(), downloader: &Downloader{client: server.Client()}}
-	official := officialModuleRepository()
-	official.Enabled = false
-	repos := []ModuleRepository{official}
+	e := &nativeEngine{directory: t.TempDir(), downloader: &Downloader{client: client}}
+	repos := make([]ModuleRepository, 0, total)
 	for i := range total {
-		repos = append(repos, ModuleRepository{ID: fmt.Sprintf("r%d", i), Name: "Source", URL: fmt.Sprintf("%s/%d", server.URL, i), Enabled: true})
+		repos = append(repos, ModuleRepository{ID: fmt.Sprintf("r%d", i), Name: "Source", URL: fmt.Sprintf("https://example.com/%d", i), Enabled: true})
 	}
 	if _, err := e.saveModuleRepositories(repos); err != nil {
 		t.Fatal(err)
