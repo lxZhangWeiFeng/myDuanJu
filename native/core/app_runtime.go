@@ -123,6 +123,9 @@ type nativeInput struct {
 	Credential      string                  `json:"credential"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
+	StoreValue      json.RawMessage         `json:"value"`
+	StoreFiles      map[string]json.RawMessage `json:"files"`
+	Flush           bool                    `json:"flush"`
 }
 
 type nativeCatalogResult struct {
@@ -167,6 +170,7 @@ type nativeEngine struct {
 	directory           string
 	cacheDirectory      string
 	defaultDownloads    string
+	store               nativeStoreBackend
 	mu                  sync.Mutex
 	responseCacheMu     sync.Mutex
 	detailCache         *nativeResponseCache[nativeDetailValue]
@@ -324,7 +328,11 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	resolver := d.client.Transport.(*huangguoBrowserTransport).base.(*cdnTransport).resolver
 	d.coverClient = d.newNetworkClient(resolver)
 	d.backgroundClient = d.newNetworkClient(resolver)
-	engine := &nativeEngine{downloader: d, directory: directory, cacheDirectory: cache, defaultDownloads: nativeDefaultDownloads(directory), catalogs: map[string][]LibraryDrama{}, catalogStates: map[string]nativeCatalogState{}}
+	store, err := openNativeStoreBackend(filepath.Join(directory, "store"))
+	if err != nil {
+		return nil, err
+	}
+	engine := &nativeEngine{downloader: d, directory: directory, cacheDirectory: cache, defaultDownloads: nativeDefaultDownloads(directory), store: store, catalogs: map[string][]LibraryDrama{}, catalogStates: map[string]nativeCatalogState{}}
 	if filepath.IsAbs(downloads) {
 		engine.defaultDownloads = filepath.Clean(downloads)
 	}
@@ -344,7 +352,7 @@ func NativeRequest(raw string) (result string) {
 		}
 	}()
 	input := nativeInput{Settings: defaultResourceSettings()}
-	if len(raw) > 1<<20 || json.Unmarshal([]byte(raw), &input) != nil {
+	if len(raw) > nativeStoreMaxRequestSize || json.Unmarshal([]byte(raw), &input) != nil {
 		return `{"ok":false,"error":"请求格式无效"}`
 	}
 	data, err := nativeDispatch(input)
@@ -359,6 +367,9 @@ func NativeRequest(raw string) (result string) {
 		}
 		if errors.Is(err, ErrSourceUnavailable) {
 			envelope["code"] = "source_unavailable"
+		}
+		if errors.Is(err, errNativeStoreCorrupt) {
+			envelope["code"] = "store_corrupt"
 		}
 		if errors.Is(err, errModuleLoad) {
 			envelope["code"] = "module_load"
@@ -561,6 +572,27 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]string{"directory": root}, nil
 	case "storage":
 		return engine.storage()
+	case "store":
+		switch input.Command {
+		case "exists":
+			exists, err := engine.store.exists()
+			return map[string]bool{"exists": exists}, err
+		case "read":
+			value, err := engine.store.read(input.File)
+			return map[string]any{"value": value}, err
+		case "write":
+			return true, engine.store.write(input.File, input.StoreValue, input.Flush)
+		case "quarantine":
+			return true, engine.store.quarantine(input.File)
+		case "replaceAll":
+			return true, engine.store.replaceAll(input.StoreFiles)
+		case "remove":
+			return true, engine.store.remove(input.Directory)
+		case "dump":
+			return engine.store.dump()
+		default:
+			return nil, errors.New("不支持的本地存储操作")
+		}
 	case "installId":
 		id, err := engine.installID()
 		return map[string]string{"id": id}, err

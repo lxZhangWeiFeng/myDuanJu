@@ -29,6 +29,18 @@ class _SearchRepository extends FakeRepository {
   }
 }
 
+class _ControlledNativeWorker implements NativeWorker {
+  _ControlledNativeWorker(this.handle);
+
+  final Future<Map<String, dynamic>> Function(String) handle;
+
+  @override
+  Future<Map<String, dynamic>> request(String body) => handle(body);
+
+  @override
+  void close() {}
+}
+
 List<Future<Object?> Function()> _requests(
   NativeRepository repository,
   Drama drama,
@@ -53,30 +65,106 @@ Matcher _failure(Object message) => throwsA(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets(
-    '空闲搜索页输入空格不取消请求，清空正在防抖的联想才取消本页请求',
-    (tester) async {
-      final store = await openStore();
-      final repository = _SearchRepository();
-      await tester.pumpWidget(
-        AppScope(
-          repository: repository,
-          child: MaterialApp(
-            home: SearchPage(store: store, source: SourceSite.byId('hongguo')),
-          ),
+  test('native worker pool caps active workers and queues requests', () async {
+    var spawned = 0;
+    var active = 0;
+    var peak = 0;
+    final pending = <String, Completer<Map<String, dynamic>>>{};
+    final pool = NativeWorkerPool(
+      maxActive: 2,
+      spawn: () async {
+        spawned++;
+        return _ControlledNativeWorker((body) {
+          active++;
+          if (active > peak) peak = active;
+          final reply = pending[body] = Completer<Map<String, dynamic>>();
+          return reply.future.whenComplete(() => active--);
+        });
+      },
+    );
+    final results = [
+      pool.request('one'),
+      pool.request('two'),
+      pool.request('three'),
+      pool.request('four'),
+    ];
+    await Future<void>.delayed(Duration.zero);
+    expect(pool.activeWorkerCount, 2);
+    expect(pool.queuedRequestCount, 2);
+    expect(spawned, 2);
+    expect(pending.keys.toSet(), {'one', 'two'});
+
+    pending.remove('one')!.complete({'value': 'one'});
+    expect(await results[0], {'value': 'one'});
+    await Future<void>.delayed(Duration.zero);
+    expect(pending.keys.toSet(), {'two', 'three'});
+    expect(pool.queuedRequestCount, 1);
+
+    pending.remove('two')!.complete({'value': 'two'});
+    expect(await results[1], {'value': 'two'});
+    await Future<void>.delayed(Duration.zero);
+    expect(pending.keys.toSet(), {'three', 'four'});
+    expect(pool.queuedRequestCount, 0);
+
+    pending.remove('three')!.complete({'value': 'three'});
+    pending.remove('four')!.complete({'value': 'four'});
+    expect(await results[2], {'value': 'three'});
+    expect(await results[3], {'value': 'four'});
+    expect(peak, 2);
+    expect(spawned, 2);
+    expect(pool.activeWorkerCount, lessThanOrEqualTo(2));
+  });
+
+  test('incognito cover cache evicts by bytes in LRU order', () async {
+    final store = await openStore();
+    await store.setIncognitoBrowse('all');
+    final encoded = base64Encode(List<int>.filled(9 * 1024 * 1024, 0));
+    final repository = NativeRepository(
+      request: (body) async {
+        final input = jsonDecode(body) as Map<String, dynamic>;
+        if (input['action'] == 'cover') {
+          return {
+            'ok': true,
+            'data': {'bytes': encoded},
+          };
+        }
+        return {'ok': true, 'data': true};
+      },
+    )..access = store;
+    await repository.syncIncognito('all', clear: true);
+    final first = drama('memory-cover-1');
+    final second = drama('memory-cover-2');
+    final third = drama('memory-cover-3');
+    await repository.cover(first);
+    await repository.cover(second);
+    expect(repository.cachedCover(first), isNotNull);
+    await repository.cover(third);
+    expect(repository.cachedCover(first), isNotNull);
+    expect(repository.cachedCover(second), isNull);
+    expect(repository.cachedCover(third), isNotNull);
+    await repository.syncIncognito('off', clear: true);
+  });
+
+  testWidgets('空闲搜索页输入空格不取消请求，清空正在防抖的联想才取消本页请求', (tester) async {
+    final store = await openStore();
+    final repository = _SearchRepository();
+    await tester.pumpWidget(
+      AppScope(
+        repository: repository,
+        child: MaterialApp(
+          home: SearchPage(store: store, source: SourceSite.byId('hongguo')),
         ),
-      );
-      final field = find.byType(TextField);
-      await tester.enterText(field, '   ');
-      expect(repository.searchesCancelled, isEmpty);
-      expect(repository.suggestionsCancelled, isEmpty);
-      await tester.enterText(field, '电影');
-      await tester.enterText(field, '');
-      expect(repository.searchesCancelled.single, isNotEmpty);
-      expect(repository.suggestionsCancelled, repository.searchesCancelled);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+      ),
+    );
+    final field = find.byType(TextField);
+    await tester.enterText(field, '   ');
+    expect(repository.searchesCancelled, isEmpty);
+    expect(repository.suggestionsCancelled, isEmpty);
+    await tester.enterText(field, '电影');
+    await tester.enterText(field, '');
+    expect(repository.searchesCancelled.single, isNotEmpty);
+    expect(repository.suggestionsCancelled, repository.searchesCancelled);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   test(
     'search cancellation only targets active query sessions and their current sequence',

@@ -3,8 +3,8 @@ package core
 import (
 	"container/list"
 	"context"
+	"encoding/json"
 	"fmt"
-	"reflect"
 	"sync"
 	"time"
 )
@@ -230,71 +230,172 @@ func cloneNativeSeasons(seasons []nativeSeason) []nativeSeason {
 	return copySeasons
 }
 
-func cloneNativeReflect(value reflect.Value) reflect.Value {
-	if !value.IsValid() {
+func cloneNativeValue(value any) any {
+	switch value := value.(type) {
+	case nil, bool, string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
 		return value
-	}
-	switch value.Kind() {
-	case reflect.Interface:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
+	case json.RawMessage:
+		return append(json.RawMessage(nil), value...)
+	case []byte:
+		return append([]byte(nil), value...)
+	case []string:
+		return append([]string(nil), value...)
+	case []bool:
+		return append([]bool(nil), value...)
+	case []int:
+		return append([]int(nil), value...)
+	case []int64:
+		return append([]int64(nil), value...)
+	case []float64:
+		return append([]float64(nil), value...)
+	case []any:
+		cloned := make([]any, len(value))
+		for index, item := range value {
+			cloned[index] = cloneNativeValue(item)
 		}
-		cloned := cloneNativeReflect(value.Elem())
-		result := reflect.New(value.Type()).Elem()
-		result.Set(cloned)
-		return result
-	case reflect.Pointer:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
+		return cloned
+	case []map[string]any:
+		cloned := make([]map[string]any, len(value))
+		for index, item := range value {
+			cloned[index] = cloneNativeValue(item).(map[string]any)
 		}
-		result := reflect.New(value.Type().Elem())
-		result.Elem().Set(cloneNativeReflect(value.Elem()))
-		return result
-	case reflect.Slice:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
+		return cloned
+	case map[string]string:
+		cloned := make(map[string]string, len(value))
+		for key, item := range value {
+			cloned[key] = item
 		}
-		result := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
-		for index := range value.Len() {
-			result.Index(index).Set(cloneNativeReflect(value.Index(index)))
+		return cloned
+	case map[string]bool:
+		cloned := make(map[string]bool, len(value))
+		for key, item := range value {
+			cloned[key] = item
 		}
-		return result
-	case reflect.Array:
-		result := reflect.New(value.Type()).Elem()
-		for index := range value.Len() {
-			result.Index(index).Set(cloneNativeReflect(value.Index(index)))
+		return cloned
+	case map[string]int:
+		cloned := make(map[string]int, len(value))
+		for key, item := range value {
+			cloned[key] = item
 		}
-		return result
-	case reflect.Map:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
+		return cloned
+	case map[string]int64:
+		cloned := make(map[string]int64, len(value))
+		for key, item := range value {
+			cloned[key] = item
 		}
-		result := reflect.MakeMapWithSize(value.Type(), value.Len())
-		iterator := value.MapRange()
-		for iterator.Next() {
-			result.SetMapIndex(cloneNativeReflect(iterator.Key()), cloneNativeReflect(iterator.Value()))
+		return cloned
+	case map[string]float64:
+		cloned := make(map[string]float64, len(value))
+		for key, item := range value {
+			cloned[key] = item
 		}
-		return result
-	case reflect.Struct:
-		result := reflect.New(value.Type()).Elem()
-		result.Set(value)
-		for index := range value.NumField() {
-			if value.Field(index).CanInterface() && result.Field(index).CanSet() {
-				result.Field(index).Set(cloneNativeReflect(value.Field(index)))
-			}
+		return cloned
+	case map[string]any:
+		cloned := make(map[string]any, len(value))
+		for key, item := range value {
+			cloned[key] = cloneNativeValue(item)
 		}
-		return result
+		return cloned
+	case map[string]json.RawMessage:
+		cloned := make(map[string]json.RawMessage, len(value))
+		for key, item := range value {
+			cloned[key] = append(json.RawMessage(nil), item...)
+		}
+		return cloned
+	case map[string][]string:
+		cloned := make(map[string][]string, len(value))
+		for key, item := range value {
+			cloned[key] = append([]string(nil), item...)
+		}
+		return cloned
+	case []Drama:
+		cloned := make([]Drama, len(value))
+		for index, drama := range value {
+			cloned[index] = cloneDrama(drama)
+		}
+		return cloned
+	case []Chapter:
+		return cloneNativeChapters(value)
+	case []nativeSeason:
+		return cloneNativeSeasons(value)
+	case *bool:
+		if value == nil {
+			return (*bool)(nil)
+		}
+		cloned := *value
+		return &cloned
+	case *Drama:
+		if value == nil {
+			return (*Drama)(nil)
+		}
+		cloned := cloneDrama(*value)
+		return &cloned
+	case *Chapter:
+		if value == nil {
+			return (*Chapter)(nil)
+		}
+		cloned := cloneChapter(*value)
+		return &cloned
+	case *pythonEpisode:
+		if value == nil {
+			return (*pythonEpisode)(nil)
+		}
+		return &pythonEpisode{Backups: append([]pythonRoute(nil), value.Backups...)}
+	case *sortMetadataState:
+		if value == nil {
+			return (*sortMetadataState)(nil)
+		}
+		cloned := *value
+		return &cloned
 	default:
 		return value
 	}
 }
 
 func cloneDrama(drama Drama) Drama {
-	return cloneNativeReflect(reflect.ValueOf(drama)).Interface().(Drama)
+	if drama.VIP != nil {
+		vip := *drama.VIP
+		drama.VIP = &vip
+	}
+	drama.Cover = cloneNativeValue(drama.Cover)
+	drama.CoverURL = cloneNativeValue(drama.CoverURL)
+	drama.CoverURLSnake = cloneNativeValue(drama.CoverURLSnake)
+	drama.Image = cloneNativeValue(drama.Image)
+	drama.ImageURL = cloneNativeValue(drama.ImageURL)
+	drama.ImageURLSnake = cloneNativeValue(drama.ImageURLSnake)
+	drama.Img = cloneNativeValue(drama.Img)
+	drama.Pic = cloneNativeValue(drama.Pic)
+	drama.Picture = cloneNativeValue(drama.Picture)
+	drama.Poster = cloneNativeValue(drama.Poster)
+	drama.Thumb = cloneNativeValue(drama.Thumb)
+	drama.Thumbnail = cloneNativeValue(drama.Thumbnail)
+	drama.TotalEpisode = cloneNativeValue(drama.TotalEpisode)
+	drama.TotalEpisodeSnake = cloneNativeValue(drama.TotalEpisodeSnake)
+	drama.ChapterCount = cloneNativeValue(drama.ChapterCount)
+	drama.ChapterCountSnake = cloneNativeValue(drama.ChapterCountSnake)
+	drama.EpisodeCount = cloneNativeValue(drama.EpisodeCount)
+	drama.EpisodeCountSnake = cloneNativeValue(drama.EpisodeCountSnake)
+	drama.Total = cloneNativeValue(drama.Total)
+	drama.Episodes = cloneNativeValue(drama.Episodes)
+	drama.Duration = cloneNativeValue(drama.Duration)
+	drama.Tags = append([]string(nil), drama.Tags...)
+	if drama.SortMetadata != nil {
+		metadata := *drama.SortMetadata
+		drama.SortMetadata = &metadata
+	}
+	return drama
 }
 
 func cloneChapter(chapter Chapter) Chapter {
-	return cloneNativeReflect(reflect.ValueOf(chapter)).Interface().(Chapter)
+	chapter.CurrentEpisode = append(json.RawMessage(nil), chapter.CurrentEpisode...)
+	if chapter.Python != nil {
+		chapter.Python = &pythonEpisode{Backups: append([]pythonRoute(nil), chapter.Python.Backups...)}
+	}
+	if chapter.Vertical != nil {
+		vertical := *chapter.Vertical
+		chapter.Vertical = &vertical
+	}
+	return chapter
 }
 
 func cloneRankingPageDeep(page RankingPage) RankingPage {

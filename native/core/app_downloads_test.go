@@ -438,9 +438,18 @@ func TestDownloadSnapshotSinceCache(t *testing.T) {
 		t.Fatalf("expected jobs payload on first snapshot: %+v", first)
 	}
 
+	manager.mu.Lock()
+	cachedData := manager.cachedData
+	manager.mu.Unlock()
 	unchanged, err := manager.snapshotSince(fp1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	samePayload := len(cachedData) > 0 && len(manager.cachedData) > 0 && &cachedData[0] == &manager.cachedData[0]
+	manager.mu.Unlock()
+	if !samePayload {
+		t.Fatal("unchanged snapshot re-encoded the jobs payload")
 	}
 	if _, hasJobs := unchanged["jobs"]; hasJobs {
 		t.Fatalf("unchanged snapshot should omit jobs: %+v", unchanged)
@@ -519,6 +528,90 @@ func TestDownloadSnapshotSinceCache(t *testing.T) {
 	}
 	if afterRegister["fingerprint"] != fp3 {
 		t.Fatalf("expected fingerprint %s after re-register, got %v", fp3, afterRegister["fingerprint"])
+	}
+}
+
+func TestDownloadSnapshotIdleHitSkipsEncoding(t *testing.T) {
+	source := "dl-snapshot-idle-hit-test"
+	manager := newTestDownloadManager(t, source)
+	drama := testDownloadDrama(source, "idle")
+	id := nativeDownloadID(drama.ID, 1)
+	manager.jobs[id] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
+		ID: id, Drama: drama, Chapter: testDownloadChapter(source, "idle-ep", 1),
+		Index: 1, State: "paused", Created: time.Now().UnixMilli(),
+	}}
+	if err := manager.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := manager.snapshotSince("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := first["fingerprint"].(string)
+	manager.mu.Lock()
+	cachedData := manager.cachedData
+	manager.mu.Unlock()
+	unchanged, err := manager.snapshotSince(fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	samePayload := len(cachedData) > 0 && len(manager.cachedData) > 0 && &cachedData[0] == &manager.cachedData[0]
+	manager.mu.Unlock()
+	if _, hasJobs := unchanged["jobs"]; hasJobs || !samePayload {
+		t.Fatalf("idle unchanged snapshot re-encoded jobs: result=%v samePayload=%v", unchanged, samePayload)
+	}
+}
+
+func TestDownloadProgressPersistenceThrottleUsesThreeSeconds(t *testing.T) {
+	source := "dl-progress-throttle-test"
+	manager := newTestDownloadManager(t, source)
+	drama := testDownloadDrama(source, "progress")
+	id := nativeDownloadID(drama.ID, 1)
+	manager.jobs[id] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
+		ID: id, Drama: drama, Chapter: testDownloadChapter(source, "progress-ep", 1),
+		Index: 1, State: "downloading", Created: time.Now().UnixMilli(),
+	}}
+	if err := manager.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(manager.root, "index.json")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	lastSaved := time.Now().Add(-2 * time.Second)
+	manager.lastSaved = lastSaved
+	manager.mu.Unlock()
+	manager.progress(id, 100, 1000, 0.1)
+	manager.mu.Lock()
+	stillThrottled := manager.lastSaved.Equal(lastSaved)
+	manager.mu.Unlock()
+	afterThrottled, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stillThrottled || string(before) != string(afterThrottled) {
+		t.Fatal("progress was persisted before the three-second interval")
+	}
+	manager.mu.Lock()
+	lastSaved = time.Now().Add(-4 * time.Second)
+	manager.lastSaved = lastSaved
+	manager.mu.Unlock()
+	manager.progress(id, 200, 1000, 0.2)
+	manager.mu.Lock()
+	persisted := manager.lastSaved.After(lastSaved)
+	manager.mu.Unlock()
+	if !persisted {
+		t.Fatal("progress was not persisted after the three-second interval")
+	}
+	afterPersisted, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) == string(afterPersisted) {
+		t.Fatal("persisted progress did not update the index")
 	}
 }
 

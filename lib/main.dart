@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -15,6 +16,7 @@ import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
 import 'local_store.dart';
+import 'local_store_persistence.dart';
 import 'mini_edge_snap.dart';
 import 'picture_in_picture.dart';
 import 'playback_session.dart';
@@ -93,6 +95,65 @@ Future<void> main() async {
       lowPower: power.lowMemory || power.batterySaver,
     ),
   );
+}
+
+Future<LocalStorePersistence> _nativeStorePersistence(
+  NativeRepository repository,
+  LocalFiles legacy,
+) async {
+  final legacyExists = await legacy.exists();
+  if (legacyExists) await _preserveLegacyStore(legacy.root);
+  final native = NativeStorePersistence(repository);
+  final nativeExists = await native.exists();
+  if (!nativeExists && legacyExists) {
+    final dump = await legacy.dump();
+    final files = <String, Object?>{};
+    for (final entry in dump.entries) {
+      if (entry.key.endsWith('.bak') ||
+          entry.key.endsWith('.corrupt') ||
+          entry.key.endsWith('.tmp') ||
+          entry.key == 'store.wal') {
+        continue;
+      }
+      try {
+        files[entry.key] = jsonDecode(entry.value);
+      } on FormatException {
+        final backup = dump['${entry.key}.bak'];
+        if (backup == null) return legacy;
+        try {
+          files[entry.key] = jsonDecode(backup);
+        } on FormatException {
+          return legacy;
+        }
+      }
+    }
+    await native.replaceAll(files);
+  }
+  return native;
+}
+
+Future<void> _preserveLegacyStore(Directory source) async {
+  final backup = Directory('${source.path}.legacy-backup');
+  if (await backup.exists()) return;
+  final staging = Directory('${backup.path}.new');
+  if (await staging.exists()) await staging.delete(recursive: true);
+  await staging.create(recursive: true);
+  try {
+    await for (final entity in source.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      final relative = path.relative(entity.path, from: source.path);
+      final target = File(path.join(staging.path, relative));
+      await target.parent.create(recursive: true);
+      await entity.copy(target.path);
+    }
+    await staging.rename(backup.path);
+  } catch (_) {
+    await staging.delete(recursive: true).catchError((Object _) => staging);
+    rethrow;
+  }
 }
 
 Future<void> _installLinuxExitGuard() async {
@@ -220,9 +281,16 @@ class _AppBootstrapState extends State<AppBootstrap>
         _refreshDevice(),
         repository.initialize(),
       ).wait;
+      final legacyPersistence = LocalFiles(
+        Directory(path.join(support.path, 'store')),
+      );
+      final persistence = await _nativeStorePersistence(
+        repository,
+        legacyPersistence,
+      );
       final local = await LocalStore.open(
         preferences,
-        LocalFiles(Directory(path.join(support.path, 'store'))),
+        persistence,
         moduleBackup: repository.moduleRepositoryBackup,
       );
       if (!mounted) {

@@ -110,14 +110,20 @@ func TestResponseCacheClonesNestedChapterAndRankingValues(t *testing.T) {
 		t.Fatalf("详情副本共享了原始章节数据：%+v", original)
 	}
 
-	page := RankingPage{Items: []RankingItem{{Rank: 1, Drama: Drama{ID: "ranking:1", Cover: map[string]any{"url": "poster"}}}}}
+	page := RankingPage{Items: []RankingItem{{Rank: 1, Drama: Drama{ID: "ranking:1", Cover: map[string]any{
+		"url":      "poster",
+		"metadata": map[string]any{"sizes": []any{map[string]any{"values": []string{"small"}}}},
+	}}}}}
 	clonedPage := cloneRankingPageDeep(page)
 	item := clonedPage.Items[0]
 	if item.Rank != 1 || item.Drama.ID != "ranking:1" {
 		t.Fatalf("榜单快照丢失了原始数据：%+v", item)
 	}
-	item.Drama.Cover.(map[string]any)["url"] = "changed"
-	if page.Items[0].Drama.Cover.(map[string]any)["url"] != "poster" {
+	cover := item.Drama.Cover.(map[string]any)
+	cover["url"] = "changed"
+	cover["metadata"].(map[string]any)["sizes"].([]any)[0].(map[string]any)["values"].([]string)[0] = "changed"
+	originalCover := page.Items[0].Drama.Cover.(map[string]any)
+	if originalCover["url"] != "poster" || originalCover["metadata"].(map[string]any)["sizes"].([]any)[0].(map[string]any)["values"].([]string)[0] != "small" {
 		t.Fatal("榜单快照共享了原始封面数据")
 	}
 }

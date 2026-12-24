@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -23,6 +24,7 @@ import 'diary_service.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
+import 'local_store_persistence.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -90,51 +92,97 @@ String _nativeRequest(String body) {
   }
 }
 
-abstract final class _NativeWorkers {
-  static const _maxIdle = 8;
-  static final _idle = <SendPort>[];
-  static final _pending = <int, (Completer<Map<String, dynamic>>, SendPort)>{};
-  static ReceivePort? _inbox;
-  static var _nextId = 0;
+abstract interface class NativeWorker {
+  Future<Map<String, dynamic>> request(String body);
 
-  static SendPort _ensureInbox() {
-    final existing = _inbox;
-    if (existing != null) return existing.sendPort;
-    final port = _inbox = ReceivePort();
-    port.listen((message) {
-      final (id, result, error, stack) =
-          message as (int, Map<String, dynamic>?, Object?, StackTrace?);
-      final entry = _pending.remove(id);
-      if (entry == null) return;
-      final (completer, worker) = entry;
-      if (_idle.length < _maxIdle) {
-        _idle.add(worker);
-      } else {
-        worker.send(null);
-      }
-      if (error != null) {
-        completer.completeError(error, stack);
-      } else {
-        completer.complete(result!);
-      }
-    });
-    return port.sendPort;
+  void close();
+}
+
+class NativeWorkerPool {
+  NativeWorkerPool({required int maxActive, required this.spawn})
+    : _maxActive = maxActive {
+    if (maxActive < 1) throw ArgumentError.value(maxActive, 'maxActive');
   }
 
-  static Future<Map<String, dynamic>> request(String body) async {
-    final inbox = _ensureInbox();
-    final worker = _idle.isNotEmpty ? _idle.removeLast() : await _spawn();
-    final id = ++_nextId;
+  final int _maxActive;
+  final Future<NativeWorker> Function() spawn;
+  final Queue<_QueuedNativeRequest> _queued = Queue<_QueuedNativeRequest>();
+  final Queue<NativeWorker> _idle = Queue<NativeWorker>();
+  int _active = 0;
+
+  int get activeWorkerCount => _active;
+  int get queuedRequestCount => _queued.length;
+
+  Future<Map<String, dynamic>> request(String body) {
     final completer = Completer<Map<String, dynamic>>();
-    _pending[id] = (completer, worker);
-    worker.send((id, body, inbox));
+    _queued.add(_QueuedNativeRequest(body, completer));
+    _pump();
     return completer.future;
   }
 
-  static Future<SendPort> _spawn() async {
+  void _pump() {
+    while (_queued.isNotEmpty && _idle.isNotEmpty) {
+      _dispatch(_idle.removeLast(), _queued.removeFirst());
+    }
+    while (_queued.isNotEmpty && _active < _maxActive) {
+      final request = _queued.removeFirst();
+      _active++;
+      unawaited(_spawnWorker(request));
+    }
+  }
+
+  Future<void> _spawnWorker(_QueuedNativeRequest request) async {
+    try {
+      _dispatch(await spawn(), request);
+    } catch (error, stack) {
+      _active--;
+      request.completer.completeError(error, stack);
+      _pump();
+    }
+  }
+
+  void _dispatch(NativeWorker worker, _QueuedNativeRequest request) {
+    unawaited(_run(worker, request));
+  }
+
+  Future<void> _run(NativeWorker worker, _QueuedNativeRequest request) async {
+    try {
+      request.completer.complete(await worker.request(request.body));
+    } catch (error, stack) {
+      request.completer.completeError(error, stack);
+    }
+    if (_queued.isNotEmpty) {
+      _dispatch(worker, _queued.removeFirst());
+    } else {
+      _idle.add(worker);
+      _pump();
+    }
+  }
+}
+
+class _QueuedNativeRequest {
+  const _QueuedNativeRequest(this.body, this.completer);
+
+  final String body;
+  final Completer<Map<String, dynamic>> completer;
+}
+
+abstract final class _NativeWorkers {
+  static const _maxActive = 6;
+  static final _pool = NativeWorkerPool(maxActive: _maxActive, spawn: _spawn);
+
+  static Future<Map<String, dynamic>> request(String body) =>
+      _pool.request(body);
+
+  static Future<NativeWorker> _spawn() async {
     final ready = ReceivePort();
-    await Isolate.spawn(_serve, ready.sendPort);
-    return await ready.first as SendPort;
+    try {
+      await Isolate.spawn(_serve, ready.sendPort);
+      final worker = await ready.first as SendPort;
+      return _IsolateNativeWorker(worker);
+    } finally {
+      ready.close();
+    }
   }
 
   static void _serve(SendPort ready) {
@@ -142,23 +190,47 @@ abstract final class _NativeWorkers {
     ready.send(requests.sendPort);
     requests.listen((message) {
       if (message == null) return requests.close();
-      final (id, body, reply) = message as (int, String, SendPort);
+      final (body, reply) = message as (String, SendPort);
       try {
         reply.send((
-          id,
           jsonDecode(_nativeRequest(body)) as Map<String, dynamic>,
           null,
           null,
         ));
       } catch (error, stack) {
         try {
-          reply.send((id, null, error, stack));
+          reply.send((null, error, stack));
         } catch (_) {
-          reply.send((id, null, RemoteError('$error', '$stack'), stack));
+          reply.send((null, RemoteError('$error', '$stack'), stack));
         }
       }
     });
   }
+}
+
+class _IsolateNativeWorker implements NativeWorker {
+  const _IsolateNativeWorker(this._port);
+
+  final SendPort _port;
+
+  @override
+  Future<Map<String, dynamic>> request(String body) async {
+    final reply = ReceivePort();
+    _port.send((body, reply.sendPort));
+    try {
+      final (result, error, stack) =
+          await reply.first as (Map<String, dynamic>?, Object?, StackTrace?);
+      if (error != null) {
+        Error.throwWithStackTrace(error, stack ?? StackTrace.current);
+      }
+      return result!;
+    } finally {
+      reply.close();
+    }
+  }
+
+  @override
+  void close() => _port.send(null);
 }
 
 class AppFailure implements Exception {
@@ -466,9 +538,11 @@ typedef _CoverScope = ({
 typedef _ActiveRead = ({int sequence, bool search, String scope});
 
 class NativeRepository extends AppRepository {
+  static const _maxMemoryCoverBytes = 24 * 1024 * 1024;
   static final _coverDecoder = CoverDecoder();
   static final _fileCovers = <String, CoverAsset>{};
   static final _memoryCovers = <String, CoverAsset>{};
+  static var _memoryCoverBytes = 0;
   static var _coverGeneration = 0;
   final _coverRequests = <(_CoverScope, String, String), Future<CoverAsset>>{};
   NativeRepository({
@@ -498,6 +572,23 @@ class NativeRepository extends AppRepository {
       await _call({'action': 'resourceSettings'}),
     );
   }
+
+  Future<Map<String, dynamic>> storeAction(
+    String operation, {
+    String file = '',
+    String directory = '',
+    Object? value,
+    Map<String, Object?> files = const {},
+    bool flush = true,
+  }) => _call({
+    'action': 'store',
+    'command': operation,
+    if (file.isNotEmpty) 'file': file,
+    if (directory.isNotEmpty) 'directory': directory,
+    if (operation == 'write') 'value': value,
+    if (operation == 'replaceAll') 'files': files,
+    if (operation == 'write') 'flush': flush,
+  });
 
   @override
   Future<String> loadWebDavCredential() async =>
@@ -950,6 +1041,7 @@ class NativeRepository extends AppRepository {
     _coverGeneration++;
     _fileCovers.clear();
     _memoryCovers.clear();
+    _memoryCoverBytes = 0;
   }
 
   @override
@@ -957,6 +1049,7 @@ class NativeRepository extends AppRepository {
     if (clear) {
       _coverGeneration++;
       _memoryCovers.clear();
+      _memoryCoverBytes = 0;
     }
     await _call({'action': 'setIncognito', 'incognito': mode, 'clear': clear});
   }
@@ -1173,6 +1266,7 @@ class NativeRepository extends AppRepository {
             'releasePythonMemory',
             'recordVideoDiagnostic',
             'setIncognito',
+            'store',
           }.contains(action) ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
@@ -1778,7 +1872,7 @@ class NativeRepository extends AppRepository {
     if (!_allowsCover(drama)) return false;
     final key = '${drama.id}\u0000${drama.cover}';
     return _coverScope(drama).incognito
-        ? _memoryCovers.containsKey(key)
+        ? _touchMemoryCover(key) != null
         : _fileCovers.containsKey(key);
   }
 
@@ -1792,7 +1886,9 @@ class NativeRepository extends AppRepository {
   CoverAsset? cachedCover(Drama drama) {
     if (!_allowsCover(drama)) return null;
     final key = '${drama.id}\u0000${drama.cover}';
-    return _coverScope(drama).incognito ? _memoryCovers[key] : _fileCovers[key];
+    return _coverScope(drama).incognito
+        ? _touchMemoryCover(key)
+        : _fileCovers[key];
   }
 
   @override
@@ -1827,7 +1923,7 @@ class NativeRepository extends AppRepository {
   }) async {
     if (!force) {
       if (scope.incognito) {
-        final known = _memoryCovers[key];
+        final known = _touchMemoryCover(key);
         if (known != null) return known;
       } else {
         final known = _fileCovers[key];
@@ -1876,13 +1972,25 @@ class NativeRepository extends AppRepository {
     return asset;
   }
 
+  static CoverAsset? _touchMemoryCover(String key) {
+    final asset = _memoryCovers.remove(key);
+    if (asset != null) _memoryCovers[key] = asset;
+    return asset;
+  }
+
   CoverAsset _rememberMemoryCover(String key, Uint8List bytes) {
+    final previous = _memoryCovers.remove(key);
+    if (previous != null) _memoryCoverBytes -= previous.bytes?.length ?? 0;
     final asset = CoverAsset.memory(bytes, revision: Object());
-    _memoryCovers.remove(key);
-    _memoryCovers[key] = asset;
-    if (_memoryCovers.length > 200) {
-      _memoryCovers.remove(_memoryCovers.keys.first);
+    if (bytes.length > _maxMemoryCoverBytes) return asset;
+    while (_memoryCoverBytes + bytes.length > _maxMemoryCoverBytes &&
+        _memoryCovers.isNotEmpty) {
+      final oldestKey = _memoryCovers.keys.first;
+      final oldest = _memoryCovers.remove(oldestKey);
+      _memoryCoverBytes -= oldest?.bytes?.length ?? 0;
     }
+    _memoryCovers[key] = asset;
+    _memoryCoverBytes += bytes.length;
     return asset;
   }
 
@@ -2167,5 +2275,58 @@ class NativeRepository extends AppRepository {
     try {
       await _call({'action': 'release', 'session': session});
     } catch (_) {}
+  }
+}
+
+class NativeStorePersistence implements LocalStorePersistence {
+  const NativeStorePersistence(this.repository);
+
+  final NativeRepository repository;
+
+  @override
+  Future<bool> exists() async =>
+      (await repository.storeAction('exists'))['exists'] == true;
+
+  @override
+  Future<Object?> read(String name) async {
+    try {
+      return (await repository.storeAction('read', file: name))['value'];
+    } on AppFailure catch (failure) {
+      if (failure.code == 'store_corrupt') {
+        throw FormatException(failure.message);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> write(String name, Object? value, {bool flush = true}) async {
+    await repository.storeAction(
+      'write',
+      file: name,
+      value: value,
+      flush: flush,
+    );
+  }
+
+  @override
+  Future<void> quarantine(String name) async {
+    await repository.storeAction('quarantine', file: name);
+  }
+
+  @override
+  Future<void> replaceAll(Map<String, Object?> files) async {
+    await repository.storeAction('replaceAll', files: files);
+  }
+
+  @override
+  Future<void> remove(String directory) async {
+    await repository.storeAction('remove', directory: directory);
+  }
+
+  @override
+  Future<Map<String, String>> dump() async {
+    final result = await repository.storeAction('dump');
+    return result.map((key, value) => MapEntry(key, '$value'));
   }
 }

@@ -639,7 +639,7 @@ func (manager *nativeDownloads) progress(id string, downloaded, total int64, pro
 		job.Bytes, job.Total, job.Progress = downloaded, total, clamped
 		manager.invalidateSnapshotLocked()
 	}
-	if time.Since(manager.lastSaved) >= time.Second {
+	if time.Since(manager.lastSaved) >= 3*time.Second {
 		_ = manager.saveLocked()
 	}
 }
