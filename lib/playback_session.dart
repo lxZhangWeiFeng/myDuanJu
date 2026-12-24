@@ -11,6 +11,8 @@ import 'android_exo_player.dart';
 import 'app_language.dart';
 import 'core_bridge.dart';
 import 'danmaku_controller.dart';
+import 'danmaku_filters.dart';
+import 'danmaku_parser.dart' as danmaku_parser;
 import 'danmaku_style.dart';
 import 'diary_service.dart';
 import 'follow_state.dart';
@@ -134,10 +136,17 @@ class PlaybackSession extends ChangeNotifier {
     danmaku = DanmakuController(repository)
       ..setEnabled(_danmakuEnabled)
       ..setMergeWindow(preferences.danmakuMerge)
-      ..setBlockedWords(preferences.danmakuWords);
+      ..setBlockedWords(preferences.danmakuWords)
+      ..setBlockedRegexes(preferences.danmakuBlockedRegexes)
+      ..setSmartMerge(preferences.danmakuSmartMerge)
+      ..setVisibleModes(
+        top: preferences.danmakuTopEnabled,
+        bottom: preferences.danmakuBottomEnabled,
+      );
     _storeChanges.addListener(_accessChanged);
     _storeChanges.addListener(_syncDanmakuOptions);
     _storeChanges.addListener(_syncMedia);
+    _syncDanmakuOptions();
     if (Platform.isIOS && !kReleaseMode) {
       for (final target in [_player, ?_standby]) {
         _mpvLogSubscriptions.add(
@@ -774,8 +783,24 @@ class PlaybackSession extends ChangeNotifier {
       _dropQueuedNext();
     }
     _syncVideoTuning();
+    final currentEpisode = detail.episodes[_index];
+    danmaku.setEpisode(
+      id: currentEpisode.id.isEmpty
+          ? 'ep:${currentEpisode.number}'
+          : currentEpisode.id,
+      title: detail.drama.title,
+      number: currentEpisode.number,
+      label: currentEpisode.label,
+    );
+    danmaku.setServerUrl(preferences.danmakuServerUrl);
     danmaku.setMergeWindow(preferences.danmakuMerge);
     danmaku.setBlockedWords(preferences.danmakuWords);
+    danmaku.setBlockedRegexes(preferences.danmakuBlockedRegexes);
+    danmaku.setSmartMerge(preferences.danmakuSmartMerge);
+    danmaku.setVisibleModes(
+      top: preferences.danmakuTopEnabled,
+      bottom: preferences.danmakuBottomEnabled,
+    );
   }
 
   void _sync() {
@@ -1509,6 +1534,7 @@ class PlaybackSession extends ChangeNotifier {
     _startupComplete = false;
     _startupLastPosition = null;
     _index = index;
+    _syncDanmakuOptions();
     _repeatSeek = false;
     _enhancementWidth = _enhancementHeight = 0;
     _syncEpisodeEnhancements();
@@ -2536,7 +2562,69 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> setDanmakuWords(List<String> words) async {
     final normalized = normalizeDanmakuWords(words);
     await _savePreferences(_preferences.copyWith(danmakuWords: normalized));
+    danmaku.setBlockedWords(normalized);
     _notify();
+  }
+
+  Future<void> setDanmakuDensity(int value) async {
+    final density = value.clamp(8, 60);
+    await _savePreferences(_preferences.copyWith(danmakuDensity: density));
+    _notify();
+  }
+
+  Future<void> setDanmakuSourceColor(bool value) async {
+    await _savePreferences(_preferences.copyWith(danmakuSourceColor: value));
+    _notify();
+  }
+
+  Future<void> setDanmakuTop(bool value) async {
+    await _savePreferences(_preferences.copyWith(danmakuTopEnabled: value));
+    danmaku.setVisibleModes(
+      top: value,
+      bottom: _preferences.danmakuBottomEnabled,
+    );
+    _notify();
+  }
+
+  Future<void> setDanmakuBottom(bool value) async {
+    await _savePreferences(_preferences.copyWith(danmakuBottomEnabled: value));
+    danmaku.setVisibleModes(top: _preferences.danmakuTopEnabled, bottom: value);
+    _notify();
+  }
+
+  Future<void> setDanmakuSmartMerge(bool value) async {
+    await _savePreferences(_preferences.copyWith(danmakuSmartMerge: value));
+    danmaku.setSmartMerge(value);
+    _notify();
+  }
+
+  Future<void> setDanmakuBlockedRegexes(List<String> rules) async {
+    final normalized = normalizeDanmakuRegexes(rules);
+    await _savePreferences(
+      _preferences.copyWith(danmakuBlockedRegexes: normalized),
+    );
+    danmaku.setBlockedRegexes(normalized);
+    _notify();
+  }
+
+  Future<void> setDanmakuServerUrl(String value) async {
+    final normalized = normalizeDanmakuServerUrl(value);
+    if (normalized == null) throw FormatException(tr('开放弹幕地址无效'));
+    await _savePreferences(_preferences.copyWith(danmakuServerUrl: normalized));
+    danmaku.setServerUrl(normalized);
+    _notify();
+  }
+
+  void setDanmakuOffset(int value) {
+    danmaku.setOffsetMs(value);
+    _notify();
+  }
+
+  Future<bool> importDanmaku(String name, Stream<List<int>> bytes) async {
+    final rows = await danmaku_parser.importDanmaku(bytes, name);
+    final imported = danmaku.useLocal(name, rows);
+    if (imported) _notify();
+    return imported;
   }
 
   Future<void> setBackgroundPlayback(bool value) async {

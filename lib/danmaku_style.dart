@@ -12,6 +12,10 @@ class DanmakuStyle {
     this.shadow = 3,
     this.coverage = DanmakuCoverage.half,
     this.speed = 1,
+    this.maxDensity = 24,
+    this.useSourceColor = true,
+    this.showTop = true,
+    this.showBottom = true,
   });
 
   factory DanmakuStyle.of(PlaybackPreferences preferences) => DanmakuStyle(
@@ -23,6 +27,10 @@ class DanmakuStyle {
     shadow: preferences.danmakuShadow,
     coverage: preferences.danmakuCoverage,
     speed: preferences.danmakuSpeed,
+    maxDensity: preferences.danmakuDensity,
+    useSourceColor: preferences.danmakuSourceColor,
+    showTop: preferences.danmakuTopEnabled,
+    showBottom: preferences.danmakuBottomEnabled,
   );
 
   final double scale;
@@ -33,6 +41,10 @@ class DanmakuStyle {
   final double shadow;
   final DanmakuCoverage coverage;
   final double speed;
+  final int maxDensity;
+  final bool useSourceColor;
+  final bool showTop;
+  final bool showBottom;
 
   bool get hasStroke => stroke > 0;
   bool get hasShadow => shadow > 0;
@@ -47,9 +59,25 @@ class DanmakuStyle {
       other.stroke == stroke &&
       other.shadow == shadow &&
       other.coverage == coverage &&
-      other.speed == speed;
+      other.speed == speed &&
+      other.maxDensity == maxDensity &&
+      other.useSourceColor == useSourceColor &&
+      other.showTop == showTop &&
+      other.showBottom == showBottom;
 
   @override
-  int get hashCode =>
-      Object.hash(scale, color, opacity, bold, stroke, shadow, coverage, speed);
+  int get hashCode => Object.hash(
+    scale,
+    color,
+    opacity,
+    bold,
+    stroke,
+    shadow,
+    coverage,
+    speed,
+    maxDensity,
+    useSourceColor,
+    showTop,
+    showBottom,
+  );
 }

@@ -128,7 +128,13 @@ type nativeInput struct {
 	StoreFiles map[string]json.RawMessage `json:"files"`
 	Flush      bool                       `json:"flush"`
 
-	SourceIDs []string `json:"sourceIds"`
+	SourceIDs     []string `json:"sourceIds"`
+	ServerURL     string   `json:"serverUrl"`
+	Title         string   `json:"title"`
+	Keyword       string   `json:"keyword"`
+	EpisodeNumber int      `json:"episodeNumber"`
+	EpisodeLabel  string   `json:"episodeLabel"`
+	EpisodeID     int64    `json:"episodeId"`
 }
 
 type nativeCatalogResult struct {
@@ -501,6 +507,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativePreload(ctx, input)
 	case "danmaku":
 		return engine.nativeDanmaku(ctx, input)
+	case "openDanmakuMatch", "openDanmakuSearch", "openDanmakuComments":
+		return engine.nativeOpenDanmaku(ctx, input)
 	case "cancelRead":
 		engine.cancelRead(input)
 		return true, nil

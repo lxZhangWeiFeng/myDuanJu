@@ -3,6 +3,7 @@ import 'dart:ui' show Size;
 
 import 'app_language.dart';
 import 'catalog_sort.dart';
+import 'danmaku_filters.dart';
 import 'desktop_player_bindings.dart';
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
@@ -195,6 +196,13 @@ class PlaybackPreferences {
     this.danmakuSpeed = 1,
     this.danmakuMerge = DanmakuMerge.ten,
     this.danmakuWords = const [],
+    this.danmakuDensity = 24,
+    this.danmakuSourceColor = true,
+    this.danmakuTopEnabled = true,
+    this.danmakuBottomEnabled = true,
+    this.danmakuSmartMerge = true,
+    this.danmakuBlockedRegexes = const [],
+    this.danmakuServerUrl = '',
     this.preload = true,
     this.androidEngine = AndroidPlayerEngine.exoplayer,
     this.televisionDecoder = TelevisionDecoder.optimized,
@@ -240,6 +248,13 @@ class PlaybackPreferences {
   String get boostLabel =>
       tr('{0} 倍速', [boostSpeed % 1 == 0 ? boostSpeed.toInt() : boostSpeed]);
   final List<String> danmakuWords;
+  final int danmakuDensity;
+  final bool danmakuSourceColor;
+  final bool danmakuTopEnabled;
+  final bool danmakuBottomEnabled;
+  final bool danmakuSmartMerge;
+  final List<String> danmakuBlockedRegexes;
+  final String danmakuServerUrl;
   final bool preload;
   final AndroidPlayerEngine androidEngine;
   final TelevisionDecoder televisionDecoder;
@@ -284,6 +299,13 @@ class PlaybackPreferences {
     DanmakuMerge? danmakuMerge,
     double? boostSpeed,
     List<String>? danmakuWords,
+    int? danmakuDensity,
+    bool? danmakuSourceColor,
+    bool? danmakuTopEnabled,
+    bool? danmakuBottomEnabled,
+    bool? danmakuSmartMerge,
+    List<String>? danmakuBlockedRegexes,
+    String? danmakuServerUrl,
     bool? preload,
     AndroidPlayerEngine? androidEngine,
     TelevisionDecoder? televisionDecoder,
@@ -325,6 +347,17 @@ class PlaybackPreferences {
     danmakuMerge: danmakuMerge ?? this.danmakuMerge,
     boostSpeed: boostSpeed ?? this.boostSpeed,
     danmakuWords: danmakuWords ?? this.danmakuWords,
+    danmakuDensity: danmakuDensity?.clamp(8, 60) ?? this.danmakuDensity,
+    danmakuSourceColor: danmakuSourceColor ?? this.danmakuSourceColor,
+    danmakuTopEnabled: danmakuTopEnabled ?? this.danmakuTopEnabled,
+    danmakuBottomEnabled: danmakuBottomEnabled ?? this.danmakuBottomEnabled,
+    danmakuSmartMerge: danmakuSmartMerge ?? this.danmakuSmartMerge,
+    danmakuBlockedRegexes: danmakuBlockedRegexes == null
+        ? this.danmakuBlockedRegexes
+        : normalizeDanmakuRegexes(danmakuBlockedRegexes),
+    danmakuServerUrl: danmakuServerUrl == null
+        ? this.danmakuServerUrl
+        : normalizeDanmakuServerUrl(danmakuServerUrl) ?? '',
     preload: preload ?? this.preload,
     androidEngine: androidEngine ?? this.androidEngine,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
@@ -368,6 +401,13 @@ class PlaybackPreferences {
     'danmakuMerge': danmakuMerge.name,
     'boostSpeed': boostSpeed,
     'danmakuWords': danmakuWords,
+    'danmakuDensity': danmakuDensity.clamp(8, 60),
+    'danmakuSourceColor': danmakuSourceColor,
+    'danmakuTopEnabled': danmakuTopEnabled,
+    'danmakuBottomEnabled': danmakuBottomEnabled,
+    'danmakuSmartMerge': danmakuSmartMerge,
+    'danmakuBlockedRegexes': danmakuBlockedRegexes,
+    'danmakuServerUrl': danmakuServerUrl,
     'preload': preload,
     if (androidEngine != AndroidPlayerEngine.exoplayer)
       'androidEngine': androidEngine.name,
@@ -443,6 +483,19 @@ class PlaybackPreferences {
           DanmakuMerge.values.asNameMap()[value['danmakuMerge']] ??
           DanmakuMerge.ten,
       danmakuWords: normalizeDanmakuWords(value['danmakuWords']),
+      danmakuDensity: switch (value['danmakuDensity']) {
+        final int n => n.clamp(8, 60),
+        _ => 24,
+      },
+      danmakuSourceColor: value['danmakuSourceColor'] != false,
+      danmakuTopEnabled: value['danmakuTopEnabled'] != false,
+      danmakuBottomEnabled: value['danmakuBottomEnabled'] != false,
+      danmakuSmartMerge: value['danmakuSmartMerge'] != false,
+      danmakuBlockedRegexes: normalizeDanmakuRegexes(
+        value['danmakuBlockedRegexes'],
+      ),
+      danmakuServerUrl:
+          normalizeDanmakuServerUrl(value['danmakuServerUrl']) ?? '',
       preload: preload,
       androidEngine:
           AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??

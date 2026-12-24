@@ -21,6 +21,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/follow_button.dart';
+import 'danmaku_availability.dart';
 import 'danmaku_overlay.dart';
 import 'episode_grid.dart';
 import 'fade_presence.dart';
@@ -1380,6 +1381,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         elapsed: elapsed,
         total: total,
         dragging: dragging,
+        availability: session.danmaku.densityCurve,
       );
     }
     final colors = Theme.of(context).colorScheme;
@@ -1440,7 +1442,20 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               overlayShape: SliderComponentShape.noOverlay,
               trackShape: const RoundedRectSliderTrackShape(),
             ),
-            child: ContainedSlider(slider: slider),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (session.danmaku.densityCurve.isNotEmpty)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      painter: DanmakuAvailabilityPainter(
+                        session.danmaku.densityCurve,
+                      ),
+                    ),
+                  ),
+                ContainedSlider(slider: slider),
+              ],
+            ),
           ),
         ),
       ],

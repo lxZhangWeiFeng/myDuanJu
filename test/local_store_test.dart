@@ -191,6 +191,22 @@ void main() {
       },
     );
 
+    test('old playback snapshots retain new danmaku defaults', () async {
+      final store = await _open({
+        LocalSnapshot.storageKey: _snapshot({
+          'playback': jsonEncode(
+            const PlaybackPreferences(speed: 1.2).toJson(),
+          ),
+        }),
+      });
+      expect(store.playbackPreferences.danmakuDensity, 24);
+      expect(store.playbackPreferences.danmakuBlockedRegexes, isEmpty);
+      expect(store.playbackPreferences.danmakuServerUrl, isEmpty);
+      final restarted = await restartStore(store);
+      expect(restarted.playbackPreferences.danmakuTopEnabled, isTrue);
+      expect(restarted.playbackPreferences.danmakuBottomEnabled, isTrue);
+    });
+
     test('standalone auto export overrides an older snapshot value', () async {
       final store = await _open({
         LocalSnapshot.storageKey: _snapshot({'autoExport': true}),

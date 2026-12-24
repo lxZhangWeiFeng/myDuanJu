@@ -113,9 +113,11 @@ type Recommender interface {
 }
 
 type DanmakuItem struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	TimeMS int64  `json:"timeMs"`
+	ID     string      `json:"id"`
+	Text   string      `json:"text"`
+	TimeMS int64       `json:"timeMs"`
+	Mode   DanmakuMode `json:"mode,omitempty"`
+	Color  uint32      `json:"color,omitempty"`
 }
 
 type DanmakuPage struct {

@@ -1,7 +1,13 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../catalog_sort.dart';
+import '../../danmaku_controller.dart';
+import '../../danmaku_filters.dart';
+import '../../danmaku_models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../android/components/cine_cards.dart';
@@ -139,6 +145,13 @@ class DanmakuSettings extends StatelessWidget {
     double? speed,
     DanmakuMerge? merge,
     List<String>? words,
+    int? density,
+    bool? sourceColor,
+    bool? top,
+    bool? bottom,
+    bool? smartMerge,
+    List<String>? blockedRegexes,
+    String? serverUrl,
   }) async {
     _save(
       _preferences.copyWith(
@@ -152,8 +165,130 @@ class DanmakuSettings extends StatelessWidget {
         danmakuSpeed: speed,
         danmakuMerge: merge,
         danmakuWords: words,
+        danmakuDensity: density,
+        danmakuSourceColor: sourceColor,
+        danmakuTopEnabled: top,
+        danmakuBottomEnabled: bottom,
+        danmakuSmartMerge: smartMerge,
+        danmakuBlockedRegexes: blockedRegexes,
+        danmakuServerUrl: serverUrl,
       ),
     );
+  }
+
+  Future<void> _importLocal() async {
+    final current = session;
+    if (current == null) return;
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['xml', 'json'],
+    );
+    if (file == null) return;
+    final imported = await current.importDanmaku(
+      file.name,
+      file.readAsByteStream(),
+    );
+    if (!imported) throw FormatException(tr('未找到可用的本地弹幕'));
+  }
+
+  Future<void> _editServer(BuildContext context) async {
+    final current = _preferences.danmakuServerUrl;
+    final controller = TextEditingController(text: current);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('开放弹幕源地址')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(hintText: 'https://example.com'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(tr('保存')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null) return;
+    await _apply(
+      () => session?.setDanmakuServerUrl(value) ?? _asyncSave(serverUrl: value),
+    );
+  }
+
+  Future<void> _editRegexes(BuildContext context) async {
+    final controller = TextEditingController(
+      text: _preferences.danmakuBlockedRegexes.join('\n'),
+    );
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        var invalid = 0;
+        return StatefulBuilder(
+          builder: (context, setState) => AlertDialog(
+            title: Text(tr('正则屏蔽规则')),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              minLines: 4,
+              maxLines: 10,
+              onChanged: (value) {
+                final next = value
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .where((line) => line.isNotEmpty)
+                    .where((line) => compileDanmakuRegex(line) == null)
+                    .length;
+                setState(() => invalid = next);
+              },
+              decoration: InputDecoration(
+                helperText: invalid == 0
+                    ? tr('每行一条，非法规则会自动忽略，最多 30 条')
+                    : tr('有 {0} 条规则语法无效，保存时会忽略', [invalid]),
+                helperMaxLines: 2,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('取消')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, controller.text),
+                child: Text(tr('保存')),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    controller.dispose();
+    if (value == null) return;
+    final rules = normalizeDanmakuRegexes(value.split('\n'));
+    await _apply(
+      () =>
+          session?.setDanmakuBlockedRegexes(rules) ??
+          _asyncSave(blockedRegexes: rules),
+    );
+  }
+
+  Future<void> _searchOpen(BuildContext context) async {
+    final current = session;
+    if (current == null || current.danmaku.serverUrl.isEmpty) return;
+    final controller = TextEditingController(text: current.detail.drama.title);
+    await showDialog<void>(
+      context: context,
+      builder: (context) =>
+          _OpenDanmakuSearchDialog(session: current, controller: controller),
+    );
+    controller.dispose();
   }
 
   Future<void> _editWords(BuildContext context) async {
@@ -218,6 +353,114 @@ class DanmakuSettings extends StatelessWidget {
           ),
           _strokeTile(),
           _shadowTile(),
+        ],
+      ),
+      (
+        tr('弹幕扩展'),
+        [
+          SliderTile(
+            cineSettings: session == null,
+            title: tr('同屏密度'),
+            subtitle: tr('同屏最多显示的弹幕条数'),
+            value: preferences.danmakuDensity.toDouble(),
+            min: 8,
+            max: 60,
+            divisions: 52,
+            label: (value) => '${value.round()}',
+            onChanged: (value) => _apply(
+              () =>
+                  session?.setDanmakuDensity(value.round()) ??
+                  _asyncSave(density: value.round()),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('保留弹幕原色')),
+            value: preferences.danmakuSourceColor,
+            onChanged: (value) => _apply(
+              () =>
+                  session?.setDanmakuSourceColor(value) ??
+                  _asyncSave(sourceColor: value),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('显示顶部固定弹幕')),
+            value: preferences.danmakuTopEnabled,
+            onChanged: (value) => _apply(
+              () => session?.setDanmakuTop(value) ?? _asyncSave(top: value),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('显示底部固定弹幕')),
+            value: preferences.danmakuBottomEnabled,
+            onChanged: (value) => _apply(
+              () =>
+                  session?.setDanmakuBottom(value) ?? _asyncSave(bottom: value),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('智能归一化合并')),
+            subtitle: Text(tr('折叠标点、大小写和重复字符后合并相似弹幕')),
+            value: preferences.danmakuSmartMerge,
+            onChanged: (value) => _apply(
+              () =>
+                  session?.setDanmakuSmartMerge(value) ??
+                  _asyncSave(smartMerge: value),
+            ),
+          ),
+        ],
+      ),
+      (
+        tr('开放弹幕'),
+        [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('开放弹幕源地址')),
+            subtitle: Text(
+              preferences.danmakuServerUrl.isEmpty
+                  ? tr('未配置')
+                  : preferences.danmakuServerUrl,
+            ),
+            onTap: () => _editServer(context),
+          ),
+          if (session != null) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('当前弹幕来源')),
+              subtitle: Text(
+                session!.danmaku.sourceLabel.isEmpty
+                    ? switch (session!.danmaku.origin) {
+                        DanmakuOrigin.native => tr('原生弹幕'),
+                        DanmakuOrigin.open => tr('开放弹幕'),
+                        DanmakuOrigin.local => tr('本地文件'),
+                      }
+                    : session!.danmaku.sourceLabel,
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('手动搜索改绑')),
+              onTap: preferences.danmakuServerUrl.isEmpty
+                  ? null
+                  : () => _searchOpen(context),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('导入本地 XML / JSON')),
+              onTap: () => _apply(_importLocal),
+            ),
+            _StepOffsetTile(session: session!),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('切回原生弹幕')),
+              onTap: session!.danmaku.hasNative
+                  ? session!.danmaku.useNative
+                  : null,
+            ),
+          ],
         ],
       ),
       (tr('滚动'), [_speedTile()]),
@@ -288,6 +531,18 @@ class DanmakuSettings extends StatelessWidget {
             style: label,
           ),
           const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('正则屏蔽')),
+            subtitle: Text(
+              preferences.danmakuBlockedRegexes.isEmpty
+                  ? tr('按正则表达式屏蔽弹幕')
+                  : tr('已设置 {0} 条正则规则', [
+                      preferences.danmakuBlockedRegexes.length,
+                    ]),
+            ),
+            onTap: () => _editRegexes(context),
+          ),
           Align(
             alignment: Alignment.centerLeft,
             child: cine
@@ -360,6 +615,185 @@ class DanmakuSettings extends StatelessWidget {
         context,
       ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
     ),
+  );
+}
+
+class _StepOffsetTile extends StatelessWidget {
+  const _StepOffsetTile({required this.session});
+
+  final PlaybackSession session;
+
+  String _label(int value) {
+    final seconds = value / 1000;
+    return '${seconds >= 0 ? '+' : ''}${seconds.toStringAsFixed(1)}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final offset = session.danmaku.offsetMs;
+    void change(int delta) => session.setDanmakuOffset(offset + delta);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(tr('时间偏移')),
+          subtitle: Text('${tr('只影响当前播放会话，正值让弹幕延后出现')} · ${_label(offset)}'),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: offset <= -600000 ? null : () => change(-1000),
+              child: Text(tr('-1 秒')),
+            ),
+            OutlinedButton(
+              onPressed: offset >= 600000 ? null : () => change(1000),
+              child: Text(tr('+1 秒')),
+            ),
+            TextButton(
+              onPressed: offset == 0 ? null : () => session.setDanmakuOffset(0),
+              child: Text(tr('复位')),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _OpenDanmakuSearchDialog extends StatefulWidget {
+  const _OpenDanmakuSearchDialog({
+    required this.session,
+    required this.controller,
+  });
+
+  final PlaybackSession session;
+  final TextEditingController controller;
+
+  @override
+  State<_OpenDanmakuSearchDialog> createState() =>
+      _OpenDanmakuSearchDialogState();
+}
+
+class _OpenDanmakuSearchDialogState extends State<_OpenDanmakuSearchDialog> {
+  List<OpenDanmakuGroup> _groups = const [];
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  Future<void> _search() async {
+    final keyword = widget.controller.text.trim();
+    if (keyword.isEmpty) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final groups = await widget.session.danmaku.searchOpen(keyword);
+      if (!mounted) return;
+      setState(() {
+        _groups = groups;
+        _loading = false;
+        if (groups.isEmpty) _error = tr('没有找到匹配的弹幕剧集');
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = tr('开放弹幕搜索失败');
+      });
+    }
+  }
+
+  Future<void> _bind(OpenDanmakuEpisode episode) async {
+    setState(() => _loading = true);
+    final bound = await widget.session.danmaku.bindOpen(episode);
+    if (!mounted) return;
+    if (bound) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _loading = false;
+        _error = tr('弹幕载入失败');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('搜索开放弹幕')),
+    content: SizedBox(
+      width: 520,
+      height: 420,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _search(),
+                  decoration: InputDecoration(hintText: tr('输入剧名或关键词')),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: tr('搜索'),
+                onPressed: _loading ? null : _search,
+                icon: const Icon(Icons.search),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error case final error?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(error),
+            ),
+          Expanded(
+            child: ListView(
+              children: [
+                for (final group in _groups)
+                  ExpansionTile(
+                    title: Text(group.title),
+                    subtitle: Text(tr('{0} 集', [group.episodes.length])),
+                    initiallyExpanded: _groups.length == 1,
+                    children: [
+                      for (final episode in group.episodes)
+                        ListTile(
+                          title: Text(
+                            episode.episodeTitle.isEmpty
+                                ? tr('第 {0} 集', [episode.id])
+                                : episode.episodeTitle,
+                          ),
+                          subtitle: Text(episode.label),
+                          trailing: const Icon(Icons.link),
+                          onTap: _loading ? null : () => _bind(episode),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(tr('关闭')),
+      ),
+    ],
   );
 }
 

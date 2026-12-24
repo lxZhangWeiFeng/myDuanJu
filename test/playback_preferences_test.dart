@@ -71,6 +71,13 @@ void main() {
     expect(preferences.danmakuSpeed, 1);
     expect(preferences.danmakuMerge, DanmakuMerge.ten);
     expect(preferences.danmakuWords, isEmpty);
+    expect(preferences.danmakuDensity, 24);
+    expect(preferences.danmakuSourceColor, isTrue);
+    expect(preferences.danmakuTopEnabled, isTrue);
+    expect(preferences.danmakuBottomEnabled, isTrue);
+    expect(preferences.danmakuSmartMerge, isTrue);
+    expect(preferences.danmakuBlockedRegexes, isEmpty);
+    expect(preferences.danmakuServerUrl, isEmpty);
   });
 
   test('danmaku values round trip through json', () {
@@ -85,6 +92,13 @@ void main() {
       danmakuSpeed: 1.5,
       danmakuMerge: DanmakuMerge.thirty,
       danmakuWords: ['剧透', '广告'],
+      danmakuDensity: 48,
+      danmakuSourceColor: false,
+      danmakuTopEnabled: false,
+      danmakuBottomEnabled: true,
+      danmakuSmartMerge: false,
+      danmakuBlockedRegexes: [r'剧透\\d', '广告'],
+      danmakuServerUrl: 'https://danmaku.example.test/api/v2',
     );
     final restored = PlaybackPreferences.fromJson(preferences.toJson());
     expect(restored.toJson(), preferences.toJson());
@@ -92,6 +106,28 @@ void main() {
     expect(restored.danmakuCoverage, DanmakuCoverage.full);
     expect(restored.danmakuMerge, DanmakuMerge.thirty);
     expect(restored.danmakuWords, ['剧透', '广告']);
+    expect(restored.danmakuDensity, 48);
+    expect(restored.danmakuSourceColor, isFalse);
+    expect(restored.danmakuTopEnabled, isFalse);
+    expect(restored.danmakuBottomEnabled, isTrue);
+    expect(restored.danmakuSmartMerge, isFalse);
+    expect(restored.danmakuBlockedRegexes, [r'剧透\\d', '广告']);
+    expect(restored.danmakuServerUrl, 'https://danmaku.example.test/api/v2');
+  });
+
+  test('new danmaku options reject invalid values and clamp density', () {
+    final preferences = PlaybackPreferences.fromJson(const {
+      'danmakuDensity': 999,
+      'danmakuBlockedRegexes': ['[', r'(a)\1', 'valid.*'],
+      'danmakuServerUrl': 'file:///tmp/danmaku',
+    });
+    expect(preferences.danmakuDensity, 60);
+    expect(preferences.danmakuBlockedRegexes, ['valid.*']);
+    expect(preferences.danmakuServerUrl, isEmpty);
+    expect(
+      PlaybackPreferences.fromJson(const {'danmakuDensity': 1}).danmakuDensity,
+      8,
+    );
   });
 
   test('out of range danmaku values are clamped', () {

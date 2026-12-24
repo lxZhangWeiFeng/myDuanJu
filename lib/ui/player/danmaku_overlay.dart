@@ -1,87 +1,25 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../../danmaku_controller.dart';
 import '../../danmaku_emoji.dart';
 import '../../danmaku_models.dart';
+import '../../danmaku_scheduler.dart';
 import '../../danmaku_style.dart';
 import '../../playback_preferences.dart';
 import '../theme/app_theme.dart';
-
-const danmakuMaxRows = 64;
-
-class DanmakuFlight {
-  const DanmakuFlight(this.item, this.segments, this.lane, this.width);
-  final DanmakuItem item;
-  final List<DanmakuSegment> segments;
-  final int lane;
-  final double width;
-}
-
-List<DanmakuFlight> planDanmaku(
-  List<DanmakuItem> items, {
-  required double width,
-  required int rows,
-  required double Function(List<DanmakuSegment> segments) measure,
-  int lifetimeMs = danmakuLifetimeMs,
-}) {
-  if (!width.isFinite || width <= 0 || rows < 1) return const [];
-  final lanes = List<DanmakuFlight?>.filled(
-    rows.clamp(1, danmakuMaxRows),
-    null,
-  );
-  final sorted = items.toList()..sort((a, b) => a.timeMs.compareTo(b.timeMs));
-  final seen = <String>{};
-  final flights = <DanmakuFlight>[];
-  for (final item in sorted) {
-    if (item.id.isEmpty ||
-        item.text.trim().isEmpty ||
-        item.timeMs < 0 ||
-        !seen.add(item.id)) {
-      continue;
-    }
-    if (flights.reversed
-            .takeWhile(
-              (flight) => item.timeMs - flight.item.timeMs < lifetimeMs,
-            )
-            .length >=
-        24) {
-      continue;
-    }
-    final trimmed = truncateDanmakuSegments(
-      parseDanmakuSegments(item.text),
-      100,
-    );
-    if (trimmed.isEmpty) continue;
-    final segments = item.count > 1
-        ? [...trimmed, DanmakuSegment.text(' ×${item.count}')]
-        : trimmed;
-    final size = measure(segments).ceilToDouble() + 8;
-    final lane = lanes.indexWhere((previous) {
-      if (previous == null) return true;
-      final gap = item.timeMs - previous.item.timeMs;
-      if (gap >= lifetimeMs) return true;
-      return (width + previous.width) * gap / lifetimeMs - previous.width >=
-              24 &&
-          width - (width + size) * (lifetimeMs - gap) / lifetimeMs >= 24;
-    });
-    if (lane < 0) continue;
-    final flight = DanmakuFlight(item, segments, lane, size);
-    lanes[lane] = flight;
-    flights.add(flight);
-  }
-  return flights;
-}
 
 TextStyle danmakuTextStyle({
   required double fontSize,
   required DanmakuStyle style,
   bool stroke = false,
+  Color? color,
 }) {
   final weight = style.bold ? FontWeight.w700 : FontWeight.w500;
   final alpha = style.opacity;
@@ -103,7 +41,7 @@ TextStyle danmakuTextStyle({
     height: 1.2,
     fontWeight: weight,
     fontFamilyFallback: AppTheme.cjkFontFallback,
-    color: style.color.withValues(alpha: alpha),
+    color: (color ?? style.color).withValues(alpha: alpha),
     shadows: style.hasShadow
         ? [
             Shadow(
@@ -125,6 +63,7 @@ class DanmakuOverlay extends StatelessWidget {
     this.style = const DanmakuStyle(),
     this.topLimit,
   });
+
   final DanmakuController controller;
   final Size? video;
   final VideoFit fit;
@@ -197,6 +136,7 @@ class _DanmakuLayer extends StatefulWidget {
     required this.style,
     required this.scaler,
   });
+
   final DanmakuController controller;
   final double width;
   final int rows;
@@ -212,42 +152,26 @@ class _DanmakuLayer extends StatefulWidget {
 class _DanmakuLayerState extends State<_DanmakuLayer>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
-  final _elapsed = Stopwatch();
-  Duration _pulsePeriod = Duration.zero;
-  Timer? _pulse;
-  Timer? _nextFlight;
   final _clock = ValueNotifier<double>(0);
-  final _items = <String, Widget>{};
-  Object? _layout;
-  List<DanmakuFlight> _schedule = const [];
-  int _revision = -1;
-  int _anchorMs = 0;
-  double _rate = 1;
-  bool _visible = false;
+  final _imageRevision = ValueNotifier<int>(0);
+  late final _DanmakuPaintCache _cache;
+  Timer? _nextFlight;
+  double? _scheduledStart;
+  DanmakuScheduler? _scheduler;
+  int _motionRevision = -1;
   int _dataRevision = -1;
-  (int, int) _window = (0, 0);
-
-  int get _lifetimeMs => (danmakuLifetimeMs / widget.style.speed).round();
+  double _clockBaseMs = 0;
+  double _rate = 1;
+  Duration _tickerElapsed = Duration.zero;
+  Object? _layout;
+  bool _visible = false;
 
   @override
   void initState() {
     super.initState();
+    _cache = _DanmakuPaintCache(onImageReady: _imageReady);
     widget.controller.addListener(_changed);
     _sync();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final refreshRate = View.of(context).display.refreshRate;
-    final skip = (refreshRate / 60).floor();
-    final period = skip < 2
-        ? Duration.zero
-        : Duration(microseconds: (1e6 * skip / refreshRate).round());
-    if (period == _pulsePeriod) return;
-    _pulsePeriod = period;
-    _halt();
-    _drive();
   }
 
   @override
@@ -256,7 +180,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_changed);
       widget.controller.addListener(_changed);
-      _revision = -1;
+      _motionRevision = -1;
     }
     _sync();
   }
@@ -264,351 +188,434 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
   @override
   void dispose() {
     widget.controller.removeListener(_changed);
-    _halt();
+    _stop();
     _ticker.dispose();
     _clock.dispose();
+    _imageRevision.dispose();
+    _cache.dispose();
     super.dispose();
   }
 
+  void _imageReady() {
+    if (mounted) _imageRevision.value++;
+  }
+
   void _changed() {
-    if (_sync()) setState(() {});
+    final changed = _sync();
+    if (changed && mounted) setState(() {});
   }
 
   bool _sync() {
     final controller = widget.controller;
     var changed = false;
-    if (controller.motionRevision != _revision) {
-      _revision = controller.motionRevision;
-      _anchorMs = controller.positionMs;
+    if (_motionRevision != controller.motionRevision) {
+      _motionRevision = controller.motionRevision;
+      _clockBaseMs = controller.positionMs.toDouble();
       _rate = controller.rate;
-      _elapsed
-        ..reset()
-        ..start();
-      _clock.value = _anchorMs.toDouble();
-      changed = _moveWindow();
-    }
-    _drive();
-    if (_visible != controller.visible ||
-        _dataRevision != controller.dataRevision) {
-      _visible = controller.visible;
-      _dataRevision = controller.dataRevision;
-      changed = true;
-    }
-    return changed;
-  }
-
-  double get _nowMs => _anchorMs + _elapsed.elapsedMicroseconds / 1000 * _rate;
-
-  void _tick([Object? _]) {
-    _clock.value = _nowMs;
-    if (_moveWindow()) setState(() {});
-    _drive();
-  }
-
-  void _halt() {
-    _ticker.stop();
-    _pulse?.cancel();
-    _pulse = null;
-    _nextFlight?.cancel();
-    _nextFlight = null;
-  }
-
-  void _drive() {
-    final (first, last) = _window;
-    final moving = widget.controller.moving && widget.rows > 0;
-    if (moving && first < last) {
+      _tickerElapsed = Duration.zero;
+      _clock.value = _clockBaseMs;
+      _stopTicker();
       _nextFlight?.cancel();
       _nextFlight = null;
-      if (_ticker.isActive || _pulse != null) return;
-      if (_pulsePeriod == Duration.zero) {
-        _ticker.start();
-      } else {
-        _pulse = Timer.periodic(_pulsePeriod, _tick);
-      }
-      return;
+      _scheduledStart = null;
+      changed = true;
     }
-    _halt();
-    if (!moving || last >= _schedule.length) return;
-    final wait = (_schedule[last].item.timeMs - _nowMs) / _rate;
-    _nextFlight = Timer(
-      Duration(milliseconds: math.max(0, wait.ceil())),
-      _tick,
-    );
-  }
-
-  (int, int) _windowAt(double now) {
-    var first = 0;
-    while (first < _schedule.length &&
-        now >= _schedule[first].item.timeMs + _lifetimeMs) {
-      first++;
-    }
-    var last = first;
-    while (last < _schedule.length && _schedule[last].item.timeMs <= now) {
-      last++;
-    }
-    return (first, last);
-  }
-
-  bool _moveWindow() {
-    final window = _windowAt(_clock.value);
-    if (window == _window) return false;
-    _window = window;
-    return true;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = widget.controller;
-    if (!controller.visible || widget.rows == 0) {
-      return const SizedBox.shrink();
-    }
-    final style = widget.style;
-    final fill = danmakuTextStyle(fontSize: widget.fontSize, style: style);
-    final layout = (
-      controller,
-      controller.dataRevision,
+    final signature = (
       widget.width,
       widget.rows,
       widget.rowHeight,
       widget.fontSize,
       widget.scaler,
-      style,
+      widget.style,
+      controller.layoutRevision,
     );
-    if (_layout != layout) {
-      _layout = layout;
-      _items.clear();
-      _schedule = planDanmaku(
-        controller.items,
-        width: widget.width,
-        rows: widget.rows,
-        lifetimeMs: _lifetimeMs,
-        measure: (segments) => measureDanmakuSegments(
-          segments,
-          fill,
-          textScaler: widget.scaler,
-          fontSize: widget.fontSize,
-        ),
-      );
-      _window = _windowAt(_clock.value);
-      _drive();
+    if (_layout != signature) {
+      _layout = signature;
+      _scheduler = _newScheduler();
+      _scheduler!.append(controller.items, now: _clockBaseMs);
+      _cache.clear();
+      changed = true;
+    } else if (_dataRevision != controller.dataRevision) {
+      _scheduler?.append(controller.items, now: _nowMs);
+      changed = true;
     }
-    final outline = style.hasStroke
-        ? danmakuTextStyle(
-            fontSize: widget.fontSize,
-            style: style,
-            stroke: true,
-          )
-        : null;
-    final (first, last) = _window;
-    final shown = _schedule.sublist(first, last);
-    _items.removeWhere((id, _) => !shown.any((flight) => flight.item.id == id));
-    return RepaintBoundary(
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          for (final flight in shown)
-            _items[flight.item.id] ??= Positioned(
-              key: ValueKey('danmaku-item-${flight.item.id}'),
-              left: 0,
-              top: 8 + flight.lane * widget.rowHeight,
-              width: flight.width,
-              height: widget.rowHeight,
-              child: _DanmakuSlide(
-                clock: _clock,
-                startMs: flight.item.timeMs,
-                lifetimeMs: _lifetimeMs,
-                travel: widget.width + flight.width,
-                origin: widget.width,
-                child: RepaintBoundary(
-                  child: _DanmakuText(
-                    segments: flight.segments,
-                    style: fill,
-                    outline: outline,
-                    scaler: widget.scaler,
-                    fontSize: widget.fontSize,
-                  ),
-                ),
-              ),
-            ),
-        ],
+    _dataRevision = controller.dataRevision;
+    if (_visible != controller.visible) {
+      _visible = controller.visible;
+      changed = true;
+    }
+    _drive();
+    return changed;
+  }
+
+  DanmakuScheduler _newScheduler() => DanmakuScheduler(
+    width: widget.width,
+    rows: widget.rows,
+    coverageRows: widget.rows,
+    lifetimeMs: (danmakuLifetimeMs / widget.style.speed).round(),
+    maxDensity: widget.style.maxDensity,
+    showTop: widget.style.showTop,
+    showBottom: widget.style.showBottom,
+    measure: (item, segments) => _cache.measure(
+      segments,
+      danmakuTextStyle(
+        fontSize: widget.fontSize,
+        style: widget.style,
+        color: widget.style.useSourceColor && item.color != null
+            ? Color(item.color!)
+            : null,
       ),
-    );
-  }
-}
-
-class _DanmakuSlide extends SingleChildRenderObjectWidget {
-  const _DanmakuSlide({
-    required this.clock,
-    required this.startMs,
-    required this.lifetimeMs,
-    required this.travel,
-    required this.origin,
-    required super.child,
-  });
-  final ValueListenable<double> clock;
-  final int startMs;
-  final int lifetimeMs;
-  final double travel;
-  final double origin;
-
-  @override
-  _RenderDanmakuSlide createRenderObject(BuildContext context) =>
-      _RenderDanmakuSlide(clock, startMs, lifetimeMs, travel, origin);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderDanmakuSlide renderObject,
-  ) {
-    renderObject
-      ..clock = clock
-      ..startMs = startMs
-      ..lifetimeMs = lifetimeMs
-      ..travel = travel
-      ..origin = origin;
-  }
-}
-
-class _RenderDanmakuSlide extends RenderProxyBox {
-  _RenderDanmakuSlide(
-    this._clock,
-    this._startMs,
-    this._lifetimeMs,
-    this._travel,
-    this._origin,
+      scaler: widget.scaler,
+      fontSize: widget.fontSize,
+    ),
   );
 
-  ValueListenable<double> _clock;
-  set clock(ValueListenable<double> value) {
-    if (identical(value, _clock)) return;
-    if (attached) _clock.removeListener(markNeedsPaint);
-    _clock = value;
-    if (attached) _clock.addListener(markNeedsPaint);
-    markNeedsPaint();
+  double get _nowMs =>
+      _clockBaseMs +
+      (_ticker.isActive ? _tickerElapsed.inMicroseconds / 1000 * _rate : 0);
+
+  void _tick(Duration elapsed) {
+    _tickerElapsed = elapsed;
+    _clock.value = _nowMs;
+    _scheduler?.prune(_clock.value);
+    _drive();
   }
 
-  int _startMs;
-  set startMs(int value) {
-    if (value == _startMs) return;
-    _startMs = value;
-    markNeedsPaint();
+  void _startTicker() {
+    if (_ticker.isActive) return;
+    _tickerElapsed = Duration.zero;
+    _ticker.start();
   }
 
-  int _lifetimeMs;
-  set lifetimeMs(int value) {
-    if (value == _lifetimeMs) return;
-    _lifetimeMs = value;
-    markNeedsPaint();
-  }
-
-  double _travel;
-  set travel(double value) {
-    if (value == _travel) return;
-    _travel = value;
-    markNeedsPaint();
-  }
-
-  double _origin;
-  set origin(double value) {
-    if (value == _origin) return;
-    _origin = value;
-    markNeedsPaint();
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _clock.addListener(markNeedsPaint);
-  }
-
-  @override
-  void detach() {
-    _clock.removeListener(markNeedsPaint);
-    super.detach();
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    final child = this.child;
-    if (child == null) return;
-    final progress = ((_clock.value - _startMs) / _lifetimeMs).clamp(0.0, 1.0);
-    context.paintChild(child, offset + Offset(_origin - _travel * progress, 0));
-  }
-}
-
-class _DanmakuText extends StatelessWidget {
-  const _DanmakuText({
-    required this.segments,
-    required this.style,
-    required this.outline,
-    required this.scaler,
-    required this.fontSize,
-  });
-  final List<DanmakuSegment> segments;
-  final TextStyle style;
-  final TextStyle? outline;
-  final TextScaler scaler;
-  final double fontSize;
-
-  InlineSpan? _span(
-    DanmakuSegment segment,
-    TextStyle textStyle, {
-    required bool withEmoji,
-  }) {
-    final text = segment.text;
-    if (text != null) {
-      if (text.isEmpty) return null;
-      return TextSpan(text: text, style: textStyle);
+  void _stopTicker() {
+    if (_ticker.isActive) {
+      _clockBaseMs = _nowMs;
+      _ticker.stop();
     }
-    final extent = danmakuEmojiExtent(fontSize: fontSize, textScaler: scaler);
-    if (!withEmoji) {
-      return WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: SizedBox(width: extent, height: extent),
-      );
+    _tickerElapsed = Duration.zero;
+  }
+
+  void _stop() {
+    _stopTicker();
+    _nextFlight?.cancel();
+    _nextFlight = null;
+    _scheduledStart = null;
+  }
+
+  void _drive() {
+    final scheduler = _scheduler;
+    if (scheduler == null ||
+        !_visible ||
+        !widget.controller.moving ||
+        widget.rows == 0) {
+      _stop();
+      return;
     }
-    return WidgetSpan(
-      alignment: PlaceholderAlignment.middle,
-      child: Image.asset(
-        segment.asset!,
-        width: extent,
-        height: extent,
-        filterQuality: FilterQuality.medium,
-        errorBuilder: (context, error, stackTrace) => SizedBox(
-          width: extent,
-          height: extent,
-          child: Center(
-            child: Text('🙂', style: textStyle, textScaler: scaler),
-          ),
-        ),
+    scheduler.prune(_nowMs);
+    if (scheduler.hasActive(_nowMs)) {
+      _nextFlight?.cancel();
+      _nextFlight = null;
+      _scheduledStart = null;
+      _startTicker();
+      return;
+    }
+    _stopTicker();
+    final next = scheduler.nextStart(_clockBaseMs);
+    if (next == null) {
+      _nextFlight?.cancel();
+      _nextFlight = null;
+      _scheduledStart = null;
+      return;
+    }
+    if (_scheduledStart == next && (_nextFlight?.isActive ?? false)) return;
+    _nextFlight?.cancel();
+    _scheduledStart = next;
+    _nextFlight = Timer(
+      Duration(
+        milliseconds: math.max(1, ((next - _clockBaseMs) / _rate).ceil()),
       ),
-    );
-  }
-
-  Widget _rich(TextStyle textStyle, {required bool withEmoji}) {
-    final spans = <InlineSpan>[];
-    for (final segment in segments) {
-      final span = _span(segment, textStyle, withEmoji: withEmoji);
-      if (span != null) spans.add(span);
-    }
-    if (spans.isEmpty) return const SizedBox.shrink();
-    return Text.rich(
-      TextSpan(style: textStyle, children: spans),
-      textScaler: scaler,
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      softWrap: false,
+      () {
+        _nextFlight = null;
+        _scheduledStart = null;
+        if (!mounted || !_visible || !widget.controller.moving) return;
+        _clockBaseMs = math.max(_clockBaseMs, next);
+        _clock.value = _clockBaseMs;
+        _drive();
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final label = _rich(style, withEmoji: true);
-    final stroke = outline;
-    if (stroke == null) return label;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [_rich(stroke, withEmoji: false), label],
+    if (!_visible || widget.rows == 0 || _scheduler == null) {
+      return const SizedBox.shrink();
+    }
+    final painter = _DanmakuPainter(
+      scheduler: _scheduler!,
+      clock: _clock,
+      imageRevision: _imageRevision,
+      cache: _cache,
+      width: widget.width,
+      rowHeight: widget.rowHeight,
+      fontSize: widget.fontSize,
+      style: widget.style,
+      scaler: widget.scaler,
+      dataRevision: widget.controller.dataRevision,
     );
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: painter,
+        size: Size(widget.width, widget.rowHeight * widget.rows),
+      ),
+    );
+  }
+}
+
+class _DanmakuPainter extends CustomPainter {
+  _DanmakuPainter({
+    required this.scheduler,
+    required this.clock,
+    required this.imageRevision,
+    required this.cache,
+    required this.width,
+    required this.rowHeight,
+    required this.fontSize,
+    required this.style,
+    required this.scaler,
+    required this.dataRevision,
+  }) : super(repaint: Listenable.merge([clock, imageRevision]));
+
+  final DanmakuScheduler scheduler;
+  final ValueListenable<double> clock;
+  final ValueListenable<int> imageRevision;
+  final _DanmakuPaintCache cache;
+  final double width, rowHeight, fontSize;
+  final DanmakuStyle style;
+  final TextScaler scaler;
+  final int dataRevision;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final now = clock.value;
+    scheduler.prune(now);
+    for (final flight in scheduler.flights) {
+      if (flight.item.timeMs > now || flight.endMs <= now) continue;
+      final x = flight.xAt(now, width);
+      final color = style.useSourceColor && flight.item.color != null
+          ? Color(flight.item.color!)
+          : style.color;
+      final origin = Offset(x, 8 + flight.lane * rowHeight);
+      final fill = cache.painter(
+        flight.segments,
+        danmakuTextStyle(fontSize: fontSize, style: style, color: color),
+        scaler,
+        fontSize,
+      );
+      if (style.hasStroke) {
+        final outline = cache.painter(
+          flight.segments,
+          danmakuTextStyle(fontSize: fontSize, style: style, stroke: true),
+          scaler,
+          fontSize,
+        );
+        outline.painter.paint(canvas, origin);
+      }
+      fill.painter.paint(canvas, origin);
+      cache.paintEmojis(canvas, fill, origin, style.opacity);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DanmakuPainter oldDelegate) =>
+      oldDelegate.scheduler != scheduler ||
+      oldDelegate.width != width ||
+      oldDelegate.rowHeight != rowHeight ||
+      oldDelegate.fontSize != fontSize ||
+      oldDelegate.style != style ||
+      oldDelegate.scaler != scaler ||
+      oldDelegate.dataRevision != dataRevision;
+}
+
+class _DanmakuPaintEntry {
+  const _DanmakuPaintEntry(this.painter, this.assets);
+
+  final TextPainter painter;
+  final List<String> assets;
+}
+
+class _DanmakuPaintCache {
+  _DanmakuPaintCache({required this.onImageReady});
+
+  final VoidCallback onImageReady;
+  final _entries = <String, _DanmakuPaintEntry>{};
+  final _images = <String, ui.Image>{};
+  final _loading = <String, Future<void>>{};
+  final _failed = <String>{};
+  bool _disposed = false;
+
+  _DanmakuPaintEntry painter(
+    List<DanmakuSegment> segments,
+    TextStyle style,
+    TextScaler scaler,
+    double fontSize,
+  ) {
+    final signature = segments
+        .map(
+          (segment) => segment.text == null
+              ? 'e${segment.asset}'
+              : 't${segment.text!.length}:${segment.text}',
+        )
+        .join('|');
+    final key =
+        '${signature.hashCode}:${style.hashCode}:${scaler.hashCode}:$fontSize';
+    final old = _entries.remove(key);
+    if (old != null) {
+      _entries[key] = old;
+      return old;
+    }
+    final extent = danmakuEmojiExtent(fontSize: fontSize, textScaler: scaler);
+    final spans = <InlineSpan>[];
+    final assets = <String>[];
+    for (final segment in segments) {
+      if (segment.text case final text?) {
+        if (text.isNotEmpty) spans.add(TextSpan(text: text, style: style));
+      } else if (segment.asset case final asset?) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox(width: extent, height: extent),
+          ),
+        );
+        assets.add(asset);
+      }
+    }
+    final painter = TextPainter(
+      text: TextSpan(style: style, children: spans),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    );
+    if (assets.isNotEmpty) {
+      painter.setPlaceholderDimensions([
+        for (var index = 0; index < assets.length; index++)
+          PlaceholderDimensions(
+            size: Size(extent, extent),
+            alignment: PlaceholderAlignment.middle,
+          ),
+      ]);
+    }
+    painter.layout();
+    final entry = _DanmakuPaintEntry(painter, List.unmodifiable(assets));
+    _entries[key] = entry;
+    while (_entries.length > 240) {
+      _entries.remove(_entries.keys.first)?.painter.dispose();
+    }
+    return entry;
+  }
+
+  double measure(
+    List<DanmakuSegment> segments,
+    TextStyle style, {
+    required TextScaler scaler,
+    required double fontSize,
+  }) => painter(segments, style, scaler, fontSize).painter.width;
+
+  void paintEmojis(
+    Canvas canvas,
+    _DanmakuPaintEntry entry,
+    Offset origin,
+    double opacity,
+  ) {
+    if (entry.assets.isEmpty) return;
+    final boxes = entry.painter.inlinePlaceholderBoxes;
+    if (boxes == null) return;
+    final paint = Paint()
+      ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0))
+      ..filterQuality = FilterQuality.medium;
+    for (
+      var index = 0;
+      index < math.min(boxes.length, entry.assets.length);
+      index++
+    ) {
+      final asset = entry.assets[index];
+      final image = _images.remove(asset);
+      if (image == null) {
+        _load(asset);
+        continue;
+      }
+      _images[asset] = image;
+      final destination = boxes[index].toRect().shift(origin);
+      canvas.drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        destination,
+        paint,
+      );
+    }
+  }
+
+  void _load(String asset) {
+    if (_disposed ||
+        _failed.contains(asset) ||
+        _loading.containsKey(asset) ||
+        _images.containsKey(asset)) {
+      return;
+    }
+    late final Future<void> request;
+    request = _decode(asset).then((image) {
+      _loading.remove(asset);
+      if (image == null) {
+        _failed.add(asset);
+        while (_failed.length > 48) {
+          _failed.remove(_failed.first);
+        }
+        return;
+      }
+      if (_disposed) {
+        image.dispose();
+        return;
+      }
+      _images[asset] = image;
+      while (_images.length > 48) {
+        _images.remove(_images.keys.first)?.dispose();
+      }
+      onImageReady();
+    });
+    _loading[asset] = request;
+  }
+
+  Future<ui.Image?> _decode(String asset) async {
+    try {
+      final data = await rootBundle.load(asset);
+      final bytes = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      final codec = await ui.instantiateImageCodec(bytes);
+      try {
+        return (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void clear() {
+    for (final entry in _entries.values) {
+      entry.painter.dispose();
+    }
+    _entries.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    clear();
+    for (final image in _images.values) {
+      image.dispose();
+    }
+    _images.clear();
+    _loading.clear();
   }
 }

@@ -333,6 +333,20 @@ abstract class AppRepository {
     required int startMs,
     required int durationMs,
   }) async => throw AppFailure(tr('当前环境不支持弹幕'));
+  Future<OpenDanmakuMatch> openDanmakuMatch(
+    String serverUrl,
+    String title,
+    int episodeNumber,
+    String episodeLabel,
+  ) async => (best: null, candidates: <OpenDanmakuEpisode>[]);
+  Future<List<OpenDanmakuGroup>> openDanmakuSearch(
+    String serverUrl,
+    String keyword,
+  ) async => const [];
+  Future<List<DanmakuItem>> openDanmakuComments(
+    String serverUrl,
+    int episodeId,
+  ) async => const [];
   Future<void> cancelCatalog({String source = ''}) async {}
   Future<void> cancelCatalogPrefetch({
     String keepSource = '',
@@ -721,6 +735,94 @@ class NativeRepository extends AppRepository {
       startMs: startMs,
       durationMs: durationMs,
     );
+  }
+
+  static const _openDanmakuTimeout = Duration(seconds: 17);
+
+  @override
+  Future<OpenDanmakuMatch> openDanmakuMatch(
+    String serverUrl,
+    String title,
+    int episodeNumber,
+    String episodeLabel,
+  ) async {
+    final data = await _call({
+      'action': 'openDanmakuMatch',
+      'serverUrl': serverUrl,
+      'title': title,
+      'episodeNumber': episodeNumber,
+      'episodeLabel': episodeLabel,
+    }, timeout: _openDanmakuTimeout);
+    return (
+      best: OpenDanmakuEpisode.read(data['best']),
+      candidates: _openEpisodes(data['candidates']),
+    );
+  }
+
+  static List<OpenDanmakuEpisode> _openEpisodes(
+    Object? value, {
+    String title = '',
+  }) => value is List
+      ? [
+          for (final row in value.take(500))
+            ..._readOpenEpisode(row, title: title),
+        ]
+      : const [];
+
+  static List<OpenDanmakuEpisode> _readOpenEpisode(
+    Object? row, {
+    required String title,
+  }) => switch (OpenDanmakuEpisode.read(row, title: title)) {
+    final episode? => [episode],
+    _ => const [],
+  };
+
+  @override
+  Future<List<OpenDanmakuGroup>> openDanmakuSearch(
+    String serverUrl,
+    String keyword,
+  ) async {
+    final data = await _call({
+      'action': 'openDanmakuSearch',
+      'serverUrl': serverUrl,
+      'keyword': keyword,
+    }, timeout: _openDanmakuTimeout);
+    final rows = data['animes'];
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows.whereType<Map>().take(80)) ..._readOpenGroup(row),
+    ];
+  }
+
+  static List<OpenDanmakuGroup> _readOpenGroup(Map row) {
+    final title = row['animeTitle'];
+    if (title is! String) return const [];
+    return [
+      (title: title, episodes: _openEpisodes(row['episodes'], title: title)),
+    ];
+  }
+
+  @override
+  Future<List<DanmakuItem>> openDanmakuComments(
+    String serverUrl,
+    int episodeId,
+  ) async {
+    final data = await _call({
+      'action': 'openDanmakuComments',
+      'serverUrl': serverUrl,
+      'episodeId': episodeId,
+    }, timeout: _openDanmakuTimeout);
+    final rows = data['items'];
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows.whereType<Map>().take(danmakuMaxItems))
+        ..._readOpenItem(row),
+    ];
+  }
+
+  static List<DanmakuItem> _readOpenItem(Map row) {
+    final item = DanmakuItem.read(row);
+    return item == null ? const [] : [item];
   }
 
   @override

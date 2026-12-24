@@ -26,6 +26,7 @@ import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'cast_page.dart';
+import 'danmaku_availability.dart';
 import 'danmaku_overlay.dart';
 import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
@@ -1509,6 +1510,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         elapsed: formatClock(Duration(milliseconds: position.round())),
         total: formatClock(duration),
         dragging: dragging,
+        availability: session.danmaku.densityCurve,
       );
     }
     final colors = Theme.of(context).colorScheme;
@@ -1526,7 +1528,20 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         overlayShape: SliderComponentShape.noOverlay,
         trackShape: const RoundedRectSliderTrackShape(),
       ),
-      child: ContainedSlider(slider: slider),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (session.danmaku.densityCurve.isNotEmpty)
+            IgnorePointer(
+              child: CustomPaint(
+                painter: DanmakuAvailabilityPainter(
+                  session.danmaku.densityCurve,
+                ),
+              ),
+            ),
+          ContainedSlider(slider: slider),
+        ],
+      ),
     );
   }
 

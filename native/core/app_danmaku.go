@@ -20,6 +20,30 @@ const (
 	danmakuMaxFileBytes  = 8 << 20
 )
 
+type DanmakuMode string
+
+const (
+	DanmakuScroll DanmakuMode = "scroll"
+	DanmakuTop    DanmakuMode = "top"
+	DanmakuBottom DanmakuMode = "bottom"
+)
+
+func parseDanmakuMode(value string) DanmakuMode {
+	switch strings.Trim(value, `"`) {
+	case "5", "top":
+		return DanmakuTop
+	case "4", "bottom":
+		return DanmakuBottom
+	default:
+		return DanmakuScroll
+	}
+}
+
+func (mode *DanmakuMode) UnmarshalJSON(data []byte) error {
+	*mode = parseDanmakuMode(string(data))
+	return nil
+}
+
 type nativeOfflineDanmaku struct {
 	Version    int           `json:"version"`
 	EpisodeID  string        `json:"episodeId"`

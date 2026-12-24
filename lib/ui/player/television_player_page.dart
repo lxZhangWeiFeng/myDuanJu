@@ -12,6 +12,7 @@ import '../app_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
+import 'danmaku_availability.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
 import 'playback_enhancement_settings.dart';
@@ -953,6 +954,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           clipBehavior: Clip.none,
           alignment: Alignment.centerLeft,
           children: [
+            if (_session.danmaku.densityCurve.isNotEmpty)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: DanmakuAvailabilityPainter(
+                      _session.danmaku.densityCurve,
+                    ),
+                  ),
+                ),
+              ),
             Container(
               height: thickness,
               decoration: BoxDecoration(

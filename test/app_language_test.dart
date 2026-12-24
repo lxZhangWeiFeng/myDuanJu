@@ -25,6 +25,34 @@ void main() {
     expect(appLocale.languageCode, 'en');
   });
 
+  test('danmaku options have English translations', () {
+    applyLanguage('en');
+    for (final message in [
+      '开放弹幕源地址',
+      '手动搜索改绑',
+      '导入本地 XML / JSON',
+      '正则屏蔽规则',
+      '已设置 {0} 条正则规则',
+      '同屏密度',
+      '显示顶部固定弹幕',
+      '显示底部固定弹幕',
+      '智能归一化合并',
+      '时间偏移',
+      '-1 秒',
+      '+1 秒',
+      '复位',
+      '搜索开放弹幕',
+      '切回原生弹幕',
+      '有 {0} 条规则语法无效，保存时会忽略',
+    ]) {
+      expect(
+        tr(message, [3]),
+        allOf(isNotEmpty, isNot(message)),
+        reason: message,
+      );
+    }
+  });
+
   test('switching reports whether the language changed', () {
     applyLanguage('zh');
     expect(languageSetting, 'zh');

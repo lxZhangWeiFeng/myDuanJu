@@ -21,6 +21,7 @@ import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'cast_page.dart';
+import 'danmaku_availability.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
@@ -749,6 +750,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           elapsed: formatClock(Duration(milliseconds: position.round())),
           total: formatClock(duration),
           dragging: _seekValue != null && _seekTarget == null,
+          availability: _session.danmaku.densityCurve,
         ),
       );
     }
@@ -764,6 +766,20 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
       ),
       child: ContainedSlider(slider: slider),
+    );
+    final progressSlider = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_session.danmaku.densityCurve.isNotEmpty)
+          IgnorePointer(
+            child: CustomPaint(
+              painter: DanmakuAvailabilityPainter(
+                _session.danmaku.densityCurve,
+              ),
+            ),
+          ),
+        themedSlider,
+      ],
     );
     return Stack(
       fit: StackFit.expand,
@@ -799,7 +815,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           right: 6,
           bottom: 52,
           height: 28,
-          child: themedSlider,
+          child: progressSlider,
         ),
         Positioned(
           left: 12,

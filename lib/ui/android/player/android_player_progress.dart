@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/motion.dart';
 import '../../widgets/contained_slider.dart';
+import '../../player/danmaku_availability.dart';
 import 'android_player_chrome.dart';
 
 class AndroidPlayerProgress extends StatelessWidget {
@@ -11,12 +12,14 @@ class AndroidPlayerProgress extends StatelessWidget {
     required this.elapsed,
     required this.total,
     required this.dragging,
+    this.availability = const [],
   });
 
   final Slider slider;
   final String elapsed;
   final String total;
   final bool dragging;
+  final List<double> availability;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +53,18 @@ class AndroidPlayerProgress extends StatelessWidget {
                 curve: Motion.standard,
                 child: SizedBox(
                   height: kMinInteractiveDimension,
-                  child: ContainedSlider(slider: slider),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (availability.isNotEmpty)
+                        IgnorePointer(
+                          child: CustomPaint(
+                            painter: DanmakuAvailabilityPainter(availability),
+                          ),
+                        ),
+                      ContainedSlider(slider: slider),
+                    ],
+                  ),
                 ),
                 builder: (context, amount, child) => SliderTheme(
                   data: SliderTheme.of(context).copyWith(
