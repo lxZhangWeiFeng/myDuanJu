@@ -5,8 +5,10 @@ import 'dart:ui';
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/playback_preloader.dart';
 import 'package:duanju_app/playback_session.dart';
+import 'package:duanju_app/playback_video_tuning.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -103,6 +105,15 @@ class _SeekPlayer extends FakePlayer {
 
 class _PropertyPlatform implements NativePlayer {
   final properties = <String, String>{};
+  final commands = <List<String>>[];
+
+  @override
+  Future<void> command(
+    List<String> command, {
+    bool waitForInitialization = true,
+  }) async {
+    commands.add(command);
+  }
 
   @override
   Future<void> setProperty(
@@ -240,6 +251,128 @@ Future<void> _settle(FakePlayer player) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('intro skips once and undo can replay the opening', () async {
+    final store = await openStore();
+    await store.setPlaybackPreferences(
+      const PlaybackPreferences(autoSkip: true),
+    );
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    await session.setSkipRule(introSeconds: 16);
+    player.progress(_seconds(2), duration: _seconds(120));
+    await pumpEventQueue();
+    expect(player.seeks, [_seconds(16)]);
+    expect(session.notice.value?.undo, _seconds(2));
+    session.undoSkipIntro();
+    await pumpEventQueue();
+    player.progress(_seconds(3));
+    expect(player.seeks, [_seconds(16), _seconds(2)]);
+  });
+
+  test(
+    'outro advances and marks the episode watched without copying its rule',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      await store.setPlaybackPreferences(
+        const PlaybackPreferences(autoSkip: true),
+      );
+      final (session, player) = await _open(repository, store);
+      await session.setSkipRule(outroSeconds: 14);
+      player.progress(_seconds(87), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(repository.resolved.map((entry) => entry.episode), [1, 2]);
+      expect(session.index, 1);
+      expect(session.skipRule.isEmpty, isTrue);
+      expect(store.watched(_show.id)?.finished, isTrue);
+    },
+  );
+
+  test(
+    'end-of-episode sleep takes priority over outro skip and repeat',
+    () async {
+      final store = await openStore();
+      await store.setPlaybackPreferences(
+        const PlaybackPreferences(autoSkip: true),
+      );
+      final (session, player) = await _open(_PlaybackRepository(), store);
+      await session.setSkipRule(outroSeconds: 14);
+      session.setSleepTimer(episodeEnd: true);
+      player.progress(_seconds(87), duration: _seconds(100));
+      expect(session.index, 0);
+      await session.setLoopMode(PlaybackLoop.episode);
+      player.finish();
+      await pumpEventQueue();
+      expect(player.seeks, isEmpty);
+      expect(session.paused, isTrue);
+    },
+  );
+
+  test(
+    'single episode loop restarts the same stream after normal completion',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+      await session.setLoopMode(PlaybackLoop.episode);
+      player.progress(_seconds(50), duration: _seconds(100));
+      player.finish();
+      await pumpEventQueue();
+      expect(player.seeks, [Duration.zero]);
+      expect(player.state.playing, isTrue);
+      expect(repository.resolved, hasLength(1));
+    },
+  );
+
+  test(
+    'A–B repeat seeks to A and clears its points on the next episode',
+    () async {
+      final store = await openStore();
+      final (session, player) = await _open(_PlaybackRepository(), store);
+      player.progress(_seconds(6), duration: _seconds(100));
+      session.markLoopA();
+      expect(await session.markLoopB(), isFalse);
+      player.progress(_seconds(10));
+      expect(await session.markLoopB(), isTrue);
+      player.progress(_seconds(11));
+      await pumpEventQueue();
+      expect(player.seeks, [_seconds(6)]);
+      await session.next();
+      expect(session.loopA, isNull);
+      expect(session.loopB, isNull);
+    },
+  );
+
+  test('HD sources bypass Anime4K even when a preset is enabled', () async {
+    final store = await openStore();
+    final native = _PropertyPlatform();
+    final fake = FakePlayer()..platform = native;
+    final (session, player) = await _open(
+      _PlaybackRepository(),
+      store,
+      activePlayer: fake,
+    );
+    player.resize(1920, 1080);
+    await session.setVideoEnhancement(VideoEnhancement.standard);
+    player.resize(3840, 2160);
+    player.resize(1080, 1920);
+    player.resize(1280, 720);
+    await pumpEventQueue();
+    expect(native.commands, isEmpty);
+    expect(allowsVideoEnhancement(1279), isTrue);
+    expect(allowsVideoEnhancement(1280), isFalse);
+    expect(allowsVideoEnhancement(0), isFalse);
+  });
+
+  test('frame drop guard requires three consecutive bad samples', () {
+    final guard = FrameDropGuard();
+    for (final count in [0, 8, 16, 17, 24, 32]) {
+      expect(guard.sample(count), isFalse);
+    }
+    expect(guard.sample(41), isTrue);
+    expect(guard.sample(null), isFalse);
+    expect(guard.sample(50), isFalse);
+  });
 
   test(
     'manual route selection can return to the first route without losing position',

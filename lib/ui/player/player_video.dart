@@ -11,6 +11,7 @@ import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import 'audio_artwork.dart';
 import 'playback_handle.dart';
+import 'subtitle_overlay.dart';
 
 class PlayerVideo extends StatelessWidget {
   const PlayerVideo({
@@ -29,13 +30,35 @@ class PlayerVideo extends StatelessWidget {
     initialData: player.state.tracks,
     builder: (context, snapshot) {
       final session = handle.session;
-      return session.audio || audioOnly(snapshot.requireData)
-          ? AudioArtwork(drama: session.detail.drama)
-          : _video(context);
+      return ListenableBuilder(
+        listenable: session,
+        builder: (context, _) {
+          final active = identical(player, session.player);
+          final exo = player.platform is AndroidExoPlayer;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (session.audio || audioOnly(snapshot.requireData))
+                AudioArtwork(drama: session.detail.drama)
+              else
+                _video(
+                  context,
+                  externalSubtitles: active && session.hasExternalSubtitle,
+                ),
+              if (active && (exo || session.hasExternalSubtitle))
+                SubtitleOverlay(
+                  session: session,
+                  player: player,
+                  embedded: exo,
+                ),
+            ],
+          );
+        },
+      );
     },
   );
 
-  Widget _video(BuildContext context) {
+  Widget _video(BuildContext context, {required bool externalSubtitles}) {
     final platform = player.platform;
     final controller = handle.video(player);
     final Widget video;
@@ -52,6 +75,9 @@ class PlayerVideo extends StatelessWidget {
         fill: Colors.black,
         fit: BoxFit.fill,
         pauseUponEnteringBackgroundMode: false,
+        subtitleViewConfiguration: SubtitleViewConfiguration(
+          visible: !externalSubtitles,
+        ),
       );
     } else {
       return const ColoredBox(color: Colors.black);
@@ -65,7 +91,13 @@ class PlayerVideo extends StatelessWidget {
         builder: (context, snapshot) => LayoutBuilder(
           builder: (context, constraints) {
             final box = constraints.biggest;
-            final source = videoDisplaySize(snapshot.requireData);
+            var source = videoDisplaySize(snapshot.requireData);
+            final picture = handle.session.videoAdjustments;
+            if (source != null &&
+                platform is AndroidExoPlayer &&
+                picture.rotation % 180 == 90) {
+              source = Size(source.height, source.width);
+            }
             final size = source == null || !box.isFinite || box.isEmpty
                 ? box
                 : fit.size(box, source, ratio);
@@ -75,7 +107,9 @@ class PlayerVideo extends StatelessWidget {
                 maxWidth: size.width,
                 minHeight: size.height,
                 maxHeight: size.height,
-                child: video,
+                child: picture.mirror
+                    ? Transform.flip(flipX: true, child: video)
+                    : video,
               ),
             );
             final output = size * ratio;
@@ -183,7 +217,9 @@ class _ExoVideoState extends State<_ExoVideo> {
       builder: (context, _) {
         final textureId = platform.textureId.value;
         if (textureId == null) return const ColoredBox(color: Colors.black);
-        final rotation = widget.player.state.videoParams.rotate ?? 0;
+        final rotation =
+            (widget.player.state.videoParams.rotate ?? 0) +
+            widget.session.videoAdjustments.rotation;
         final crop = platform.videoCrop.value;
         final texture = Texture(
           textureId: textureId,

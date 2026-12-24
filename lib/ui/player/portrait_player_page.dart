@@ -33,6 +33,7 @@ import 'player_surface.dart';
 import 'player_input.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'subtitle_overlay.dart';
 
 const _maskHeight = 68.0;
 const _episodeActionInset =
@@ -578,6 +579,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       child: _controls(context),
                     ),
                   ),
+                  if (!_session.locked)
+                    PlaybackNoticeCapsule(session: _session),
                   PlayerLockOverlay(
                     key: _lockOverlayKey,
                     locked: _session.locked,

@@ -39,6 +39,7 @@ import 'fade_presence.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'subtitle_overlay.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
 
@@ -750,6 +751,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   ),
                 ),
         ),
+        if (!locked) PlaybackNoticeCapsule(session: _session),
         PlayerLockOverlay(
           key: _lockOverlayKey,
           locked: locked,

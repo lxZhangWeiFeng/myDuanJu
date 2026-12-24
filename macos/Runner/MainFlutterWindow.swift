@@ -92,6 +92,14 @@ class MainFlutterWindow: NSWindow {
       name: "duanju/device", binaryMessenger: flutterViewController.engine.binaryMessenger)
     deviceChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "playbackPower" {
+        var enabled = false
+        if #available(macOS 12.0, *) {
+          enabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        result(["lowMemory": false, "batterySaver": enabled])
+        return
+      }
       if call.method == "windowFrame" {
         guard let window = self, !window.styleMask.contains(.fullScreen),
               !window.isZoomed, !window.isMiniaturized else {

@@ -9,6 +9,7 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/theme_color.dart';
+import 'package:duanju_app/webdav_sync_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 
@@ -665,6 +666,46 @@ void main() {
   });
 
   group('backup', () {
+    test(
+      'episode skip rules persist and round-trip with playback settings',
+      () async {
+        final store = await _open();
+        await store.setPlaybackPreferences(
+          const PlaybackPreferences(autoSkip: true, loop: PlaybackLoop.episode),
+        );
+        const key = 'hongguo/show/episode-1';
+        await store.setEpisodeSkipRule(
+          key,
+          const SkipRule(introSeconds: 20, outroSeconds: 8),
+          source: 'hongguo',
+        );
+        final backup = await store.exportBackup();
+        await store.setEpisodeSkipRule(
+          key,
+          const SkipRule(),
+          source: 'hongguo',
+        );
+        expect(store.playbackPreferences.skipRules, isEmpty);
+        await store.importBackup(backup);
+        expect(store.playbackPreferences.autoSkip, isTrue);
+        expect(store.playbackPreferences.loop, PlaybackLoop.episode);
+        final oldCloudSnapshot = SyncSnapshot.decode(
+          SyncSnapshot.empty().encode(),
+        );
+        expect(
+          await store.applySyncSnapshot(
+            oldCloudSnapshot,
+            epoch: store.profileEpoch,
+          ),
+          isTrue,
+        );
+        expect(store.playbackPreferences.skipRules[key]?.toJson(), {
+          'introSeconds': 20,
+          'outroSeconds': 8,
+        });
+      },
+    );
+
     test(
       'large text mode round-trips and defaults off in older backups',
       () async {

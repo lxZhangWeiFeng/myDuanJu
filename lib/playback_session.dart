@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'android_exo_player.dart';
@@ -20,6 +22,11 @@ import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
+import 'playback_video_tuning.dart';
+import 'subtitle_parser.dart';
+import 'subtitle_translator.dart';
+
+part 'playback_session_enhancements.dart';
 
 final _mpvHardwareLog = RegExp(
   r'hwdec|videotoolbox|hardware decod|software decoding|CVOpenGLESTexture',
@@ -109,8 +116,18 @@ class PlaybackSession extends ChangeNotifier {
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
-    _unmutedVolume = store.playerVolume.clamp(1.0, 100.0);
-    unawaited(_player.setVolume(_unmutedVolume));
+    _unmutedVolume = store.playerVolume.clamp(1.0, volumeLimit);
+    final native = _player.platform;
+    if (native is NativePlayer && preferences.volumeBoost) {
+      unawaited(
+        native
+            .setProperty('volume-max', '200')
+            .then((_) => _player.setVolume(_unmutedVolume))
+            .catchError((Object _) {}),
+      );
+    } else {
+      unawaited(_player.setVolume(_unmutedVolume));
+    }
     _loader = PlaybackLoader(repository);
     _preloader = PlaybackPreloader(repository, isIncognito: store.isIncognito)
       ..addListener(_prime);
@@ -144,6 +161,27 @@ class PlaybackSession extends ChangeNotifier {
     store.preferencesListenable,
   ]);
   Future<void>? _disposal;
+  final notice = ValueNotifier<PlaybackNotice?>(null);
+  final subtitleFrame = ValueNotifier<SubtitleFrame?>(null);
+  final _privateSkipRules = <String, SkipRule>{};
+  Timer? _noticeTimer;
+  String? _enhancementsEpisode;
+  bool _introHandled = false;
+  bool _outroConsumed = false;
+  bool _repeatSeek = false;
+  Duration? _loopA;
+  Duration? _loopB;
+  PlaybackVideoTuning? _videoTuning;
+  int _enhancementWidth = 0;
+  int _enhancementHeight = 0;
+  SubtitleTimeline? _subtitleTimeline;
+  String? _externalSubtitleName;
+  Duration _subtitleOffset = Duration.zero;
+  double _subtitleScale = 1;
+  double _subtitleBottom = .15;
+  int _subtitleRequest = 0;
+  SubtitleTranslator? _subtitleLease;
+  SubtitleTranslationWindow? _subtitleWindow;
 
   static Future<void> disposeForAppExit() async {
     final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -207,6 +245,8 @@ class PlaybackSession extends ChangeNotifier {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
         }
+        _updateSubtitles();
+        _applyTimeline(position);
         _sync();
       }),
       stream.playing.listen((playing) {
@@ -215,11 +255,15 @@ class PlaybackSession extends ChangeNotifier {
           endBoost();
           _networkSpeed = 0;
         }
+        if (playing) _applyTimeline(player.state.position);
+        _syncVideoTuning();
         _sync();
       }),
       stream.buffering.listen((buffering) {
         if (_exiting) return;
         _buffering(buffering);
+        if (!buffering) _applyTimeline(player.state.position);
+        _syncVideoTuning();
         _sync();
         if (!buffering &&
             paused &&
@@ -232,6 +276,7 @@ class PlaybackSession extends ChangeNotifier {
       stream.buffer.listen((_) => _syncPreload()),
       stream.duration.listen((duration) {
         if (_exiting) return;
+        _applyTimeline(player.state.position);
         _sync();
         if (paused &&
             !player.state.buffering &&
@@ -254,6 +299,10 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
       }),
       stream.videoParams.listen((parameters) {
+        if (_closed || _exiting) return;
+        _enhancementWidth = parameters.w ?? parameters.dw ?? 0;
+        _enhancementHeight = parameters.h ?? parameters.dh ?? 0;
+        _syncVideoTuning();
         final size = videoDisplaySize(parameters);
         if (size == null || _closed || _exiting) return;
         _videoSize = size;
@@ -713,12 +762,18 @@ class PlaybackSession extends ChangeNotifier {
         store.locked ||
         !store.allowsSource(detail.drama.source)) {
       danmaku.setPlan(null);
+      if (_subtitleTimeline != null) _clearExternalSubtitle();
+      _syncVideoTuning();
     }
   }
 
   void _syncDanmakuOptions() {
     if (_closed) return;
     final preferences = store.playbackPreferences;
+    if (_repeatActive || _mpvEnhancementRequested) {
+      _dropQueuedNext();
+    }
+    _syncVideoTuning();
     danmaku.setMergeWindow(preferences.danmakuMerge);
     danmaku.setBlockedWords(preferences.danmakuWords);
   }
@@ -858,7 +913,7 @@ class PlaybackSession extends ChangeNotifier {
         _tracePreload('queue_retry_wait');
         return;
       }
-      if (_sleepAtEpisodeEnd) {
+      if (_sleepAtEpisodeEnd || _repeatActive || _mpvEnhancementRequested) {
         _dropQueuedNext();
         return;
       }
@@ -959,6 +1014,10 @@ class PlaybackSession extends ChangeNotifier {
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
+    } else if (!_sleepAtEpisodeEnd && _playIntent && _repeatActive) {
+      unawaited(
+        _repeatFrom(loopMode == PlaybackLoop.ab ? _loopA! : Duration.zero),
+      );
     } else if (_foreground && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
     } else if (_foreground &&
@@ -1357,6 +1416,11 @@ class PlaybackSession extends ChangeNotifier {
       plan.local ? '0' : '2',
     );
     await platform.setProperty('network-timeout', '20');
+    await platform.setProperty(
+      'volume-max',
+      _preferences.volumeBoost ? '200' : '100',
+    );
+    await _applyPicture(platform);
     if (Platform.isLinux) {
       await platform.setProperty('audio-stream-silence', 'yes');
     }
@@ -1445,6 +1509,12 @@ class PlaybackSession extends ChangeNotifier {
     _startupComplete = false;
     _startupLastPosition = null;
     _index = index;
+    _repeatSeek = false;
+    _enhancementWidth = _enhancementHeight = 0;
+    _syncEpisodeEnhancements();
+    if (position == 0 && recovery == null && preparedPlan == null) {
+      _introHandled = false;
+    }
     _audioDetected = false;
     _loading = true;
     _error = null;
@@ -1463,6 +1533,8 @@ class PlaybackSession extends ChangeNotifier {
       await _serialize(() async {
         if (!_current(ticket)) return;
         _openedIndex = -1;
+        await _videoTuning?.reset();
+        if (!_current(ticket)) return;
         await player.stop();
         final previous = _plan;
         _plan = null;
@@ -1527,6 +1599,8 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
         danmaku.setPlan(plan);
         _syncDanmaku();
+        _syncVideoTuning();
+        _applyTimeline(player.state.position);
       });
     } catch (error) {
       if (_current(ticket)) {
@@ -1595,16 +1669,24 @@ class PlaybackSession extends ChangeNotifier {
     _standbyOpen = false;
     _player = next;
     _standby = previous;
+    _syncEpisodeEnhancements();
+    final params = next.state.videoParams;
+    _enhancementWidth = params.w ?? params.dw ?? 0;
+    _enhancementHeight = params.h ?? params.dh ?? 0;
+    final clearedTuning = _videoTuning?.reset();
     _plan = plan;
     _bind();
     _openedIndex = index;
     _acceptErrors = true;
+    _syncVideoTuning();
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
     _notify();
     _syncDanmaku();
     try {
+      await clearedTuning;
+      if (!_current(ticket)) return;
       await _limitCache(next, false);
       await next.setVolume(volume);
       await _setRate(_rate);
@@ -1628,6 +1710,8 @@ class PlaybackSession extends ChangeNotifier {
     if (queue != null) {
       if (_queuedIndex >= 0 ||
           _sleepAtEpisodeEnd ||
+          _repeatActive ||
+          _mpvEnhancementRequested ||
           !ready ||
           _openedIndex != _index) {
         return;
@@ -1745,6 +1829,7 @@ class PlaybackSession extends ChangeNotifier {
     _startupLastPosition = null;
     _index = index;
     _openedIndex = index;
+    _syncEpisodeEnhancements();
     _audioDetected = false;
     _error = null;
     _localFailure = false;
@@ -1879,6 +1964,7 @@ class PlaybackSession extends ChangeNotifier {
     _dropQueuedNext();
     _dropStandby();
     final next = create();
+    _enhancementWidth = _enhancementHeight = 0;
     _player = next;
     _bind();
     _notify();
@@ -1909,6 +1995,7 @@ class PlaybackSession extends ChangeNotifier {
         _loading = false;
         danmaku.setPlan(plan);
         _syncDanmaku();
+        _syncVideoTuning();
       }
     } catch (_) {
       failed = true;
@@ -2185,7 +2272,9 @@ class PlaybackSession extends ChangeNotifier {
         danmaku.endSeek(succeeded ? target : player.state.position);
       }
     }
-    if (succeeded && ticket == _seekSequence) _watchSeek(target);
+    if (succeeded && _current(generation) && ticket == _seekSequence) {
+      _watchSeek(target);
+    }
     return succeeded;
   }
 
@@ -2298,7 +2387,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void setVolume(double value) {
-    final volume = value.clamp(0.0, 100.0);
+    final volume = value.clamp(0.0, volumeLimit);
     if (volume > 0) {
       _unmutedVolume = volume;
       _volumeTimer?.cancel();
@@ -2318,7 +2407,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   double changeVolume(double delta) {
-    final volume = (player.state.volume + delta).clamp(0.0, 100.0);
+    final volume = (player.state.volume + delta).clamp(0.0, volumeLimit);
     setVolume(volume);
     return volume;
   }
@@ -2465,6 +2554,7 @@ class PlaybackSession extends ChangeNotifier {
   void setDocked(bool docked) {
     if (_closed || _docked == docked) return;
     _docked = docked;
+    if (docked && _subtitleTimeline != null) disableSubtitleTranslation();
     _syncVideoVisibility();
     _sync();
   }
@@ -2500,6 +2590,7 @@ class PlaybackSession extends ChangeNotifier {
   void _setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
+    _syncVideoTuning();
     if (!visible && _backgroundPlayback) {
       _diary('[Play] 应用不可见，后台继续播放');
     }
@@ -2531,9 +2622,10 @@ class PlaybackSession extends ChangeNotifier {
         store.profileEpoch != _epoch) {
       return null;
     }
-    final position =
-        _effectivePosition(player.state.position).inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;
+    final position = _outroConsumed && _openedIndex == _index
+        ? duration
+        : _effectivePosition(player.state.position).inMilliseconds / 1000;
     if (position < .1) return null;
     final key = '${detail.drama.id}:$_openedIndex:$position:$duration';
     if (_savedProgressKey == key &&
@@ -2582,6 +2674,8 @@ class PlaybackSession extends ChangeNotifier {
   void prepareForExit() {
     if (_closed || _exiting) return;
     _exiting = true;
+    _syncVideoTuning();
+    _detachSubtitleTranslation();
     _healthTimer?.cancel();
     _healthTimer = null;
     _health.reset();
@@ -2627,6 +2721,12 @@ class PlaybackSession extends ChangeNotifier {
     final progress = saveProgress();
     _closed = true;
     _generation++;
+    _noticeTimer?.cancel();
+    _videoTuning?.dispose();
+    _subtitleWindow?.dispose();
+    _subtitleLease?.release();
+    subtitleFrame.dispose();
+    notice.dispose();
     _storeChanges.removeListener(_accessChanged);
     _storeChanges.removeListener(_syncDanmakuOptions);
     _storeChanges.removeListener(_syncMedia);

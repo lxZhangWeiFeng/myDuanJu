@@ -20,7 +20,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -161,6 +163,15 @@ class ExoPlayerBridge(
                 val volume = (call.argument<Number>("volume")?.toFloat() ?: 100f).coerceIn(0f, 100f)
                 instance.setVolume(volume)
                 result.success(null)
+            }
+            "setAudioTrack", "setSubtitleTrack" -> withInstance(call, result) { instance ->
+                val track = call.argument<String>("track") ?: "auto"
+                val type = if (call.method == "setAudioTrack") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+                if (instance.setTrack(type, track)) {
+                    result.success(null)
+                } else {
+                    result.error("track_unavailable", null, null)
+                }
             }
             "setProgressInterval" -> withInstance(call, result) { instance ->
                 val intervalMs = call.argument<Number>("intervalMs")?.toLong()
@@ -501,6 +512,24 @@ private class ExoPlayerInstance(
         emit(id, mapOf("type" to "volume", "volume" to volume.toDouble()))
     }
 
+    fun setTrack(type: Int, id: String): Boolean {
+        if (disposed) return false
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(type)
+            .setTrackTypeDisabled(type, id == "no")
+        if (id != "auto" && id != "no") {
+            val parts = id.split(':', limit = 2)
+            val groupIndex = parts.getOrNull(0)?.toIntOrNull() ?: return false
+            val index = parts.getOrNull(1)?.toIntOrNull() ?: return false
+            val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return false
+            if (group.type != type || index !in 0 until group.length || !group.isTrackSupported(index, true)) return false
+            builder.addOverride(TrackSelectionOverride(group.mediaTrackGroup, index))
+        }
+        player.trackSelectionParameters = builder.build()
+        emitTracks(player.currentTracks)
+        return true
+    }
+
     fun setProgressInterval(intervalMs: Long) {
         if (disposed) return
         progressIntervalMs = intervalMs.coerceIn(MIN_PROGRESS_INTERVAL_MS, MAX_PROGRESS_INTERVAL_MS)
@@ -770,11 +799,44 @@ private class ExoPlayerInstance(
         emitVideoSize(videoSize)
     }
 
+    override fun onCues(cueGroup: CueGroup) {
+        if (disposed) return
+        val lines = cueGroup.cues.mapNotNull { it.text?.toString() }
+        emit(id, mapOf("type" to "subtitle", "lines" to lines))
+    }
+
+    private fun emitTracks(tracks: Tracks) {
+        fun rows(type: Int): List<Map<String, Any?>> = tracks.groups.flatMapIndexed { groupIndex, group ->
+            if (group.type != type || (type == C.TRACK_TYPE_VIDEO && !isVideoTrackGroup(group))) {
+                emptyList()
+            } else {
+                (0 until group.length).filter { group.isTrackSupported(it, true) }.map { index ->
+                    val format = group.getTrackFormat(index)
+                    mapOf(
+                        "id" to "$groupIndex:$index",
+                        "title" to format.label,
+                        "language" to format.language,
+                        "codec" to format.sampleMimeType,
+                        "selected" to group.isTrackSelected(index),
+                    )
+                }
+            }
+        }
+        val parameters = player.trackSelectionParameters
+        emit(id, mapOf(
+            "type" to "tracks",
+            "video" to rows(C.TRACK_TYPE_VIDEO),
+            "audio" to rows(C.TRACK_TYPE_AUDIO),
+            "subtitle" to rows(C.TRACK_TYPE_TEXT),
+            "audioDisabled" to parameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO),
+            "subtitleDisabled" to parameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT),
+        ))
+    }
+
     override fun onTracksChanged(tracks: Tracks) {
         if (disposed) return
         var hasAnyVideo = false
         var hasPlayableVideo = false
-        var hasAudio = false
         val unsupportedVideoCodecs = LinkedHashSet<String>()
         for (group in tracks.groups) {
             when (group.type) {
@@ -789,11 +851,6 @@ private class ExoPlayerInstance(
                                 ?.takeIf { it.isNotEmpty() }
                                 ?.let { unsupportedVideoCodecs.add(it) }
                         }
-                    }
-                }
-                C.TRACK_TYPE_AUDIO -> {
-                    if (group.isSelected || group.isSupported(true)) {
-                        hasAudio = true
                     }
                 }
             }
@@ -812,14 +869,7 @@ private class ExoPlayerInstance(
             }
             return
         }
-        emit(
-            id,
-            mapOf(
-                "type" to "tracks",
-                "hasVideo" to hasPlayableVideo,
-                "hasAudio" to hasAudio,
-            ),
-        )
+        emitTracks(tracks)
         emitVideoSize(player.videoSize)
         updateFirstFrameWatchdog()
     }

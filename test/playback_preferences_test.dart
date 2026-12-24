@@ -4,6 +4,57 @@ import 'package:duanju_app/playback_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('playback enhancements default off for old or unknown values', () {
+    final preferences = PlaybackPreferences.fromJson({
+      'videoEnhancement': 'unknown',
+      'loop': 'unknown',
+    });
+    expect(preferences.autoSkip, isFalse);
+    expect(preferences.skipRules, isEmpty);
+    expect(preferences.videoEnhancement, VideoEnhancement.off);
+    expect(preferences.loop, PlaybackLoop.sequential);
+    expect(preferences.volumeBoost, isFalse);
+  });
+
+  test('skip rules, picture, gain and each loop mode round-trip', () {
+    for (final mode in PlaybackLoop.values) {
+      for (final enhancement in VideoEnhancement.values) {
+        final settings = PlaybackPreferences(
+          autoSkip: true,
+          skipRules: const {
+            'episode': SkipRule(introSeconds: 90, outroSeconds: 36),
+          },
+          videoEnhancement: enhancement,
+          videoAdjustments: const VideoAdjustments(
+            rotation: 90,
+            mirror: true,
+            saturation: -10,
+          ),
+          volumeBoost: true,
+          loop: mode,
+        );
+        final restored = PlaybackPreferences.fromJson(settings.toJson());
+        expect(restored.toJson(), settings.toJson());
+        expect(restored.skipRules['episode']?.introSeconds, 90);
+        expect(restored.skipRules['episode']?.outroSeconds, 36);
+      }
+    }
+  });
+
+  test('bad skip timings cannot break the playback preference slice', () {
+    final settings = PlaybackPreferences.fromJson({
+      'speed': 1.5,
+      'skipRules': {
+        'valid': {'introSeconds': -1, 'outroSeconds': 999999},
+        'invalid': 42,
+      },
+    });
+    expect(settings.speed, 1.5);
+    expect(settings.skipRules.keys, ['valid']);
+    expect(settings.skipRules['valid']?.introSeconds, 0);
+    expect(settings.skipRules['valid']?.outroSeconds, 86400);
+  });
+
   test('old payloads fall back to the danmaku defaults', () {
     final preferences = PlaybackPreferences.fromJson(const {
       'speed': 1.5,

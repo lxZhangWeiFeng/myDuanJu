@@ -125,6 +125,13 @@ void main() {
     expect(tr('搜索更多站源'), 'Search more sources');
   });
 
+  test('episode skipping and subtitle settings are translated', () {
+    applyLanguage('en');
+    expect(tr('片尾长度 · {0} 秒', [12]), 'Outro length · 12 s');
+    expect(tr('离线双语字幕'), 'Offline bilingual subtitles');
+    expect(tr('单集循环'), 'Repeat episode');
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

@@ -17,6 +17,7 @@ import '../theme/android_design.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
+import 'playback_enhancement_settings.dart';
 import 'source_switch_drawer.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
@@ -98,12 +99,29 @@ Future<void> showPlaybackRoutes(
   PlaybackSession session,
 ) => showPlayerSheet(
   context,
-  (_) => SourceSwitchDrawer(
-    store: session.store,
-    drama: session.detail.drama,
-    session: session,
+  (_) => PlayerRemoteShortcuts(
+    child: SourceSwitchDrawer(
+      store: session.store,
+      drama: session.detail.drama,
+      session: session,
+    ),
   ),
 );
+
+class PlayerRemoteShortcuts extends StatelessWidget {
+  const PlayerRemoteShortcuts({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Shortcuts(
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+    },
+    child: FocusTraversalGroup(child: child),
+  );
+}
 
 Future<void> showDetailRoutes(
   BuildContext context,
@@ -358,6 +376,7 @@ class PlaybackSettingsList extends StatelessWidget {
             title: Text(tr('线路与换源')),
             onTap: () => showPlaybackRoutes(context, session),
           ),
+          PlaybackEnhancementSettings(session: session, onFailure: onFailure),
           if (cine) ...[
             for (final section in sections)
               _SettingsGroup(

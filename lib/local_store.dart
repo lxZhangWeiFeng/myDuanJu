@@ -1050,15 +1050,23 @@ class LocalStore extends ChangeNotifier {
     }
   }
 
+  Object? _playbackSettings;
+  PlaybackPreferences _decodedPlayback = const PlaybackPreferences();
+
   PlaybackPreferences get playbackPreferences {
     if (locked) return const PlaybackPreferences();
-    try {
-      return PlaybackPreferences.fromJson(
-        Map<String, dynamic>.from(_userSettings['playback'] as Map),
-      );
-    } catch (_) {
-      return const PlaybackPreferences();
+    final raw = _userSettings['playback'];
+    if (!identical(raw, _playbackSettings)) {
+      _playbackSettings = raw;
+      try {
+        _decodedPlayback = PlaybackPreferences.fromJson(
+          Map<String, dynamic>.from(raw as Map),
+        );
+      } catch (_) {
+        _decodedPlayback = const PlaybackPreferences();
+      }
     }
+    return _decodedPlayback;
   }
 
   List<String> get recentSearches {
@@ -1361,6 +1369,32 @@ class LocalStore extends ChangeNotifier {
       value.toJson(),
       channels: {_StoreChannel.preferences},
     );
+  }
+
+  Future<void> setEpisodeSkipRule(
+    String key,
+    SkipRule rule, {
+    required String source,
+  }) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      if (isIncognito(source)) return;
+      final playback = playbackPreferences;
+      final rules = {...playback.skipRules};
+      if (rule.isEmpty) {
+        rules.remove(key);
+      } else {
+        rules[key] = rule;
+      }
+      final settings = {
+        ..._userSettings,
+        'playback': playback.copyWith(skipRules: rules).toJson(),
+      };
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _notify({_StoreChannel.preferences});
+    });
   }
 
   Future<void> setDownloadPreferences(DownloadPreferences value) {

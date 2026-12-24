@@ -29,6 +29,7 @@ import 'player_lock.dart';
 import 'player_status.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'subtitle_overlay.dart';
 
 String formatClock(Duration value) {
   final seconds = value.inSeconds;
@@ -611,6 +612,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 ),
               ),
             _hint(),
+            if (!locked) PlaybackNoticeCapsule(session: _session),
             if (_session.saveWarning case final warning?) _saveWarning(warning),
             PlayerLockOverlay(
               locked: locked,
@@ -1428,7 +1430,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   Widget _volume(BuildContext context) {
-    final volume = _session.player.state.volume.clamp(0.0, 100.0);
+    final volume = _session.player.state.volume.clamp(
+      0.0,
+      _session.volumeLimit,
+    );
     return SizedBox(
       width: 44,
       height: 156,
@@ -1461,7 +1466,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 child: ContainedSlider(
                   slider: Slider(
                     value: volume,
-                    max: 100,
+                    max: _session.volumeLimit,
                     semanticFormatterCallback: (value) =>
                         tr('音量 {0}%', [value.round()]),
                     onChanged: _session.setVolume,

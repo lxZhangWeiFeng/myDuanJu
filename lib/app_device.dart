@@ -60,9 +60,7 @@ class AppDevice {
   }
 
   static Future<({bool lowMemory, bool batterySaver})> playbackPower() async {
-    if (defaultTargetPlatform != TargetPlatform.android) {
-      return (lowMemory: false, batterySaver: false);
-    }
+    if (kIsWeb) return (lowMemory: false, batterySaver: false);
     try {
       final data = await channel
           .invokeMapMethod<String, dynamic>('playbackPower')
@@ -74,7 +72,10 @@ class AppDevice {
         return (lowMemory: lowMemory, batterySaver: batterySaver);
       }
     } catch (_) {}
-    return (lowMemory: true, batterySaver: false);
+    return (
+      lowMemory: defaultTargetPlatform == TargetPlatform.android,
+      batterySaver: false,
+    );
   }
 
   static Future<bool> setCompatibleRendering(bool enabled) async {

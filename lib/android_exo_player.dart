@@ -220,23 +220,73 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
         heightController.add(height);
         videoParamsController.add(params);
       case 'tracks':
-        final hasVideo = event['hasVideo'] == true;
-        final hasAudio = event['hasAudio'] == true;
+        List<Map> rows(String key) =>
+            (event[key] as List? ?? const []).whereType<Map>().toList();
+        String? selected(String key) =>
+            rows(key).where((row) => row['selected'] == true).firstOrNull?['id']
+                as String?;
         final tracks = Tracks(
           video: [
             VideoTrack.auto(),
             VideoTrack.no(),
-            if (hasVideo) const VideoTrack('0', null, null),
+            for (final row in rows('video'))
+              VideoTrack(
+                row['id'] as String,
+                row['title'] as String?,
+                row['language'] as String?,
+                codec: row['codec'] as String?,
+              ),
           ],
           audio: [
             AudioTrack.auto(),
             AudioTrack.no(),
-            if (hasAudio) const AudioTrack('0', null, null),
+            for (final row in rows('audio'))
+              AudioTrack(
+                row['id'] as String,
+                row['title'] as String?,
+                row['language'] as String?,
+                codec: row['codec'] as String?,
+              ),
           ],
-          subtitle: [SubtitleTrack.auto(), SubtitleTrack.no()],
+          subtitle: [
+            SubtitleTrack.auto(),
+            SubtitleTrack.no(),
+            for (final row in rows('subtitle'))
+              SubtitleTrack(
+                row['id'] as String,
+                row['title'] as String?,
+                row['language'] as String?,
+                codec: row['codec'] as String?,
+              ),
+          ],
         );
-        state = state.copyWith(tracks: tracks);
+        final track = Track(
+          video: tracks.video.firstWhere(
+            (track) => track.id == selected('video'),
+            orElse: VideoTrack.auto,
+          ),
+          audio: event['audioDisabled'] == true
+              ? AudioTrack.no()
+              : tracks.audio.firstWhere(
+                  (track) => track.id == selected('audio'),
+                  orElse: AudioTrack.auto,
+                ),
+          subtitle: event['subtitleDisabled'] == true
+              ? SubtitleTrack.no()
+              : tracks.subtitle.firstWhere(
+                  (track) => track.id == selected('subtitle'),
+                  orElse: SubtitleTrack.auto,
+                ),
+        );
+        state = state.copyWith(tracks: tracks, track: track);
         tracksController.add(tracks);
+        trackController.add(track);
+      case 'subtitle':
+        final lines = (event['lines'] as List? ?? const [])
+            .whereType<String>()
+            .toList();
+        state = state.copyWith(subtitle: lines);
+        subtitleController.add(lines);
       case 'rate':
         final rate = (event['rate'] as num? ?? 1.0).toDouble();
         if (rate == state.rate) return;
@@ -430,10 +480,19 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> setVideoTrack(VideoTrack track) async {}
 
   @override
-  Future<void> setAudioTrack(AudioTrack track) async {}
+  Future<void> setAudioTrack(AudioTrack track) =>
+      _setTrack('setAudioTrack', track.id);
 
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack track) async {}
+  Future<void> setSubtitleTrack(SubtitleTrack track) =>
+      _setTrack('setSubtitleTrack', track.id);
+
+  Future<void> _setTrack(String method, String track) async {
+    final id = await _requireId();
+    if (id != null) {
+      await _channel.invokeMethod<void>(method, {'id': id, 'track': track});
+    }
+  }
 
   @override
   Future<int> get handle async => (await _requireId()) ?? 0;

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_language.dart';
+import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
@@ -13,10 +14,13 @@ import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
+import 'playback_enhancement_settings.dart';
 import 'playback_handle.dart';
+import 'playback_sheets.dart';
 import 'player_status.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
+import 'subtitle_overlay.dart';
 
 enum _Menu { speed, quality, fit }
 
@@ -53,6 +57,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _speed = FocusNode();
   final _quality = FocusNode();
   final _fit = FocusNode();
+  final _episodePicker = FocusNode();
+  final _playbackTools = FocusNode();
+  bool _dialogOpen = false;
   final _retry = FocusNode();
   final _options = <FocusNode>[];
   final _links = {for (final menu in _Menu.values) menu: LayerLink()};
@@ -101,6 +108,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _speed,
       _quality,
       _fit,
+      _episodePicker,
+      _playbackTools,
       _retry,
       ..._options,
     ]) {
@@ -149,6 +158,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (!mounted ||
           !_visible ||
           _menu != null ||
+          _dialogOpen ||
           !_session.player.state.playing ||
           _session.error != null) {
         return;
@@ -293,6 +303,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _speed,
     _quality,
     if (!_session.audio) _fit,
+    _episodePicker,
+    _playbackTools,
   ];
 
   bool _enabled(FocusNode node) =>
@@ -302,7 +314,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _quality && _session.ready && !_session.local ||
       node == _play ||
       node == _fit ||
-      node == _danmaku;
+      node == _danmaku ||
+      node == _episodePicker ||
+      node == _playbackTools;
 
   void _moveInRow(FocusNode from, int direction) {
     final row = _row;
@@ -311,8 +325,141 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       index >= 0 && index < row.length;
       index += direction
     ) {
-      if (_enabled(row[index])) return row[index].requestFocus();
+      if (row[index].context != null && _enabled(row[index])) {
+        return row[index].requestFocus();
+      }
     }
+  }
+
+  Future<void> _withDialog(
+    FocusNode returnTo,
+    Future<void> Function() action,
+  ) async {
+    if (_dialogOpen) return;
+    _dialogOpen = true;
+    _hideTimer?.cancel();
+    try {
+      await action();
+    } finally {
+      _dialogOpen = false;
+      if (mounted) {
+        returnTo.requestFocus();
+        _scheduleHide();
+      }
+    }
+  }
+
+  Future<void> _openEpisodes(BuildContext context) =>
+      _withDialog(_episodePicker, () async {
+        final index = await showDialog<int>(
+          context: context,
+          builder: (_) => PlayerRemoteShortcuts(
+            child: _TelevisionEpisodes(
+              episodes: _session.detail.episodes,
+              current: _session.index,
+            ),
+          ),
+        );
+        if (mounted && index != null && index != _session.index) {
+          await _session.play(index);
+        }
+      });
+
+  Future<void> _openTools(BuildContext context) =>
+      _withDialog(_playbackTools, () async {
+        final action = await showDialog<int>(
+          context: context,
+          builder: (context) => PlayerRemoteShortcuts(
+            child: SimpleDialog(
+              title: Text(tr('播放设置')),
+              children: [
+                for (final (index, label) in [
+                  sleepTimerLabel(_session),
+                  tr('线路与换源'),
+                  tr('片头片尾'),
+                  tr('音轨与字幕'),
+                  tr('撤销跳过片头'),
+                ].indexed)
+                  if (index != 4 || _session.notice.value?.undo != null)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, index),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Text(label),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        );
+        if (!context.mounted || action == null) return;
+        switch (action) {
+          case 0:
+            await showDialog<void>(
+              context: context,
+              builder: (context) => PlayerRemoteShortcuts(
+                child: SimpleDialog(
+                  title: Text(sleepTimerLabel(_session)),
+                  children: [
+                    for (final choice in sleepChoices)
+                      ListTile(
+                        selected: choice.selected(_session),
+                        title: Text(choice.label),
+                        autofocus: choice.selected(_session),
+                        onTap: () {
+                          choice.apply(_session);
+                          Navigator.pop(context);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            );
+          case 1:
+            await showPlaybackRoutes(context, _session);
+          case 2:
+            await showDialog<void>(
+              context: context,
+              builder: (context) => PlayerRemoteShortcuts(
+                child: AlertDialog(
+                  title: Text(tr('片头片尾')),
+                  scrollable: true,
+                  content: SizedBox(
+                    width: 480,
+                    child: SkipPlaybackSettings(
+                      session: _session,
+                      onFailure: _saveFailure,
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('关闭')),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          case 3:
+            await showPlayerSheet(
+              context,
+              (_) => PlayerRemoteShortcuts(
+                child: PlaybackSettings(
+                  session: _session,
+                  onFailure: _saveFailure,
+                ),
+              ),
+            );
+          case 4:
+            _session.undoSkipIntro();
+        }
+      });
+
+  void _saveFailure() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   List<Object> _values(_Menu menu) => switch (menu) {
@@ -531,6 +678,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     ),
                     if (!_visible && _seekShown)
                       _progress(bottom: 27, focusable: false),
+                    PlaybackNoticeCapsule(session: _session),
                     ExcludeFocus(
                       excluding: !_visible || failed,
                       child: Visibility(
@@ -609,66 +757,86 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           right: televisionInset,
           bottom: 27,
           height: 60,
-          child: Row(
-            spacing: 12,
-            children: [
-              _round(
-                _previous,
-                Icons.skip_previous_rounded,
-                tr('上一集'),
-                () => _episode(-1),
-              ),
-              _round(
-                _play,
-                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                playing ? tr('暂停') : tr('播放'),
-                _session.togglePlayback,
-                strong: true,
-              ),
-              _round(
-                _next,
-                Icons.skip_next_rounded,
-                tr('下一集'),
-                () => _episode(1),
-              ),
-              const Spacer(),
-              if (_session.danmakuSupported)
-                _pill(
-                  _danmaku,
-                  _session.danmakuEnabled ? tr('弹幕 开') : tr('弹幕 关'),
-                  _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
-                  () => unawaited(_change(_session.toggleDanmaku)),
-                  color: _session.danmakuEnabled ? colors.primary : null,
-                ),
-              CompositedTransformTarget(
-                link: _links[_Menu.speed]!,
-                child: _pill(
-                  _speed,
-                  '${_session.speed}x',
-                  tr('倍速'),
-                  () => _openMenu(_Menu.speed),
-                ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Menu.quality]!,
-                child: _pill(
-                  _quality,
-                  _session.qualityLabel,
-                  tr('清晰度'),
-                  () => _openMenu(_Menu.quality),
-                ),
-              ),
-              if (!_session.audio)
-                CompositedTransformTarget(
-                  link: _links[_Menu.fit]!,
-                  child: _pill(
-                    _fit,
-                    tr('比例 {0}', [_session.videoFit.label]),
-                    tr('画面比例'),
-                    () => _openMenu(_Menu.fit),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final fontScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+              final room = (box.maxWidth - 285) / fontScale;
+              return Row(
+                spacing: room < 250 ? 6 : 12,
+                children: [
+                  _round(
+                    _previous,
+                    Icons.skip_previous_rounded,
+                    tr('上一集'),
+                    () => _episode(-1),
                   ),
-                ),
-            ],
+                  _round(
+                    _play,
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    playing ? tr('暂停') : tr('播放'),
+                    _session.togglePlayback,
+                    strong: true,
+                  ),
+                  _round(
+                    _next,
+                    Icons.skip_next_rounded,
+                    tr('下一集'),
+                    () => _episode(1),
+                  ),
+                  const Spacer(),
+                  if (_session.danmakuSupported && room >= 450)
+                    _pill(
+                      _danmaku,
+                      _session.danmakuEnabled ? tr('弹幕 开') : tr('弹幕 关'),
+                      _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
+                      () => unawaited(_change(_session.toggleDanmaku)),
+                      color: _session.danmakuEnabled ? colors.primary : null,
+                    ),
+                  if (room >= 115)
+                    CompositedTransformTarget(
+                      link: _links[_Menu.speed]!,
+                      child: _pill(
+                        _speed,
+                        '${_session.speed}x',
+                        tr('倍速'),
+                        () => _openMenu(_Menu.speed),
+                      ),
+                    ),
+                  if (room >= 230)
+                    CompositedTransformTarget(
+                      link: _links[_Menu.quality]!,
+                      child: _pill(
+                        _quality,
+                        _session.qualityLabel,
+                        tr('清晰度'),
+                        () => _openMenu(_Menu.quality),
+                      ),
+                    ),
+                  if (!_session.audio && room >= 340)
+                    CompositedTransformTarget(
+                      link: _links[_Menu.fit]!,
+                      child: _pill(
+                        _fit,
+                        tr('比例 {0}', [_session.videoFit.label]),
+                        tr('画面比例'),
+                        () => _openMenu(_Menu.fit),
+                      ),
+                    ),
+                  _round(
+                    _episodePicker,
+                    Icons.view_module_outlined,
+                    tr('选集'),
+                    () => unawaited(_openEpisodes(context)),
+                  ),
+                  _round(
+                    _playbackTools,
+                    Icons.settings_outlined,
+                    tr('播放设置'),
+                    () => unawaited(_openTools(context)),
+                  ),
+                ],
+              );
+            },
           ),
         ),
         if (menu != null)
@@ -867,8 +1035,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         if (!focusable) return bar;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapUp: (details) =>
-              _commitPointerSeek(_seekFraction(details.localPosition.dx, width)),
+          onTapUp: (details) => _commitPointerSeek(
+            _seekFraction(details.localPosition.dx, width),
+          ),
           onHorizontalDragStart: (details) =>
               _previewSeekAt(details.localPosition.dx, width),
           onHorizontalDragUpdate: (details) =>
@@ -1160,6 +1329,90 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       ),
     ),
   );
+}
+
+class _TelevisionEpisodes extends StatefulWidget {
+  const _TelevisionEpisodes({required this.episodes, required this.current});
+
+  final List<Episode> episodes;
+  final int current;
+
+  @override
+  State<_TelevisionEpisodes> createState() => _TelevisionEpisodesState();
+}
+
+class _TelevisionEpisodesState extends State<_TelevisionEpisodes> {
+  static const _groupSize = 20;
+  late int _group = widget.current ~/ _groupSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = _group * _groupSize;
+    final last = (first + _groupSize).clamp(first, widget.episodes.length);
+    final initial = widget.current >= first && widget.current < last
+        ? widget.current
+        : first;
+    return AlertDialog(
+      title: Text(tr('选集')),
+      content: SizedBox(
+        width: 620,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.episodes.length > _groupSize)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    tooltip: tr('上一组选集'),
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    onPressed: first == 0
+                        ? null
+                        : () => setState(() => _group--),
+                  ),
+                  Text('${first + 1}–$last'),
+                  IconButton(
+                    tooltip: tr('下一组选集'),
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    onPressed: last == widget.episodes.length
+                        ? null
+                        : () => setState(() => _group++),
+                  ),
+                ],
+              ),
+            Flexible(
+              child: GridView.count(
+                key: ValueKey(_group),
+                shrinkWrap: true,
+                crossAxisCount: 4,
+                mainAxisExtent: 46,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 6,
+                children: [
+                  for (var index = first; index < last; index++)
+                    OutlinedButton(
+                      autofocus: index == initial,
+                      onPressed: () => Navigator.pop(context, index),
+                      child: Text(
+                        widget.episodes[index].label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('关闭')),
+        ),
+      ],
+    );
+  }
 }
 
 class _Shade extends StatelessWidget {

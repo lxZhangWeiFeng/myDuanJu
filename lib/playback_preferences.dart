@@ -15,6 +15,89 @@ const danmakuColors = [
   0xFF8CF08C,
 ];
 
+class SkipRule {
+  const SkipRule({this.introSeconds = 0, this.outroSeconds = 0});
+
+  final int introSeconds;
+  final int outroSeconds;
+  bool get isEmpty => introSeconds == 0 && outroSeconds == 0;
+
+  Map<String, Object> toJson() => {
+    'introSeconds': introSeconds,
+    'outroSeconds': outroSeconds,
+  };
+
+  factory SkipRule.fromJson(Map value) => SkipRule(
+    introSeconds: _boundedInt(value['introSeconds'], 0, 86400),
+    outroSeconds: _boundedInt(value['outroSeconds'], 0, 86400),
+  );
+}
+
+int _boundedInt(Object? value, int min, int max) =>
+    value is int ? value.clamp(min, max) : 0;
+
+Map<String, SkipRule> _skipRules(Object? value) {
+  if (value is! Map) return const {};
+  return Map.unmodifiable({
+    for (final entry in value.entries)
+      if (entry.key is String && entry.value is Map)
+        entry.key as String: SkipRule.fromJson(entry.value as Map),
+  });
+}
+
+enum VideoEnhancement { off, sharpen, fast, standard }
+
+enum PlaybackLoop { sequential, episode, ab }
+
+class VideoAdjustments {
+  const VideoAdjustments({
+    this.rotation = 0,
+    this.mirror = false,
+    this.brightness = 0,
+    this.contrast = 0,
+    this.saturation = 0,
+  });
+
+  final int rotation;
+  final bool mirror;
+  final int brightness;
+  final int contrast;
+  final int saturation;
+
+  VideoAdjustments copyWith({
+    int? rotation,
+    bool? mirror,
+    int? brightness,
+    int? contrast,
+    int? saturation,
+  }) => VideoAdjustments(
+    rotation: rotation ?? this.rotation,
+    mirror: mirror ?? this.mirror,
+    brightness: brightness ?? this.brightness,
+    contrast: contrast ?? this.contrast,
+    saturation: saturation ?? this.saturation,
+  );
+
+  Map<String, Object> toJson() => {
+    'rotation': rotation,
+    'mirror': mirror,
+    'brightness': brightness,
+    'contrast': contrast,
+    'saturation': saturation,
+  };
+
+  factory VideoAdjustments.fromJson(Object? value) {
+    if (value is! Map) return const VideoAdjustments();
+    return VideoAdjustments(
+      rotation: _boundedInt(value['rotation'], 0, 270) ~/ 90 * 90,
+      mirror: value['mirror'] == true,
+      brightness: _boundedInt(value['brightness'], -100, 100),
+      contrast: _boundedInt(value['contrast'], -100, 100),
+      saturation: _boundedInt(value['saturation'], -100, 100),
+    );
+  }
+}
+
 enum AndroidPlayerEngine { exoplayer, mpv }
 
 enum TelevisionDecoder { optimized, hardware, software, hardwareDirect }
@@ -131,6 +214,12 @@ class PlaybackPreferences {
     this.keepPlayingOnExit = false,
     this.videoFit = VideoFit.auto,
     this.desktopBindings = const DesktopPlayerBindings(),
+    this.autoSkip = false,
+    this.skipRules = const {},
+    this.videoEnhancement = VideoEnhancement.off,
+    this.videoAdjustments = const VideoAdjustments(),
+    this.volumeBoost = false,
+    this.loop = PlaybackLoop.sequential,
   });
 
   final double speed;
@@ -170,6 +259,12 @@ class PlaybackPreferences {
   final bool keepPlayingOnExit;
   final VideoFit videoFit;
   final DesktopPlayerBindings desktopBindings;
+  final bool autoSkip;
+  final Map<String, SkipRule> skipRules;
+  final VideoEnhancement videoEnhancement;
+  final VideoAdjustments videoAdjustments;
+  final bool volumeBoost;
+  final PlaybackLoop loop;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -208,6 +303,12 @@ class PlaybackPreferences {
     bool? keepPlayingOnExit,
     VideoFit? videoFit,
     DesktopPlayerBindings? desktopBindings,
+    bool? autoSkip,
+    Map<String, SkipRule>? skipRules,
+    VideoEnhancement? videoEnhancement,
+    VideoAdjustments? videoAdjustments,
+    bool? volumeBoost,
+    PlaybackLoop? loop,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -243,6 +344,12 @@ class PlaybackPreferences {
     keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
     videoFit: videoFit ?? this.videoFit,
     desktopBindings: desktopBindings ?? this.desktopBindings,
+    autoSkip: autoSkip ?? this.autoSkip,
+    skipRules: skipRules ?? this.skipRules,
+    videoEnhancement: videoEnhancement ?? this.videoEnhancement,
+    videoAdjustments: videoAdjustments ?? this.videoAdjustments,
+    volumeBoost: volumeBoost ?? this.volumeBoost,
+    loop: loop ?? this.loop,
   );
 
   Map<String, dynamic> toJson() => {
@@ -281,6 +388,13 @@ class PlaybackPreferences {
     if (keepPlayingOnExit) 'keepPlayingOnExit': keepPlayingOnExit,
     'videoFit': videoFit.name,
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
+    if (autoSkip) 'autoSkip': true,
+    if (skipRules.isNotEmpty)
+      'skipRules': skipRules.map((key, rule) => MapEntry(key, rule.toJson())),
+    'videoEnhancement': videoEnhancement.name,
+    'videoAdjustments': videoAdjustments.toJson(),
+    if (volumeBoost) 'volumeBoost': true,
+    'loop': loop.name,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -352,6 +466,16 @@ class PlaybackPreferences {
       keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
+      autoSkip: value['autoSkip'] == true,
+      skipRules: _skipRules(value['skipRules']),
+      videoEnhancement:
+          VideoEnhancement.values.asNameMap()[value['videoEnhancement']] ??
+          VideoEnhancement.off,
+      videoAdjustments: VideoAdjustments.fromJson(value['videoAdjustments']),
+      volumeBoost: value['volumeBoost'] == true,
+      loop:
+          PlaybackLoop.values.asNameMap()[value['loop']] ??
+          PlaybackLoop.sequential,
     );
   }
 }
