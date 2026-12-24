@@ -385,22 +385,14 @@ class _EpisodeTile extends StatelessWidget {
     const radius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
     final vip = DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Color.lerp(design.vipGold, Colors.white, .4)!,
-            design.vipGold,
-          ],
-        ),
-        borderRadius: BorderRadius.circular(4),
+        color: design.vipGold,
+        borderRadius: BorderRadius.circular(CineRadius.radiusXS),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         child: Text(
           'VIP',
-          style: design.micro.copyWith(
-            fontSize: 9,
-            color: const Color(0xFF21140A),
-          ),
+          style: design.micro.copyWith(fontSize: 9, color: design.onVipGold),
           maxLines: 1,
         ),
       ),

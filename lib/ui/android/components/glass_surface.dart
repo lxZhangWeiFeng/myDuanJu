@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../app_scope.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
 
@@ -37,17 +38,15 @@ class GlassSurface extends StatelessWidget {
   final bool playerStyle;
   final double strength;
 
-  GlassTier _effectiveTier(
-    BuildContext context,
-    AndroidDesignExtension design,
-  ) {
+  GlassTier _effectiveTier(BuildContext context, AppDesignExtension design) {
     if (playerStyle) {
       return design.glassTier == GlassTier.accessibleSolid ||
               MediaQuery.highContrastOf(context)
           ? GlassTier.accessibleSolid
           : GlassTier.tintedGlass;
     }
-    if (!isAndroidUi(context) || MediaQuery.highContrastOf(context)) {
+    if ((AppScope.maybeOf(context)?.television ?? false) ||
+        MediaQuery.highContrastOf(context)) {
       return GlassTier.accessibleSolid;
     }
     if (tierOverride case final tier?
@@ -59,7 +58,7 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final tier = _effectiveTier(context, design);
     if (playerStyle) return _surface(context, design, tier);
     return _RouteFrost(
@@ -75,7 +74,7 @@ class GlassSurface extends StatelessWidget {
 
   Widget _background(
     BuildContext context,
-    AndroidDesignExtension design,
+    AppDesignExtension design,
     GlassTier tier,
   ) {
     final solid = tier == GlassTier.accessibleSolid;
@@ -90,10 +89,11 @@ class GlassSurface extends StatelessWidget {
             GlassTier.tintedGlass => design.glassFillStrong,
             GlassTier.accessibleSolid => design.surfaceCard,
           };
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final sheen = Color.alphaBlend(
       Color(
-        playerStyle
-            ? 0x09FFFFFF
+        dark || playerStyle
+            ? 0x08FFFFFF
             : frosted
             ? 0x0CFFFFFF
             : 0x2BFFFFFF,
@@ -114,7 +114,6 @@ class GlassSurface extends StatelessWidget {
       ),
     );
     if (frosted) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
       background = CustomPaint(
         foregroundPainter: _FrostGrain((dark ? .042 : .032) * strength),
         child: DecoratedBox(
@@ -135,7 +134,7 @@ class GlassSurface extends StatelessWidget {
       );
     }
     final sigma =
-        (frosted ? math.max(blurSigma ?? 28.0, 26.0) : blurSigma ?? 15.0) *
+        (frosted ? math.max(blurSigma ?? 20.0, 16.0) : blurSigma ?? 15.0) *
         strength;
     if (!playerStyle && tier == GlassTier.fullFrost && sigma >= 0.5) {
       final filter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
@@ -153,7 +152,7 @@ class GlassSurface extends StatelessWidget {
 
   Widget _surface(
     BuildContext context,
-    AndroidDesignExtension design,
+    AppDesignExtension design,
     GlassTier tier,
   ) {
     final visible = strength > .01;
@@ -401,7 +400,9 @@ Future<T?> showGlassBottomSheet<T>({
         child: GlassSurface(
           borderRadius: _sheetRadius,
           playerStyle: playerStyle,
-          tierOverride: tierOverride,
+          tierOverride: tierOverride == GlassTier.accessibleSolid
+              ? tierOverride
+              : GlassTier.tintedGlass,
           child: SafeArea(
             top: false,
             child: Column(
@@ -439,20 +440,18 @@ class _GlassSheetHandle extends StatelessWidget {
           excludeFromSemantics: true,
           behavior: HitTestBehavior.opaque,
           onTap: close,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 8),
-            child: SizedBox(
-              width: 80,
-              child: Center(
-                child: Container(
-                  width: 34,
-                  height: 3.5,
-                  decoration: BoxDecoration(
-                    color: AndroidDesign.of(
-                      context,
-                    ).textSecondary.withValues(alpha: .36),
-                    borderRadius: BorderRadius.circular(CineRadius.radiusPill),
-                  ),
+          child: SizedBox(
+            width: 80,
+            height: kMinInteractiveDimension,
+            child: Center(
+              child: Container(
+                width: 34,
+                height: 3.5,
+                decoration: BoxDecoration(
+                  color: AppDesign.of(
+                    context,
+                  ).textSecondary.withValues(alpha: .36),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusPill),
                 ),
               ),
             ),
@@ -499,7 +498,9 @@ class GlassDialog extends StatelessWidget {
       child: GlassSurface(
         borderRadius: _dialogRadius,
         padding: padding,
-        tierOverride: tierOverride,
+        tierOverride: tierOverride == GlassTier.accessibleSolid
+            ? tierOverride
+            : GlassTier.tintedGlass,
         playerStyle: playerStyle,
         child: child,
       ),

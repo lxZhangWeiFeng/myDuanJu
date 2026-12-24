@@ -25,8 +25,10 @@ class BarButton extends StatelessWidget {
         onPressed: onPressed,
         icon: Icon(icon, size: television ? 20 : 22),
         style: IconButton.styleFrom(
-          fixedSize: television ? const Size.square(40) : null,
-          minimumSize: television ? const Size.square(40) : null,
+          fixedSize: television
+              ? const Size.square(kMinInteractiveDimension)
+              : null,
+          minimumSize: const Size.square(kMinInteractiveDimension),
           backgroundColor: television ? colors.surfaceContainerHigh : null,
           foregroundColor: television
               ? colors.onSurface

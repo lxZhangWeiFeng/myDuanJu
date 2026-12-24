@@ -38,8 +38,8 @@ class CinePressable extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.expand = false,
-    this.minWidth = 44,
-    this.minHeight = 44,
+    this.minWidth = kMinInteractiveDimension,
+    this.minHeight = kMinInteractiveDimension,
     this.borderRadius = const BorderRadius.all(
       Radius.circular(CineRadius.radiusSM),
     ),

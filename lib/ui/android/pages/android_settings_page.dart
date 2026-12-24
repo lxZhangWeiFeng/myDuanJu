@@ -142,6 +142,7 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
             ? tr('系统取色')
             : store.themeColor.label,
         tr('玻璃效果：{0}', [glassEffectLabel(store)]),
+        if (store.largeTextMode) tr('关怀大字模式'),
       ].join(' · '),
       SettingsGroup.playback => [
         playback.androidEngine == AndroidPlayerEngine.mpv ? 'mpv' : 'ExoPlayer',

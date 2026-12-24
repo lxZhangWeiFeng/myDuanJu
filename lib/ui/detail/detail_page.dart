@@ -569,7 +569,9 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => BackdropGroup(child: _buildPage());
+
+  Widget _buildPage() => ListenableBuilder(
     listenable: _details!,
     builder: (context, _) {
       final details = _details!;

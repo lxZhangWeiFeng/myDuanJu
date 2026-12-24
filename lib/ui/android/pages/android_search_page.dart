@@ -161,8 +161,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
     final inset = cinePageInset(context);
     final bottom = AndroidShellMetrics.bottomClearanceOf(context);
     final toolbar = math.max(
-      48.0,
-      MediaQuery.textScalerOf(context).scale(13.5) * 1.5 + 26,
+      kMinInteractiveDimension,
+      MediaQuery.textScalerOf(context).scale(design.cardTitle.fontSize!) *
+              1.35 +
+          26,
     );
     final top = MediaQuery.paddingOf(context).top + toolbar;
     final title = widget.available

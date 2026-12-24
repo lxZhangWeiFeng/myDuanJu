@@ -534,7 +534,10 @@ class _SearchPageState extends State<SearchPage> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BackdropGroup(child: Builder(builder: _buildPage));
+
+  Widget _buildPage(BuildContext context) {
     if (isAndroidUi(context)) return _androidPage();
     final field = _targets.isEmpty
         ? Text(tr('搜索'))

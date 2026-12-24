@@ -93,7 +93,7 @@ class _AndroidDockedBarState extends State<AndroidDockedBar> {
                     _verticalTravel += details.delta.dy,
                 onVerticalDragEnd: _verticalDragEnd,
                 child: SizedBox(
-                  height: CineDockSizes.playerHeight,
+                  height: CineDockSizes.playerHeightOf(context),
                   width: double.infinity,
                   child: GlassSurface(
                     borderRadius: _radius,

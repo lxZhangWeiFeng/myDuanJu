@@ -26,21 +26,32 @@ class AndroidPlayerProgress extends StatelessWidget {
       color: Colors.white.withValues(alpha: .92),
       shadows: playerOverlayShadows,
     );
-    return SizedBox(
-      height: 32,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
       child: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.35,
+        maxScaleFactor: 2.0,
         child: Row(
           textDirection: TextDirection.ltr,
           spacing: 4,
           children: [
-            Text(elapsed, style: timeStyle),
+            Flexible(
+              child: Text(
+                elapsed,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: timeStyle,
+              ),
+            ),
             Expanded(
+              flex: 3,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: dragging ? 1 : 0),
                 duration: Motion.of(context, Motion.short),
                 curve: Motion.standard,
-                child: ContainedSlider(slider: slider),
+                child: SizedBox(
+                  height: kMinInteractiveDimension,
+                  child: ContainedSlider(slider: slider),
+                ),
                 builder: (context, amount, child) => SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     trackHeight: 2.5 + 1.5 * amount,
@@ -65,7 +76,14 @@ class AndroidPlayerProgress extends StatelessWidget {
                 ),
               ),
             ),
-            Text(total, style: timeStyle.copyWith(color: playerMuted)),
+            Flexible(
+              child: Text(
+                total,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: timeStyle.copyWith(color: playerMuted),
+              ),
+            ),
           ],
         ),
       ),

@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -21,6 +19,7 @@ import '../webdav_sync.dart';
 import 'android/pages/android_entry.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
+import 'desktop_shortcut_guide.dart';
 import 'device_registration.dart';
 import 'player/player_input.dart';
 import 'shell/app_shell.dart';
@@ -65,13 +64,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool, GlassTier?, GlassTier?, GlassStyle)? _themeKey;
+  (Color, bool, bool, GlassTier, GlassTier, GlassStyle)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
   final _backgroundPlayback = BackgroundPlaybackController();
   String? _syncedLanguage;
   (String, int)? _syncedIncognito;
+  bool _shortcutGuideOpen = false;
 
   @override
   void initState() {
@@ -80,6 +80,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     FocusManager.instance
       ..addEarlyKeyEventHandler(_blockKeyboardFocus)
       ..addEarlyKeyEventHandler(_leaveTextField)
+      ..addEarlyKeyEventHandler(_showShortcutGuide)
       ..addEarlyKeyEventHandler(_scrollPage)
       ..addLateKeyEventHandler(_escape);
     if (widget.store case final store?) {
@@ -106,6 +107,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
       ..removeEarlyKeyEventHandler(_leaveTextField)
+      ..removeEarlyKeyEventHandler(_showShortcutGuide)
       ..removeEarlyKeyEventHandler(_scrollPage)
       ..removeLateKeyEventHandler(_escape);
     WidgetsBinding.instance.removeObserver(this);
@@ -166,6 +168,35 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     return direction != null && focus.focusInDirection(direction)
         ? KeyEventResult.handled
         : KeyEventResult.ignored;
+  }
+
+  KeyEventResult _showShortcutGuide(KeyEvent event) {
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    final navigator = _navigator.currentState;
+    final store = widget.store;
+    if (!desktopPlatform ||
+        _television ||
+        _shortcutGuideOpen ||
+        event is! KeyDownEvent ||
+        (key != LogicalKeyboardKey.slash &&
+            key != LogicalKeyboardKey.question) ||
+        !keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        focusedTextField() != null ||
+        navigator == null ||
+        store == null) {
+      return KeyEventResult.ignored;
+    }
+    _shortcutGuideOpen = true;
+    unawaited(
+      showDesktopShortcutGuide(navigator.context, store).whenComplete(() {
+        _shortcutGuideOpen = false;
+      }),
+    );
+    return KeyEventResult.handled;
   }
 
   KeyEventResult _scrollPage(KeyEvent event) {
@@ -388,21 +419,17 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    final androidDesign =
-        defaultTargetPlatform == TargetPlatform.android && !television;
-    final highContrast =
-        androidDesign && (MediaQuery.maybeHighContrastOf(context) ?? false);
-    final glassMode = androidDesign ? store?.glassEffectMode ?? 'auto' : 'auto';
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final glassMode = store?.glassEffectMode ?? 'auto';
     final glassStyle = resolveGlassStyle(glassMode);
-    GlassTier? glassTierFor({required bool pureBlack}) => androidDesign
-        ? resolveGlassTier(
-            highContrast: highContrast,
-            glassEffectMode: glassMode,
-            compatibleRendering: widget.compatibleRendering,
-            lowPower: widget.lowPower,
-            pureBlack: pureBlack,
-          )
-        : null;
+    GlassTier glassTierFor({required bool pureBlack}) => resolveGlassTier(
+      television: television,
+      highContrast: highContrast,
+      glassEffectMode: glassMode,
+      compatibleRendering: widget.compatibleRendering,
+      lowPower: widget.lowPower,
+      pureBlack: pureBlack,
+    );
     final lightGlassTier = glassTierFor(pureBlack: false);
     final darkGlassTier = glassTierFor(pureBlack: pureBlack);
     final themeKey = (
@@ -420,18 +447,16 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           seed,
           Brightness.light,
           television: television,
-          androidDesign: androidDesign,
           glassStyle: glassStyle,
-          glassTier: lightGlassTier ?? GlassTier.tintedGlass,
+          glassTier: lightGlassTier,
         ),
         AppTheme.build(
           seed,
           Brightness.dark,
           television: television,
           pureBlack: pureBlack,
-          androidDesign: androidDesign,
           glassStyle: glassStyle,
-          glassTier: darkGlassTier ?? GlassTier.tintedGlass,
+          glassTier: darkGlassTier,
         ),
       );
     }
@@ -497,7 +522,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                           policy: ReadingOrderTraversalPolicy(
                             requestFocusCallback: revealFocus,
                           ),
-                          child: child!,
+                          child: store?.largeTextMode == true
+                              ? MediaQuery.withClampedTextScaling(
+                                  minScaleFactor: 1.2,
+                                  maxScaleFactor: 2.0,
+                                  child: child!,
+                                )
+                              : child!,
                         ),
                       ),
                     );
@@ -508,9 +539,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      themeAnimationDuration: androidDesign
-          ? Motion.of(context, Motion.long)
-          : Motion.long,
+      themeAnimationDuration: Motion.of(context, Motion.long),
       themeAnimationCurve: Motion.standard,
       home: switch (store) {
         null => _BootScreen(

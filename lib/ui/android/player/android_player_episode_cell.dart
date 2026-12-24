@@ -60,12 +60,12 @@ class AndroidPlayerEpisodeCell extends StatelessWidget {
                 bottomLeft: Radius.circular(CineRadius.radiusXS),
               ),
       ),
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
         child: Text(
           'VIP',
           style: TextStyle(
-            color: Colors.black,
+            color: design.onVipGold,
             fontSize: 9,
             fontWeight: FontWeight.w800,
           ),

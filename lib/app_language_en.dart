@@ -1226,6 +1226,11 @@ const englishTexts = <String, String>{
   '复制全部': 'Copy all',
   '暂无日记记录': 'No log entries yet',
   '未绑定': 'Unbound',
+  '快捷键速查': 'Keyboard shortcut guide',
+  '播放器快捷键': 'Player shortcuts',
+  '应用快捷键': 'App shortcuts',
+  '点击播放器的宽屏按钮': 'Use the Wide mode button in the player',
+  '翻页': 'Scroll by page',
   '恢复播放器默认操作': 'Restore default player controls',
   '全屏仅支持按键或鼠标侧键，请重新录入':
       'Fullscreen only supports keys or mouse side buttons. Record again',
@@ -1757,6 +1762,9 @@ const englishTexts = <String, String>{
   '液态玻璃': 'Liquid glass',
   '毛玻璃': 'Frosted glass',
   '液态玻璃已启用': 'Liquid glass is active',
+  '毛玻璃已启用': 'Frosted glass is active',
+  '关怀大字模式': 'Large text mode',
+  '放大界面文字，最高可达两倍': 'Enlarge interface text up to twice its normal size',
   '兼容渲染：保留磨砂纹理，不模糊背景':
       'Compatibility rendering: fine grain without background blur',
   '兼容渲染：已降级为无模糊玻璃': 'Compatibility rendering: glass without blur',

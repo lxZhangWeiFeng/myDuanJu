@@ -72,7 +72,10 @@ String glassEffectSummary(BuildContext context, LocalStore store) {
     glassEffectMode: mode,
   );
   final state = switch (tier) {
-    GlassTier.fullFrost when mode == 'auto' => tr('液态玻璃已启用'),
+    GlassTier.fullFrost when mode == 'auto' =>
+      resolveGlassStyle(mode) == GlassStyle.liquid
+          ? tr('液态玻璃已启用')
+          : tr('毛玻璃已启用'),
     GlassTier.fullFrost => _glassEffectDescriptions[mode]!,
     GlassTier.tintedGlass when scope.compatibleRendering && mode == 'frosted' =>
       tr('兼容渲染：保留磨砂纹理，不模糊背景'),
@@ -166,7 +169,15 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
-            if (android) ...[
+            const Divider(indent: 16, endIndent: 16),
+            SwitchTile(
+              title: tr('关怀大字模式'),
+              subtitle: tr('放大界面文字，最高可达两倍'),
+              value: store.largeTextMode,
+              onChanged: (value) =>
+                  saveSetting(context, () => store.setLargeTextMode(value)),
+            ),
+            if (!AppScope.of(context).television) ...[
               const Divider(height: 1, indent: 12, endIndent: 12),
               SettingsTile(
                 title: tr('玻璃效果'),

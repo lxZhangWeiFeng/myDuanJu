@@ -51,7 +51,6 @@ abstract final class AppTheme {
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
-    bool androidDesign = false,
     GlassTier glassTier = GlassTier.tintedGlass,
     GlassStyle glassStyle = GlassStyle.liquid,
   }) {
@@ -66,8 +65,8 @@ abstract final class AppTheme {
     if (white && brightness == Brightness.light) {
       seeded = seeded.copyWith(surface: Colors.white);
     }
-    final design = androidDesign && !television
-        ? AndroidDesignExtension.forBrightness(
+    final design = !television
+        ? AppDesignExtension.forBrightness(
             brightness,
             pureBlack: pureBlack,
             glassTier: glassTier,
@@ -161,7 +160,7 @@ abstract final class AppTheme {
     return design == null ? titled : _cineGlass(titled, design);
   }
 
-  static ThemeData _cineGlass(ThemeData theme, AndroidDesignExtension design) {
+  static ThemeData _cineGlass(ThemeData theme, AppDesignExtension design) {
     final colors = theme.colorScheme;
     const sheetShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
@@ -174,7 +173,7 @@ abstract final class AppTheme {
     const buttonStyle = ButtonStyle(
       shape: WidgetStatePropertyAll(
         RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(11)),
+          borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusSM)),
         ),
       ),
     );
@@ -187,6 +186,18 @@ abstract final class AppTheme {
     });
     return theme.copyWith(
       extensions: [design],
+      textTheme: theme.textTheme.copyWith(
+        headlineSmall: theme.textTheme.headlineSmall?.merge(
+          design.displayTitle,
+        ),
+        titleLarge: theme.textTheme.titleLarge?.merge(design.pageTitle),
+        titleMedium: theme.textTheme.titleMedium?.merge(design.sectionTitle),
+        titleSmall: theme.textTheme.titleSmall?.merge(design.cardTitle),
+        bodyMedium: theme.textTheme.bodyMedium?.merge(design.body),
+        bodySmall: theme.textTheme.bodySmall?.merge(design.meta),
+        labelSmall: theme.textTheme.labelSmall?.merge(design.micro),
+      ),
+      appBarTheme: theme.appBarTheme.copyWith(titleTextStyle: design.pageTitle),
       filledButtonTheme: const FilledButtonThemeData(style: buttonStyle),
       elevatedButtonTheme: const ElevatedButtonThemeData(style: buttonStyle),
       outlinedButtonTheme: const OutlinedButtonThemeData(style: buttonStyle),

@@ -146,8 +146,8 @@ class CineBadge extends StatelessWidget {
         colors.primaryContainer,
         colors.onPrimaryContainer,
       ),
-      CineBadgeTone.vip => (design.vipGold, ink),
-      CineBadgeTone.update => (design.updateGreen, const Color(0xFF071B12)),
+      CineBadgeTone.vip => (design.vipGold, design.onVipGold),
+      CineBadgeTone.update => (design.updateGreen, design.onUpdateGreen),
       CineBadgeTone.rankGold => (design.rankGold, ink),
       CineBadgeTone.rankSilver => (design.rankSilver, ink),
       CineBadgeTone.rankBronze => (design.rankBronze, ink),
@@ -157,7 +157,7 @@ class CineBadge extends StatelessWidget {
       ),
     };
     final metallic = switch (tone) {
-      CineBadgeTone.vip ||
+      CineBadgeTone.vip => design.onVipGold == Colors.black,
       CineBadgeTone.rankGold ||
       CineBadgeTone.rankSilver ||
       CineBadgeTone.rankBronze => true,

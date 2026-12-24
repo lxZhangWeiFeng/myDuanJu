@@ -352,8 +352,10 @@ void main() {
       await expectOnly(() => store.saveWatch(watching(second)), 'history');
       await expectOnly(() => store.setSideBarExpanded(false), 'layout');
       expect(counts['appearance'], 0);
+      await expectOnly(() => store.setLargeTextMode(true), 'appearance');
+      expect(store.largeTextMode, isTrue);
       expect(counts['session'], 0);
-      expect(parentNotifications, 4);
+      expect(parentNotifications, 5);
     });
 
     test(
@@ -649,7 +651,44 @@ void main() {
     });
   });
 
+  test('large text mode persists across reopen', () async {
+    final files = temporaryFiles();
+    final store = await openStore(const {}, null, files);
+    expect(store.largeTextMode, isFalse);
+
+    await store.setLargeTextMode(true);
+    final reopened = await openStore(const {}, null, files);
+    expect(reopened.largeTextMode, isTrue);
+
+    await reopened.setLargeTextMode(false);
+    expect((await openStore(const {}, null, files)).largeTextMode, isFalse);
+  });
+
   group('backup', () {
+    test(
+      'large text mode round-trips and defaults off in older backups',
+      () async {
+        final store = await _open();
+        await store.setLargeTextMode(true);
+        final backup = await store.exportBackup();
+        expect((jsonDecode(backup) as Map)['largeTextMode'], isTrue);
+
+        await store.setLargeTextMode(false);
+        await store.importBackup(backup);
+        expect(store.largeTextMode, isTrue);
+
+        final legacy = jsonDecode(backup) as Map<String, dynamic>;
+        legacy.remove('largeTextMode');
+        await store.importBackup(jsonEncode(legacy));
+        expect(store.largeTextMode, isFalse);
+
+        legacy['largeTextMode'] = 'true';
+        await expectLater(
+          store.importBackup(jsonEncode(legacy)),
+          throwsFormatException,
+        );
+      },
+    );
     test('a round trip restores records and settings', () async {
       final store = await _open({'plugin_secret': 'stays-local'});
       await store.toggleFavorite(first);

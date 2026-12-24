@@ -48,7 +48,7 @@ class DockedPlaybackBar extends StatelessWidget {
     if (AppScope.formFactorOf(context) == FormFactor.television) {
       return const SizedBox.shrink();
     }
-    final android = isAndroidUi(context);
+    final android = isAndroidUi(context) || inAndroidShell;
     if (android &&
         !inAndroidShell &&
         AndroidShellMetrics.maybeOf(context) != null) {
@@ -154,8 +154,8 @@ class _BarContent extends StatelessWidget {
     final drama = session.detail.drama;
     final safeBottom = bottomInset ? MediaQuery.paddingOf(context).bottom : 0.0;
     final compactButton = IconButton.styleFrom(
-      fixedSize: const Size.square(40),
-      minimumSize: const Size.square(40),
+      fixedSize: const Size.square(kMinInteractiveDimension),
+      minimumSize: const Size.square(kMinInteractiveDimension),
       tapTargetSize: MaterialTapTargetSize.padded,
       padding: EdgeInsets.zero,
     );
@@ -213,7 +213,9 @@ class _BarContent extends StatelessWidget {
                   InkWell(
                     onTap: onRestore,
                     child: SizedBox(
-                      height: 60,
+                      height:
+                          (MediaQuery.textScalerOf(context).scale(14) * 3 + 12)
+                              .clamp(60.0, double.infinity),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
                         child: Row(
@@ -230,7 +232,7 @@ class _BarContent extends StatelessWidget {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 spacing: 2,
                                 children: [

@@ -68,6 +68,7 @@ const _backupFlagDefaults = {
   'historyTab': true,
   'exploreBanner': true,
   'pureBlack': false,
+  'largeTextMode': false,
   'translateContent': false,
   'blurCoversButton': true,
   'blurAllCovers': true,
@@ -981,6 +982,7 @@ class LocalStore extends ChangeNotifier {
       _phoneListLayouts[_settings['phoneListLayout']] ??
       PhoneListLayout.threeColumns;
   bool get pureBlack => _backupFlag('pureBlack');
+  bool get largeTextMode => _backupFlag('largeTextMode');
   String get glassEffectMode {
     if (preferences.get('glassEffectMode') is! String) return 'auto';
     final mode = preferences.getString('glassEffectMode');
@@ -1312,6 +1314,8 @@ class LocalStore extends ChangeNotifier {
       _setting('phoneListLayout', value.name, channels: {_StoreChannel.layout});
   Future<void> setPureBlack(bool value) =>
       _setting('pureBlack', value, channels: {_StoreChannel.appearance});
+  Future<void> setLargeTextMode(bool value) =>
+      _setting('largeTextMode', value, channels: {_StoreChannel.appearance});
   Future<void> setGlassEffectMode(String mode) =>
       _glassEffectModes.contains(mode)
       ? _queue(() async {
@@ -2276,7 +2280,7 @@ class LocalStore extends ChangeNotifier {
   }
 
   Future<void> _installBackup(Map<String, dynamic> data) async {
-    final settings = {..._settings};
+    final settings = {..._settings, 'largeTextMode': false};
     if (data['moduleRepositories'] case final List repositories) {
       settings.remove(_pendingRepositories);
       settings.remove('moduleRepositories');

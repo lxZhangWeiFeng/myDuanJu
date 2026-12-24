@@ -8,12 +8,14 @@ class AndroidShellMetrics extends InheritedWidget {
     required this.bottomClearance,
     required this.hasNavDock,
     required this.hasDockedBar,
+    required this.hasRail,
     required super.child,
   });
 
   final double bottomClearance;
   final bool hasNavDock;
   final bool hasDockedBar;
+  final bool hasRail;
 
   static AndroidShellMetrics? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AndroidShellMetrics>();
@@ -26,5 +28,6 @@ class AndroidShellMetrics extends InheritedWidget {
   bool updateShouldNotify(AndroidShellMetrics oldWidget) =>
       bottomClearance != oldWidget.bottomClearance ||
       hasNavDock != oldWidget.hasNavDock ||
-      hasDockedBar != oldWidget.hasDockedBar;
+      hasDockedBar != oldWidget.hasDockedBar ||
+      hasRail != oldWidget.hasRail;
 }

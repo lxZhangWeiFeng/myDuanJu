@@ -48,7 +48,6 @@ ThemeData androidPlayerTheme(BuildContext context) {
     seed,
     Brightness.dark,
     television: false,
-    androidDesign: true,
     glassTier: tier,
     glassStyle: design.glassStyle,
   );
@@ -112,7 +111,7 @@ class AndroidPlayerTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
-    maxScaleFactor: 1.35,
+    maxScaleFactor: 2.0,
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,7 +138,7 @@ class AndroidPlayerTitle extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             color: playerMuted,
-            fontSize: 11.5,
+            fontSize: 12,
             height: 1.12,
             shadows: playerOverlayShadows,
           ),
@@ -189,9 +188,9 @@ class AndroidPlayerAction extends StatelessWidget {
     this.haptic = CineHaptic.light,
     this.focusNode,
   }) : assert(icon != null || text != null),
-       assert(size >= defaultHitSize && size <= 48);
+       assert(size >= defaultHitSize);
 
-  static const defaultHitSize = 44.0;
+  static const defaultHitSize = kMinInteractiveDimension;
   static const compactFaceSize = 34.0;
 
   final String label;
@@ -312,8 +311,8 @@ class AndroidPlayerAction extends StatelessWidget {
       focusNode: focusNode,
       haptic: haptic,
       borderRadius: radius,
-      child: compactFace || caption != null
-          ? MediaQuery.withClampedTextScaling(maxScaleFactor: 1.35, child: face)
+      child: text != null || caption != null
+          ? MediaQuery.withClampedTextScaling(maxScaleFactor: 2.0, child: face)
           : face,
     );
     return text == null || text != label

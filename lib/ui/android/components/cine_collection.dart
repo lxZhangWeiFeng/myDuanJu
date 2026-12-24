@@ -102,7 +102,10 @@ class _CinePageFrameState extends State<CinePageFrame> {
     final design = AndroidDesign.of(context);
     final scale = MediaQuery.textScalerOf(context);
     final inset = cinePageInset(context);
-    final toolbar = math.max(48.0, scale.scale(18.5) * 1.22 + 12);
+    final toolbar = math.max(
+      kMinInteractiveDimension,
+      scale.scale(design.pageTitle.fontSize!) * 1.25 + 12,
+    );
     final ribbon = widget.ribbon;
     final ribbonHeight = ribbon == null
         ? 0.0
@@ -110,7 +113,10 @@ class _CinePageFrameState extends State<CinePageFrame> {
     final search = widget.search;
     final searchHeight = !_searching || search == null
         ? 0.0
-        : math.max(48.0, scale.scale(13.5) * 1.5 + 26);
+        : math.max(
+            kMinInteractiveDimension + 6,
+            scale.scale(design.cardTitle.fontSize!) * 1.35 + 26,
+          );
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +

@@ -82,6 +82,7 @@ class _AndroidShellState extends State<AndroidShell> {
   Widget build(BuildContext context) {
     final hasNavDock = widget.phone && widget.hasNavDock;
     final occupiedHeight = CineDockSizes.occupiedHeight(
+      context,
       hasNavDock: hasNavDock,
       hasDockedBar: _hasDockedBar,
     );
@@ -97,6 +98,7 @@ class _AndroidShellState extends State<AndroidShell> {
         ),
         hasNavDock: hasNavDock,
         hasDockedBar: _hasDockedBar,
+        hasRail: !widget.phone,
         child: widget.child,
       ),
       bottomNavigationBar: occupiedHeight == 0
@@ -118,7 +120,7 @@ class _AndroidShellState extends State<AndroidShell> {
                           bottom: bottom,
                           child: _HidingNavDock(
                             shown: navShown,
-                            foreground: widget.foreground,
+                            foreground: widget.foreground && !_hasDockedBar,
                             bottom: bottom,
                             builder: (tier) => GlassNavDock(
                               tabs: widget.tabs,
@@ -173,7 +175,7 @@ class _AndroidShellState extends State<AndroidShell> {
                     onToggle: canExpand
                         ? () => widget.store.setSideBarExpanded(!expanded)
                         : null,
-                    tierOverride: tier,
+                    tierOverride: _hasDockedBar ? GlassTier.tintedGlass : tier,
                   ),
                   Expanded(
                     child: RepaintBoundary(

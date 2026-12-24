@@ -98,6 +98,22 @@ void main() {
     );
   });
 
+  test('accessibility and glass settings have English translations', () {
+    applyLanguage('en');
+    expect(tr('关怀大字模式'), 'Large text mode');
+    expect(tr('快捷键速查'), 'Keyboard shortcut guide');
+    for (final message in [
+      '放大界面文字，最高可达两倍',
+      '毛玻璃已启用',
+      '播放器快捷键',
+      '应用快捷键',
+      '点击播放器的宽屏按钮',
+      '翻页',
+    ]) {
+      expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+    }
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

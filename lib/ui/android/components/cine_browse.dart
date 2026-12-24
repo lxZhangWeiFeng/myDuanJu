@@ -13,16 +13,16 @@ import 'glass_surface.dart';
 
 const cinePillRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
 
-const _searchRadius = BorderRadius.all(Radius.circular(11));
+const _searchRadius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
 
 GlassTier? cinePageGlassTier(BuildContext context) {
   final shell = AndroidShellMetrics.maybeOf(context);
-  final shellUsesTwoLayers =
+  final shellOwnsFrost =
       shell != null &&
-      shell.hasDockedBar &&
-      (isAndroidPadUi(context) ||
+      (shell.hasRail ||
+          shell.hasDockedBar ||
           (shell.hasNavDock && ShellBars.shown(context)));
-  return !ShellForeground.of(context) || shellUsesTwoLayers
+  return !ShellForeground.of(context) || shellOwnsFrost
       ? GlassTier.tintedGlass
       : null;
 }
@@ -67,8 +67,8 @@ class CineRoundAction extends StatelessWidget {
         selected: selected,
         haptic: haptic,
         semanticLabel: label,
-        minWidth: 40,
-        minHeight: 40,
+        minWidth: kMinInteractiveDimension,
+        minHeight: kMinInteractiveDimension,
         child: AnimatedContainer(
           duration: Motion.of(context, Motion.short),
           width: compact ? 30 : 34,
@@ -164,7 +164,7 @@ class CineSearchInput extends StatelessWidget {
         hintStyle: design.body.copyWith(color: design.textSecondary),
         filled: true,
         fillColor: design.surfaceElevated,
-        constraints: const BoxConstraints(minHeight: 40),
+        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         prefixIcon: const Icon(Icons.search_rounded, size: 18),
         prefixIconConstraints: const BoxConstraints(
@@ -182,7 +182,10 @@ class CineSearchInput extends StatelessWidget {
           ),
           child: IconButton(
             style: IconButton.styleFrom(splashFactory: NoSplash.splashFactory),
-            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            constraints: const BoxConstraints.tightFor(
+              width: kMinInteractiveDimension,
+              height: kMinInteractiveDimension,
+            ),
             icon: Icon(
               Icons.close_rounded,
               size: 18,
@@ -198,7 +201,9 @@ class CineSearchInput extends StatelessWidget {
                   ),
           ),
         ),
-        suffixIconConstraints: const BoxConstraints(minHeight: 40),
+        suffixIconConstraints: const BoxConstraints(
+          minHeight: kMinInteractiveDimension,
+        ),
         border: OutlineInputBorder(
           borderRadius: _searchRadius,
           borderSide: BorderSide(color: design.hairline),

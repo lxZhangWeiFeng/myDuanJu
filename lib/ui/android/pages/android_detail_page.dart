@@ -315,7 +315,9 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                   leading: back,
                   actions: actions,
                   scrollOffset: _glassOffset.value,
-                  tierOverride: cinePageGlassTier(context),
+                  tierOverride: good
+                      ? GlassTier.tintedGlass
+                      : cinePageGlassTier(context),
                   toolbarHeight: toolbar,
                   horizontalPadding: inset,
                 ),

@@ -173,6 +173,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ? tr('系统取色')
             : store.themeColor.label,
         displayModes[platformDisplayMode(store.displayMode)],
+        if (!scope.television) tr('玻璃效果：{0}', [glassEffectLabel(store)]),
+        if (store.largeTextMode) tr('关怀大字模式'),
       ].join(' · '),
       SettingsGroup.playback => tr('倍速、清晰度、解码与手势'),
       SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
@@ -290,11 +292,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? _androidSettings(context)
-      : settingsSplit(context)
-      ? _split(context)
-      : _phone(context);
+  Widget build(BuildContext context) => BackdropGroup(
+    child: isAndroidUi(context)
+        ? _androidSettings(context)
+        : settingsSplit(context)
+        ? _split(context)
+        : _phone(context),
+  );
 
   static const _phoneSections = [
     [

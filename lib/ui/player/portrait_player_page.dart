@@ -1385,15 +1385,27 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Padding(
           padding: const EdgeInsets.only(bottom: 2),
           child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.35,
+            maxScaleFactor: 2.0,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              spacing: 4,
               children: [
-                Text(elapsed, style: timeStyle),
-                Text(
-                  total,
-                  style: timeStyle.copyWith(
-                    color: Colors.white.withValues(alpha: .65),
+                Expanded(
+                  child: Text(
+                    elapsed,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: timeStyle,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    total,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: timeStyle.copyWith(
+                      color: Colors.white.withValues(alpha: .82),
+                    ),
                   ),
                 ),
               ],
@@ -1401,7 +1413,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ),
         ),
         SizedBox(
-          height: 30,
+          height: kMinInteractiveDimension,
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: dragging ? 6 : 3,

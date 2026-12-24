@@ -11,6 +11,7 @@ import '../../download_overview.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../android/components/glass_surface.dart';
 import '../android/shell/android_shell.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
@@ -426,7 +427,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone when isAndroidPhoneUi(context) => ShellBars(
+        FormFactor.phone when isCineMobileUi(context) => ShellBars(
           notifier: _barsShown,
           child: _androidShell(
             phone: true,
@@ -734,57 +735,60 @@ class _SideBarState extends State<_SideBar> {
     final expanded = widget.expanded;
     final onToggle = widget.onToggle;
     final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
-      child: SafeArea(
-        right: false,
-        child: AnimatedContainer(
-          key: const ValueKey('side-bar'),
-          duration: animate
-              ? Motion.of(context, expanded ? Motion.long : Motion.medium)
-              : Duration.zero,
-          curve: expanded ? Motion.enter : Motion.exit,
-          width: metrics.width,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              metrics.inset,
-              metrics.top,
-              metrics.inset,
-              12,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: metrics.spacing,
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(bottom: metrics.menuGap),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      width: 56,
-                      height: 48,
-                      child: onToggle == null
-                          ? null
-                          : Center(
-                              child: BarButton(
-                                icon: Icons.menu_rounded,
-                                tooltip: expanded ? tr('收起侧栏') : tr('展开侧栏'),
-                                onPressed: onToggle,
+    return GlassSurface(
+      borderRadius: BorderRadius.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          right: false,
+          child: AnimatedContainer(
+            key: const ValueKey('side-bar'),
+            duration: animate
+                ? Motion.of(context, expanded ? Motion.long : Motion.medium)
+                : Duration.zero,
+            curve: expanded ? Motion.enter : Motion.exit,
+            width: metrics.width,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                metrics.inset,
+                metrics.top,
+                metrics.inset,
+                12,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: metrics.spacing,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(bottom: metrics.menuGap),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: 56,
+                        height: 48,
+                        child: onToggle == null
+                            ? null
+                            : Center(
+                                child: BarButton(
+                                  icon: Icons.menu_rounded,
+                                  tooltip: expanded ? tr('收起侧栏') : tr('展开侧栏'),
+                                  onPressed: onToggle,
+                                ),
                               ),
-                            ),
+                      ),
                     ),
                   ),
-                ),
-                for (final tab in widget.tabs)
-                  _SideItem(
-                    tab: tab,
-                    selected: tab == widget.selected,
-                    expanded: expanded,
-                    metrics: metrics,
-                    badged: widget.badged,
-                    onTap: () => widget.onSelect(tab),
-                  ),
-              ],
+                  for (final tab in widget.tabs)
+                    _SideItem(
+                      tab: tab,
+                      selected: tab == widget.selected,
+                      expanded: expanded,
+                      metrics: metrics,
+                      badged: widget.badged,
+                      onTap: () => widget.onSelect(tab),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
