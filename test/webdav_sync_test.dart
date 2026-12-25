@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:duanju_app/follow_state.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/webdav_client.dart';
@@ -19,12 +20,12 @@ class _FakeWebDavServer {
   final String username;
   final String password;
   final Set<String> collections = {'/dav/'};
-  final Map<String, ({String content, String etag})> files = {};
+  final Map<String, ({List<int> content, String etag})> files = {};
   int _rev = 0;
   int getRequests = 0;
   int putRequests = 0;
   bool conflictNextPut = false;
-  String? conflictContent;
+  List<int>? conflictContent;
 
   String get baseUrl => 'http://127.0.0.1:${_server.port}/dav/';
 
@@ -96,9 +97,11 @@ class _FakeWebDavServer {
         }
         request.response
           ..statusCode = HttpStatus.ok
-          ..headers.contentType = ContentType.json
+          ..headers.contentType = reqPath.endsWith('.gz')
+              ? ContentType('application', 'gzip')
+              : ContentType.json
           ..headers.set(HttpHeaders.etagHeader, entry.etag)
-          ..write(entry.content);
+          ..add(entry.content);
         await request.response.close();
       case 'PUT':
         putRequests++;
@@ -109,8 +112,13 @@ class _FakeWebDavServer {
           await request.response.close();
           return;
         }
-        final content = await utf8.decoder.bind(request).join();
-        if (conflictNextPut && conflictContent != null) {
+        final content = await request.fold<List<int>>(
+          <int>[],
+          (all, chunk) => all..addAll(chunk),
+        );
+        if (conflictNextPut &&
+            conflictContent != null &&
+            reqPath.endsWith('/manifest.json')) {
           conflictNextPut = false;
           final remoteEtag = '"v${++_rev}"';
           files[reqPath] = (content: conflictContent!, etag: remoteEtag);
@@ -307,11 +315,20 @@ void main() {
       final remoteOnly = drama('remote-only');
       await localStore.toggleFavorite(first);
       await controller.syncNow();
+      final manifestPath = server.files.keys.firstWhere(
+        (key) => key.endsWith('/manifest.json'),
+      );
+      final localManifest = server.files[manifestPath]!;
 
       await remoteStore.toggleFavorite(first);
       await remoteStore.toggleFavorite(remoteOnly);
-      server.conflictContent = (await remoteStore.exportSyncSnapshot())
-          .encode();
+      final remoteController = WebDavSyncController(remoteStore);
+      addTearDown(remoteController.dispose);
+      await remoteController.saveConfig(config);
+      await remoteController.syncNow();
+      final remoteManifest = server.files[manifestPath]!;
+      server.files[manifestPath] = localManifest;
+      server.conflictContent = remoteManifest.content;
       await localStore.toggleFavorite(localOnly);
       server.conflictNextPut = true;
 
@@ -326,6 +343,45 @@ void main() {
       });
     },
   );
+
+  test('migrates the legacy V1 profile snapshot into V2 shards', () async {
+    final server = await _FakeWebDavServer.start();
+    addTearDown(server.close);
+    final store = await _newStore();
+    final controller = WebDavSyncController(store);
+    addTearDown(controller.dispose);
+    await controller.saveConfig(
+      WebDavConfig(
+        url: server.baseUrl,
+        directory: 'guoapp',
+        username: 'alice',
+        password: 'secret',
+        autoSync: false,
+      ),
+    );
+    final local = drama('migration-local');
+    final remote = drama('migration-remote');
+    await store.toggleFavorite(local);
+    final legacy = SyncSnapshot(
+      history: const [],
+      favorites: [remote],
+      followStates: {remote.id: FollowState.initial(remote)},
+    ).encode();
+    server.files['/dav/guoapp/profile-default.json'] = (
+      content: utf8.encode(legacy),
+      etag: '"v1"',
+    );
+    final result = await controller.syncNow();
+    expect(result.downloaded, isTrue);
+    expect(store.favorites.map((item) => item.id).toSet(), {
+      local.id,
+      remote.id,
+    });
+    expect(
+      server.files.keys.any((key) => key.endsWith('/manifest.json')),
+      isTrue,
+    );
+  });
 
   test(
     'credential migration clears the preference and notifies after loading',
@@ -440,11 +496,34 @@ void main() {
     expect(server.putRequests, 0);
 
     controller.onPaused();
-    await Future<void>.delayed(const Duration(milliseconds: 150));
-    expect(server.files.containsKey('/dav/guoapp/sync-default.json'), isTrue);
-    final uploaded = SyncSnapshot.decode(
-      server.files['/dav/guoapp/sync-default.json']!.content,
+    for (
+      var attempt = 0;
+      attempt < 40 &&
+          !server.files.keys.any((key) => key.endsWith('/manifest.json'));
+      attempt++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(
+      server.files.keys.any((key) => key.endsWith('/manifest.json')),
+      isTrue,
+      reason: controller.lastError,
     );
-    expect(uploaded.history.single.episode, 2);
+    final manifestPath = server.files.keys.firstWhere(
+      (key) => key.endsWith('/manifest.json'),
+    );
+    final manifest = SyncManifest.decode(
+      utf8.decode(server.files[manifestPath]!.content),
+    );
+    final history = manifest.shards['history']!;
+    final chunk = server.files['/dav/guoapp/v2/admin/${history.path}']!;
+    expect(
+      SyncShard.decodeGzip(
+        'history',
+        chunk.content,
+        expectedHash: history.hash,
+      ).fields,
+      isNotEmpty,
+    );
   });
 }

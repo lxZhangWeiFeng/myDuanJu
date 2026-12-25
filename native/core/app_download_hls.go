@@ -67,20 +67,6 @@ func nativeHLSSelect(lines []string, quality int) ([]string, int, bool) {
 	}
 	delete(excluded, best.line)
 	delete(excluded, best.uri)
-	groups := map[string]int{}
-	for index, line := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(line), "#EXT-X-MEDIA:") {
-			continue
-		}
-		attributes := nativeHLSAttributes(line)
-		kind := attributes["TYPE"]
-		if attributes["GROUP-ID"] != best.attributes[kind] {
-			continue
-		}
-		if _, exists := groups[kind]; !exists || attributes["DEFAULT"] == "YES" {
-			groups[kind] = index
-		}
-	}
 	var output []string
 	for index, line := range lines {
 		text := strings.TrimSpace(line)
@@ -89,7 +75,9 @@ func nativeHLSSelect(lines []string, quality int) ([]string, int, bool) {
 			continue
 		}
 		if strings.HasPrefix(text, "#EXT-X-MEDIA:") {
-			if selected, exists := groups[nativeHLSAttributes(line)["TYPE"]]; !exists || selected != index {
+			attributes := nativeHLSAttributes(line)
+			kind := attributes["TYPE"]
+			if attributes["GROUP-ID"] == "" || attributes["GROUP-ID"] != best.attributes[kind] {
 				continue
 			}
 		}

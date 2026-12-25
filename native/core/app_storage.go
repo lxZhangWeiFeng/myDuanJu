@@ -195,6 +195,14 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) (s
 		manager.mu.Unlock()
 		return "", "", errors.New("无法检查目标目录：" + err.Error())
 	}
+	required, err := nativeDirectoryBytes(ctx, manager.root)
+	if err == nil {
+		err = manager.storage.check(filepath.Dir(target), required)
+	}
+	if err != nil {
+		manager.mu.Unlock()
+		return "", "", err
+	}
 	manager.moving = true
 	for id, job := range manager.jobs {
 		if job.State == "queued" || job.State == "downloading" {
@@ -214,6 +222,13 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) (s
 		return "", "", saveErr
 	}
 	source := manager.root
+	required, err = nativeDirectoryBytes(ctx, source)
+	if err == nil {
+		err = manager.storage.check(filepath.Dir(target), required)
+	}
+	if err != nil {
+		return "", "", err
+	}
 	if err := os.Mkdir(target, 0700); err != nil {
 		return "", "", errors.New("无法创建目标目录，请检查权限或选择其他位置")
 	}

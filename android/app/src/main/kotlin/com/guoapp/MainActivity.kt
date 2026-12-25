@@ -31,6 +31,7 @@ import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -389,6 +390,17 @@ class MainActivity : FlutterActivity() {
             .also { channel ->
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
+                        "networkType" -> {
+                            val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                            val network = connectivity.activeNetwork
+                            val capabilities = network?.let(connectivity::getNetworkCapabilities)
+                            result.success(when {
+                                capabilities == null -> "none"
+                                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                                else -> "other"
+                            })
+                        }
                         "deviceInfo" -> {
                             val version = packageManager.getPackageInfo(packageName, 0).versionName
                             result.success(mapOf("television" to isTelevisionDevice(), "version" to version))

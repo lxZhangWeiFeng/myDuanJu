@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -204,45 +205,107 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 	if err := nativeDownloadWrite(marker, []byte("v2:"+fingerprint)); err != nil {
 		return nativeDownloadResult{}, err
 	}
+	if legacyAssets != nil {
+		for _, asset := range bundle.assets {
+			nativeDownloadMigrateAsset(filepath.Join(directory, asset.name), asset.address, legacyAssets)
+		}
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	queue := make(chan int)
+	var group sync.WaitGroup
+	var stateMu sync.Mutex
+	var failure error
+	received := make([]int64, len(bundle.assets))
+	fractions := make([]float64, len(bundle.assets))
 	var completedBytes int64
-	for index, asset := range bundle.assets {
-		if err := ctx.Err(); err != nil {
-			return nativeDownloadResult{}, err
+	var aggregateFraction float64
+	report := func(index int, bytes, total int64, complete bool) {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		if bytes > received[index] {
+			completedBytes += bytes - received[index]
+			received[index] = bytes
 		}
-		target := filepath.Join(directory, asset.name)
-		if legacyAssets != nil {
-			nativeDownloadMigrateAsset(target, asset.address, legacyAssets)
+		fraction := 0.0
+		if total > 0 {
+			fraction = min(1, float64(bytes)/float64(total))
 		}
-		var size int64
-		if asset.data != nil {
-			err = nativeDownloadWrite(target, asset.data)
-			size = int64(len(asset.data))
-		} else {
-			size, err = manager.downloadFile(ctx, asset.address, media.Referer, target, asset.key, func(received, total int64) {
-				progress := 0.0
-				if total > 0 {
-					progress = min(1, float64(received)/float64(total))
+		if complete {
+			fraction = 1
+		}
+		if fraction > fractions[index] {
+			aggregateFraction += fraction - fractions[index]
+			fractions[index] = fraction
+		}
+		overallTotal := int64(0)
+		if !hls {
+			overallTotal = total
+		}
+		manager.progress(job.ID, completedBytes, overallTotal, aggregateFraction/float64(len(bundle.assets)))
+	}
+	worker := func() {
+		defer group.Done()
+		for index := range queue {
+			if workCtx.Err() != nil {
+				return
+			}
+			asset := bundle.assets[index]
+			target := filepath.Join(directory, asset.name)
+			var size int64
+			var transferErr error
+			if asset.data != nil {
+				transferErr = manager.storage.check(directory, int64(len(asset.data)))
+				if transferErr == nil {
+					transferErr = nativeDownloadWrite(target, asset.data)
 				}
-				if hls {
-					progress = (float64(index) + progress) / float64(len(bundle.assets))
+				size = int64(len(asset.data))
+			} else {
+				size, transferErr = manager.downloadFile(workCtx, asset.address, media.Referer, target, asset.key, func(bytes, total int64) {
+					report(index, bytes, total, false)
+				})
+			}
+			if transferErr != nil {
+				stateMu.Lock()
+				if failure == nil {
+					failure = transferErr
+					cancel()
 				}
-				overallTotal := int64(0)
-				if !hls {
-					overallTotal = total
-				}
-				manager.progress(job.ID, completedBytes+received, overallTotal, progress)
-			})
+				stateMu.Unlock()
+				return
+			}
+			report(index, size, size, true)
 		}
-		if err != nil {
-			return nativeDownloadResult{}, err
+	}
+	workers := min(8, len(bundle.assets))
+	if !hls {
+		workers = 1
+	}
+	group.Add(workers)
+	for i := 0; i < workers; i++ {
+		go worker()
+	}
+	for index := range bundle.assets {
+		select {
+		case queue <- index:
+		case <-workCtx.Done():
 		}
-		completedBytes += size
-		manager.progress(job.ID, completedBytes, 0, float64(index+1)/float64(len(bundle.assets)))
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(queue)
+	group.Wait()
+	if failure != nil {
+		return nativeDownloadResult{}, failure
 	}
 	if err := ctx.Err(); err != nil {
 		return nativeDownloadResult{}, err
 	}
 	for name, body := range bundle.playlists {
+		if err := manager.storage.check(directory, int64(len(body))); err != nil {
+			return nativeDownloadResult{}, err
+		}
 		if err := nativeDownloadWrite(filepath.Join(directory, name), body); err != nil {
 			return nativeDownloadResult{}, err
 		}
@@ -272,47 +335,58 @@ func nativeDownloadRange(value string) (int64, int64, int64, bool) {
 }
 
 func (manager *nativeDownloads) downloadFile(ctx context.Context, address, referer, target string, key bool, progress func(int64, int64)) (int64, error) {
-	var metadata nativeDownloadFileState
-	if data, err := os.ReadFile(target + ".json"); err == nil {
-		_ = json.Unmarshal(data, &metadata)
-	}
-	if metadata.URL != "" && nativeDownloadStableURL(metadata.URL) != nativeDownloadStableURL(address) {
-		metadata = nativeDownloadFileState{}
-	}
-	if metadata.Complete {
-		if info, err := os.Stat(target); err == nil && info.Size() == metadata.Total && info.Size() > 0 && (!key || info.Size() == 16) {
-			if metadata.URL != address {
-				metadata.URL = address
-				encoded, _ := json.Marshal(metadata)
-				if err := nativeDownloadWrite(target+".json", encoded); err != nil {
-					return 0, err
-				}
+	var retry, restarts int
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		var metadata nativeDownloadFileState
+		if data, err := os.ReadFile(target + ".json"); err == nil {
+			_ = json.Unmarshal(data, &metadata)
+		}
+		if metadata.URL != "" && nativeDownloadStableURL(metadata.URL) != nativeDownloadStableURL(address) {
+			metadata = nativeDownloadFileState{}
+		}
+		if metadata.Complete {
+			if info, err := os.Stat(target); err == nil && info.Size() == metadata.Total && info.Size() > 0 && (!key || info.Size() == 16) {
+				progress(info.Size(), info.Size())
+				return info.Size(), nil
 			}
-			progress(info.Size(), info.Size())
-			return info.Size(), nil
 		}
-	}
-	partial := target + ".part"
-	offset := int64(0)
-	if metadata.Validator != "" && !key {
-		if info, err := os.Stat(partial); err == nil && info.Size() > 0 && (metadata.Total <= 0 || info.Size() <= metadata.Total) {
-			offset = info.Size()
+		offset := int64(0)
+		if restarts == 0 && metadata.Validator != "" && !key {
+			if info, err := os.Stat(target + ".part"); err == nil && info.Size() > 0 && (metadata.Total <= 0 || info.Size() <= metadata.Total) {
+				offset = info.Size()
+			}
 		}
-	}
-	for attempt := 0; attempt < 2; attempt++ {
 		size, restart, err := manager.downloadFileAttempt(ctx, address, referer, target, key, offset, metadata, progress)
-		if !restart {
+		if restart {
+			restarts++
+			if restarts > 1 {
+				return size, errors.New("服务器无法恢复下载，请重试")
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			return size, ctx.Err()
+		}
+		if err == nil || retry >= 3 || !nativeDownloadRetryable(err) {
 			return size, err
 		}
-		offset, metadata = 0, nativeDownloadFileState{}
+		if waitErr := manager.retryDelay(ctx, retry); waitErr != nil {
+			return size, waitErr
+		}
+		retry++
 	}
-	return 0, errors.New("服务器无法恢复下载，请重试")
 }
-
 func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address, referer, target string, key bool, offset int64, old nativeDownloadFileState, progress func(int64, int64)) (int64, bool, error) {
 	if !IsProviderHTTPMediaURL(address) {
 		return 0, false, errors.New("媒体下载地址无效")
 	}
+	if err := manager.policy.acquire(ctx); err != nil {
+		return 0, false, err
+	}
+	defer manager.policy.release()
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	inactivity := time.AfterFunc(30*time.Second, cancel)
@@ -337,7 +411,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 		}
 		if requestCtx.Err() != nil {
 			client.CloseIdleConnections()
-			return 0, false, errors.New("下载连接 30 秒没有响应，请检查网络后继续")
+			return 0, false, fmt.Errorf("下载连接 30 秒没有响应，请检查网络后继续：%w", context.DeadlineExceeded)
 		}
 		var transport *url.Error
 		if errors.As(err, &transport) {
@@ -377,6 +451,15 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 	if key && (total > 64 || offset > 0) {
 		return 0, false, errors.New("视频密钥格式无效")
 	}
+	required := total - offset
+	if total < 0 {
+		required = 1 << 20
+	}
+	reservation, err := manager.storage.reserve(filepath.Dir(target), max(0, required))
+	if err != nil {
+		return 0, false, err
+	}
+	defer reservation.release()
 	metadata := nativeDownloadFileState{URL: address, Validator: validator, Total: total}
 	encoded, _ := json.Marshal(metadata)
 	if err := nativeDownloadWrite(target+".json", encoded); err != nil {
@@ -393,21 +476,36 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 		return 0, false, errors.New("无法写入下载文件，请检查存储空间")
 	}
 	received := offset
-	buffer := make([]byte, 64<<10)
+	buffer := make([]byte, 16<<10)
 	for {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		inactivity.Reset(30 * time.Second)
 		n, readErr := response.Body.Read(buffer)
+		inactivity.Stop()
 		if n > 0 {
+			if err = manager.policy.waitBytes(ctx, n); err != nil {
+				break
+			}
+			if err = reservation.ensure(int64(n)); err != nil {
+				break
+			}
 			if key && received+int64(n) > 64 {
 				err = errors.New("视频密钥过大")
 				break
 			}
+			if total >= 0 && received+int64(n) > total {
+				err = errors.New("服务器返回的视频体积超出预期，已停止下载")
+				break
+			}
 			written, writeErr := file.Write(buffer[:n])
+			reservation.consume(int64(written))
 			received += int64(written)
 			if writeErr != nil || written != n {
 				err = errors.New("写入下载文件失败，请检查剩余空间")
 				break
 			}
-			inactivity.Reset(30 * time.Second)
 			progress(received, total)
 		}
 		if readErr != nil {
@@ -415,7 +513,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 				if ctx.Err() == nil {
 					client.CloseIdleConnections()
 				}
-				err = errors.New("媒体文件未接收完整，点击继续下载")
+				err = fmt.Errorf("媒体文件未接收完整，点击继续下载：%w", io.ErrUnexpectedEOF)
 			}
 			break
 		}
@@ -424,7 +522,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 		err = requestCtx.Err()
 	}
 	if err == nil && (received == 0 || (total >= 0 && received != total)) {
-		err = errors.New("媒体文件未接收完整，点击继续下载")
+		err = fmt.Errorf("媒体文件未接收完整，点击继续下载：%w", io.ErrUnexpectedEOF)
 	}
 	if err == nil && key && received != 16 {
 		err = errors.New("视频密钥长度无效")
@@ -451,5 +549,16 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 }
 
 func (manager *nativeDownloads) downloadPlaylist(ctx context.Context, address, referer string) (string, string, error) {
-	return manager.engine.downloader.fetchMediaPlaylist(ctx, address, referer)
+	for retry := 0; ; retry++ {
+		body, base, err := manager.engine.downloader.fetchMediaPlaylist(ctx, address, referer)
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if err == nil || retry >= 3 || !nativeDownloadRetryable(err) {
+			return body, base, err
+		}
+		if waitErr := manager.retryDelay(ctx, retry); waitErr != nil {
+			return "", "", waitErr
+		}
+	}
 }

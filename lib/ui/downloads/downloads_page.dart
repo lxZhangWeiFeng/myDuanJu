@@ -446,6 +446,31 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
+  Widget _wifiNotice() {
+    if (!widget.downloads.networkBlocked) return const SizedBox.shrink();
+    final color = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.wifi_off_rounded, color: color.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              tr('当前为移动网络，已按仅 Wi-Fi 设置暂停下载'),
+              style: TextStyle(color: color.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _phone(BuildContext context, _View view, Widget body) {
     final selection = view.selection;
     return Scaffold(
@@ -502,6 +527,7 @@ class _DownloadsPageState extends State<DownloadsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            _wifiNotice(),
             _chipsSlot(context, _sourceChips(view, inset: 16, scroll: true)),
             Expanded(child: body),
           ],
@@ -548,6 +574,7 @@ class _DownloadsPageState extends State<DownloadsPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _wifiNotice(),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
             child: SizedBox(

@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+
+import 'app_device.dart';
 
 import 'app_language.dart';
 import 'webdav_sync_data.dart';
@@ -19,15 +24,83 @@ class WebDavException implements Exception {
 class WebDavDownload {
   const WebDavDownload({
     this.content,
+    this.bytes,
     this.etag,
     this.notFound = false,
     this.notModified = false,
   });
 
   final String? content;
+  final List<int>? bytes;
   final String? etag;
   final bool notFound;
   final bool notModified;
+}
+
+String? webDavDigestAuthorization({
+  required String challenge,
+  required String method,
+  required Uri uri,
+  required String username,
+  required String password,
+  List<int>? body,
+  String? clientNonce,
+}) {
+  final values = <String, String>{};
+  for (final match in RegExp(
+    r'([a-zA-Z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"])*)"|([^,\s]+))',
+  ).allMatches(challenge)) {
+    values[match[1]!.toLowerCase()] = (match[2] ?? match[3] ?? '')
+        .replaceAllMapped(RegExp(r'\\(.)'), (escape) => escape[1]!);
+  }
+  final realm = values['realm'], nonce = values['nonce'];
+  if (realm == null ||
+      nonce == null ||
+      realm.length > 1024 ||
+      nonce.length > 1024) {
+    return null;
+  }
+  final algorithm = (values['algorithm'] ?? 'MD5').toUpperCase();
+  if (!{'MD5', 'MD5-SESS', 'SHA-256', 'SHA-256-SESS'}.contains(algorithm)) {
+    return null;
+  }
+  final hash = algorithm.startsWith('SHA-256') ? sha256 : md5;
+  String digest(String value) => hash.convert(utf8.encode(value)).toString();
+  String quote(String value) =>
+      value.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+  final random = Random.secure();
+  final cnonce =
+      clientNonce ??
+      List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+  final qops = (values['qop'] ?? '')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .toSet();
+  final qop = qops.contains('auth')
+      ? 'auth'
+      : qops.contains('auth-int')
+      ? 'auth-int'
+      : '';
+  if (values['qop'] != null && qop.isEmpty) return null;
+  final target =
+      '${uri.path.isEmpty ? '/' : uri.path}${uri.hasQuery ? '?${uri.query}' : ''}';
+  var ha1 = digest('$username:$realm:$password');
+  if (algorithm.endsWith('-SESS')) ha1 = digest('$ha1:$nonce:$cnonce');
+  final ha2 = digest(
+    '$method:$target${qop == 'auth-int' ? ':${hash.convert(body ?? const <int>[])}' : ''}',
+  );
+  const nc = '00000001';
+  final response = digest(
+    qop.isEmpty ? '$ha1:$nonce:$ha2' : '$ha1:$nonce:$nc:$cnonce:$qop:$ha2',
+  );
+  return 'Digest username="${quote(username)}", realm="${quote(realm)}", nonce="${quote(nonce)}", uri="${quote(target)}", response="$response", algorithm=$algorithm${values['opaque'] != null ? ', opaque="${quote(values['opaque']!)}"' : ''}${qop.isNotEmpty
+      ? ', qop=$qop, nc=$nc, cnonce="$cnonce"'
+      : algorithm.endsWith('-SESS')
+      ? ', cnonce="$cnonce"'
+      : ''}';
 }
 
 class WebDavClient {
@@ -37,14 +110,31 @@ class WebDavClient {
     HttpClient Function()? httpClientFactory,
     this.proxyMode = 'auto',
     this.proxyUrl = '',
+    Future<Map<String, dynamic>> Function(
+      String,
+      Uri,
+      Map<String, String>,
+      List<int>?,
+      int?,
+    )?
+    coreRequest,
   }) : _timeout = timeout ?? const Duration(seconds: 20),
-       _httpClientFactory = httpClientFactory ?? HttpClient.new;
+       _httpClientFactory = httpClientFactory ?? HttpClient.new,
+       _coreRequest = httpClientFactory == null ? coreRequest : null;
 
   final WebDavConfig config;
   final Duration _timeout;
   final HttpClient Function() _httpClientFactory;
   final String proxyMode;
   final String proxyUrl;
+  final Future<Map<String, dynamic>> Function(
+    String,
+    Uri,
+    Map<String, String>,
+    List<int>?,
+    int?,
+  )?
+  _coreRequest;
 
   bool get _hasCredentials =>
       config.username.isNotEmpty || config.password.isNotEmpty;
@@ -76,6 +166,7 @@ class WebDavClient {
   Future<WebDavDownload> download(
     String fileName, {
     String? ifNoneMatch,
+    bool binary = false,
   }) async {
     config.validate();
     return _withClient((client) async {
@@ -106,29 +197,54 @@ class WebDavClient {
         throw WebDavException(tr('云端同步文件过大'));
       }
       try {
-        return WebDavDownload(content: utf8.decode(bytes), etag: response.etag);
+        return WebDavDownload(
+          content: binary ? null : utf8.decode(bytes),
+          bytes: bytes,
+          etag: response.etag,
+        );
       } on FormatException {
         throw WebDavException(tr('云端同步文件编码无效'));
       }
     });
   }
 
+  Future<WebDavDownload> downloadBytes(
+    String fileName, {
+    String? ifNoneMatch,
+  }) => download(fileName, ifNoneMatch: ifNoneMatch, binary: true);
+
   Future<String?> upload(
     String fileName,
     String content, {
     String? ifMatch,
+    String? ifNoneMatch,
+  }) => uploadBytes(
+    fileName,
+    utf8.encode(content),
+    ifMatch: ifMatch,
+    ifNoneMatch: ifNoneMatch,
+  );
+
+  Future<String?> uploadBytes(
+    String fileName,
+    List<int> bytes, {
+    String? ifMatch,
+    String? ifNoneMatch,
   }) async {
     config.validate();
-    final bytes = utf8.encode(content);
     if (bytes.length > webDavMaxSyncBytes) {
       throw WebDavException(tr('同步数据超过 8 MiB 上限，请先整理记录'));
     }
     return _withClient((client) async {
       final uri = config.fileUri(fileName);
       final headers = {
-        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Type': fileName.endsWith('.gz')
+            ? 'application/gzip'
+            : 'application/json; charset=utf-8',
         if (ifMatch != null && ifMatch.isNotEmpty)
           HttpHeaders.ifMatchHeader: ifMatch,
+        if (ifNoneMatch != null && ifNoneMatch.isNotEmpty)
+          HttpHeaders.ifNoneMatchHeader: ifNoneMatch,
       };
       var response = await _send(
         client,
@@ -139,7 +255,7 @@ class WebDavClient {
       );
       if (response.status == HttpStatus.notFound ||
           response.status == HttpStatus.conflict) {
-        await _ensureDirectory(client);
+        await _ensureDirectory(client, fileName: fileName);
         response = await _send(
           client,
           'PUT',
@@ -153,8 +269,22 @@ class WebDavClient {
     });
   }
 
-  Future<void> _ensureDirectory(HttpClient client) async {
-    for (final dirUri in config.directoryUris()) {
+  Future<void> _ensureDirectory(HttpClient client, {String? fileName}) async {
+    final directories = config.directoryUris();
+    if (fileName != null) {
+      config.fileUri(fileName);
+      final base = config.targetDirectoryUri();
+      final segments = base.pathSegments
+          .where((part) => part.isNotEmpty)
+          .toList();
+      final parts = fileName.split('/');
+      for (var index = 1; index < parts.length; index++) {
+        directories.add(
+          base.replace(pathSegments: [...segments, ...parts.take(index), '']),
+        );
+      }
+    }
+    for (final dirUri in directories) {
       final res = await _send(client, 'MKCOL', dirUri);
       if (const {200, 201, 204, 301, 302, 405}.contains(res.status)) {
         continue;
@@ -166,7 +296,7 @@ class WebDavClient {
   Future<T> _withClient<T>(Future<T> Function(HttpClient client) action) async {
     final client = _httpClientFactory();
     client.connectionTimeout = _timeout;
-    if (proxyMode == 'direct') {
+    if (_coreRequest != null || proxyMode == 'direct') {
       client.findProxy = (_) => 'DIRECT';
     } else if (proxyMode == 'manual') {
       final proxy = Uri.tryParse(proxyUrl);
@@ -197,8 +327,34 @@ class WebDavClient {
           );
         }
       } else {
-        client.findProxy = (_) => 'DIRECT';
+        client.close(force: true);
+        throw WebDavException(tr('当前 WebDAV 网络不支持此代理，请使用核心网络或 HTTP 代理'));
       }
+    } else if (proxyMode == 'auto') {
+      try {
+        final system = await AppDevice.channel
+            .invokeMapMethod<String, dynamic>('systemProxy')
+            .timeout(const Duration(seconds: 2));
+        client.findProxy = (uri) {
+          final bypass = (system?['bypass'] as List? ?? const [])
+              .whereType<String>();
+          if (bypass.any(
+            (pattern) =>
+                uri.host == pattern ||
+                pattern.startsWith('*.') &&
+                    uri.host.endsWith(pattern.substring(1)),
+          )) {
+            return 'DIRECT';
+          }
+          final raw = system?[uri.scheme] ?? system?['http'];
+          final proxy = raw is String ? Uri.tryParse(raw) : null;
+          return proxy != null &&
+                  {'http', 'https'}.contains(proxy.scheme) &&
+                  proxy.host.isNotEmpty
+              ? 'PROXY ${proxy.host}:${proxy.port}'
+              : 'DIRECT';
+        };
+      } catch (_) {}
     }
     try {
       return await action(client).timeout(_timeout);
@@ -229,8 +385,19 @@ class WebDavClient {
     bool useDigestFallback = false,
     int redirects = 0,
   }) async {
+    if (_coreRequest != null) {
+      return _sendCore(
+        method,
+        uri,
+        headers: headers,
+        body: body,
+        readLimit: readLimit,
+        redirects: redirects,
+      );
+    }
     final request = await client.openUrl(method, uri);
     request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     for (final entry in headers.entries) {
       request.headers.set(entry.key, entry.value);
     }
@@ -247,12 +414,20 @@ class WebDavClient {
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (location != null && location.isNotEmpty) {
         final next = uri.resolve(location);
-        final sameHost = next.host == uri.host;
+        final sameHost =
+            next.host == uri.host &&
+            (next.port == uri.port ||
+                uri.scheme == 'http' &&
+                    next.scheme == 'https' &&
+                    uri.port == 80 &&
+                    next.port == 443);
         final safeScheme =
             next.scheme == uri.scheme ||
             (uri.scheme == 'http' && next.scheme == 'https');
         if (sameHost && safeScheme) {
-          await response.drain<void>();
+          if (await _readLimited(response, 65536) == null) {
+            throw WebDavException(tr('云端同步文件过大'));
+          }
           return _send(
             client,
             method,
@@ -272,7 +447,9 @@ class WebDavClient {
         response.statusCode == HttpStatus.unauthorized &&
         wwwAuth != null &&
         wwwAuth.toLowerCase().contains('digest')) {
-      await response.drain<void>();
+      if (await _readLimited(response, 65536) == null) {
+        throw WebDavException(tr('云端同步文件过大'));
+      }
       final attempted = <String>{};
       client.authenticate = (authUri, scheme, realm) async {
         final key = '${authUri.origin}|$scheme|$realm';
@@ -304,7 +481,9 @@ class WebDavClient {
       );
     }
     if (readLimit == null) {
-      await response.drain<void>();
+      if (await _readLimited(response, 65536) == null) {
+        throw WebDavException(tr('云端同步文件过大'));
+      }
       return (
         status: response.statusCode,
         etag: response.headers.value(HttpHeaders.etagHeader),
@@ -319,10 +498,110 @@ class WebDavClient {
     );
   }
 
+  Future<({int status, String? etag, List<int>? body})> _sendCore(
+    String method,
+    Uri uri, {
+    Map<String, String> headers = const {},
+    List<int>? body,
+    int? readLimit,
+    int redirects = 0,
+    int authRetry = 0,
+  }) async {
+    final requestHeaders = <String, String>{
+      ...headers,
+      if (_hasCredentials &&
+          !headers.containsKey(HttpHeaders.authorizationHeader))
+        HttpHeaders.authorizationHeader: _basicHeader,
+    };
+    final data = await _coreRequest!(
+      method,
+      uri,
+      requestHeaders,
+      body,
+      readLimit,
+    );
+    final status = data['status'];
+    final rawBody = data['body'];
+    final rawHeaders = data['headers'];
+    if (status is! int ||
+        status < 100 ||
+        status > 599 ||
+        rawBody is! String ||
+        rawBody.length > ((readLimit ?? 65536) + 2) ~/ 3 * 4) {
+      throw WebDavException(tr('WebDAV 核心响应无效'));
+    }
+    final responseHeaders = rawHeaders is Map ? rawHeaders : const {};
+    final bytes = base64Decode(rawBody);
+    if (bytes.length > (readLimit ?? 65536)) {
+      throw WebDavException(tr('云端同步文件过大'));
+    }
+    final location = responseHeaders['location'];
+    if (redirects < 3 &&
+        {301, 302, 307, 308}.contains(status) &&
+        location is String) {
+      final next = uri.resolve(location);
+      final sameHost =
+          next.host == uri.host &&
+          (next.port == uri.port ||
+              uri.scheme == 'http' &&
+                  next.scheme == 'https' &&
+                  uri.port == 80 &&
+                  next.port == 443);
+      if (sameHost &&
+          (next.scheme == uri.scheme ||
+              uri.scheme == 'http' && next.scheme == 'https') &&
+          next.userInfo.isEmpty) {
+        return _sendCore(
+          method,
+          next,
+          headers: headers,
+          body: body,
+          readLimit: readLimit,
+          redirects: redirects + 1,
+          authRetry: authRetry,
+        );
+      }
+    }
+    final auth = responseHeaders['www-authenticate'];
+    if (status == 401 &&
+        authRetry == 0 &&
+        _hasCredentials &&
+        auth is String &&
+        auth.toLowerCase().contains('digest')) {
+      final digest = webDavDigestAuthorization(
+        challenge: auth,
+        method: method,
+        uri: uri,
+        username: config.username,
+        password: config.password,
+        body: body,
+      );
+      if (digest != null) {
+        return _sendCore(
+          method,
+          uri,
+          headers: {...headers, HttpHeaders.authorizationHeader: digest},
+          body: body,
+          readLimit: readLimit,
+          redirects: redirects,
+          authRetry: authRetry + 1,
+        );
+      }
+    }
+    return (
+      status: status,
+      etag: responseHeaders['etag'] is String
+          ? responseHeaders['etag'] as String
+          : null,
+      body: readLimit == null ? const <int>[] : bytes,
+    );
+  }
+
   Future<List<int>?> _readLimited(
     HttpClientResponse response,
     int limit,
   ) async {
+    if (response.contentLength > limit) return null;
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in response) {
       if (buffer.length + chunk.length > limit) return null;

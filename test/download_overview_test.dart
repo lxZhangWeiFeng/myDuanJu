@@ -1,8 +1,36 @@
 import 'package:duanju_app/download_overview.dart';
+import 'package:duanju_app/download_collections.dart';
+import 'package:duanju_app/download_preferences.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/models.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+
+class _WifiRepository extends FakeRepository {
+  @override
+  Future<DownloadBatchResult> controlDownloadBatch(
+    String command,
+    List<String> ids,
+  ) async {
+    controls.add('$command|${ids.join(',')}');
+    jobs = [
+      for (final job in jobs ?? const <DownloadJob>[])
+        if (ids.contains(job.id))
+          downloadJob(
+            job.drama,
+            job.episode.number,
+            state: command == 'pause' ? 'paused' : 'queued',
+            progress: command == 'pause' ? job.progress : 0,
+          )
+        else
+          job,
+    ];
+    notifyDownloadsChanged();
+    return DownloadBatchResult(completed: ids);
+  }
+}
 
 DownloadOverview _watch(FakeRepository repository, LocalStore store) {
   final overview = DownloadOverview(
@@ -15,8 +43,60 @@ DownloadOverview _watch(FakeRepository repository, LocalStore store) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final first = drama('a', title: '剧甲');
   final second = drama('b', title: '剧乙');
+
+  test(
+    'Wi-Fi-only pauses cellular jobs and resumes only its own pause on Wi-Fi',
+    () async {
+      const channel = MethodChannel('duanju/device');
+      var network = 'cellular';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => call.method == 'networkType' ? network : null,
+          );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final store = await openStore();
+      await store.setDownloadPreferences(
+        const DownloadPreferences(wifiOnly: true),
+      );
+      final repository = _WifiRepository()
+        ..jobs = [downloadJob(first, 1, state: 'downloading', progress: .5)];
+      final overview = DownloadOverview(
+        repository,
+        store,
+        interval: const Duration(milliseconds: 10),
+      );
+      addTearDown(overview.dispose);
+      overview.watch();
+      for (
+        var attempt = 0;
+        attempt < 30 && repository.controls.isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(overview.networkBlocked, isTrue);
+      expect(repository.controls.single, 'pause|${downloadJob(first, 1).id}');
+      expect(overview.jobs.single.state, 'paused');
+      network = 'wifi';
+      for (
+        var attempt = 0;
+        attempt < 30 && repository.controls.length < 2;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(repository.controls.last, 'resume|${downloadJob(first, 1).id}');
+      expect(overview.networkBlocked, isFalse);
+      expect(overview.jobs.single.state, 'queued');
+    },
+  );
 
   test('summarizes running and finished jobs', () async {
     final repository = FakeRepository()

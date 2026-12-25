@@ -1,4 +1,76 @@
 const englishTexts = <String, String>{
+  'WebDAV 未提供有效 ETag，无法安全合并同步':
+      'WebDAV did not provide a strong ETag. Safe sync merging is unavailable.',
+  'WebDAV 核心响应无效': 'Invalid response from the WebDAV network core',
+  'iOS 未能申请后台执行时间，请保持前台下载后重试':
+      'iOS could not grant background execution time. Keep the app open and retry.',
+  '不包含账号、密码或授权凭据':
+      'Accounts, passwords and authorization credentials are never included',
+  '云端 Gzip 分片无效或过大': 'The remote gzip shard is invalid or too large',
+  '云端 Gzip 分片无法解压': 'The remote gzip shard could not be decompressed',
+  '云端分片解压后过大，已拒绝读取':
+      'The decompressed remote shard exceeds the size limit and was rejected',
+  '云端同步分片哈希不匹配，请重试':
+      'The remote sync shard failed hash verification. Please retry.',
+  '云端同步分片暂不可用，请重新同步':
+      'A remote sync shard is temporarily unavailable. Please sync again.',
+  '云端同步分片格式无效': 'Invalid remote sync shard format',
+  '云端同步分片记录过多': 'The remote sync shard contains too many records',
+  '云端同步清单格式无效': 'Invalid remote sync manifest format',
+  '云端同步清单过大': 'The remote sync manifest is too large',
+  '云端持续发生并发冲突，请稍后重新同步':
+      'Repeated concurrent sync conflicts. Please try syncing again later.',
+  '云端混合时钟无效': 'Invalid remote hybrid logical clock',
+  '压缩同步分片超过 8 MiB 上限': 'The compressed sync shard exceeds the 8 MiB limit',
+  '同步分片超过 16 MiB 上限，请先整理记录':
+      'The sync shard exceeds the 16 MiB limit. Please trim your records first.',
+  '存储空间不足，已停止操作以保护现有文件，请清理空间后重试':
+      'Not enough storage. The operation was stopped to protect existing files. Free up space and retry.',
+  '当前 WebDAV 网络不支持此代理，请使用核心网络或 HTTP 代理':
+      'This WebDAV transport cannot use this proxy. Use the network core or an HTTP proxy.',
+  '当前为移动网络，已按仅 Wi-Fi 设置暂停下载':
+      'Cellular network detected. Downloads are blocked by the Wi-Fi-only setting.',
+  '当前环境不支持 WebDAV 核心网络':
+      'The WebDAV network core is unavailable in this environment',
+  '所选分集的文本字幕轨布局不同，请分开合并以保留字幕':
+      'The selected episodes have different text subtitle layouts. Merge them separately to preserve subtitles.',
+  '所选分集的音轨数量不同，请分开合并以保留全部音轨':
+      'The selected episodes have different audio track counts. Merge them separately to preserve every track.',
+  '播放、弹幕与下载偏好': 'Playback, danmaku and download preferences',
+  '站源排序、分组与订阅': 'Source order, groups and subscriptions',
+  '观看历史与删除记录': 'Watch history and deletion records',
+  '远程同步文件路径无效': 'Invalid remote sync file path',
+  '追剧收藏与搜索历史': 'Follows and search history',
+  '选择同步内容': 'Choose what to sync',
+  '未获得相册添加权限，请在系统设置中允许保存视频':
+      'Photo library add permission was denied. Allow saving videos in system settings.',
+  '请选择完整的本地 MP4 视频': 'Select a complete local MP4 video',
+  '本地视频不存在或为空，无法导出':
+      'The local video is missing or empty and cannot be exported',
+  '视频保存到系统相册失败，请检查相册权限与剩余空间':
+      'Could not save the video to Photos. Check photo permissions and available storage.',
+  '播放下载策略无效': 'Invalid playback download policy',
+  '存储目录无效': 'Invalid storage directory',
+  '无法读取存储空间，请检查存储设备':
+      'Could not read available storage. Check the storage device.',
+  '下载目录中包含符号链接，无法安全处理':
+      'The download directory contains symbolic links and cannot be processed safely',
+  '无法读取下载文件，请检查存储设备':
+      'Could not read the downloaded files. Check the storage device.',
+  'WebDAV 地址无效': 'Invalid WebDAV URL',
+  'WebDAV 请求方法无效': 'Invalid WebDAV request method',
+  'WebDAV 请求数据过大': 'The WebDAV request is too large',
+  'WebDAV 请求数据无效': 'Invalid WebDAV request body',
+  'WebDAV 请求头无效': 'Invalid WebDAV request headers',
+  'WebDAV 响应上限无效': 'Invalid WebDAV response size limit',
+  'WebDAV 响应头过大': 'The WebDAV response headers are too large',
+  '仅 Wi-Fi 下载': 'Download on Wi-Fi only',
+  '移动网络下拦截新建下载任务': 'New downloads are blocked on cellular networks',
+  'HLS 分片并发': 'HLS segment concurrency',
+  '播放期间会自动降低下载并发': 'Download concurrency is reduced during playback',
+  '下载速度上限': 'Download speed limit',
+  '0 表示不限速，单位 KB/s': '0 means unlimited, in KB/s',
+  '不限速': 'Unlimited',
   '开放弹幕源地址': 'Open danmaku server URL',
   '手动搜索改绑': 'Search and rebind manually',
   '导入本地 XML / JSON': 'Import local XML / JSON',

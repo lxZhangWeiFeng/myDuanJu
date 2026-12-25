@@ -148,6 +148,9 @@ class MergeQueue extends ChangeNotifier {
     merge.addListener(sync);
     sync();
     try {
+      await repository.checkStorageSpace(
+        task.jobs.fold<int>(0, (sum, job) => sum + job.bytes),
+      );
       await merge.prepare(task.jobs);
       task.message = await _save(merge, task);
       task.state = MergeState.done;

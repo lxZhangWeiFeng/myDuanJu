@@ -5,6 +5,8 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'app_language.dart';
+import 'app_device.dart';
+import 'download_background_lease.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'app_build.dart';
@@ -15,8 +17,12 @@ void downloadServiceEntry() {
 }
 
 const _languageDataKey = 'language';
+const _wifiOnlyDataKey = 'wifiOnly';
 
 class BackgroundDownloads {
+  static DownloadBackgroundLease? _iosLease;
+  static NativeRepository? _iosRepository;
+
   static Future<void> syncLanguage(String setting) async {
     if (!Platform.isAndroid) return;
     try {
@@ -30,8 +36,45 @@ class BackgroundDownloads {
     } catch (_) {}
   }
 
-  static Future<void> prepare() async {
+  static Future<void> setWifiOnly(bool value) async {
     if (!Platform.isAndroid) return;
+    try {
+      await FlutterForegroundTask.saveData(key: _wifiOnlyDataKey, value: value);
+      if (await FlutterForegroundTask.isRunningService) {
+        FlutterForegroundTask.sendDataToTask({_wifiOnlyDataKey: value});
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> prepare([NativeRepository? owner]) async {
+    if (Platform.isIOS) {
+      if (owner != null) _iosRepository = owner;
+      if (_iosLease != null) return;
+      final repository = _iosRepository;
+      if (repository == null) return;
+      final lease = _iosLease = DownloadBackgroundLease(
+        begin: AppDevice.beginBackgroundTask,
+        end: AppDevice.endBackgroundTask,
+        hasWork: () async =>
+            (await repository.downloads()).any(
+              (job) => job.active || job.converting,
+            ) ||
+            await repository.workLease('', '') > 0,
+        pause: () => repository.controlDownloads('pauseAll'),
+        cancelMedia: () async {
+          await FFmpegKit.cancel();
+        },
+      );
+      AppDevice.handleBackgroundExpiration(() async {
+        DiaryService.add('[下载] iOS 后台执行时间即将到期，正在安全暂停下载');
+        await lease.expire();
+      });
+      return;
+    }
+    if (!Platform.isAndroid) return;
+    if (owner?.access case final store?) {
+      await setWifiOnly(store.downloadPreferences.wifiOnly);
+    }
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'zhenguojian_downloads',
@@ -55,9 +98,17 @@ class BackgroundDownloads {
     );
   }
 
-  static Future<void> ensureStarted() async {
+  static Future<void> ensureStarted([NativeRepository? owner]) async {
+    if (Platform.isIOS) {
+      await prepare(owner);
+      final lease = _iosLease;
+      if (lease == null || !await lease.start()) {
+        throw AppFailure(tr('iOS 未能申请后台执行时间，请保持前台下载后重试'));
+      }
+      return;
+    }
     if (!Platform.isAndroid) return;
-    await prepare();
+    await prepare(owner);
     await syncLanguage(languageSetting);
     if (await FlutterForegroundTask.isRunningService) return;
     await FlutterForegroundTask.requestNotificationPermission();
@@ -78,6 +129,8 @@ class BackgroundDownloads {
 
 class DownloadTaskHandler extends TaskHandler {
   final repository = NativeRepository(background: true);
+  final _wifiPausedIds = <String>{};
+  bool _wifiOnly = false;
   bool _polling = false;
   int _idle = 0;
 
@@ -86,6 +139,9 @@ class DownloadTaskHandler extends TaskHandler {
     final language = await FlutterForegroundTask.getData<String>(
       key: _languageDataKey,
     );
+    _wifiOnly =
+        await FlutterForegroundTask.getData<bool>(key: _wifiOnlyDataKey) ??
+        false;
     applyLanguage(language ?? 'zh');
     await repository.initialize();
     await _update();
@@ -93,9 +149,15 @@ class DownloadTaskHandler extends TaskHandler {
 
   @override
   void onReceiveData(Object data) {
+    var changed = false;
     if (data case {_languageDataKey: final String language}) {
-      if (applyLanguage(language)) unawaited(_update());
+      changed = applyLanguage(language) || changed;
     }
+    if (data case {_wifiOnlyDataKey: final bool wifiOnly}) {
+      _wifiOnly = wifiOnly;
+      changed = true;
+    }
+    if (changed) unawaited(_update());
   }
 
   @override
@@ -108,9 +170,33 @@ class DownloadTaskHandler extends TaskHandler {
     _polling = true;
     try {
       final jobs = await repository.downloads();
+      final cellular = _wifiOnly && await AppDevice.networkType() == 'cellular';
+      if (cellular) {
+        final ids = [
+          for (final job in jobs)
+            if (job.active) job.id,
+        ];
+        if (ids.isNotEmpty) {
+          final result = await repository.controlDownloadBatch('pause', ids);
+          _wifiPausedIds.addAll(result.completed);
+        }
+        _idle = 0;
+        await FlutterForegroundTask.updateService(
+          notificationTitle: appName,
+          notificationText: tr('仅 Wi-Fi 下载已暂停'),
+        );
+        return;
+      }
+      if (_wifiPausedIds.isNotEmpty) {
+        final result = await repository.controlDownloadBatch(
+          'resume',
+          _wifiPausedIds.toList(),
+        );
+        _wifiPausedIds.removeAll(result.completed);
+      }
       final active = jobs.where((job) => job.active).toList();
       final work = await repository.workLease('', '');
-      if (active.isEmpty && work == 0) {
+      if (active.isEmpty && work == 0 && _wifiPausedIds.isEmpty) {
         _idle++;
         if (_idle >= 5) {
           await FlutterForegroundTask.stopService();

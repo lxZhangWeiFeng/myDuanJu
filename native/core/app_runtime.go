@@ -123,6 +123,14 @@ type nativeInput struct {
 	Credential      string                  `json:"credential"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
+	HLSConcurrency  *int                    `json:"hlsConcurrency"`
+	SpeedLimitKBps  *int                    `json:"speedLimitKBps"`
+	PlaybackState   string                  `json:"playbackState"`
+	Bytes           int64                   `json:"bytes"`
+	Method          string                  `json:"method"`
+	Headers         map[string]string       `json:"headers"`
+	Body            string                  `json:"body"`
+	MaxBytes        int                     `json:"maxBytes"`
 
 	StoreValue json.RawMessage            `json:"value"`
 	StoreFiles map[string]json.RawMessage `json:"files"`
@@ -584,8 +592,18 @@ func nativeDispatch(input nativeInput) (any, error) {
 		root := engine.downloads.root
 		engine.downloads.mu.Unlock()
 		return map[string]string{"directory": root}, nil
+	case "webDavRequest":
+		return engine.webDavRequest(ctx, input)
 	case "storage":
 		return engine.storage()
+	case "storageSpace":
+		directory := input.Directory
+		if directory == "" {
+			engine.downloads.mu.Lock()
+			directory = engine.downloads.root
+			engine.downloads.mu.Unlock()
+		}
+		return true, engine.downloads.storage.check(directory, input.Bytes)
 	case "store":
 		switch input.Command {
 		case "exists":
@@ -623,6 +641,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "workLease":
 		count, err := engine.workLease(input.JobID, input.Command)
 		return map[string]int{"count": count}, err
+	case "downloadPolicy", "playbackActivity":
+		return true, engine.downloads.policy.update(input)
 	case "downloads":
 		return engine.downloads.snapshotSince(input.Since)
 	case "enqueueDownloads":

@@ -120,6 +120,8 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
                   top: top,
                   bottom: bottom,
                   slivers: [
+                    if (widget.downloads.networkBlocked)
+                      SliverToBoxAdapter(child: _wifiNotice()),
                     if (model.sources.length >= 2)
                       _downloadBlock(
                         inset,

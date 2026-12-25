@@ -27,6 +27,7 @@ class _ConvertingRepository extends FakeRepository {
       input: id.endsWith(':1') ? '/work/$id/media.mp4' : '/work/$id/index.m3u8',
       key: id.endsWith(':1') ? 'abcd' : '',
       output: '/work/$id/.convert.mp4',
+      direct: false,
     );
   }
 
@@ -138,7 +139,7 @@ void main() {
       '-map',
       '0:v:0?',
       '-map',
-      '0:a:0?',
+      '0:a?',
       '-c',
       'copy',
       '-movflags',
@@ -161,6 +162,31 @@ void main() {
       '-i',
     ]);
   });
+
+  test(
+    'converter maps all compatible text subtitles and every audio stream',
+    () {
+      expect(
+        DownloadConverter.arguments(
+          (input: '/in.mp4', key: '', output: '/out.mp4', direct: false),
+          probe: MediaProbe({
+            'streams': [
+              {'index': 0, 'codec_type': 'video', 'codec_name': 'h264'},
+              {'index': 1, 'codec_type': 'audio', 'codec_name': 'aac'},
+              {'index': 2, 'codec_type': 'audio', 'codec_name': 'aac'},
+              {'index': 3, 'codec_type': 'subtitle', 'codec_name': 'ass'},
+              {
+                'index': 4,
+                'codec_type': 'subtitle',
+                'codec_name': 'hdmv_pgs_subtitle',
+              },
+            ],
+          }),
+        ),
+        containsAllInOrder(['0:a?', '0:3?', '-c:s', 'mov_text']),
+      );
+    },
+  );
 
   test('audio-only chapters convert without a video track', () async {
     final repository = _ConvertingRepository()
@@ -226,20 +252,23 @@ void main() {
     expect(executor.runs, isEmpty);
   });
 
-  test('caches danmaku after conversion when enabled and ignores failures', () async {
-    final repository = _ConvertingRepository()
-      ..jobs = [downloadJob(show, 1, state: 'converting')]
-      ..failDanmakuCache = true;
-    final executor = _Executor();
-    await start(repository, executor);
+  test(
+    'caches danmaku after conversion when enabled and ignores failures',
+    () async {
+      final repository = _ConvertingRepository()
+        ..jobs = [downloadJob(show, 1, state: 'converting')]
+        ..failDanmakuCache = true;
+      final executor = _Executor();
+      await start(repository, executor);
 
-    executor.finish();
-    await pumpEventQueue();
-    expect(repository.finished, ['hongguo:a:1|done']);
-    expect(repository.finishedDurations['hongguo:a:1'], 12000);
-    expect(repository.cachedDanmaku, [('hongguo:a:1', 12000)]);
-    expect(DiaryService.entries.last, contains('剧甲 第 1 集弹幕缓存失败'));
-  });
+      executor.finish();
+      await pumpEventQueue();
+      expect(repository.finished, ['hongguo:a:1|done']);
+      expect(repository.finishedDurations['hongguo:a:1'], 12000);
+      expect(repository.cachedDanmaku, [('hongguo:a:1', 12000)]);
+      expect(DiaryService.entries.last, contains('剧甲 第 1 集弹幕缓存失败'));
+    },
+  );
 
   test('skips danmaku cache when preference is disabled', () async {
     final repository = _ConvertingRepository()

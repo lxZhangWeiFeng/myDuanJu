@@ -34,26 +34,28 @@ class DownloadConverter extends ChangeNotifier {
 
   double? progressOf(String id) => id == _current ? _progress : null;
 
-  static List<String> arguments(DownloadConversion work) => [
-    if (work.key.isNotEmpty) ...['-decryption_key', work.key],
-    if (path.extension(work.input).toLowerCase() == '.m3u8') ...[
-      '-allowed_extensions',
-      'ALL',
-      '-extension_picky',
-      '0',
-    ],
-    '-i',
-    work.input,
-    '-map',
-    '0:v:0?',
-    '-map',
-    '0:a:0?',
-    '-c',
-    'copy',
-    '-movflags',
-    '+faststart',
-    work.output,
-  ];
+  static List<String> arguments(DownloadConversion work, {MediaProbe? probe}) =>
+      [
+        if (work.key.isNotEmpty) ...['-decryption_key', work.key],
+        if (path.extension(work.input).toLowerCase() == '.m3u8') ...[
+          '-allowed_extensions',
+          'ALL',
+          '-extension_picky',
+          '0',
+        ],
+        '-i',
+        work.input,
+        '-map',
+        '0:v:0?',
+        '-map',
+        '0:a?',
+        '-c',
+        'copy',
+        ...textSubtitleArguments(compatibleTextSubtitleIndexes(probe)),
+        '-movflags',
+        '+faststart',
+        work.output,
+      ];
 
   void _sync() {
     _skipped.removeWhere(
@@ -96,18 +98,29 @@ class DownloadConverter extends ChangeNotifier {
         rethrow;
       }
       if (_cancelled) return;
-      final duration = await _duration(work.input);
+      final inputProbe = await executor.probe(work.input);
+      final duration = inputProbe.duration;
       if (_cancelled) return;
       result = 'failed';
-      await executor.run(
-        arguments(work),
-        duration: duration,
-        progress: (value) {
-          _progress = value;
-          if (!_disposed) notifyListeners();
-        },
-      );
-      final outputProbe = await executor.probe(work.output);
+      final direct =
+          work.direct &&
+          work.input == work.output &&
+          work.key.isEmpty &&
+          path.extension(work.input).toLowerCase() == '.mp4';
+      if (!direct) {
+        await executor.run(
+          arguments(work, probe: inputProbe),
+          duration: duration,
+          progress: (value) {
+            _progress = value;
+            if (!_disposed) notifyListeners();
+          },
+        );
+      }
+      if (_cancelled) return;
+      final outputProbe = direct
+          ? inputProbe
+          : await executor.probe(work.output);
       verifyMediaDuration(outputProbe, duration);
       final resolvedDuration = outputProbe.duration > 0
           ? outputProbe.duration
@@ -131,7 +144,9 @@ class DownloadConverter extends ChangeNotifier {
           result,
           durationMs: durationMs,
         );
-      } catch (_) {}
+      } catch (_) {
+        result = 'failed';
+      }
       _current = null;
       _progress = null;
       if (!_disposed) {
@@ -142,7 +157,7 @@ class DownloadConverter extends ChangeNotifier {
     }
     if (result == 'done') {
       final autoDeletes =
-          Platform.isAndroid &&
+          (Platform.isAndroid || Platform.isIOS) &&
           downloads.store.autoExport &&
           downloads.store.deleteAfterAutoExport;
       if (!autoDeletes &&
@@ -155,8 +170,7 @@ class DownloadConverter extends ChangeNotifier {
   }
 
   void _enqueueDanmakuCache(DownloadJob job, int durationMs) {
-    if (_disposed ||
-        _danmakuQueue.any((entry) => entry.job.id == job.id)) {
+    if (_disposed || _danmakuQueue.any((entry) => entry.job.id == job.id)) {
       return;
     }
     _danmakuQueue.add((job: job, durationMs: durationMs));
@@ -188,7 +202,11 @@ class DownloadConverter extends ChangeNotifier {
   }
 
   Future<void> _export(DownloadJob job) async {
-    if (!Platform.isAndroid || !downloads.store.autoExport || _disposed) return;
+    if (!(Platform.isAndroid || Platform.isIOS) ||
+        !downloads.store.autoExport ||
+        _disposed) {
+      return;
+    }
     try {
       await exportDownload(
         repository,
@@ -201,14 +219,6 @@ class DownloadConverter extends ChangeNotifier {
       );
     }
     if (!_disposed) await downloads.refresh();
-  }
-
-  Future<double> _duration(String input) async {
-    try {
-      return (await executor.probe(input)).duration;
-    } catch (_) {
-      return 0;
-    }
   }
 
   void _cancel() {

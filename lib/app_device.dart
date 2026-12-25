@@ -50,6 +50,45 @@ class AppDevice {
     }
   }
 
+  static Future<String> networkType() async {
+    if (kIsWeb) return 'other';
+    try {
+      final type = await channel
+          .invokeMethod<String>('networkType')
+          .timeout(const Duration(seconds: 2));
+      return const {'wifi', 'cellular', 'other', 'none'}.contains(type)
+          ? type!
+          : 'other';
+    } catch (_) {
+      return 'other';
+    }
+  }
+
+  static void handleBackgroundExpiration(Future<void> Function() handler) {
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'backgroundTaskExpiring') await handler();
+    });
+  }
+
+  static Future<bool> beginBackgroundTask() async {
+    try {
+      return await channel
+              .invokeMethod<bool>('beginBackgroundTask')
+              .timeout(const Duration(seconds: 3)) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> endBackgroundTask() async {
+    try {
+      await channel
+          .invokeMethod<void>('endBackgroundTask')
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {}
+  }
+
   static Future<bool> compatibleRendering() async {
     if (defaultTargetPlatform != TargetPlatform.android) return false;
     try {
@@ -217,7 +256,7 @@ class AppDevice {
     try {
       return await channel.invokeMethod<bool>('requestVideoExport') ?? false;
     } on PlatformException catch (error) {
-      throw AppFailure(error.message ?? tr('无法申请存储权限'));
+      throw AppFailure(tr(error.message ?? '无法申请存储权限'));
     }
   }
 
@@ -233,7 +272,7 @@ class AppDevice {
         'name': name,
       });
     } on PlatformException catch (error) {
-      throw AppFailure(error.message ?? tr('导出失败'));
+      throw AppFailure(tr(error.message ?? '导出失败'));
     }
   }
 

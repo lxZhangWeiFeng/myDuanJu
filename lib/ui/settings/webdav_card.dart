@@ -311,6 +311,10 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
   );
   late final _username = TextEditingController(text: widget.initial.username);
   late final _password = TextEditingController(text: widget.initial.password);
+  late var _syncHistory = widget.initial.syncHistory;
+  late var _syncFollows = widget.initial.syncFollows;
+  late var _syncPreferences = widget.initial.syncPreferences;
+  late var _syncSources = widget.initial.syncSources;
   var _testing = false;
   String? _status;
   var _statusError = false;
@@ -330,6 +334,10 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
     username: _username.text.trim(),
     password: _password.text,
     autoSync: widget.initial.autoSync,
+    syncHistory: _syncHistory,
+    syncFollows: _syncFollows,
+    syncPreferences: _syncPreferences,
+    syncSources: _syncSources,
   );
 
   Future<void> _test() async {
@@ -419,6 +427,40 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
           obscure: true,
           enabled: !_testing,
           decoration: field(tr('密码 / 应用密码'), tr('选填，仅保存在本机')),
+        ),
+        Text(tr('选择同步内容'), style: Theme.of(context).textTheme.titleSmall),
+        CheckboxListTile(
+          title: Text(tr('观看历史与删除记录')),
+          value: _syncHistory,
+          onChanged: _testing
+              ? null
+              : (value) => setState(() => _syncHistory = value ?? true),
+          contentPadding: EdgeInsets.zero,
+        ),
+        CheckboxListTile(
+          title: Text(tr('追剧收藏与搜索历史')),
+          value: _syncFollows,
+          onChanged: _testing
+              ? null
+              : (value) => setState(() => _syncFollows = value ?? true),
+          contentPadding: EdgeInsets.zero,
+        ),
+        CheckboxListTile(
+          title: Text(tr('播放、弹幕与下载偏好')),
+          value: _syncPreferences,
+          onChanged: _testing
+              ? null
+              : (value) => setState(() => _syncPreferences = value ?? true),
+          contentPadding: EdgeInsets.zero,
+        ),
+        CheckboxListTile(
+          title: Text(tr('站源排序、分组与订阅')),
+          subtitle: Text(tr('不包含账号、密码或授权凭据')),
+          value: _syncSources,
+          onChanged: _testing
+              ? null
+              : (value) => setState(() => _syncSources = value ?? true),
+          contentPadding: EdgeInsets.zero,
         ),
         if (_status case final message?)
           if (android)

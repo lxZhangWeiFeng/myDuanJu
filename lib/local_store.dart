@@ -19,6 +19,8 @@ import 'playback_preferences.dart';
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
 
+part 'local_store_sync.dart';
+
 enum PhoneListLayout { threeColumns, twoColumns, cards }
 
 const sourceGroupNameLimit = 24;
@@ -1084,6 +1086,7 @@ class LocalStore extends ChangeNotifier {
     _settings = settings;
     SourceSite.arrange(sourceOrder);
     _notify(channels);
+    if (channels.contains(_StoreChannel.source)) _notifySync(immediate: true);
   }
 
   Future<void> _setting(
@@ -1106,6 +1109,9 @@ class LocalStore extends ChangeNotifier {
       await _write(_userFile(_current, 'settings'), settings);
       _userSettings = settings;
       _notify(channels);
+      if (key == 'playback' || key == 'downloadPreferences') {
+        _notifySync(immediate: true);
+      }
     });
   }
 
@@ -1394,14 +1400,15 @@ class LocalStore extends ChangeNotifier {
       await _write(_userFile(_current, 'settings'), settings);
       _userSettings = settings;
       _notify({_StoreChannel.preferences});
+      _notifySync(immediate: true);
     });
   }
 
   Future<void> setDownloadPreferences(DownloadPreferences value) {
-    DownloadPreferences.fromJson(value.toJson());
+    final normalized = DownloadPreferences.fromJson(value.toJson());
     return _userSetting(
       'downloadPreferences',
-      value.toJson(),
+      normalized.toJson(),
       channels: {_StoreChannel.preferences},
     );
   }

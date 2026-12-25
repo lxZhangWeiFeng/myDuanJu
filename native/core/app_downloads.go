@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -178,25 +177,29 @@ func currentProviderRegistryStamp() providerRegistryStamp {
 }
 
 type nativeDownloads struct {
-	mu            sync.Mutex
-	root          string
-	engine        *nativeEngine
-	jobs          map[string]*nativeDownloadRecord
-	active        map[string]context.CancelFunc
-	converting    map[string]bool
-	moving        bool
-	loadErr       error
-	workers       sync.WaitGroup
-	lastSaved     time.Time
-	concurrency   int
-	bySource      bool
-	resolve       func(context.Context, nativeDownloadJob) (ProviderMedia, error)
-	version       uint64
-	cachedValid   bool
-	cachedVersion uint64
-	cachedSources providerRegistryStamp
-	cachedData    []byte
-	cachedFP      string
+	mu              sync.Mutex
+	root            string
+	engine          *nativeEngine
+	jobs            map[string]*nativeDownloadRecord
+	active          map[string]context.CancelFunc
+	converting      map[string]bool
+	moving          bool
+	loadErr         error
+	workers         sync.WaitGroup
+	lastSaved       time.Time
+	concurrency     int
+	policy          nativeDownloadPolicy
+	storage         nativeDownloadStorage
+	conversionSpace map[string]*nativeStorageReservation
+	retryWait       func(context.Context, time.Duration) error
+	bySource        bool
+	resolve         func(context.Context, nativeDownloadJob) (ProviderMedia, error)
+	version         uint64
+	cachedValid     bool
+	cachedVersion   uint64
+	cachedSources   providerRegistryStamp
+	cachedData      []byte
+	cachedFP        string
 }
 
 func (manager *nativeDownloads) invalidateSnapshotLocked() {
@@ -446,6 +449,9 @@ func (manager *nativeDownloads) enqueueContext(ctx context.Context, input native
 	if manager.loadErr != nil {
 		return 0, manager.loadErr
 	}
+	if err := manager.storage.check(manager.root, int64(len(input.Entries))*(1<<20)); err != nil {
+		return 0, err
+	}
 	added := []string{}
 	previous := map[string]nativeDownloadRecord{}
 	repaired := 0
@@ -514,6 +520,11 @@ func (manager *nativeDownloads) control(id, action string) error {
 	}
 	if manager.moving {
 		return errors.New("下载目录正在迁移或队列已关闭，请稍后重试")
+	}
+	if action == "resume" || action == "resumeAll" {
+		if err := manager.storage.check(manager.root, 1<<20); err != nil {
+			return err
+		}
 	}
 	previous := map[string]nativeDownloadRecord{}
 	cancelIDs := []string{}
@@ -634,6 +645,15 @@ func (manager *nativeDownloads) progress(id string, downloaded, total int64, pro
 	if job == nil || job.State != "downloading" {
 		return
 	}
+	if downloaded < job.Bytes {
+		downloaded = job.Bytes
+	}
+	if total == 0 && job.Total > 0 {
+		total = job.Total
+	}
+	if progress < job.Progress {
+		progress = job.Progress
+	}
 	clamped := max(0, min(progress, 1))
 	if job.Bytes != downloaded || job.Total != total || job.Progress != clamped {
 		job.Bytes, job.Total, job.Progress = downloaded, total, clamped
@@ -686,9 +706,22 @@ func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) 
 
 func (manager *nativeDownloads) transfer(ctx context.Context, job nativeDownloadJob) (nativeDownloadResult, error) {
 	ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
-	media, err := manager.resolve(ctx, job)
-	if err != nil {
-		return nativeDownloadResult{}, err
+	var media ProviderMedia
+	var err error
+	for retry := 0; ; retry++ {
+		media, err = manager.resolve(ctx, job)
+		if ctx.Err() != nil {
+			return nativeDownloadResult{}, ctx.Err()
+		}
+		if err == nil {
+			break
+		}
+		if retry >= 3 || !nativeDownloadRetryable(err) {
+			return nativeDownloadResult{}, err
+		}
+		if waitErr := manager.retryDelay(ctx, retry); waitErr != nil {
+			return nativeDownloadResult{}, waitErr
+		}
 	}
 	choices := nativePlaybackChoices(media, job.Quality).media
 	if len(choices) == 0 {
@@ -702,6 +735,13 @@ func (manager *nativeDownloads) transfer(ctx context.Context, job nativeDownload
 		result, err = manager.transferMedia(ctx, job, option)
 		if err == nil {
 			return result, nil
+		}
+		if errors.Is(err, errNativeStorageSpace) || ctx.Err() != nil {
+			break
+		}
+		var status nativeDownloadHTTPError
+		if errors.As(err, &status) && status.status >= 400 && status.status < 500 {
+			break
 		}
 	}
 	return nativeDownloadResult{}, err
@@ -764,5 +804,5 @@ func (manager *nativeDownloads) localChapterPlan(drama string, index int, chapte
 }
 
 func nativeDownloadError(status int) error {
-	return fmt.Errorf("媒体服务器返回 HTTP %d，请稍后重试", status)
+	return nativeDownloadHTTPError{status: status}
 }

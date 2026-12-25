@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:duanju_app/core_bridge.dart';
+import 'package:duanju_app/download_preferences.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ranking_models.dart';
@@ -9,6 +10,7 @@ import 'package:duanju_app/source_catalog.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/search/search_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -64,6 +66,95 @@ Matcher _failure(Object message) => throwsA(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'download policy and playback activity remain preference-only calls',
+    () async {
+      final requests = <Map<String, dynamic>>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          requests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+          return {'ok': true, 'data': <String, dynamic>{}};
+        },
+      );
+      await repository.downloadPolicy(hlsConcurrency: 99, speedLimitKBps: -1);
+      await repository.playbackActivity('idle', session: 'session-a');
+      expect(requests, [
+        {'action': 'downloadPolicy', 'hlsConcurrency': 8, 'speedLimitKBps': 0},
+        {
+          'action': 'playbackActivity',
+          'playbackState': 'idle',
+          'playbackSession': 'session-a',
+        },
+      ]);
+    },
+  );
+
+  test('Wi-Fi-only blocks enqueue, resume, retry, and batch resume', () async {
+    const channel = MethodChannel('duanju/device');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'networkType' ? 'cellular' : null,
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    final store = await openStore();
+    await store.setDownloadPreferences(
+      const DownloadPreferences(wifiOnly: true),
+    );
+    final show = drama('wifi');
+    final episode = Episode(const {}, 1);
+    final id = '${show.id}:1';
+    final requests = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        final request = Map<String, dynamic>.from(jsonDecode(body) as Map);
+        requests.add(request);
+        if (request['action'] == 'downloads') {
+          return {
+            'ok': true,
+            'data': {
+              'jobs': [
+                {
+                  'id': id,
+                  'drama': show.toJson(),
+                  'chapter': <String, dynamic>{},
+                  'index': 1,
+                  'state': 'completed',
+                },
+              ],
+              'fingerprint': 'wifi',
+            },
+          };
+        }
+        return {'ok': true, 'data': <String, dynamic>{}};
+      },
+    )..access = store;
+    final expected = '当前为移动网络，已按仅 Wi-Fi 设置暂停下载';
+    await expectLater(
+      repository.enqueueDownloads(DramaDetail(show, [episode]), [episode]),
+      _failure(expected),
+    );
+    await expectLater(
+      repository.controlDownloads('resume', id: id),
+      _failure(expected),
+    );
+    await expectLater(
+      repository.controlDownloads('resumeAll'),
+      _failure(expected),
+    );
+    await expectLater(
+      repository.controlDownloadBatch('resume', [id]),
+      _failure(expected),
+    );
+    expect(
+      requests.where((request) => request['action'] != 'downloads'),
+      isEmpty,
+    );
+  });
 
   test(
     'health checks send only enabled permitted IDs and parse native results',

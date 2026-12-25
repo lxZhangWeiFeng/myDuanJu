@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ type nativeDownloadConversion struct {
 	Input  string `json:"input"`
 	Key    string `json:"key"`
 	Output string `json:"output"`
+	Direct bool   `json:"direct"`
 }
 
 var nativeReservedFileNames = map[string]bool{"CON": true, "PRN": true, "AUX": true, "NUL": true,
@@ -177,10 +179,30 @@ func (manager *nativeDownloads) beginConversion(id string) (nativeDownloadConver
 		_ = manager.saveLocked()
 		return nativeDownloadConversion{}, errors.New(record.Error)
 	}
-	manager.converting[id] = true
 	directory := manager.jobDirectory(record.nativeDownloadJob)
-	return nativeDownloadConversion{Input: filepath.Join(directory, record.File), Key: record.Key,
-		Output: filepath.Join(directory, nativeConversionFile)}, nil
+	input := filepath.Join(directory, record.File)
+	direct := strings.EqualFold(filepath.Ext(record.File), ".mp4") && record.Key == "" && nativeDownloadMP4Valid(input)
+	required, err := nativeDirectoryBytes(context.Background(), directory)
+	if err != nil {
+		return nativeDownloadConversion{}, err
+	}
+	if direct {
+		required = 0
+	}
+	reservation, err := manager.storage.reserve(directory, required)
+	if err != nil {
+		return nativeDownloadConversion{}, err
+	}
+	if manager.conversionSpace == nil {
+		manager.conversionSpace = make(map[string]*nativeStorageReservation)
+	}
+	manager.conversionSpace[id] = reservation
+	manager.converting[id] = true
+	output := filepath.Join(directory, nativeConversionFile)
+	if direct {
+		output = input
+	}
+	return nativeDownloadConversion{Input: input, Key: record.Key, Output: output, Direct: direct}, nil
 }
 
 func (manager *nativeDownloads) finishConversion(id, result string, durationMS int64) error {
@@ -193,12 +215,23 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 		return errors.New("该集没有正在进行的处理")
 	}
 	delete(manager.converting, id)
+	if reservation := manager.conversionSpace[id]; reservation != nil {
+		defer reservation.release()
+		delete(manager.conversionSpace, id)
+	}
 	record := manager.jobs[id]
 	if record == nil {
 		return nil
 	}
 	directory := manager.jobDirectory(record.nativeDownloadJob)
+	input := filepath.Join(directory, record.File)
+	direct := record.Key == "" && strings.EqualFold(filepath.Ext(record.File), ".mp4") && nativeDownloadMP4Valid(input)
 	temporary := filepath.Join(directory, nativeConversionFile)
+	cleanup := func() {
+		if !direct && filepath.Base(temporary) == nativeConversionFile {
+			_ = os.Remove(temporary)
+		}
+	}
 	if record.State == "removing" {
 		if err := manager.removeFiles(*record); err != nil {
 			record.State, record.Error = "failed", "文件无法删除，请稍后重试"
@@ -208,17 +241,20 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 		return manager.saveLocked()
 	}
 	if record.State != "converting" || result == "cancel" {
-		_ = os.Remove(temporary)
+		cleanup()
 		return nil
 	}
 	if result == "failed" {
-		_ = os.Remove(temporary)
+		cleanup()
 		record.State, record.Error = "failed", "转换失败，点击重试"
 		return manager.saveLocked()
 	}
+	if direct {
+		temporary = input
+	}
 	output, err := manager.outputPathLocked(*record)
 	if err != nil {
-		_ = os.Remove(temporary)
+		cleanup()
 		record.State, record.Error = "failed", "无法读取视频保存目录："+err.Error()
 		return manager.saveLocked()
 	}
@@ -231,7 +267,7 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 		record.Output = output
 		if saveErr := manager.saveLocked(); saveErr != nil {
 			record.Output = ""
-			_ = os.Remove(temporary)
+			cleanup()
 			return saveErr
 		}
 	}
@@ -242,7 +278,7 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 		err = os.Rename(temporary, target)
 	}
 	if err != nil {
-		_ = os.Remove(temporary)
+		cleanup()
 		record.State, record.Error = "failed", "无法保存视频文件，点击重试"
 		return manager.saveLocked()
 	}
@@ -255,6 +291,9 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 	}
 	if err := manager.saveLocked(); err != nil {
 		*record = previous
+		if direct {
+			_ = os.Rename(target, temporary)
+		}
 		return err
 	}
 	_ = os.RemoveAll(directory)

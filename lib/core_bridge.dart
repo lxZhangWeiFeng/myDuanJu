@@ -11,6 +11,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_language.dart';
+import 'app_device.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
 import 'background_downloads.dart';
@@ -26,6 +27,7 @@ import 'source_health.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
 import 'local_store_persistence.dart';
+import 'webdav_sync_data.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -289,6 +291,78 @@ abstract class AppRepository {
   }
 
   Future<ResourceSettings> resourceSettings() async => const ResourceSettings();
+  Future<ResourceSettings> syncNetworkSettings() => resourceSettings();
+  bool get supportsWebDavTransport => false;
+  Future<Map<String, dynamic>> webDavRequest(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    List<int>? body,
+    int? maxBytes,
+  ) async => throw AppFailure(tr('当前环境不支持 WebDAV 核心网络'));
+  Future<Map<String, Object?>> exportSyncPreferences(LocalStore store) =>
+      store.exportSyncPreferences();
+  Future<bool> applySyncPreferences(
+    LocalStore store,
+    Map<String, Object?> data, {
+    required int epoch,
+  }) => store.applySyncPreferences(data, epoch: epoch);
+  Future<Map<String, Object?>> exportSyncSources(LocalStore store) async {
+    final data = await store.exportSyncSources(
+      includeSubscriptions: !supportsSourceManagement,
+    );
+    if (supportsSourceManagement) {
+      data['moduleRepositories'] = [
+        for (final repository in await moduleRepositories())
+          ?safeSyncRepository(repository.toJson()),
+      ];
+    }
+    return data;
+  }
+
+  Future<bool> applySyncSources(
+    LocalStore store,
+    Map<String, Object?> data, {
+    required int epoch,
+  }) async {
+    if (store.locked || store.profileEpoch != epoch || !store.profile.admin) {
+      return false;
+    }
+    if (data['moduleRepositories'] case final List rows
+        when supportsSourceManagement) {
+      final incoming = <ModuleRepository>[
+        for (final row in rows.take(customModuleRepositoryLimit))
+          if (safeSyncRepository(row) case final safe?)
+            ModuleRepository.fromJson(Map<String, dynamic>.from(safe)),
+      ];
+      final current = await moduleRepositories();
+      final byUrl = {
+        for (final repository in current) repository.url: repository,
+      };
+      final merged = [
+        for (final repository in incoming)
+          ModuleRepository(
+            id: byUrl[repository.url]?.id ?? repository.id,
+            name: repository.name,
+            url: repository.url,
+            enabled: repository.enabled,
+            autoUpdate: repository.autoUpdate,
+            priority: repository.priority,
+          ),
+        for (final repository in current)
+          if (!safeSyncUrl(repository.url)) repository,
+      ];
+      await saveModuleRepositories(
+        merged.take(customModuleRepositoryLimit).toList(),
+      );
+    }
+    return store.applySyncSources(
+      data,
+      epoch: epoch,
+      applySubscriptions: !supportsSourceManagement,
+    );
+  }
+
   Future<String> loadWebDavCredential() async => '';
   Future<void> saveWebDavCredential(String credential) async {}
   Future<ResourceSettings> saveResourceSettings(
@@ -449,12 +523,26 @@ abstract class AppRepository {
     String scope = '',
   }) async => const [];
   Future<Map<String, dynamic>> storage() async => {};
+  Future<void> checkStorageSpace(int bytes, {String directory = ''}) async {
+    final free = (await storage())['free'];
+    if (bytes < 0 ||
+        free is int && free >= 0 && free < bytes + 128 * 1024 * 1024) {
+      throw AppFailure(tr('存储空间不足，已停止操作以保护现有文件，请清理空间后重试'));
+    }
+  }
+
   Future<String> downloadDirectory() async =>
       (await storage())['directory'] as String? ?? '';
   Future<({String path, String reason})> moveDownloads(
     String directory,
   ) async => throw AppFailure(tr('当前环境不支持迁移'));
   Future<int> workLease(String id, String command) async => 0;
+  Future<void> downloadPolicy({
+    int hlsConcurrency = 6,
+    int speedLimitKBps = 0,
+    String playbackState = '',
+  }) async {}
+  Future<void> playbackActivity(String state, {String session = ''}) async {}
   Future<int> cacheBytes() async => 0;
   Future<void> clearCache() async => throw AppFailure(tr('当前环境不支持清理缓存'));
   Future<List<String>> deleteAllData() async =>
@@ -592,6 +680,29 @@ class NativeRepository extends AppRepository {
       await _call({'action': 'resourceSettings'}),
     );
   }
+
+  @override
+  Future<ResourceSettings> syncNetworkSettings() async =>
+      ResourceSettings.fromJson(await _call({'action': 'resourceSettings'}));
+
+  @override
+  bool get supportsWebDavTransport => true;
+
+  @override
+  Future<Map<String, dynamic>> webDavRequest(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    List<int>? body,
+    int? maxBytes,
+  ) => _call({
+    'action': 'webDavRequest',
+    'method': method,
+    'url': uri.toString(),
+    'headers': headers,
+    if (body != null) 'body': base64Encode(body),
+    'maxBytes': maxBytes ?? 65536,
+  }, timeout: const Duration(seconds: 25));
 
   Future<Map<String, dynamic>> storeAction(
     String operation, {
@@ -1104,12 +1215,58 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<void> downloadPolicy({
+    int hlsConcurrency = 6,
+    int speedLimitKBps = 0,
+    String playbackState = '',
+  }) async {
+    await _call({
+      'action': 'downloadPolicy',
+      'hlsConcurrency': hlsConcurrency.clamp(1, 8),
+      'speedLimitKBps': speedLimitKBps.clamp(0, 102400),
+      if (playbackState.isNotEmpty) 'playbackState': playbackState,
+    });
+  }
+
+  @override
+  Future<void> playbackActivity(String state, {String session = ''}) async {
+    await _call({
+      'action': 'playbackActivity',
+      'playbackState': state,
+      'playbackSession': session,
+    });
+  }
+
+  @override
+  Future<void> checkStorageSpace(int bytes, {String directory = ''}) async {
+    _downloadPermission();
+    await _call({
+      'action': 'storageSpace',
+      'bytes': bytes,
+      if (directory.isNotEmpty) 'directory': directory,
+    });
+  }
+
+  Future<void> _prepareDownloadTransfer() async {
+    final preferences = access?.downloadPreferences;
+    if (preferences?.wifiOnly == true &&
+        await AppDevice.networkType() == 'cellular') {
+      throw AppFailure(tr('当前为移动网络，已按仅 Wi-Fi 设置暂停下载'));
+    }
+    await downloadPolicy(
+      hlsConcurrency: preferences?.hlsConcurrency ?? 6,
+      speedLimitKBps: preferences?.speedLimitKBps ?? 0,
+    );
+    await BackgroundDownloads.ensureStarted(this);
+  }
+
+  @override
   Future<({String path, String reason})> moveDownloads(String directory) async {
     _downloadPermission();
     if (access != null && !access!.profile.admin) {
       throw AppFailure(tr('仅管理员可更改下载目录'));
     }
-    await BackgroundDownloads.ensureStarted();
+    await BackgroundDownloads.ensureStarted(this);
     await workLease('storage', 'start');
     try {
       final result = await _call({
@@ -1375,6 +1532,7 @@ class NativeRepository extends AppRepository {
             'recordVideoDiagnostic',
             'setIncognito',
             'store',
+            'playbackActivity',
           }.contains(action) ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
@@ -1429,6 +1587,7 @@ class NativeRepository extends AppRepository {
             'beginConversion',
             'cacheDownloadDanmaku',
             'storage',
+            'storageSpace',
             'downloadDirectory',
             'moveDownloads',
             'workLease',
@@ -1886,7 +2045,7 @@ class NativeRepository extends AppRepository {
     });
     _initialized = true;
     _installSources(build['sources']);
-    if (!background) await BackgroundDownloads.prepare();
+    if (!background) await BackgroundDownloads.prepare(this);
     if (!background) {
       SystemProxyMonitor.start((value) async {
         await _call({'action': 'updateSystemProxy', 'systemProxy': value});
@@ -2246,7 +2405,7 @@ class NativeRepository extends AppRepository {
   }) async {
     _authorize(detail.drama.source, download: true);
     final epoch = access?.profileEpoch;
-    await BackgroundDownloads.ensureStarted();
+    await _prepareDownloadTransfer();
     if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
     final result = await _call({
       'action': 'enqueueDownloads',
@@ -2268,7 +2427,7 @@ class NativeRepository extends AppRepository {
   }) async {
     _authorize(detail.drama.source, download: true);
     final epoch = access?.profileEpoch;
-    await BackgroundDownloads.ensureStarted();
+    await _prepareDownloadTransfer();
     if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
     final result = await _call({
       'action': 'enqueueDownloads',
@@ -2297,7 +2456,7 @@ class NativeRepository extends AppRepository {
     if (ids.any((id) => !visible.contains(id))) {
       throw AppFailure(tr('部分任务已删除或当前用户无权操作，请刷新'));
     }
-    if (command == 'resume') await BackgroundDownloads.ensureStarted();
+    if (command == 'resume') await _prepareDownloadTransfer();
     if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
     final result = DownloadBatchResult.fromJson(
       await _call({
@@ -2314,7 +2473,9 @@ class NativeRepository extends AppRepository {
   Future<void> controlDownloads(String command, {String id = ''}) async {
     _downloadPermission();
     if (command == 'resume' || command == 'resumeAll') {
-      await BackgroundDownloads.ensureStarted();
+      final epoch = access?.profileEpoch;
+      await _prepareDownloadTransfer();
+      if (epoch != access?.profileEpoch) throw AppFailure(tr('用户已切换，请重新操作'));
     }
     if (access != null && !access!.profile.admin) {
       final visible = await downloads();
@@ -2355,6 +2516,7 @@ class NativeRepository extends AppRepository {
       input: result['input'] as String? ?? '',
       key: result['key'] as String? ?? '',
       output: result['output'] as String? ?? '',
+      direct: result['direct'] == true,
     );
   }
 

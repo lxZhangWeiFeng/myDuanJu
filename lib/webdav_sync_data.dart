@@ -1,11 +1,22 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import 'app_build.dart';
 import 'app_language.dart';
 import 'catalog_sort.dart';
 import 'follow_state.dart';
 import 'models.dart';
+import 'local_profiles.dart';
+import 'download_preferences.dart';
+import 'playback_preferences.dart';
+import 'module_repositories.dart';
+
+part 'webdav_sync_v2.dart';
+part 'webdav_sync_snapshot_v2.dart';
 
 const webDavMaxSyncBytes = 8 * 1024 * 1024;
 const webDavMaxHistory = 300;
@@ -29,6 +40,10 @@ class WebDavConfig {
     this.username = '',
     this.password = '',
     this.autoSync = true,
+    this.syncHistory = true,
+    this.syncFollows = true,
+    this.syncPreferences = true,
+    this.syncSources = true,
   });
 
   final String url;
@@ -36,6 +51,14 @@ class WebDavConfig {
   final String username;
   final String password;
   final bool autoSync;
+  final bool syncHistory, syncFollows, syncPreferences, syncSources;
+
+  Set<String> get enabledShards => {
+    if (syncHistory) 'history',
+    if (syncFollows) 'follows',
+    if (syncPreferences) 'prefs',
+    if (syncSources) 'sources',
+  };
 
   bool get configured => url.trim().isNotEmpty;
 
@@ -45,12 +68,20 @@ class WebDavConfig {
     String? username,
     String? password,
     bool? autoSync,
+    bool? syncHistory,
+    bool? syncFollows,
+    bool? syncPreferences,
+    bool? syncSources,
   }) => WebDavConfig(
     url: url ?? this.url,
     directory: directory ?? this.directory,
     username: username ?? this.username,
     password: password ?? this.password,
     autoSync: autoSync ?? this.autoSync,
+    syncHistory: syncHistory ?? this.syncHistory,
+    syncFollows: syncFollows ?? this.syncFollows,
+    syncPreferences: syncPreferences ?? this.syncPreferences,
+    syncSources: syncSources ?? this.syncSources,
   );
 
   Uri baseUri() {
@@ -60,7 +91,13 @@ class WebDavConfig {
         raw.length > 2048 ||
         parsed == null ||
         (parsed.scheme != 'http' && parsed.scheme != 'https') ||
-        parsed.host.isEmpty) {
+        parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty ||
+        parsed.hasQuery ||
+        parsed.hasFragment ||
+        parsed.port < 1 ||
+        parsed.port > 65535 ||
+        RegExp(r'[\x00-\x20\\]').hasMatch(raw)) {
       throw FormatException(tr('请填写以 http:// 或 https:// 开头的 WebDAV 地址'));
     }
     var cleanPath = parsed.path;
@@ -119,7 +156,20 @@ class WebDavConfig {
   Uri fileUri(String fileName) {
     final dir = targetDirectoryUri();
     final segments = dir.pathSegments.where((s) => s.isNotEmpty).toList();
-    return dir.replace(pathSegments: [...segments, fileName]);
+    final parts = fileName.split('/');
+    if (parts.isEmpty ||
+        parts.length > 8 ||
+        parts.any(
+          (part) =>
+              part.isEmpty ||
+              part == '.' ||
+              part == '..' ||
+              part.length > 128 ||
+              RegExp(r'[\x00-\x1f\x7f\\]').hasMatch(part),
+        )) {
+      throw FormatException(tr('远程同步文件路径无效'));
+    }
+    return dir.replace(pathSegments: [...segments, ...parts]);
   }
 
   String get displayLocation {
@@ -149,6 +199,10 @@ class WebDavConfig {
     'username': username,
     'password': password,
     'autoSync': autoSync,
+    'syncHistory': syncHistory,
+    'syncFollows': syncFollows,
+    'syncPreferences': syncPreferences,
+    'syncSources': syncSources,
   };
 
   factory WebDavConfig.fromJson(Map<String, dynamic> json) => WebDavConfig(
@@ -159,6 +213,18 @@ class WebDavConfig {
     username: json['username'] is String ? json['username'] as String : '',
     password: json['password'] is String ? json['password'] as String : '',
     autoSync: json['autoSync'] is bool ? json['autoSync'] as bool : true,
+    syncHistory: json['syncHistory'] is bool
+        ? json['syncHistory'] as bool
+        : true,
+    syncFollows: json['syncFollows'] is bool
+        ? json['syncFollows'] as bool
+        : true,
+    syncPreferences: json['syncPreferences'] is bool
+        ? json['syncPreferences'] as bool
+        : true,
+    syncSources: json['syncSources'] is bool
+        ? json['syncSources'] as bool
+        : true,
   );
 
   @override
@@ -168,10 +234,24 @@ class WebDavConfig {
       directory == other.directory &&
       username == other.username &&
       password == other.password &&
-      autoSync == other.autoSync;
+      autoSync == other.autoSync &&
+      syncHistory == other.syncHistory &&
+      syncFollows == other.syncFollows &&
+      syncPreferences == other.syncPreferences &&
+      syncSources == other.syncSources;
 
   @override
-  int get hashCode => Object.hash(url, directory, username, password, autoSync);
+  int get hashCode => Object.hash(
+    url,
+    directory,
+    username,
+    password,
+    autoSync,
+    syncHistory,
+    syncFollows,
+    syncPreferences,
+    syncSources,
+  );
 }
 
 class SyncMeta {
@@ -225,8 +305,8 @@ class SyncMeta {
     Set<String>? activeFavoriteIds,
     Set<String>? activeSearchKeys,
   }) {
-    final cutoff = (now ?? DateTime.now()).millisecondsSinceEpoch -
-        _tombstoneMaxAgeMs;
+    final cutoff =
+        (now ?? DateTime.now()).millisecondsSinceEpoch - _tombstoneMaxAgeMs;
     final keptFavUpdated = activeFavoriteIds == null
         ? Map<String, int>.of(favoriteUpdatedAt)
         : {
@@ -341,11 +421,8 @@ class SyncSnapshot {
   final SyncMeta meta;
   final DateTime? updatedAt;
 
-  static SyncSnapshot empty() => const SyncSnapshot(
-    history: [],
-    favorites: [],
-    followStates: {},
-  );
+  static SyncSnapshot empty() =>
+      const SyncSnapshot(history: [], favorites: [], followStates: {});
 
   String encode() {
     final favoriteIds = {for (final drama in favorites) drama.id};
@@ -659,19 +736,20 @@ SyncMergeResult mergeSyncSnapshots(
   ];
   final mergedSearchKeys = {for (final item in mergedSearchEntries) item.key};
 
-  final mergedMeta = SyncMeta(
-    favoriteUpdatedAt: mergedFavUpdated,
-    favoriteDeletedAt: mergedFavDeleted,
-    historyDeletedAt: historyDeletedAt,
-    historyClearedAt: clearedAt,
-    searchUpdatedAt: mergedSearchUpdated,
-    searchDeletedAt: searchDeletedAt,
-    searchClearedAt: searchClearedAt,
-  ).prune(
-    now: timestamp,
-    activeFavoriteIds: mergedFavoriteIds,
-    activeSearchKeys: mergedSearchKeys,
-  );
+  final mergedMeta =
+      SyncMeta(
+        favoriteUpdatedAt: mergedFavUpdated,
+        favoriteDeletedAt: mergedFavDeleted,
+        historyDeletedAt: historyDeletedAt,
+        historyClearedAt: clearedAt,
+        searchUpdatedAt: mergedSearchUpdated,
+        searchDeletedAt: searchDeletedAt,
+        searchClearedAt: searchClearedAt,
+      ).prune(
+        now: timestamp,
+        activeFavoriteIds: mergedFavoriteIds,
+        activeSearchKeys: mergedSearchKeys,
+      );
 
   final merged = SyncSnapshot(
     history: mergedHistoryList,

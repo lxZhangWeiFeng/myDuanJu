@@ -121,6 +121,9 @@ class DownloadMerge extends ChangeNotifier {
   String fileName = '';
   final _files = <String>[];
   final _durations = <double>[];
+  final _probes = <MediaProbe>[];
+  List<int> _subtitleIndexes = const [];
+  int _inputBytes = 0;
   final _audioNormalize = <int>[];
   int _audioSampleRate = 44100;
   int _audioChannels = 2;
@@ -133,6 +136,7 @@ class DownloadMerge extends ChangeNotifier {
     String list,
     String output, {
     required bool faststart,
+    Iterable<int> subtitleIndexes = const [],
   }) => [
     '-f',
     'concat',
@@ -141,11 +145,12 @@ class DownloadMerge extends ChangeNotifier {
     '-i',
     list,
     '-map',
-    '0:v:0',
+    '0:v:0?',
     '-map',
-    '0:a:0?',
+    '0:a?',
     '-c',
     'copy',
+    ...textSubtitleArguments(subtitleIndexes),
     if (faststart) ...['-movflags', '+faststart'],
     '-f',
     'mp4',
@@ -157,13 +162,15 @@ class DownloadMerge extends ChangeNotifier {
     String output, {
     required int sampleRate,
     required int channels,
+    Iterable<int> subtitleIndexes = const [],
   }) => [
     '-i',
     input,
     '-map',
-    '0:v:0',
+    '0:v:0?',
     '-map',
-    '0:a:0',
+    '0:a?',
+    ...textSubtitleArguments(subtitleIndexes),
     '-c:v',
     'copy',
     '-c:a',
@@ -198,12 +205,23 @@ class DownloadMerge extends ChangeNotifier {
       }
       final probe = await executor.probe(plan.url);
       final audio = _audioStream(probe);
+      _probes.add(probe);
+      try {
+        _inputBytes += await File(plan.url).length();
+      } catch (_) {
+        _inputBytes += job.bytes;
+      }
       _files.add(plan.url);
       _durations.add(probe.duration);
       _duration += probe.duration;
       audioStreams.add(audio);
       (videoGroups[_videoSignature(probe)] ??= []).add(job.episode.number);
-      (audioGroups[_audioSignature(audio)] ??= []).add(job.episode.number);
+      final allAudio = probe.streams.where(
+        (stream) => stream['codec_type'] == 'audio',
+      );
+      (audioGroups[allAudio.map(_audioSignature).join('||')] ??= []).add(
+        job.episode.number,
+      );
       if (audio.isEmpty) {
         withoutAudio.add(job.episode.number);
       } else {
@@ -233,17 +251,56 @@ class DownloadMerge extends ChangeNotifier {
         ]),
       );
     }
+    final audioCounts = _probes
+        .map(
+          (probe) => probe.streams
+              .where((stream) => stream['codec_type'] == 'audio')
+              .length,
+        )
+        .toSet();
+    if (audioCounts.length > 1) {
+      throw AppFailure(tr('所选分集的音轨数量不同，请分开合并以保留全部音轨'));
+    }
+    _subtitleIndexes = compatibleTextSubtitleIndexes(_probes.first);
+    if (_probes.any(
+      (probe) =>
+          compatibleTextSubtitleIndexes(probe).join(',') !=
+          _subtitleIndexes.join(','),
+    )) {
+      throw AppFailure(tr('所选分集的文本字幕轨布局不同，请分开合并以保留字幕'));
+    }
+    await repository.checkStorageSpace(_inputBytes);
     if (audioGroups.length > 1) {
-      final target = _pickAudioTarget(audioStreams);
+      final target = _pickAudioTarget(
+        _probes
+            .expand(
+              (probe) => probe.streams.where(
+                (stream) => stream['codec_type'] == 'audio',
+              ),
+            )
+            .toList(),
+      );
       _audioSampleRate = target.sampleRate;
       _audioChannels = target.channels;
       for (var i = 0; i < audioStreams.length; i++) {
-        final audio = audioStreams[i];
-        final sameTarget =
-            _isAacLc(audio) &&
-            _positiveInt(audio['sample_rate'], 0) == _audioSampleRate &&
-            _positiveInt(audio['channels'], 0) == _audioChannels;
+        final sameTarget = _probes[i].streams
+            .where((stream) => stream['codec_type'] == 'audio')
+            .every(
+              (audio) =>
+                  _isAacLc(audio) &&
+                  _positiveInt(audio['sample_rate'], 0) == _audioSampleRate &&
+                  _positiveInt(audio['channels'], 0) == _audioChannels,
+            );
         if (!sameTarget) _audioNormalize.add(i);
+      }
+      if (_audioNormalize.isNotEmpty && _subtitleIndexes.isNotEmpty) {
+        _audioNormalize
+          ..clear()
+          ..addAll(List.generate(_probes.length, (index) => index));
+        _subtitleIndexes = List.generate(
+          _subtitleIndexes.length,
+          (index) => 1 + audioCounts.single + index,
+        );
       }
     }
   }
@@ -252,6 +309,16 @@ class DownloadMerge extends ChangeNotifier {
     _check();
     final temporary = await Directory.systemTemp.createTemp('merge');
     try {
+      await repository.checkStorageSpace(
+        _inputBytes * (_audioNormalize.isNotEmpty ? 2 : 1),
+        directory: temporary.path,
+      );
+      if (file != null) {
+        await repository.checkStorageSpace(
+          _inputBytes,
+          directory: path.dirname(file),
+        );
+      }
       final files = List<String>.of(_files);
       if (_audioNormalize.isNotEmpty) {
         status = tr('统一音频');
@@ -273,13 +340,14 @@ class DownloadMerge extends ChangeNotifier {
               normalized,
               sampleRate: _audioSampleRate,
               channels: _audioChannels,
+              subtitleIndexes: compatibleTextSubtitleIndexes(_probes[index]),
             ),
             duration: duration,
             progress: (value) {
               if (totalDuration > 0 && duration > 0) {
-                progress = ((completedDuration + duration * value) /
-                        totalDuration)
-                    .clamp(0, 1);
+                progress =
+                    ((completedDuration + duration * value) / totalDuration)
+                        .clamp(0, 1);
               } else {
                 progress = ((step + value) / _audioNormalize.length).clamp(
                   0,
@@ -308,7 +376,12 @@ class DownloadMerge extends ChangeNotifier {
       );
       _check();
       await executor.run(
-        arguments(list.path, output, faststart: file != null),
+        arguments(
+          list.path,
+          output,
+          faststart: file != null,
+          subtitleIndexes: _subtitleIndexes,
+        ),
         duration: _duration,
         progress: (value) {
           progress = value;

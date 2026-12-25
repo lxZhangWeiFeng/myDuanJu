@@ -29,6 +29,26 @@ class MediaProbe {
       '';
 }
 
+List<int> compatibleTextSubtitleIndexes(MediaProbe? probe) => [
+  for (final stream in probe?.streams ?? const <Map<String, dynamic>>[])
+    if (stream['codec_type'] == 'subtitle' &&
+        const {
+          'subrip',
+          'ass',
+          'webvtt',
+          'mov_text',
+        }.contains(stream['codec_name']) &&
+        stream['index'] is int &&
+        (stream['index'] as int) >= 0 &&
+        (stream['index'] as int) < 256)
+      stream['index'] as int,
+];
+
+List<String> textSubtitleArguments(Iterable<int> indexes) => [
+  for (final index in indexes) ...['-map', '0:$index?'],
+  if (indexes.isNotEmpty) ...['-c:s', 'mov_text'],
+];
+
 abstract class MediaExecutor {
   Future<MediaProbe> probe(String file);
   Future<void> run(

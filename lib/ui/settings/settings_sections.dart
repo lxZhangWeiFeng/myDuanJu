@@ -567,6 +567,54 @@ class SettingsSection extends StatelessWidget {
                 : null,
           ),
           SwitchTile(
+            title: tr('仅 Wi-Fi 下载'),
+            subtitle: tr('移动网络下暂停活动下载，并拦截新建或恢复下载任务'),
+            value: preferences.wifiOnly,
+            onChanged: canDownload
+                ? (value) =>
+                      savePreferences(preferences.copyWith(wifiOnly: value))
+                : null,
+          ),
+          ValueTile<int>(
+            title: tr('HLS 分片并发'),
+            subtitle: tr('播放期间会自动降低下载并发'),
+            options: {for (var value = 1; value <= 8; value++) value: '$value'},
+            value: preferences.hlsConcurrency,
+            onChanged: canDownload
+                ? (value) => savePreferences(
+                    preferences.copyWith(hlsConcurrency: value),
+                  )
+                : null,
+          ),
+          ValueTile<int>(
+            title: tr('下载速度上限'),
+            subtitle: tr('0 表示不限速，单位 KB/s'),
+            options: {
+              0: tr('不限速'),
+              512: '512 KB/s',
+              1024: '1 MB/s',
+              2048: '2 MB/s',
+              5120: '5 MB/s',
+              10240: '10 MB/s',
+              if (!const {
+                0,
+                512,
+                1024,
+                2048,
+                5120,
+                10240,
+              }.contains(preferences.speedLimitKBps))
+                preferences.speedLimitKBps:
+                    '${preferences.speedLimitKBps} KB/s',
+            },
+            value: preferences.speedLimitKBps,
+            onChanged: canDownload
+                ? (value) => savePreferences(
+                    preferences.copyWith(speedLimitKBps: value),
+                  )
+                : null,
+          ),
+          SwitchTile(
             title: tr('下载时同时缓存弹幕'),
             subtitle: canDownload
                 ? tr('支持弹幕的站源在视频下载完成后自动缓存弹幕，离线播放时优先使用')

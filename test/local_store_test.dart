@@ -6,6 +6,7 @@ import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/local_snapshot.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/download_preferences.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/theme_color.dart';
@@ -667,6 +668,27 @@ void main() {
       expect((await restartStore(store)).favorites.single.id, second.id);
     });
   });
+
+  test(
+    'download preferences clamp limits and persist old-compatible defaults',
+    () async {
+      final store = await _open();
+      expect(store.downloadPreferences.wifiOnly, isFalse);
+      expect(store.downloadPreferences.hlsConcurrency, 6);
+      expect(store.downloadPreferences.speedLimitKBps, 0);
+      await store.setDownloadPreferences(
+        const DownloadPreferences(
+          wifiOnly: true,
+          hlsConcurrency: 99,
+          speedLimitKBps: 200000,
+        ),
+      );
+      expect(store.downloadPreferences.wifiOnly, isTrue);
+      expect(store.downloadPreferences.hlsConcurrency, 8);
+      expect(store.downloadPreferences.speedLimitKBps, 102400);
+      expect((await restartStore(store)).downloadPreferences.wifiOnly, isTrue);
+    },
+  );
 
   test('large text mode persists across reopen', () async {
     final files = temporaryFiles();

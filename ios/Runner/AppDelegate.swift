@@ -3,6 +3,8 @@ import UIKit
 import DuanjuCore
 import CFNetwork
 import AVFoundation
+import Network
+import Photos
 import MediaPlayer
 
 @main
@@ -10,6 +12,11 @@ import MediaPlayer
   private var originalBrightness: CGFloat?
   private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
   private var mediaControls: MediaControls?
+  private let networkMonitor = NWPathMonitor()
+  private let networkQueue = DispatchQueue(label: "duanju.network.path")
+  private var cachedNetworkType = "none"
+  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+  private var backgroundGeneration = 0
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -25,6 +32,11 @@ import MediaPlayer
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     ZgjEnsureCoreLinked()
+    networkMonitor.pathUpdateHandler = { [weak self] path in
+      let type = path.status != .satisfied ? "none" : path.usesInterfaceType(.wifi) ? "wifi" : path.usesInterfaceType(.cellular) ? "cellular" : "other"
+      DispatchQueue.main.async { self?.cachedNetworkType = type }
+    }
+    networkMonitor.start(queue: networkQueue)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -53,6 +65,60 @@ import MediaPlayer
         }
         let arguments = call.arguments as? [String: Any]
         switch call.method {
+        case "networkType":
+          result(self.cachedNetworkType)
+          return
+        case "beginBackgroundTask":
+          if self.backgroundTask != .invalid { result(true); return }
+          self.backgroundGeneration += 1
+          let generation = self.backgroundGeneration
+          self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "OfflineDownloads") { [weak self] in
+            channel.invokeMethod("backgroundTaskExpiring", arguments: nil) { _ in
+              self?.endDownloadBackgroundTask(generation: generation)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+              self?.endDownloadBackgroundTask(generation: generation)
+            }
+          }
+          result(self.backgroundTask != .invalid)
+          return
+        case "endBackgroundTask":
+          self.endDownloadBackgroundTask()
+          result(nil)
+          return
+        case "requestVideoExport":
+          self.requestPhotoAccess { allowed in
+            if allowed { result(true) }
+            else { result(FlutterError(code: "photo_permission", message: "未获得相册添加权限，请在系统设置中允许保存视频", details: nil)) }
+          }
+          return
+        case "exportVideo":
+          guard let source = arguments?["source"] as? String,
+                source.hasPrefix("/"), source.lowercased().hasSuffix(".mp4") else {
+            result(FlutterError(code: "invalid_video", message: "请选择完整的本地 MP4 视频", details: nil))
+            return
+          }
+          let file = URL(fileURLWithPath: source)
+          guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                values.isRegularFile == true, (values.fileSize ?? 0) > 0 else {
+            result(FlutterError(code: "invalid_video", message: "本地视频不存在或为空，无法导出", details: nil))
+            return
+          }
+          self.requestPhotoAccess { allowed in
+            guard allowed else {
+              result(FlutterError(code: "photo_permission", message: "未获得相册添加权限，请在系统设置中允许保存视频", details: nil))
+              return
+            }
+            PHPhotoLibrary.shared().performChanges({
+              PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: file)
+            }) { success, error in
+              DispatchQueue.main.async {
+                if success { result(nil) }
+                else { result(FlutterError(code: "photo_export", message: "视频保存到系统相册失败，请检查相册权限与剩余空间", details: error?.localizedDescription)) }
+              }
+            }
+          }
+          return
         case "getBrightness":
           result(self.screen.map { Double($0.brightness) })
           return
@@ -103,6 +169,19 @@ import MediaPlayer
                 "bypass": settings["ExceptionsList"] as? [String] ?? [],
                 "pac": (settings["ProxyAutoConfigEnable"] as? NSNumber)?.boolValue == true])
       }
+    }
+  }
+  private func endDownloadBackgroundTask(generation: Int? = nil) {
+    if let generation, generation != backgroundGeneration { return }
+    guard backgroundTask != .invalid else { return }
+    let task = backgroundTask
+    backgroundTask = .invalid
+    UIApplication.shared.endBackgroundTask(task)
+  }
+
+  private func requestPhotoAccess(_ completion: @escaping (Bool) -> Void) {
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      DispatchQueue.main.async { completion(status == .authorized || status == .limited) }
     }
   }
 }

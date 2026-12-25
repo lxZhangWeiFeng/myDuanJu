@@ -260,6 +260,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.playing.listen((playing) {
         if (_exiting) return;
+        _syncDownloadPolicy();
         if (!playing) {
           endBoost();
           _networkSpeed = 0;
@@ -270,6 +271,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.buffering.listen((buffering) {
         if (_exiting) return;
+        _syncDownloadPolicy();
         _buffering(buffering);
         if (!buffering) _applyTimeline(player.state.position);
         _syncVideoTuning();
@@ -655,7 +657,42 @@ class PlaybackSession extends ChangeNotifier {
 
   double get _rate => _boosting ? store.playbackPreferences.boostSpeed : _speed;
 
+  final _downloadPolicyOwner = DateTime.now().microsecondsSinceEpoch.toString();
+  String _downloadPolicyKey = '';
+  Future<void> _downloadPolicyWork = Future<void>.value();
+
+  void _syncDownloadPolicy() {
+    final preferences = store.downloadPreferences;
+    final state = _closed || _exiting || local || paused || _error != null
+        ? 'idle'
+        : _loading || !_startupComplete || player.state.buffering
+        ? 'startup'
+        : player.state.playing
+        ? 'playing'
+        : 'idle';
+    final key =
+        '$state:${preferences.hlsConcurrency}:${preferences.speedLimitKBps}';
+    if (key == _downloadPolicyKey) return;
+    _downloadPolicyKey = key;
+    _downloadPolicyWork = _downloadPolicyWork
+        .catchError((Object _) {})
+        .then((_) async {
+          await repository.playbackActivity(
+            state,
+            session: _downloadPolicyOwner,
+          );
+          if (state != 'idle') {
+            await repository.downloadPolicy(
+              hlsConcurrency: preferences.hlsConcurrency,
+              speedLimitKBps: preferences.speedLimitKBps,
+            );
+          }
+        })
+        .catchError((Object _) {});
+  }
+
   void _buffering(bool buffering) {
+    _syncDownloadPolicy();
     _stallTimer?.cancel();
     if (_exiting) return;
     if (buffering) {
@@ -804,6 +841,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _sync() {
+    _syncDownloadPolicy();
     if (_exiting) return;
     _syncDanmaku();
     _syncPreload();
@@ -2762,6 +2800,7 @@ class PlaybackSession extends ChangeNotifier {
   void prepareForExit() {
     if (_closed || _exiting) return;
     _exiting = true;
+    _syncDownloadPolicy();
     _syncVideoTuning();
     _detachSubtitleTranslation();
     _healthTimer?.cancel();
@@ -2808,6 +2847,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _disposeSession() async {
     final progress = saveProgress();
     _closed = true;
+    _syncDownloadPolicy();
     _generation++;
     _noticeTimer?.cancel();
     _videoTuning?.dispose();
