@@ -87,7 +87,22 @@ func (engine *nativeEngine) checkSourceHealth(ctx context.Context, ids []string)
 		}
 		targets = append(targets, sourceHealthTarget{id, address})
 	}
-	return checkSourceHealthTargets(ctx, sourceHealthClient, targets), nil
+	client, cleanup := engine.sourceHealthHTTPClient()
+	defer cleanup()
+	return checkSourceHealthTargets(ctx, client, targets), nil
+}
+
+func (engine *nativeEngine) sourceHealthHTTPClient() (*http.Client, func()) {
+	if engine == nil || engine.downloader == nil || engine.downloader.proxyRouter == nil {
+		return sourceHealthClient, func() {}
+	}
+	transport := newCoreTransport(engine.downloader.proxyRouter.proxy, false)
+	transport.DisableKeepAlives = true
+	transport.DisableCompression = true
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, transport.CloseIdleConnections
 }
 
 func checkSourceHealthTargets(ctx context.Context, client *http.Client, targets []sourceHealthTarget) []sourceHealthResult {
@@ -121,7 +136,7 @@ func probeSourceHealth(ctx context.Context, client *http.Client, target sourceHe
 	if target.address == "" {
 		return result
 	}
-	ctx, cancel := context.WithTimeout(withPublicNetworkOnly(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(withPublicNetworkOnly(withProxySource(ctx, target.id)), 5*time.Second)
 	defer cancel()
 	request := func(method string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, method, target.address, nil)

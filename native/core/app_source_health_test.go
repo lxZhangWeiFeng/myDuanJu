@@ -112,3 +112,51 @@ func TestSourceHealthConcurrencyAcrossBatches(t *testing.T) {
 		t.Fatalf("peak concurrency = %d", n)
 	}
 }
+
+func TestSourceHealthUsesConfiguredProxyAndBlocksPrivateTargets(t *testing.T) {
+	var seenMu sync.Mutex
+	var seen []string
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		seenMu.Lock()
+		seen = append(seen, req.Method+" "+req.URL.String())
+		seenMu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxyServer.Close()
+
+	settings := defaultResourceSettings()
+	settings.ProxyMode = "direct"
+	settings.SourceProxies = map[string]nativeSourceProxy{
+		"overridden": {Mode: "manual", URL: proxyServer.URL},
+	}
+	if err := settings.validate(); err != nil {
+		t.Fatal(err)
+	}
+	engine := &nativeEngine{downloader: &Downloader{proxyRouter: &proxyRouter{}, limiter: newRequestLimiter(3, 0)}}
+	engine.applyResourceSettings(settings)
+
+	client, cleanup := engine.sourceHealthHTTPClient()
+	defer cleanup()
+
+	publicResult := probeSourceHealth(context.Background(), client, sourceHealthTarget{
+		id:      "overridden",
+		address: "http://alpha.demo-site.xyz/",
+	})
+	if publicResult.Status != "healthy" {
+		t.Fatalf("public proxied probe = %+v, want healthy", publicResult)
+	}
+
+	privateResult := probeSourceHealth(context.Background(), client, sourceHealthTarget{
+		id:      "overridden",
+		address: "http://127.0.0.1/admin",
+	})
+	if privateResult.Status != "unreachable" {
+		t.Fatalf("private probe = %+v, want unreachable", privateResult)
+	}
+
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	if len(seen) != 1 || seen[0] != "HEAD http://alpha.demo-site.xyz/" {
+		t.Fatalf("proxy saw requests = %v", seen)
+	}
+}
