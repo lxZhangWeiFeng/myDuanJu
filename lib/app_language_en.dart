@@ -2018,4 +2018,21 @@ const englishTexts = <String, String>{
   '筛选站源': 'Filter sources',
   '重新安装对应站源可恢复追剧、观看记录和下载。':
       'Reinstall the corresponding sources to restore follows, watch history, and downloads.',
+  '本集暂不支持原生弹幕': 'Native danmaku isn\'t available for this episode',
+  '仅 Wi-Fi 下载已暂停': 'Wi-Fi-only downloads paused',
+  '移动网络下暂停活动下载，并拦截新建或恢复下载任务':
+      'Pause active downloads on cellular data and block starting or resuming downloads',
+  '读取原密码失败，请重新输入密码或清除配置：{0}':
+      'Failed to read the saved password. Re-enter it or clear the configuration: {0}',
+  '起播时画面长时间没有进度': 'Playback stayed stalled while starting',
+  '允许使用移动网络下载模型': 'Allow downloading models on cellular data',
+  '正在准备离线翻译模型…': 'Preparing offline translation model…',
+  '当前无网络连接，无法下载离线翻译模型':
+      'No internet connection. Can\'t download the offline translation model',
+  '当前非 Wi-Fi 网络，首次下载离线翻译模型需连接 Wi-Fi 或允许使用移动网络':
+      'Not on Wi-Fi. Connect to Wi-Fi or allow cellular downloads to fetch the offline translation model',
+  '离线翻译模型下载失败，请检查网络后重试':
+      'Offline translation model download failed. Check your network and try again',
+  '离线模型不可用，请检查网络后重试':
+      'Offline model unavailable. Check your network and try again',
 };

@@ -168,4 +168,29 @@ void main() {
       expect(source.containsAll(target), isTrue, reason: key);
     }
   });
+
+  test(
+    'review fixes and offline translation messages have English translations',
+    () {
+      applyLanguage('en');
+      for (final message in [
+        '本集暂不支持原生弹幕',
+        '仅 Wi-Fi 下载已暂停',
+        '移动网络下暂停活动下载，并拦截新建或恢复下载任务',
+        '起播时画面长时间没有进度',
+        '允许使用移动网络下载模型',
+        '正在准备离线翻译模型…',
+        '当前无网络连接，无法下载离线翻译模型',
+        '当前非 Wi-Fi 网络，首次下载离线翻译模型需连接 Wi-Fi 或允许使用移动网络',
+        '离线翻译模型下载失败，请检查网络后重试',
+        '离线模型不可用，请检查网络后重试',
+      ]) {
+        expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+      }
+      expect(
+        tr('读取原密码失败，请重新输入密码或清除配置：{0}', ['keychain locked']),
+        'Failed to read the saved password. Re-enter it or clear the configuration: keychain locked',
+      );
+    },
+  );
 }
