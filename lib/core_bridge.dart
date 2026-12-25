@@ -1307,8 +1307,7 @@ class NativeRepository extends AppRepository {
 
   Future<void> _prepareDownloadTransfer() async {
     final preferences = access?.downloadPreferences;
-    if (preferences?.wifiOnly == true &&
-        await AppDevice.networkType() == 'cellular') {
+    if (await AppDevice.downloadNetworkBlocked(preferences?.wifiOnly == true)) {
       throw AppFailure(tr('当前为移动网络，已按仅 Wi-Fi 设置暂停下载'));
     }
     await downloadPolicy(

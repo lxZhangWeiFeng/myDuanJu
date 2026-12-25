@@ -184,6 +184,8 @@ func (manager *nativeDownloads) beginConversion(id string) (nativeDownloadConver
 	direct := strings.EqualFold(filepath.Ext(record.File), ".mp4") && record.Key == "" && nativeDownloadMP4Valid(input)
 	required, err := nativeDirectoryBytes(context.Background(), directory)
 	if err != nil {
+		record.State, record.Error = "failed", err.Error()
+		_ = manager.saveLocked()
 		return nativeDownloadConversion{}, err
 	}
 	if direct {
@@ -191,6 +193,8 @@ func (manager *nativeDownloads) beginConversion(id string) (nativeDownloadConver
 	}
 	reservation, err := manager.storage.reserve(directory, required)
 	if err != nil {
+		record.State, record.Error = "failed", err.Error()
+		_ = manager.saveLocked()
 		return nativeDownloadConversion{}, err
 	}
 	if manager.conversionSpace == nil {

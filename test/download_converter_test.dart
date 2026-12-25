@@ -65,11 +65,16 @@ class _Executor implements MediaExecutor {
     {'codec_type': 'video', 'codec_name': 'h264'},
   ];
 
+  bool failProbe = false;
+
   @override
-  Future<MediaProbe> probe(String file) async => MediaProbe({
-    'format': {'duration': '12'},
-    'streams': streams,
-  });
+  Future<MediaProbe> probe(String file) async {
+    if (failProbe) throw AppFailure('输入探测异常');
+    return MediaProbe({
+      'format': {'duration': '12'},
+      'streams': streams,
+    });
+  }
 
   @override
   Future<void> run(
@@ -202,6 +207,22 @@ void main() {
     expect(repository.finished, ['hongguo:a:1|done']);
   });
 
+  test(
+    'input probe failure finishes once as failed without restarting',
+    () async {
+      final repository = _ConvertingRepository()
+        ..jobs = [downloadJob(show, 1, state: 'converting')];
+      final executor = _Executor()..failProbe = true;
+      final (overview, _) = await start(repository, executor);
+      await overview.refresh();
+      await pumpEventQueue();
+      expect(repository.begun, ['hongguo:a:1']);
+      expect(repository.finished, ['hongguo:a:1|failed']);
+      expect(executor.runs, isEmpty);
+      expect(DiaryService.entries.last, contains('输入探测异常'));
+    },
+  );
+
   test('output without any media track fails', () async {
     final repository = _ConvertingRepository()
       ..jobs = [downloadJob(show, 1, state: 'converting', created: 1)];
@@ -248,9 +269,36 @@ void main() {
     await pumpEventQueue();
 
     expect(repository.begun, ['hongguo:a:2']);
-    expect(repository.finished, ['hongguo:a:2|cancel']);
+    expect(repository.finished, isEmpty);
     expect(executor.runs, isEmpty);
+    expect(DiaryService.entries.last, contains('剧甲 第 2 集转换失败'));
   });
+
+  test(
+    'an episode that failed beginConversion can resume after becoming failed and returning to converting',
+    () async {
+      final repository = _ConvertingRepository()
+        ..jobs = [downloadJob(show, 2, state: 'converting')]
+        ..failingBegins.add('hongguo:a:2');
+      final executor = _Executor();
+      final (overview, _) = await start(repository, executor);
+      expect(repository.begun, ['hongguo:a:2']);
+
+      repository.jobs = [downloadJob(show, 2, state: 'failed')];
+      await overview.refresh();
+      await pumpEventQueue();
+
+      repository.failingBegins.remove('hongguo:a:2');
+      repository.jobs = [downloadJob(show, 2, state: 'converting')];
+      await overview.refresh();
+      await pumpEventQueue();
+
+      expect(repository.begun, ['hongguo:a:2', 'hongguo:a:2']);
+      executor.finish();
+      await pumpEventQueue();
+      expect(repository.finished, ['hongguo:a:2|done']);
+    },
+  );
 
   test(
     'caches danmaku after conversion when enabled and ignores failures',

@@ -739,10 +739,6 @@ func (manager *nativeDownloads) transfer(ctx context.Context, job nativeDownload
 		if errors.Is(err, errNativeStorageSpace) || ctx.Err() != nil {
 			break
 		}
-		var status nativeDownloadHTTPError
-		if errors.As(err, &status) && status.status >= 400 && status.status < 500 {
-			break
-		}
 	}
 	return nativeDownloadResult{}, err
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,5 +89,64 @@ func TestConversionRetryReusesRecordedOutput(t *testing.T) {
 	outputs, err := filepath.Glob(filepath.Join(root, "*", "*.mp4"))
 	if err != nil || len(outputs) != 1 || outputs[0] != manager.outputFile(record.Output) || restarted.jobs[id].State != "completed" {
 		t.Fatalf("retry outputs=%v, err=%v, record=%+v", outputs, err, restarted.jobs[id])
+	}
+}
+
+func TestBeginConversionMarksFailedOnLowSpaceAndResumesToConverting(t *testing.T) {
+	Replace(SourceDescriptor{ID: "convspace", Name: "space"}, func(Host) Provider {
+		return &castDelayedProvider{}
+	})
+	t.Cleanup(func() { Unregister("convspace") })
+
+	root := t.TempDir()
+	id := nativeDownloadID("convspace:1", 1)
+	record := &nativeDownloadRecord{
+		nativeDownloadJob: nativeDownloadJob{
+			ID:    id,
+			State: "converting",
+			Drama: LibraryDrama{ID: "convspace:1", Source: "convspace", Title: "空间测试"},
+			Index: 1,
+		},
+		File: "index.m3u8",
+	}
+	var freeSpace int64 = 1024
+	manager := &nativeDownloads{
+		root:       root,
+		jobs:       map[string]*nativeDownloadRecord{id: record},
+		converting: map[string]bool{},
+		storage:    nativeDownloadStorage{free: func(string) int64 { return freeSpace }},
+	}
+	dir := manager.jobDirectory(record.nativeDownloadJob)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.m3u8"), []byte("#EXTM3U\n#EXTINF:4,\nseg.ts\n#EXT-X-ENDLIST\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "seg.ts"), []byte("segment-bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := manager.beginConversion(id)
+	if !errors.Is(err, errNativeStorageSpace) {
+		t.Fatalf("beginConversion err = %v, want errNativeStorageSpace", err)
+	}
+	if record.State != "failed" || record.Error != errNativeStorageSpace.Error() {
+		t.Fatalf("record after low-space failure = %+v", record)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "seg.ts")); statErr != nil {
+		t.Fatalf("raw segment was removed: %v", statErr)
+	}
+
+	freeSpace = 512 << 20
+	if err := manager.control(id, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	if record.State != "converting" || record.Error != "" {
+		t.Fatalf("record after resume = %+v, want converting", record)
+	}
+	work, err := manager.beginConversion(id)
+	if err != nil || work.Input != filepath.Join(dir, "index.m3u8") {
+		t.Fatalf("retry beginConversion = %+v, err=%v", work, err)
 	}
 }

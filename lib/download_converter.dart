@@ -87,21 +87,28 @@ class DownloadConverter extends ChangeNotifier {
     _progress = 0;
     _cancelled = false;
     notifyListeners();
+    var acquired = false;
     var result = 'cancel';
     var durationMs = 0;
     try {
       final DownloadConversion work;
       try {
         work = await repository.beginConversion(job.id);
-      } catch (_) {
+        acquired = true;
+      } catch (error) {
         _skipped.add(job.id);
+        if (!_cancelled) {
+          DiaryService.add(
+            '[下载] ${job.drama.title} 第 ${job.episode.number} 集转换失败：$error',
+          );
+        }
         rethrow;
       }
       if (_cancelled) return;
+      result = 'failed';
       final inputProbe = await executor.probe(work.input);
       final duration = inputProbe.duration;
       if (_cancelled) return;
-      result = 'failed';
       final direct =
           work.direct &&
           work.input == work.output &&
@@ -138,14 +145,18 @@ class DownloadConverter extends ChangeNotifier {
         );
       }
     } finally {
-      try {
-        await repository.finishConversion(
-          job.id,
-          result,
-          durationMs: durationMs,
-        );
-      } catch (_) {
-        result = 'failed';
+      if (acquired) {
+        if (_cancelled) result = 'cancel';
+        try {
+          await repository.finishConversion(
+            job.id,
+            result,
+            durationMs: durationMs,
+          );
+        } catch (_) {
+          result = 'failed';
+        }
+        if (result == 'failed') _skipped.add(job.id);
       }
       _current = null;
       _progress = null;

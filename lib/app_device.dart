@@ -51,13 +51,36 @@ class AppDevice {
     }
   }
 
+  static Future<bool> downloadNetworkBlocked(
+    bool wifiOnly, {
+    bool? mobile,
+    Future<String> Function() read = networkType,
+  }) async {
+    final requiresWifi =
+        mobile ??
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (!wifiOnly || !requiresWifi) return false;
+    try {
+      return !const {'wifi', 'ethernet'}.contains(await read());
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<String> networkType() async {
     if (kIsWeb) return 'other';
     try {
       final type = await channel
           .invokeMethod<String>('networkType')
           .timeout(const Duration(seconds: 2));
-      return const {'wifi', 'cellular', 'other', 'none'}.contains(type)
+      return const {
+            'wifi',
+            'ethernet',
+            'cellular',
+            'other',
+            'none',
+          }.contains(type)
           ? type!
           : 'other';
     } catch (_) {

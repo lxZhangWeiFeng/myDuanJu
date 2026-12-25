@@ -7,9 +7,11 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'app_language.dart';
 import 'app_device.dart';
 import 'download_background_lease.dart';
+import 'download_wifi_policy.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'app_build.dart';
+import 'models.dart';
 
 @pragma('vm:entry-point')
 void downloadServiceEntry() {
@@ -127,12 +129,45 @@ class BackgroundDownloads {
   }
 }
 
+class BackgroundDownloadPolicy extends DownloadWifiPolicy {
+  BackgroundDownloadPolicy({super.networkType}) : super(mobile: true);
+
+  int _idle = 0;
+
+  Future<({List<DownloadJob> jobs, bool changed})> poll(
+    AppRepository repository, {
+    required bool Function() wifiOnly,
+  }) async {
+    var jobs = await repository.downloads();
+    final enabled = wifiOnly();
+    final changed = await update(
+      wifiOnly: enabled,
+      jobs: jobs,
+      control: repository.controlDownloadBatch,
+      current: () => enabled == wifiOnly(),
+    );
+    if (changed) jobs = await repository.downloads();
+    return (jobs: jobs, changed: changed);
+  }
+
+  bool shouldStop({
+    required bool active,
+    required int work,
+    required bool changed,
+  }) {
+    if (active || work != 0 || hasPausedJobs || changed) {
+      _idle = 0;
+      return false;
+    }
+    return ++_idle >= 5;
+  }
+}
+
 class DownloadTaskHandler extends TaskHandler {
   final repository = NativeRepository(background: true);
-  final _wifiPausedIds = <String>{};
+  final _wifi = BackgroundDownloadPolicy();
   bool _wifiOnly = false;
   bool _polling = false;
-  int _idle = 0;
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
@@ -169,47 +204,27 @@ class DownloadTaskHandler extends TaskHandler {
     if (_polling) return;
     _polling = true;
     try {
-      final jobs = await repository.downloads();
-      final cellular = _wifiOnly && await AppDevice.networkType() == 'cellular';
-      if (cellular) {
-        final ids = [
-          for (final job in jobs)
-            if (job.active) job.id,
-        ];
-        if (ids.isNotEmpty) {
-          final result = await repository.controlDownloadBatch('pause', ids);
-          _wifiPausedIds.addAll(result.completed);
-        }
-        _idle = 0;
-        await FlutterForegroundTask.updateService(
-          notificationTitle: appName,
-          notificationText: tr('仅 Wi-Fi 下载已暂停'),
-        );
-        return;
-      }
-      if (_wifiPausedIds.isNotEmpty) {
-        final result = await repository.controlDownloadBatch(
-          'resume',
-          _wifiPausedIds.toList(),
-        );
-        _wifiPausedIds.removeAll(result.completed);
-      }
+      final (:jobs, :changed) = await _wifi.poll(
+        repository,
+        wifiOnly: () => _wifiOnly,
+      );
       final active = jobs.where((job) => job.active).toList();
       final work = await repository.workLease('', '');
-      if (active.isEmpty && work == 0 && _wifiPausedIds.isEmpty) {
-        _idle++;
-        if (_idle >= 5) {
-          await FlutterForegroundTask.stopService();
-          return;
-        }
-      } else {
-        _idle = 0;
+      if (_wifi.shouldStop(
+        active: active.isNotEmpty,
+        work: work,
+        changed: changed,
+      )) {
+        await FlutterForegroundTask.stopService();
+        return;
       }
       final bytes = active.fold<int>(0, (total, job) => total + job.bytes);
       final converting = jobs.where((job) => job.converting).length;
       await FlutterForegroundTask.updateService(
         notificationTitle: appName,
-        notificationText: active.isNotEmpty
+        notificationText: _wifi.blocked && _wifi.hasPausedJobs
+            ? tr('仅 Wi-Fi 下载已暂停')
+            : active.isNotEmpty
             ? tr('{0} 集下载中 · {1} MB', [
                 active.length,
                 (bytes / 1048576).toStringAsFixed(1),

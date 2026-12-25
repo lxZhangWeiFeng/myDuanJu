@@ -1,3 +1,5 @@
+import 'package:duanju_app/app_device.dart';
+import 'package:duanju_app/background_downloads.dart';
 import 'package:duanju_app/download_overview.dart';
 import 'package:duanju_app/download_collections.dart';
 import 'package:duanju_app/download_preferences.dart';
@@ -95,6 +97,193 @@ void main() {
       expect(repository.controls.last, 'resume|${downloadJob(first, 1).id}');
       expect(overview.networkBlocked, isFalse);
       expect(overview.jobs.single.state, 'queued');
+    },
+  );
+
+  test(
+    'background poll returns fresh jobs immediately after pause and resume',
+    () async {
+      var network = 'cellular';
+      final policy = BackgroundDownloadPolicy(networkType: () async => network);
+      final repo = _WifiRepository()
+        ..jobs = [downloadJob(first, 1, state: 'downloading')];
+      final paused = await policy.poll(repo, wifiOnly: () => true);
+      expect(paused.changed, isTrue);
+      expect(paused.jobs.single.state, 'paused');
+      expect(paused.jobs.single.active, isFalse);
+      expect(repo.downloadRequests, 2);
+      network = 'wifi';
+      final resumed = await policy.poll(repo, wifiOnly: () => true);
+      expect(resumed.changed, isTrue);
+      expect(resumed.jobs.single.active, isTrue);
+      expect(repo.downloadRequests, 4);
+      final stable = await policy.poll(repo, wifiOnly: () => true);
+      expect(stable.changed, isFalse);
+      expect(repo.downloadRequests, 5);
+    },
+  );
+
+  test(
+    'Android TV Ethernet is accepted by the device channel and background policy',
+    () async {
+      const channel = MethodChannel('duanju/device');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var network = 'ethernet';
+      messenger.setMockMethodCallHandler(channel, (call) async => network);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      expect(await AppDevice.networkType(), 'ethernet');
+      expect(
+        await AppDevice.downloadNetworkBlocked(true, mobile: true),
+        isFalse,
+      );
+      final policy = BackgroundDownloadPolicy();
+      final repo = _WifiRepository()
+        ..jobs = [downloadJob(first, 1, state: 'downloading')];
+      expect((await policy.poll(repo, wifiOnly: () => true)).changed, isFalse);
+      network = 'cellular';
+      expect(
+        (await policy.poll(repo, wifiOnly: () => true)).jobs.single.state,
+        'paused',
+      );
+      network = 'ethernet';
+      expect(
+        (await policy.poll(repo, wifiOnly: () => true)).jobs.single.active,
+        isTrue,
+      );
+      expect(policy.hasPausedJobs, isFalse);
+    },
+  );
+
+  test(
+    'Android background Wi-Fi policy fails closed and resumes on confirmed Wi-Fi',
+    () async {
+      for (final unsafe in [
+        'cellular',
+        'none',
+        'other',
+        'unknown',
+        'failure',
+      ]) {
+        var network = 'wifi';
+        final policy = BackgroundDownloadPolicy(
+          networkType: () async {
+            if (network == 'failure') throw StateError('network query failed');
+            return network;
+          },
+        );
+        final repo = _WifiRepository()
+          ..jobs = [
+            downloadJob(first, 1, state: 'downloading'),
+            downloadJob(second, 2, state: 'paused'),
+          ];
+        Future<bool> tick() => policy.update(
+          wifiOnly: true,
+          jobs: repo.jobs!,
+          control: repo.controlDownloadBatch,
+        );
+        expect(await tick(), isFalse);
+        network = unsafe;
+        expect(await tick(), isTrue);
+        expect(policy.blocked, isTrue);
+        expect(policy.hasPausedJobs, isTrue);
+        expect(await tick(), isFalse);
+        network = 'wifi';
+        expect(await tick(), isTrue);
+        expect(policy.blocked, isFalse);
+        expect(policy.hasPausedJobs, isFalse);
+        expect(repo.controls, [
+          'pause|${repo.jobs!.first.id}',
+          'resume|${repo.jobs!.first.id}',
+        ]);
+        expect(repo.jobs!.last.state, 'paused');
+      }
+      expect(
+        await AppDevice.downloadNetworkBlocked(
+          true,
+          mobile: false,
+          read: () async => throw MissingPluginException(),
+        ),
+        isFalse,
+      );
+      expect(
+        await AppDevice.downloadNetworkBlocked(
+          false,
+          mobile: true,
+          read: () async => 'cellular',
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'deleting a Wi-Fi-paused job stops foreground polling without resume',
+    () async {
+      const channel = MethodChannel('duanju/device');
+      var network = 'cellular';
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async => network);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final store = await openStore();
+      await store.setDownloadPreferences(
+        const DownloadPreferences(wifiOnly: true),
+      );
+      final repo = _WifiRepository()
+        ..jobs = [downloadJob(first, 1, state: 'downloading')];
+      final overview = _watch(repo, store);
+      await pumpEventQueue();
+      expect(overview.jobs.single.state, 'paused');
+      expect(overview.polling, isTrue);
+      repo.jobs = [];
+      network = 'wifi';
+      await overview.refresh();
+      await pumpEventQueue();
+      expect(overview.polling, isFalse);
+      expect(repo.controls.single, startsWith('pause|'));
+    },
+  );
+
+  test(
+    'background drops deleted, completed and rejected resumes and reaches idle',
+    () async {
+      var network = 'cellular';
+      final policy = BackgroundDownloadPolicy(networkType: () async => network);
+      final repo = _WifiRepository()
+        ..jobs = [
+          for (var i = 1; i <= 3; i++) downloadJob(first, i, state: 'queued'),
+        ];
+      await policy.update(
+        wifiOnly: true,
+        jobs: repo.jobs!,
+        control: repo.controlDownloadBatch,
+      );
+      expect(policy.hasPausedJobs, isTrue);
+      final rejected = repo.jobs!.last;
+      repo.jobs = [downloadJob(first, 2), rejected];
+      network = 'wifi';
+      var resumes = 0;
+      for (var i = 0; i < 6; i++) {
+        final changed = await policy.update(
+          wifiOnly: true,
+          jobs: repo.jobs!,
+          control: (command, ids) async {
+            expect(command, 'resume');
+            expect(ids, [rejected.id]);
+            resumes++;
+            return DownloadBatchResult(
+              failures: {rejected.id: '下载任务不存在，请刷新列表'},
+            );
+          },
+        );
+        expect(policy.hasPausedJobs, isFalse);
+        expect(
+          policy.shouldStop(active: false, work: 0, changed: changed),
+          i == 5,
+        );
+      }
+      expect(resumes, 1);
     },
   );
 

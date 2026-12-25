@@ -677,8 +677,8 @@ func TestTransferMediaResumesHLSAfterSignedQueryRefresh(t *testing.T) {
 	defer server.Close()
 
 	manager := &nativeDownloads{
-		root: t.TempDir(),
-		jobs: map[string]*nativeDownloadRecord{},
+		root:   t.TempDir(),
+		jobs:   map[string]*nativeDownloadRecord{},
 		engine: &nativeEngine{downloader: &Downloader{client: server.Client()}},
 	}
 	playlist := "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts?token=refreshed\n#EXT-X-ENDLIST\n"
@@ -730,5 +730,56 @@ func TestTransferMediaResumesHLSAfterSignedQueryRefresh(t *testing.T) {
 	}
 	if string(data) != "abcdefghi" {
 		t.Fatalf("resumed segment = %q, want abcdefghi", data)
+	}
+}
+
+func TestTransferFallsBackAcrossRoutesOnHTTP4xx(t *testing.T) {
+	var hits []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		hits = append(hits, request.URL.Path)
+		if request.URL.Path == "/primary.mp4" {
+			writer.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writer.Header().Set("Content-Length", "12")
+		_, _ = writer.Write([]byte("backup-video"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	manager := &nativeDownloads{
+		root:    root,
+		jobs:    map[string]*nativeDownloadRecord{},
+		engine:  &nativeEngine{downloader: &Downloader{client: server.Client()}},
+		storage: nativeDownloadStorage{free: func(string) int64 { return 512 << 20 }},
+		resolve: func(context.Context, nativeDownloadJob) (ProviderMedia, error) {
+			return ProviderMedia{
+				URL:     server.URL + "/primary.mp4",
+				Quality: 1080,
+				Variants: []ProviderMedia{
+					{URL: server.URL + "/backup.mp4", Quality: 1080},
+				},
+			}, nil
+		},
+	}
+	job := nativeDownloadJob{
+		ID:      "fallback-4xx",
+		Drama:   LibraryDrama{ID: "hongguo:fb", Source: "hongguo", Title: "回退测试"},
+		Index:   1,
+		Quality: 1080,
+	}
+	result, err := manager.transfer(context.Background(), job)
+	if err != nil {
+		t.Fatalf("transfer failed despite working fallback route: %v", err)
+	}
+	if result.file != "media.mp4" {
+		t.Fatalf("result = %+v", result)
+	}
+	data, err := os.ReadFile(filepath.Join(manager.jobDirectory(job), result.file))
+	if err != nil || string(data) != "backup-video" {
+		t.Fatalf("downloaded file = %q, err=%v", data, err)
+	}
+	if len(hits) < 2 || hits[0] != "/primary.mp4" || hits[len(hits)-1] != "/backup.mp4" {
+		t.Fatalf("route hits = %v", hits)
 	}
 }

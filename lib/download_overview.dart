@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'core_bridge.dart';
-import 'app_device.dart';
+import 'download_wifi_policy.dart';
 import 'background_downloads.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -33,12 +33,11 @@ class DownloadOverview extends ChangeNotifier {
   bool _refreshQueued = false;
   bool _foreground = true;
   int _watchers = 0;
-  final Set<String> _wifiPausedIds = {};
-  bool _wifiBlocked = false;
+  DownloadWifiPolicy _wifi = DownloadWifiPolicy();
   bool _wifiChecking = false;
   bool _disposed = false;
   List<DownloadJob> _jobs = const [];
-  bool get networkBlocked => _wifiBlocked;
+  bool get networkBlocked => _wifi.blocked;
 
   bool get available => store.canDownload && repository.supportsDownloads;
   bool get polling => _timer?.isActive ?? false;
@@ -58,9 +57,7 @@ class DownloadOverview extends ChangeNotifier {
   bool get _shouldPoll =>
       !_disposed &&
       available &&
-      (_hasActiveWork ||
-          (_foreground && _watchers > 0) ||
-          _wifiPausedIds.isNotEmpty);
+      (_hasActiveWork || (_foreground && _watchers > 0) || _wifi.hasPausedJobs);
 
   void setForeground(bool foreground) {
     if (_disposed || _foreground == foreground) return;
@@ -93,7 +90,6 @@ class DownloadOverview extends ChangeNotifier {
     if (_shouldPoll) {
       _timer ??= Timer.periodic(interval, (_) {
         if (_inFlight == null) unawaited(refresh());
-        unawaited(_checkWifiPolicy());
       });
     } else {
       _timer?.cancel();
@@ -109,7 +105,8 @@ class DownloadOverview extends ChangeNotifier {
     final preferences = store.downloadPreferences;
     final policyKey =
         '${store.profileEpoch}:${preferences.wifiOnly}:${preferences.hlsConcurrency}:${preferences.speedLimitKBps}';
-    if (policyKey != _policyKey) {
+    final policyChanged = policyKey != _policyKey;
+    if (policyChanged) {
       _policyKey = policyKey;
       unawaited(BackgroundDownloads.setWifiOnly(preferences.wifiOnly));
       unawaited(
@@ -120,11 +117,11 @@ class DownloadOverview extends ChangeNotifier {
             )
             .catchError((Object _) {}),
       );
-      unawaited(_checkWifiPolicy());
     }
     final sourcesKey = [for (final site in store.sources) site.id].join(',');
     if (_epoch != store.profileEpoch) {
       _epoch = store.profileEpoch;
+      _wifi = DownloadWifiPolicy();
       _sourcesKey = sourcesKey;
       _request++;
       _inFlight = null;
@@ -134,7 +131,7 @@ class DownloadOverview extends ChangeNotifier {
       unawaited(refresh());
       return;
     }
-    if (_sourcesKey != sourcesKey) {
+    if (_sourcesKey != sourcesKey || policyChanged) {
       _sourcesKey = sourcesKey;
       unawaited(refresh());
     }
@@ -143,35 +140,30 @@ class DownloadOverview extends ChangeNotifier {
   Future<void> _checkWifiPolicy() async {
     if (_disposed || _wifiChecking || !available) return;
     _wifiChecking = true;
+    final policy = _wifi;
+    final key = _policyKey;
+    final jobs = _jobs;
+    final wasBlocked = networkBlocked;
     try {
-      final wifiOnly = store.downloadPreferences.wifiOnly;
-      final cellular = wifiOnly && await AppDevice.networkType() == 'cellular';
-      if (_disposed) return;
-      if (_wifiBlocked != cellular) {
-        _wifiBlocked = cellular;
-        notifyListeners();
-      }
-      if (cellular) {
-        final ids = [
-          for (final job in _jobs)
-            if (job.active) job.id,
-        ];
-        _wifiPausedIds.addAll(ids);
-        if (ids.isNotEmpty) {
-          await repository.controlDownloadBatch('pause', ids);
-          await refresh();
-        }
-      } else if (_wifiPausedIds.isNotEmpty) {
-        final ids = _wifiPausedIds.toList();
-        _wifiPausedIds.clear();
-        final result = await repository.controlDownloadBatch('resume', ids);
-        _wifiPausedIds.addAll(result.failures.keys);
-        await refresh();
-      }
+      final changed = await policy.update(
+        wifiOnly: store.downloadPreferences.wifiOnly,
+        jobs: jobs,
+        control: repository.controlDownloadBatch,
+        current: () =>
+            !_disposed &&
+            policy == _wifi &&
+            key == _policyKey &&
+            identical(jobs, _jobs),
+      );
+      if (changed && !_disposed && policy == _wifi) await refresh();
     } catch (_) {
     } finally {
       _wifiChecking = false;
+      if (!_disposed && wasBlocked != networkBlocked) notifyListeners();
       _updateTimer();
+      if (key != _policyKey || !identical(jobs, _jobs)) {
+        unawaited(_checkWifiPolicy());
+      }
     }
   }
 
@@ -183,8 +175,7 @@ class DownloadOverview extends ChangeNotifier {
     _request++;
     _inFlight = null;
     _refreshQueued = false;
-    _wifiPausedIds.clear();
-    _wifiBlocked = false;
+    _wifi = DownloadWifiPolicy();
     _replace(const []);
   }
 
@@ -214,14 +205,18 @@ class DownloadOverview extends ChangeNotifier {
     }
     final completer = Completer<void>();
     _inFlight = completer.future;
+    var fresh = false;
     try {
       do {
         _refreshQueued = false;
         final request = _request;
         try {
           final jobs = await repository.downloads();
-          if (!_disposed && request == _request) _replace(jobs);
-        } catch (_) {}
+          fresh = !_disposed && request == _request;
+          if (fresh) _replace(jobs);
+        } catch (_) {
+          fresh = false;
+        }
         if (!_disposed && request == _request) _updateTimer();
       } while (!_disposed &&
           available &&
@@ -230,7 +225,7 @@ class DownloadOverview extends ChangeNotifier {
     } finally {
       if (identical(_inFlight, completer.future)) _inFlight = null;
       if (!completer.isCompleted) completer.complete();
-      if (!_disposed && available) unawaited(_checkWifiPolicy());
+      if (fresh && !_disposed && available) unawaited(_checkWifiPolicy());
     }
   }
 
