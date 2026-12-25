@@ -588,7 +588,9 @@ typedef CastStatus = ({
   double duration,
   bool canVolume,
   int volume,
+  bool volumeKnown,
   bool muted,
+  bool mutedKnown,
 });
 
 List<Map<String, dynamic>> readJsonList(String? value) {

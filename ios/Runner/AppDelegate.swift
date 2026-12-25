@@ -18,6 +18,7 @@ import MediaPlayer
   private var cachedNetworkType = "none"
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private var backgroundGeneration = 0
+  private var airPlayPickerCoordinator: AirPlayPickerCoordinator?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -75,15 +76,36 @@ import MediaPlayer
               result(false)
               return
             }
-            let picker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 48, height: 48))
+            self.airPlayPickerCoordinator?.cleanup()
+            let frame = CGRect(
+              x: window.bounds.midX - 24,
+              y: window.bounds.midY - 24,
+              width: 48,
+              height: 48
+            )
+            let picker = AVRoutePickerView(frame: frame)
             picker.alpha = 0.01
+            let coordinator = AirPlayPickerCoordinator(picker: picker)
+            coordinator.onFinish = { [weak self, weak coordinator] in
+              if let coordinator, self?.airPlayPickerCoordinator === coordinator {
+                self?.airPlayPickerCoordinator = nil
+              }
+            }
+            picker.delegate = coordinator
+            self.airPlayPickerCoordinator = coordinator
             window.addSubview(picker)
             DispatchQueue.main.async {
               let button = picker.subviews.compactMap { $0 as? UIButton }.first
-              button?.sendActions(for: .touchUpInside)
-              result(button != nil)
-              DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                picker.removeFromSuperview()
+              guard let button else {
+                coordinator.cleanup()
+                result(false)
+                return
+              }
+              button.sendActions(for: .touchUpInside)
+              result(true)
+              DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak coordinator] in
+                guard let coordinator, !coordinator.didBeginPresenting else { return }
+                coordinator.cleanup()
               }
             }
           }
@@ -203,6 +225,36 @@ import MediaPlayer
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       DispatchQueue.main.async { completion(status == .authorized || status == .limited) }
     }
+  }
+}
+
+private final class AirPlayPickerCoordinator: NSObject, AVRoutePickerViewDelegate {
+  private let picker: AVRoutePickerView
+  private(set) var didBeginPresenting = false
+  private var cleanedUp = false
+  var onFinish: (() -> Void)?
+
+  init(picker: AVRoutePickerView) {
+    self.picker = picker
+    super.init()
+  }
+
+  func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+    didBeginPresenting = true
+  }
+
+  func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+    cleanup()
+  }
+
+  func cleanup() {
+    guard !cleanedUp else { return }
+    cleanedUp = true
+    picker.delegate = nil
+    picker.removeFromSuperview()
+    let finish = onFinish
+    onFinish = nil
+    finish?()
   }
 }
 

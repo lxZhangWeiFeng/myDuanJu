@@ -189,7 +189,9 @@ void main() {
                   'durationMs': 5000,
                   'canVolume': true,
                   'volume': 42,
+                  'volumeKnown': true,
                   'muted': true,
+                  'mutedKnown': true,
                 },
               };
             default:
@@ -216,8 +218,28 @@ void main() {
         duration: 5.0,
         canVolume: true,
         volume: 42,
+        volumeKnown: true,
         muted: true,
+        mutedKnown: true,
       ));
+      final unknownStatusRepo = NativeRepository(
+        request: (body) async => {
+          'ok': true,
+          'data': {
+            'state': 'playing',
+            'positionMs': 2000,
+            'durationMs': 5000,
+            'canVolume': true,
+            'volume': 0,
+            'volumeKnown': false,
+            'muted': false,
+            'mutedKnown': false,
+          },
+        },
+      );
+      final unknownStatus = await unknownStatusRepo.castStatus();
+      expect(unknownStatus.volumeKnown, isFalse);
+      expect(unknownStatus.mutedKnown, isFalse);
       expect(commands, [
         'discoverStart',
         'discoverPoll',

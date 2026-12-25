@@ -40,6 +40,7 @@ type nativeCast struct {
 	searching       bool
 	discoverCancel  context.CancelFunc
 	discoverVersion uint64
+	playVersion     uint64
 }
 
 type castDescriptionDevice struct {
@@ -281,6 +282,9 @@ func castDescribe(ctx context.Context, location string) (castDevice, error) {
 }
 
 func (engine *nativeEngine) castDiscover(ctx context.Context) []castDevice {
+	engine.cast.mu.Lock()
+	version := engine.cast.discoverVersion
+	engine.cast.mu.Unlock()
 	locations := castSearchLocations(ctx)
 	devices := make([]castDevice, len(locations))
 	var group sync.WaitGroup
@@ -302,10 +306,12 @@ func (engine *nativeEngine) castDiscover(ctx context.Context) []castDevice {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	engine.cast.mu.Lock()
-	if engine.cast.active {
-		known[engine.cast.device.ID] = engine.cast.device
+	if engine.cast.discoverVersion == version {
+		if engine.cast.active {
+			known[engine.cast.device.ID] = engine.cast.device
+		}
+		engine.cast.devices = known
 	}
-	engine.cast.devices = known
 	engine.cast.mu.Unlock()
 	return items
 }
@@ -426,12 +432,14 @@ func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (
 		return nil, err
 	}
 	status := map[string]any{
-		"state":      castState(transport["CurrentTransportState"]),
-		"positionMs": castMilliseconds(position["RelTime"]),
-		"durationMs": castMilliseconds(position["TrackDuration"]),
-		"canVolume":  device.HasVolume,
-		"volume":     0,
-		"muted":      false,
+		"state":       castState(transport["CurrentTransportState"]),
+		"positionMs":  castMilliseconds(position["RelTime"]),
+		"durationMs":  castMilliseconds(position["TrackDuration"]),
+		"canVolume":   device.HasVolume,
+		"volume":      0,
+		"volumeKnown": false,
+		"muted":       false,
+		"mutedKnown":  false,
 	}
 	if device.HasVolume {
 		volumeCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -447,6 +455,7 @@ func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (
 		); invokeErr == nil {
 			if volume, parseErr := strconv.Atoi(values["CurrentVolume"]); parseErr == nil {
 				status["volume"] = max(0, min(volume, 100))
+				status["volumeKnown"] = true
 			}
 		}
 		if values, invokeErr := castInvokeService(
@@ -459,6 +468,7 @@ func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (
 			"Master",
 		); invokeErr == nil {
 			status["muted"] = values["CurrentMute"] == "1" || strings.EqualFold(values["CurrentMute"], "true")
+			status["mutedKnown"] = true
 		}
 	}
 	return status, nil
@@ -501,7 +511,10 @@ func castMediaType(address, contentType string) (string, string) {
 func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (any, error) {
 	engine.cast.mu.Lock()
 	device, known := engine.cast.devices[input.Device]
-	previous, previousToken, wasActive := engine.cast.device, engine.cast.token, engine.cast.active
+	if known {
+		engine.cast.playVersion++
+	}
+	version := engine.cast.playVersion
 	engine.cast.mu.Unlock()
 	if !known {
 		return nil, errors.New("投屏设备已失效，请重新搜索")
@@ -544,26 +557,42 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	if err != nil {
 		return nil, err
 	}
-	origin, err := stream.lanOrigin(control.Host)
-	if err != nil {
-		return nil, err
-	}
 	var local, token string
 	if localFile != "" {
 		local, token = stream.nativeOpenLocalFile(SourceFromDramaID(input.Drama.ID), localFile)
 	} else {
 		local, token = stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media, true)
 	}
-	localURL, err := url.Parse(local)
-	if err != nil {
-		stream.nativeRelease(token)
-		return nil, err
-	}
 	if media != nil && len(media.CENCKey) > 0 {
 		if err := stream.nativeDecrypt(ctx, token, *media); err != nil {
 			stream.nativeRelease(token)
 			return nil, err
 		}
+	}
+	engine.cast.mu.Lock()
+	if engine.cast.playVersion != version {
+		engine.cast.mu.Unlock()
+		stream.nativeRelease(token)
+		return nil, errors.New("投屏请求已过期，请重试")
+	}
+	previous, previousToken, wasActive := engine.cast.device, engine.cast.token, engine.cast.active
+	engine.cast.device, engine.cast.token, engine.cast.active = device, token, true
+	engine.cast.mu.Unlock()
+	if wasActive {
+		_, _ = castInvoke(ctx, previous, "Stop")
+		if previousToken != "" && previousToken != token {
+			stream.nativeRelease(previousToken)
+		}
+	}
+	origin, err := stream.lanOrigin(control.Host)
+	if err != nil {
+		engine.castReleaseToken(token)
+		return nil, err
+	}
+	localURL, err := url.Parse(local)
+	if err != nil {
+		engine.castReleaseToken(token)
+		return nil, err
 	}
 	address := origin + localURL.EscapedPath()
 	contentType := "video/mp4"
@@ -572,20 +601,13 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	} else if media != nil {
 		contentType, _ = castMediaType(media.URL, "")
 	}
-	if wasActive {
-		_, _ = castInvoke(ctx, previous, "Stop")
-		stream.nativeRelease(previousToken)
-	}
-	engine.cast.mu.Lock()
-	engine.cast.device, engine.cast.token, engine.cast.active = device, token, true
-	engine.cast.mu.Unlock()
 	title := strings.TrimSpace(input.Drama.Title + " 第 " + strconv.Itoa(input.Index) + " 集")
 	if _, err := castInvoke(ctx, device, "SetAVTransportURI", "CurrentURI", address, "CurrentURIMetaData", castMetadata(title, address, contentType)); err != nil {
-		engine.castRelease()
+		engine.castReleaseToken(token)
 		return nil, err
 	}
 	if _, err := castInvoke(ctx, device, "Play", "Speed", "1"); err != nil {
-		engine.castRelease()
+		engine.castReleaseToken(token)
 		return nil, err
 	}
 	if input.StartMS > 0 {
@@ -613,17 +635,39 @@ func (engine *nativeEngine) castResume(ctx context.Context, device castDevice, s
 }
 
 func (engine *nativeEngine) castRelease() {
-	engine.cast.mu.Lock()
-	token := engine.cast.token
-	engine.cast.token, engine.cast.active = "", false
-	engine.cast.mu.Unlock()
 	engine.mu.Lock()
 	stream := engine.stream
 	engine.mu.Unlock()
+	engine.cast.mu.Lock()
+	token := engine.cast.token
+	engine.cast.token, engine.cast.active = "", false
 	if stream != nil {
-		stream.nativeRelease(token)
+		if token != "" {
+			stream.nativeRelease(token)
+		}
 		stream.lanClose()
 	}
+	engine.cast.mu.Unlock()
+}
+
+func (engine *nativeEngine) castReleaseToken(token string) {
+	engine.mu.Lock()
+	stream := engine.stream
+	engine.mu.Unlock()
+	engine.cast.mu.Lock()
+	matched := token != "" && engine.cast.token == token
+	if matched {
+		engine.cast.token, engine.cast.active = "", false
+	}
+	if stream != nil {
+		if token != "" {
+			stream.nativeRelease(token)
+		}
+		if matched {
+			stream.lanClose()
+		}
+	}
+	engine.cast.mu.Unlock()
 }
 
 func castSortedDevices(devices map[string]castDevice) []castDevice {
@@ -646,6 +690,17 @@ func (engine *nativeEngine) castRemember(device castDevice) {
 		engine.cast.devices = map[string]castDevice{}
 	}
 	engine.cast.devices[device.ID] = device
+	engine.cast.mu.Unlock()
+}
+
+func (engine *nativeEngine) castRememberIfCurrent(version uint64, device castDevice) {
+	engine.cast.mu.Lock()
+	if engine.cast.discoverVersion == version {
+		if engine.cast.devices == nil {
+			engine.cast.devices = map[string]castDevice{}
+		}
+		engine.cast.devices[device.ID] = device
+	}
 	engine.cast.mu.Unlock()
 }
 
@@ -703,11 +758,32 @@ func castManualCandidates(address string) ([]string, error) {
 		{8200, "/rootDesc.xml"},
 	}
 	candidates := make([]string, 0, len(paths))
+	seen := map[string]bool{}
 	for _, candidate := range paths {
 		if port != 0 && candidate.port != port {
 			continue
 		}
-		candidates = append(candidates, "http://"+net.JoinHostPort(host, strconv.Itoa(candidate.port))+candidate.path)
+		location := "http://" + net.JoinHostPort(host, strconv.Itoa(candidate.port)) + candidate.path
+		if !seen[location] {
+			seen[location] = true
+			candidates = append(candidates, location)
+		}
+	}
+	if port != 0 {
+		for _, path := range []string{
+			"/description.xml",
+			"/desc.xml",
+			"/rootDesc.xml",
+			"/dlna/Render/desc.xml",
+			"/dmr/ddd.xml",
+			"/xml/device_description.xml",
+		} {
+			location := "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + path
+			if !seen[location] {
+				seen[location] = true
+				candidates = append(candidates, location)
+			}
+		}
 	}
 	return candidates, nil
 }
@@ -721,19 +797,40 @@ func (engine *nativeEngine) castAddDevice(ctx context.Context, address string) (
 	defer cancel()
 	found := make(chan castDevice, 1)
 	var once sync.Once
+	var group sync.WaitGroup
 	for _, candidate := range candidates {
+		group.Add(1)
 		go func(location string) {
+			defer group.Done()
 			device, describeErr := castDescribe(probeCtx, location)
 			if describeErr == nil {
-				once.Do(func() { found <- device })
+				once.Do(func() {
+					found <- device
+					cancel()
+				})
 			}
 		}(candidate)
 	}
+	done := make(chan struct{})
+	go func() {
+		group.Wait()
+		close(done)
+	}()
 	select {
 	case device := <-found:
+		<-done
 		engine.castRemember(device)
 		return device, nil
+	case <-done:
+		select {
+		case device := <-found:
+			engine.castRemember(device)
+			return device, nil
+		default:
+			return castDevice{}, errors.New("未找到支持 DLNA 投屏的设备，请检查 IP 和局域网连接")
+		}
 	case <-probeCtx.Done():
+		<-done
 		return castDevice{}, errors.New("未找到支持 DLNA 投屏的设备，请检查 IP 和局域网连接")
 	}
 }
@@ -775,7 +872,7 @@ func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
 				defer group.Done()
 				defer func() { <-sem }()
 				if device, err := castDescribe(searchCtx, location); err == nil {
-					engine.castRemember(device)
+					engine.castRememberIfCurrent(version, device)
 				}
 			}(location)
 		}

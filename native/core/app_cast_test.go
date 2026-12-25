@@ -3,11 +3,13 @@ package core
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,7 +86,7 @@ func TestCastControlsRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	values := status.(map[string]any)
-	if values["state"] != "paused" || values["positionMs"] != int64(63500) || values["durationMs"] != int64(125000) || values["canVolume"] != true || values["volume"] != 42 || values["muted"] != true {
+	if values["state"] != "paused" || values["positionMs"] != int64(63500) || values["durationMs"] != int64(125000) || values["canVolume"] != true || values["volume"] != 42 || values["volumeKnown"] != true || values["muted"] != true || values["mutedKnown"] != true {
 		t.Fatalf("状态解析成了 %v", values)
 	}
 	if _, err := engine.nativeCast(ctx, nativeInput{Command: "volume", Volume: 67}); err != nil {
@@ -145,7 +147,7 @@ func TestCastStatusToleratesRenderingFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status["state"] != "playing" || status["positionMs"] != int64(3000) || status["canVolume"] != true || status["volume"] != 0 || status["muted"] != false {
+	if status["state"] != "playing" || status["positionMs"] != int64(3000) || status["canVolume"] != true || status["volume"] != 0 || status["volumeKnown"] != false || status["muted"] != false || status["mutedKnown"] != false {
 		t.Fatalf("RenderingControl 失败时状态不完整：%v", status)
 	}
 }
@@ -343,5 +345,195 @@ func TestCastDescribeReadsGBKDescription(t *testing.T) {
 	}
 	if device.Name != "客厅电视" || device.control != server.URL+"/transport" {
 		t.Fatalf("设备描述解析成了 %+v", device)
+	}
+}
+
+type castDelayedProvider struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (provider *castDelayedProvider) Descriptor() SourceDescriptor {
+	return SourceDescriptor{ID: "casttest", Name: "test"}
+}
+
+func (provider *castDelayedProvider) Categories(context.Context, bool) ([]Category, error) {
+	return nil, nil
+}
+
+func (provider *castDelayedProvider) CatalogPage(context.Context, int, string) ([]Drama, bool, error) {
+	return nil, false, nil
+}
+
+func (provider *castDelayedProvider) Detail(context.Context, string) (Drama, []Chapter, error) {
+	return Drama{}, nil, nil
+}
+
+func (provider *castDelayedProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia, error) {
+	if task.Index == 1 {
+		provider.once.Do(func() { close(provider.started) })
+		select {
+		case <-provider.release:
+		case <-ctx.Done():
+			return ProviderMedia{}, ctx.Err()
+		}
+	}
+	return ProviderMedia{URL: "https://media.example/video-" + strings.Repeat("1", max(1, task.Index)) + ".mp4"}, nil
+}
+
+func TestCastManualCustomPortAndFastFailure(t *testing.T) {
+	renderer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/desc.xml" {
+			_, _ = io.WriteString(writer, castTestDescription)
+			return
+		}
+		writer.WriteHeader(http.StatusNotFound)
+	}))
+	defer renderer.Close()
+	address := strings.TrimPrefix(renderer.URL, "http://")
+	candidates, err := castManualCandidates(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 6 {
+		t.Fatalf("custom port candidates = %v", candidates)
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range candidates {
+		if !strings.Contains(candidate, ":"+port+"/") {
+			t.Fatalf("candidate does not use requested port: %s", candidate)
+		}
+	}
+	engine := &nativeEngine{cast: nativeCast{devices: map[string]castDevice{}}}
+	device, err := engine.castAddDevice(context.Background(), address)
+	if err != nil || device.Name != "客厅电视" {
+		t.Fatalf("custom port discovery failed: %v %+v", err, device)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddress := listener.Addr().String()
+	_ = listener.Close()
+	started := time.Now()
+	if _, err := engine.castAddDevice(context.Background(), closedAddress); err == nil {
+		t.Fatal("closed custom port unexpectedly discovered a device")
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("failed probes took %s", elapsed)
+	}
+}
+
+func TestCastDiscoveryIgnoresStaleVersionWrites(t *testing.T) {
+	engine := &nativeEngine{}
+	engine.cast.mu.Lock()
+	engine.cast.discoverVersion = 2
+	engine.cast.devices = map[string]castDevice{}
+	engine.cast.mu.Unlock()
+	engine.castRememberIfCurrent(1, castDevice{ID: "stale", Name: "stale"})
+	engine.castRememberIfCurrent(2, castDevice{ID: "current", Name: "current"})
+	items := engine.castDiscoverPoll()["items"].([]castDevice)
+	if len(items) != 1 || items[0].ID != "current" {
+		t.Fatalf("discover items = %+v", items)
+	}
+}
+
+func TestCastPlayConcurrentDoesNotLeakOldToken(t *testing.T) {
+	var callsMu sync.Mutex
+	var calls []string
+	renderer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/description.xml" {
+			_, _ = io.WriteString(writer, castTestDescription)
+			return
+		}
+		callsMu.Lock()
+		calls = append(calls, strings.Trim(request.Header.Get("SOAPACTION"), `"`))
+		callsMu.Unlock()
+		_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body/></s:Envelope>`)
+	}))
+	defer renderer.Close()
+
+	device, err := castDescribe(context.Background(), renderer.URL+"/description.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &castDelayedProvider{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	Replace(provider.Descriptor(), func(Host) Provider { return provider })
+	t.Cleanup(func() { Unregister("casttest") })
+	engine := &nativeEngine{
+		downloader: &Downloader{
+			providers: map[string]Provider{"casttest": provider},
+		},
+		cast: nativeCast{
+			devices: map[string]castDevice{device.ID: device},
+		},
+	}
+	stream, err := engine.streamServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.server.Close()
+	defer stream.lanClose()
+	stream.lanListen = "127.0.0.1:0"
+
+	drama := LibraryDrama{ID: "casttest:1", Source: "casttest", Title: "并发投屏"}
+	if _, err := engine.castPlay(context.Background(), nativeInput{
+		Device:  device.ID,
+		Drama:   drama,
+		Chapter: Chapter{ID: "c0", Source: "casttest"},
+		Index:   0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine.cast.mu.Lock()
+	initialToken := engine.cast.token
+	engine.cast.mu.Unlock()
+
+	staleDone := make(chan error, 1)
+	go func() {
+		_, playErr := engine.castPlay(context.Background(), nativeInput{
+			Device:  device.ID,
+			Drama:   drama,
+			Chapter: Chapter{ID: "c1", Source: "casttest"},
+			Index:   1,
+		})
+		staleDone <- playErr
+	}()
+	<-provider.started
+
+	if _, err := engine.castPlay(context.Background(), nativeInput{
+		Device:  device.ID,
+		Drama:   drama,
+		Chapter: Chapter{ID: "c2", Source: "casttest"},
+		Index:   2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(provider.release)
+	if staleErr := <-staleDone; staleErr == nil {
+		t.Fatal("stale castPlay unexpectedly succeeded")
+	}
+
+	engine.cast.mu.Lock()
+	active := engine.cast.active
+	currentToken := engine.cast.token
+	engine.cast.mu.Unlock()
+	if !active || currentToken == "" || currentToken == initialToken {
+		t.Fatalf("unexpected active cast state: active=%v token=%q initial=%q", active, currentToken, initialToken)
+	}
+	stream.mu.Lock()
+	sessionCount := len(stream.sessions)
+	_, hasCurrent := stream.sessions[currentToken]
+	stream.mu.Unlock()
+	if sessionCount != 1 || !hasCurrent {
+		t.Fatalf("stream sessions leaked: count=%d hasCurrent=%v", sessionCount, hasCurrent)
 	}
 }

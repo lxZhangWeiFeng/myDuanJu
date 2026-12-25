@@ -1013,7 +1013,9 @@ class NativeRepository extends AppRepository {
       duration: intValue(result['durationMs']) / 1000,
       canVolume: result['canVolume'] == true,
       volume: intValue(result['volume']).clamp(0, 100),
+      volumeKnown: result['volumeKnown'] == true,
       muted: result['muted'] == true,
+      mutedKnown: result['mutedKnown'] == true,
     );
   }
 

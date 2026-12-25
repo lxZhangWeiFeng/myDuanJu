@@ -76,6 +76,7 @@ class _CastDevicesState extends State<_CastDevices> {
     });
     try {
       await widget.repository.castDiscoverStart();
+      if (!mounted) return;
       _pollTimer?.cancel();
       _pollTimer = Timer.periodic(
         const Duration(milliseconds: 350),
@@ -146,6 +147,7 @@ class _CastDevicesState extends State<_CastDevices> {
     );
     controller.dispose();
     if (!mounted || address == null || address.trim().isEmpty) return;
+    if (_error != null) setState(() => _error = null);
     try {
       final device = await widget.repository.castAddDevice(address);
       if (mounted) widget.onPick(device);
@@ -211,8 +213,8 @@ class _CastDevicesState extends State<_CastDevices> {
           ),
         ),
         if (Platform.isIOS)
-          SizedBox(
-            height: 56,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
             child: Card(
               child: ListTile(
                 leading: const Icon(Icons.airplay_rounded),
@@ -238,6 +240,19 @@ class _CastDevicesState extends State<_CastDevices> {
                       : null,
                   children: [
                     if (_searching) const LinearProgressIndicator(minHeight: 2),
+                    if (_error case final error?)
+                      Semantics(
+                        liveRegion: true,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                          child: Text(
+                            error,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
+                      ),
                     for (final device in _devices)
                       if (cine)
                         Padding(
@@ -311,6 +326,7 @@ class _CastPageState extends State<CastPage> {
   bool _intent = true;
   bool _canVolume = false;
   int _volume = 0;
+  bool _volumeKnown = false;
   bool _muted = false;
   Timer? _volumeTimer;
   int? _pendingVolume;
@@ -436,8 +452,15 @@ class _CastPageState extends State<CastPage> {
         if (status.duration > 0) _duration = status.duration;
         _canVolume = status.canVolume;
         if (status.canVolume) {
-          _volume = status.volume.clamp(0, 100);
-          _muted = status.muted;
+          if (status.volumeKnown && _pendingVolume == null) {
+            _volume = status.volume.clamp(0, 100);
+            _volumeKnown = true;
+          }
+          if (status.mutedKnown) {
+            _muted = status.muted;
+          }
+        } else {
+          _volumeKnown = false;
         }
         if (++_ticks % 5 == 0) _save();
       } else if (status.state == 'stopped' && _played) {
@@ -513,6 +536,7 @@ class _CastPageState extends State<CastPage> {
   Future<void> _sendVolume(int value) async {
     try {
       await _session.repository.castSetVolume(value);
+      if (mounted && !_volumeKnown) setState(() => _volumeKnown = true);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
@@ -576,7 +600,9 @@ class _CastPageState extends State<CastPage> {
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             ),
             IconButton(
-              onPressed: () => _queueVolume(_volume - 5, flush: true),
+              onPressed: _volumeKnown
+                  ? () => _queueVolume(_volume - 5, flush: true)
+                  : null,
               icon: const Icon(Icons.remove_rounded),
               tooltip: tr('降低音量'),
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -587,13 +613,18 @@ class _CastPageState extends State<CastPage> {
                 min: 0,
                 max: 100,
                 label: '$_volume',
-                onChanged: (value) => _queueVolume(value.round()),
-                onChangeEnd: (value) =>
-                    _queueVolume(value.round(), flush: true),
+                onChanged: _volumeKnown
+                    ? (value) => _queueVolume(value.round())
+                    : null,
+                onChangeEnd: _volumeKnown
+                    ? (value) => _queueVolume(value.round(), flush: true)
+                    : null,
               ),
             ),
             IconButton(
-              onPressed: () => _queueVolume(_volume + 5, flush: true),
+              onPressed: _volumeKnown
+                  ? () => _queueVolume(_volume + 5, flush: true)
+                  : null,
               icon: const Icon(Icons.add_rounded),
               tooltip: tr('提高音量'),
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
