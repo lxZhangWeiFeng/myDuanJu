@@ -104,8 +104,7 @@ Future<LocalStorePersistence> _nativeStorePersistence(
   final legacyExists = await legacy.exists();
   if (legacyExists) await _preserveLegacyStore(legacy.root);
   final native = NativeStorePersistence(repository);
-  final nativeExists = await native.exists();
-  if (!nativeExists && legacyExists) {
+  if (legacyExists && !await native.exists()) {
     final dump = await legacy.dump();
     final files = <String, Object?>{};
     for (final entry in dump.entries) {
@@ -127,7 +126,8 @@ Future<LocalStorePersistence> _nativeStorePersistence(
         }
       }
     }
-    await native.replaceAll(files);
+    if (!files.containsKey(LocalFiles.marker)) return legacy;
+    if (!await native.exists()) await native.replaceAll(files);
   }
   return native;
 }

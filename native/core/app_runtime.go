@@ -613,8 +613,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 			exists, err := engine.store.exists()
 			return map[string]bool{"exists": exists}, err
 		case "read":
-			value, err := engine.store.read(input.File)
-			return map[string]any{"value": value}, err
+			value, fallback, err := engine.store.readWithStatus(input.File)
+			return map[string]any{"value": value, "fallback": fallback}, err
 		case "write":
 			return true, engine.store.write(input.File, input.StoreValue, input.Flush)
 		case "quarantine":

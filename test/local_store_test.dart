@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/follow_state.dart';
 import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_profiles.dart';
@@ -410,6 +411,85 @@ void main() {
   });
 
   group('files', () {
+    test('quarantined index stays locked across reload and restart', () async {
+      final store = await _open({
+        'history': jsonEncode([watching(first).toJson()]),
+      });
+      await store.toggleFavorite(first);
+      await store.saveProfile(
+        id: 'default',
+        name: '管理员',
+        sources: [],
+        download: true,
+        pin: '123456',
+      );
+      await store.setForceLogin(false);
+      final backup = await store.exportBackup();
+      expect(store.preferences.containsKey('history'), isFalse);
+      final original = await store.files.dump();
+      for (final name in ['users.json', 'users.json.bak']) {
+        _file(store, name).writeAsStringSync('{');
+      }
+      final broken = await restartStore(store);
+      expect(broken.locked, isTrue);
+      expect(broken.configurationError, isNotNull);
+      expect(_file(broken, 'users.json.corrupt').existsSync(), isTrue);
+      await broken.reload();
+      for (final current in [broken, await restartStore(broken)]) {
+        expect(current.locked, isTrue);
+        expect(current.configurationError, isNotNull);
+        final files = await current.files.dump();
+        expect(files.containsKey('users.json'), isFalse);
+        for (final name in original.keys.where(
+          (key) => key.startsWith('users/'),
+        )) {
+          expect(files[name], original[name]);
+        }
+      }
+      await broken.recoverBackup(backup, pin: '123456');
+      expect(broken.configurationError, isNull);
+      expect(broken.locked, isFalse);
+      expect(broken.history.single.drama.id, first.id);
+      expect(broken.favorites.single.id, first.id);
+    });
+
+    test('native read failure cannot partially switch profiles', () async {
+      final seed = await _open();
+      await seed.saveProfile(name: '访客', sources: ['hongguo'], download: false);
+      await seed.toggleFavorite(first);
+      await seed.saveWatch(watching(first));
+      final id = seed.profiles.last.id;
+      final repository = NativeRepository(
+        request: (body) async {
+          final request = jsonDecode(body) as Map;
+          final name = request['file'] as String?;
+          if (name == 'users/$id/history.json') throw AppFailure('read failed');
+          final data = switch (request['command']) {
+            'exists' => {'exists': true},
+            'read' => {'value': await seed.files.read(name!)},
+            _ => fail('unexpected write: $request'),
+          };
+          return {'ok': true, 'data': data};
+        },
+      );
+      final store = await LocalStore.open(
+        seed.preferences,
+        NativeStorePersistence(repository),
+      );
+      addTearDown(store.dispose);
+      final epoch = store.profileEpoch;
+      await expectLater(
+        store.switchProfile(id),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(store.profile.id, 'default');
+      expect(store.profileEpoch, epoch);
+      expect(store.locked, isFalse);
+      expect(store.favorites.single.id, first.id);
+      expect(store.history.single.drama.id, first.id);
+      expect((_read(seed, 'users.json') as Map)['active'], 'default');
+    });
+
     test(
       'concurrent writes leave valid data without temporary files',
       () async {

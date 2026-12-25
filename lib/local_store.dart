@@ -202,6 +202,18 @@ class _StoreSignal extends ChangeNotifier {
   void emit() => notifyListeners();
 }
 
+class _LoadedUser {
+  final incomplete = <String>{};
+  final corruptFiles = <String>[];
+  int invalidRecords = 0;
+  final history = <String, WatchEntry>{};
+  final favorites = <String, Drama>{};
+  final states = <String, FollowState>{};
+  final checks = <String, FollowCheck>{};
+  late final Map<String, Object?> settings;
+  late final SyncMeta meta;
+}
+
 class LocalStore extends ChangeNotifier {
   LocalStore._(
     this.preferences,
@@ -235,7 +247,7 @@ class LocalStore extends ChangeNotifier {
   };
   LocalStorePersistence get persistence => _persistence;
   final Future<String> Function(String pin, String salt) _pinHasher;
-  final Map<String, WatchEntry> _history = {};
+  Map<String, WatchEntry> _history = {};
   ({int sourceRevision, int epoch, List<WatchEntry> entries})? _historyCache;
   Map<String, Drama> _favorites = {};
   ({int sourceRevision, int epoch, List<Drama> entries})? _favoritesCache;
@@ -266,6 +278,10 @@ class LocalStore extends ChangeNotifier {
   final _sourceChanges = _StoreSignal();
   final _layoutChanges = _StoreSignal();
   final _preferenceChanges = _StoreSignal();
+  bool _storeInitialized = false;
+  bool _sourcesIncomplete = false;
+  Set<String> _incompleteShards = {};
+  Set<String> get incompleteSyncShards => Set.unmodifiable(_incompleteShards);
   final _recoveredCorruptFiles = <String>[];
   int _recoveredCorruptRecordCount = 0;
 
@@ -293,18 +309,31 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _load() async {
     try {
-      if (!await _persistence.exists()) await _migrate();
+      if (!await _persistence.exists()) {
+        if (_storeInitialized) {
+          _block(_blocked);
+          return;
+        }
+        await _migrate();
+      }
+      _storeInitialized = true;
     } on FileSystemException {
       rethrow;
     } catch (_) {
       _block(_blocked);
       return;
     }
-    _settings = (await _readMap(_settingsFile))
+    _sourcesIncomplete = false;
+    final settings = await _readFile(
+      _settingsFile,
+      onFallback: () => _sourcesIncomplete = true,
+    );
+    if (settings != null && settings is! Map) _sourcesIncomplete = true;
+    _settings = _map(settings)
       ..removeWhere((key, _) => _retiredKeys.contains(key));
     SourceSite.arrange(sourceOrder);
     try {
-      final users = await _persistence.read(_usersFile);
+      final users = await _readFile(_usersFile);
       if (users is! Map) throw FormatException(tr('用户配置无效'));
       _profiles = _readProfiles(users['profiles']);
       _current = users['active'] is String
@@ -326,7 +355,7 @@ class LocalStore extends ChangeNotifier {
     _locked =
         (forceLogin && profile.protected) ||
         (_forceLogin == true && _profiles.length > 1);
-    await _loadUser();
+    _commitUser(await _readUser(_current));
     await _syncPendingModuleRepositories();
   }
 
@@ -430,14 +459,18 @@ class LocalStore extends ChangeNotifier {
     }
   }
 
-  Future<Object?> _readFile(String name) async {
+  Future<Object?> _readFile(
+    String name, {
+    void Function()? onFallback,
+    _LoadedUser? user,
+  }) async {
     try {
-      return await _persistence.read(name);
+      return await _persistence.read(name, onFallback: onFallback);
     } on FormatException {
+      onFallback?.call();
       if (name.endsWith('/history.json') || name.endsWith('/favorites.json')) {
-        if (!_recoveredCorruptFiles.contains(name)) {
-          _recoveredCorruptFiles.add(name);
-        }
+        final files = user?.corruptFiles ?? _recoveredCorruptFiles;
+        if (!files.contains(name)) files.add(name);
       }
       DiaryService.add('[存储] $name 内容无法解析，已改名保留，等待重新读取');
       await _persistence.quarantine(name).catchError((Object _) {});
@@ -445,14 +478,19 @@ class LocalStore extends ChangeNotifier {
     }
   }
 
-  void _countCorruptRecord() => _recoveredCorruptRecordCount++;
-
-  Future<Map<String, Object?>> _readMap(String name) async =>
-      _map(await _readFile(name));
-
   Future<({List<Object?> favorites, Map<String, Object?> states})>
-  _readFavorites(String id) async {
-    final data = await _readFile(_userFile(id, 'favorites'));
+  _readFavorites(String id, {_LoadedUser? user}) async {
+    void fallback() => user?.incomplete.add('follows');
+    final data = await _readFile(
+      _userFile(id, 'favorites'),
+      onFallback: fallback,
+      user: user,
+    );
+    if (data != null &&
+        data is! List &&
+        (data is! Map || data['favorites'] is! List)) {
+      fallback();
+    }
     if (data is Map) {
       return (
         favorites: _list(data['favorites']),
@@ -461,77 +499,137 @@ class LocalStore extends ChangeNotifier {
     }
     return (
       favorites: _list(data),
-      states: await _readMap(_userFile(id, 'followStates')),
+      states: _map(
+        await _readFile(_userFile(id, 'followStates'), onFallback: fallback),
+      ),
     );
   }
 
-  Future<void> _loadUser() async {
-    _historyCache = null;
-    _favoritesCache = null;
-    _history.clear();
-    _favorites.clear();
-    _followStates.clear();
-    _followChecks = {};
-    _syncMeta = const SyncMeta();
-    _userSettings = {};
-    _incognitoSource = null;
-    _lastNonAdultSource = null;
-    if (_configurationError != null) return;
-    final id = _current;
+  Future<_LoadedUser> _readUser(String id) async {
+    final user = _LoadedUser();
+    if (_sourcesIncomplete &&
+        _profiles.any((profile) => profile.id == id && profile.admin)) {
+      user.incomplete.add('sources');
+    }
+    void historyFallback() => user.incomplete.add('history');
+    void settingsFallback() => user.incomplete.addAll({'follows', 'prefs'});
+    void invalidRow(String shard) {
+      user.invalidRecords++;
+      user.incomplete.add(shard);
+    }
+
+    final marker = _userFile(id, 'syncIncomplete');
     final loaded = await Future.wait<Object?>([
-      _readMap(_userFile(id, 'settings')),
-      _readFile(_userFile(id, 'history')),
-      _readFavorites(id),
+      _readFile(_userFile(id, 'settings'), onFallback: settingsFallback),
+      _readFile(
+        _userFile(id, 'history'),
+        onFallback: historyFallback,
+        user: user,
+      ),
+      _readFavorites(id, user: user),
       _readFile(_userFile(id, 'followChecks')),
       _readFile(
         _userFile(id, 'syncMeta'),
-      ).then(SyncMeta.fromJson).catchError((Object _) => const SyncMeta()),
+        onFallback: () => user.incomplete.addAll({'history', 'follows'}),
+      ),
+      _readFile(
+        marker,
+        onFallback: () =>
+            user.incomplete.addAll({'history', 'follows', 'prefs'}),
+      ),
     ]);
-    _userSettings = loaded[0] as Map<String, Object?>;
+    final previous = _list(loaded[5]).whereType<String>().toSet();
+    user.incomplete.addAll(previous);
+    user.settings = _map(loaded[0]);
+    final searches = user.settings['recentSearches'];
+    if (loaded[0] != null && loaded[0] is! Map ||
+        searches != null &&
+            (searches is! List || searches.any((entry) => entry is! String))) {
+      settingsFallback();
+    }
+    if (loaded[1] != null && loaded[1] is! List) historyFallback();
+    for (final row in _rows(
+      loaded[1],
+      onInvalid: () => invalidRow('history'),
+    )) {
+      try {
+        final entry = WatchEntry.fromJson(row);
+        if (entry.drama.id.isEmpty) {
+          invalidRow('history');
+          continue;
+        }
+        user.history[entry.drama.id] = entry;
+      } catch (_) {
+        invalidRow('history');
+      }
+    }
+    final collection =
+        loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
+    for (final row in _rows(
+      collection.favorites,
+      onInvalid: () => invalidRow('follows'),
+    )) {
+      try {
+        final drama = Drama.fromJson(row);
+        if (drama.id.isEmpty) {
+          invalidRow('follows');
+          continue;
+        }
+        user.favorites[drama.id] = drama;
+      } catch (_) {
+        invalidRow('follows');
+      }
+    }
+    for (final drama in user.favorites.values) {
+      try {
+        user.states[drama.id] = FollowState.fromJson(
+          Map<String, dynamic>.from(collection.states[drama.id] as Map),
+        );
+      } catch (_) {
+        if (collection.states.containsKey(drama.id)) invalidRow('follows');
+        user.states[drama.id] = FollowState.initial(drama);
+      }
+    }
+    final checks = _map(loaded[3]);
+    for (final entry in checks.entries) {
+      try {
+        user.checks[entry.key] = FollowCheck.fromJson(entry.value);
+      } catch (_) {}
+    }
+    try {
+      user.meta = SyncMeta.fromJson(loaded[4]);
+    } catch (_) {
+      user.meta = const SyncMeta();
+      user.incomplete.addAll({'history', 'follows'});
+    }
+    if (!setEquals(previous, user.incomplete)) {
+      await _persistence.write(marker, user.incomplete.toList());
+    }
+    return user;
+  }
+
+  void _commitUser(_LoadedUser user) {
+    _historyCache = null;
+    _favoritesCache = null;
+    _incompleteShards = user.incomplete;
+    _recoveredCorruptFiles
+      ..clear()
+      ..addAll(user.corruptFiles);
+    _recoveredCorruptRecordCount = user.invalidRecords;
+    _history = user.history;
+    _favorites = user.favorites;
+    _followStates = user.states;
+    _followChecks = user.checks;
+    _syncMeta = user.meta;
+    _userSettings = user.settings;
+    _incognitoSource = null;
+    _lastNonAdultSource = null;
     final savedSource = _userSettings['source'];
     if (savedSource is String &&
         allowsSource(savedSource) &&
         !SourceSite.isAdult(savedSource)) {
       _lastNonAdultSource = savedSource;
     }
-    for (final row in _rows(loaded[1], onInvalid: _countCorruptRecord)) {
-      try {
-        final entry = WatchEntry.fromJson(row);
-        _history[entry.drama.id] = entry;
-      } catch (_) {
-        _countCorruptRecord();
-      }
-    }
-    _historyCache = null;
-    final collection =
-        loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
-    for (final row in _rows(
-      collection.favorites,
-      onInvalid: _countCorruptRecord,
-    )) {
-      try {
-        final drama = Drama.fromJson(row);
-        _favorites[drama.id] = drama;
-      } catch (_) {
-        _countCorruptRecord();
-      }
-    }
-    for (final drama in _favorites.values) {
-      try {
-        _followStates[drama.id] = FollowState.fromJson(
-          Map<String, dynamic>.from(collection.states[drama.id] as Map),
-        );
-      } catch (_) {
-        _followStates[drama.id] = FollowState.initial(drama);
-      }
-    }
-    final checks = _map(loaded[3]);
-    for (final entry in checks.entries) {
-      try {
-        _followChecks[entry.key] = FollowCheck.fromJson(entry.value);
-      } catch (_) {}
-    }
-    _syncMeta = loaded[4] as SyncMeta;
   }
 
   static List<LocalProfile> _readProfiles(dynamic records) {
@@ -552,6 +650,7 @@ class LocalStore extends ChangeNotifier {
 
   void _block(String message) {
     _configurationError = message;
+    _incompleteShards = {};
     _locked = true;
     _profiles = [
       LocalProfile(id: 'default', name: tr('配置待恢复'), download: false),
@@ -2001,15 +2100,11 @@ class LocalStore extends ChangeNotifier {
     if (_configurationError != null) throw StateError(_configurationError!);
     final target = _profiles.firstWhere((profile) => profile.id == id);
     await _checkPin(target, pin);
+    final user = await _readUser(id);
     await _saveUsers(_profiles, id, _forceLogin);
     _current = id;
     _locked = false;
-    try {
-      await _loadUser();
-    } on FileSystemException catch (error) {
-      DiaryService.add('[存储] 读写本地记录失败，原有记录已保留：$error');
-      _block(_unreadable);
-    }
+    _commitUser(user);
     _epoch++;
     _notify({
       _StoreChannel.session,

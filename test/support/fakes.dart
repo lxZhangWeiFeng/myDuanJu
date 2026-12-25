@@ -70,7 +70,7 @@ class MemoryFiles extends LocalFiles {
   Future<bool> exists() async => contents.containsKey(LocalFiles.marker);
 
   @override
-  Future<Object?> read(String name) async =>
+  Future<Object?> read(String name, {void Function()? onFallback}) async =>
       contents[name] == null ? null : jsonDecode(contents[name]!);
 
   @override

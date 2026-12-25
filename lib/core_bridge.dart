@@ -2648,48 +2648,51 @@ class NativeStorePersistence implements LocalStorePersistence {
 
   @override
   Future<bool> exists() async =>
-      (await repository.storeAction('exists'))['exists'] == true;
+      (await _run(repository.storeAction('exists')))['exists'] == true;
 
-  @override
-  Future<Object?> read(String name) async {
+  Future<Map<String, dynamic>> _run(Future<Map<String, dynamic>> action) async {
     try {
-      return (await repository.storeAction('read', file: name))['value'];
+      return await action;
     } on AppFailure catch (failure) {
       if (failure.code == 'store_corrupt') {
         throw FormatException(failure.message);
       }
-      rethrow;
+      throw FileSystemException(failure.message);
     }
   }
 
   @override
+  Future<Object?> read(String name, {void Function()? onFallback}) async {
+    final result = await _run(repository.storeAction('read', file: name));
+    if (result['fallback'] == true) onFallback?.call();
+    return result['value'];
+  }
+
+  @override
   Future<void> write(String name, Object? value, {bool flush = true}) async {
-    await repository.storeAction(
-      'write',
-      file: name,
-      value: value,
-      flush: flush,
+    await _run(
+      repository.storeAction('write', file: name, value: value, flush: flush),
     );
   }
 
   @override
   Future<void> quarantine(String name) async {
-    await repository.storeAction('quarantine', file: name);
+    await _run(repository.storeAction('quarantine', file: name));
   }
 
   @override
   Future<void> replaceAll(Map<String, Object?> files) async {
-    await repository.storeAction('replaceAll', files: files);
+    await _run(repository.storeAction('replaceAll', files: files));
   }
 
   @override
   Future<void> remove(String directory) async {
-    await repository.storeAction('remove', directory: directory);
+    await _run(repository.storeAction('remove', directory: directory));
   }
 
   @override
   Future<Map<String, String>> dump() async {
-    final result = await repository.storeAction('dump');
+    final result = await _run(repository.storeAction('dump'));
     return result.map((key, value) => MapEntry(key, '$value'));
   }
 }

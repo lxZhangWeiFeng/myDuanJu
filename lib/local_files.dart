@@ -33,22 +33,47 @@ class LocalFiles implements LocalStorePersistence {
       await _file(directory, marker).exists() ||
       await File('${_file(directory, marker).path}.bak').exists();
 
+  Future<bool> _hasData(Directory directory) async {
+    if (!await directory.exists()) return false;
+    await for (final entry in directory.list(followLinks: false)) {
+      final name = path.basename(entry.path);
+      if (const {
+            'users',
+            marker,
+            'users.json.bak',
+            'settings.json',
+            'settings.json.bak',
+          }.contains(name) ||
+          name.endsWith('.corrupt')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
   Future<bool> exists() async {
-    if (!await _complete(root)) {
+    if (!await _hasData(root)) {
       for (final candidate in [_staging, _retired]) {
-        if (!await _complete(candidate)) continue;
+        if (candidate.path == _staging.path
+            ? !await _complete(candidate)
+            : !await _hasData(candidate)) {
+          continue;
+        }
         if (await root.exists()) await root.delete(recursive: true);
         await candidate.rename(root.path);
         break;
       }
     }
+    if (await _hasData(root) && !await _complete(root)) return true;
     for (final leftover in [_staging, _retired]) {
       if (await leftover.exists()) await leftover.delete(recursive: true);
     }
     return _complete(root);
   }
 
-  Future<Object?> read(String name) async {
+  @override
+  Future<Object?> read(String name, {void Function()? onFallback}) async {
     final file = _file(root, name);
     final backup = File('${file.path}.bak');
     var found = false;
@@ -57,15 +82,27 @@ class LocalFiles implements LocalStorePersistence {
       found = true;
       final bytes = await load(candidate);
       try {
-        return jsonDecode(utf8.decode(bytes));
+        final value = jsonDecode(utf8.decode(bytes));
+        if (candidate == backup || value == null) onFallback?.call();
+        return value;
       } on FormatException {
         continue;
       }
     }
     if (found) throw FormatException(tr('{0} 内容无法解析', [name]));
+    if (onFallback != null && await file.parent.exists()) {
+      await for (final entry in file.parent.list(followLinks: false)) {
+        if (entry.path.startsWith('${file.path}.') &&
+            entry.path.endsWith('.corrupt')) {
+          onFallback();
+          break;
+        }
+      }
+    }
     return null;
   }
 
+  @override
   Future<void> quarantine(String name) async {
     final file = _file(root, name);
     for (final candidate in [file, File('${file.path}.bak')]) {
@@ -102,14 +139,16 @@ class LocalFiles implements LocalStorePersistence {
       await temp.rename(file.path);
     } finally {
       if (await temp.exists()) {
-        await temp.delete().catchError((Object _) {});
+        await temp.delete().catchError((Object _) => temp);
       }
     }
   }
 
+  @override
   Future<void> write(String name, Object? value, {bool flush = true}) =>
       _enqueueWrite(() => _write(root, name, value, flush: flush));
 
+  @override
   Future<void> replaceAll(Map<String, Object?> files) => _enqueueWrite(
     () async {
       if (await _staging.exists()) await _staging.delete(recursive: true);
@@ -119,16 +158,24 @@ class LocalFiles implements LocalStorePersistence {
       await _write(_staging, marker, files[marker]);
       if (await _retired.exists()) await _retired.delete(recursive: true);
       if (await root.exists()) await root.rename(_retired.path);
-      await _staging.rename(root.path);
+      try {
+        await _staging.rename(root.path);
+      } catch (_) {
+        if (await _retired.exists()) await _retired.rename(root.path);
+        if (await _staging.exists()) await _staging.delete(recursive: true);
+        rethrow;
+      }
       await _retired.delete(recursive: true).catchError((Object _) => _retired);
     },
   );
 
+  @override
   Future<void> remove(String directory) async {
     final target = Directory(path.join(root.path, directory));
     if (await target.exists()) await target.delete(recursive: true);
   }
 
+  @override
   Future<Map<String, String>> dump() async {
     final files = <String, String>{};
     if (!await root.exists()) return files;

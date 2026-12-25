@@ -1,7 +1,7 @@
 abstract interface class LocalStorePersistence {
   Future<bool> exists();
 
-  Future<Object?> read(String name);
+  Future<Object?> read(String name, {void Function()? onFallback});
 
   Future<void> quarantine(String name);
 

@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	nativeStoreWALVersion = 1
-	nativeStoreMaxFileSize = 64 << 20
-	nativeStoreMaxWALSize = 128 << 20
+	nativeStoreWALVersion     = 1
+	nativeStoreMaxFileSize    = 64 << 20
+	nativeStoreMaxWALSize     = 128 << 20
 	nativeStoreMaxRequestSize = (128 << 20) + (1 << 20)
 )
 
@@ -36,6 +36,7 @@ var (
 type nativeStoreBackend interface {
 	exists() (bool, error)
 	read(string) (any, error)
+	readWithStatus(string) (any, bool, error)
 	write(string, json.RawMessage, bool) error
 	quarantine(string) error
 	replaceAll(map[string]json.RawMessage) error
@@ -45,19 +46,20 @@ type nativeStoreBackend interface {
 }
 
 type nativeWALStore struct {
-	root    string
-	walPath string
-	closed  bool
+	root               string
+	walPath            string
+	closed             bool
+	lastCorruptWALHash string
 }
 
 type nativeStoreTransaction struct {
-	Version    int                        `json:"version"`
-	ID         string                     `json:"id"`
-	Operation  string                     `json:"operation"`
-	Name       string                     `json:"name,omitempty"`
-	Value      json.RawMessage            `json:"value,omitempty"`
-	Files      map[string]json.RawMessage `json:"files,omitempty"`
-	Flush      bool                       `json:"flush,omitempty"`
+	Version   int                        `json:"version"`
+	ID        string                     `json:"id"`
+	Operation string                     `json:"operation"`
+	Name      string                     `json:"name,omitempty"`
+	Value     json.RawMessage            `json:"value,omitempty"`
+	Files     map[string]json.RawMessage `json:"files,omitempty"`
+	Flush     bool                       `json:"flush,omitempty"`
 }
 
 type nativeStoreWALRecord struct {
@@ -75,6 +77,12 @@ func newNativeWALStore(directory string) (*nativeWALStore, error) {
 		return nil, err
 	}
 	root = filepath.Clean(root)
+	nativeStoreGlobalMu.Lock()
+	defer nativeStoreGlobalMu.Unlock()
+	store := &nativeWALStore{root: root, walPath: filepath.Join(root, "store.wal")}
+	if err := store.restorePreviousLocked(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
@@ -85,9 +93,10 @@ func newNativeWALStore(directory string) (*nativeWALStore, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return nil, errors.New("本地存储目录无效")
 	}
-	store := &nativeWALStore{root: root, walPath: filepath.Join(root, "store.wal")}
-	nativeStoreGlobalMu.Lock()
-	defer nativeStoreGlobalMu.Unlock()
+	if err := os.RemoveAll(root + ".wal-stage"); err != nil {
+		return nil, err
+	}
+	_ = os.RemoveAll(root + ".wal-previous")
 	if err := store.recoverLocked(); err != nil {
 		return nil, err
 	}
@@ -146,9 +155,30 @@ func (store *nativeWALStore) target(name string, createParents bool) (string, er
 	return current, nil
 }
 
+func (store *nativeWALStore) restorePreviousLocked() error {
+	if _, err := os.Lstat(store.root); !os.IsNotExist(err) {
+		return err
+	}
+	previous := store.root + ".wal-previous"
+	info, err := os.Lstat(previous)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("本地存储回滚目录无效")
+	}
+	return os.Rename(previous, store.root)
+}
+
 func (store *nativeWALStore) ensureOpenLocked() error {
 	if store.closed {
 		return errors.New("本地存储已关闭")
+	}
+	if err := store.restorePreviousLocked(); err != nil {
+		return err
 	}
 	return store.recoverLocked()
 }
@@ -159,31 +189,33 @@ func (store *nativeWALStore) exists() (bool, error) {
 	if err := store.ensureOpenLocked(); err != nil {
 		return false, err
 	}
-	for _, name := range []string{"users.json", "users.json.bak"} {
-		target, err := store.target(name, false)
-		if err != nil {
-			return false, err
-		}
-		info, err := os.Lstat(target)
-		if err == nil && info.Mode().IsRegular() {
+	entries, err := os.ReadDir(store.root)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "users" || name == "users.json" || name == "users.json.bak" || name == "settings.json" || name == "settings.json.bak" || strings.HasSuffix(name, ".corrupt") {
 			return true, nil
-		}
-		if err != nil && !os.IsNotExist(err) {
-			return false, err
 		}
 	}
 	return false, nil
 }
 
 func (store *nativeWALStore) read(name string) (any, error) {
+	value, _, err := store.readWithStatus(name)
+	return value, err
+}
+
+func (store *nativeWALStore) readWithStatus(name string) (any, bool, error) {
 	nativeStoreGlobalMu.Lock()
 	defer nativeStoreGlobalMu.Unlock()
 	if err := store.ensureOpenLocked(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	file, err := store.target(name, false)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	found := false
 	var corrupt error
@@ -193,41 +225,50 @@ func (store *nativeWALStore) read(name string) (any, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, errors.New("本地存储文件类型无效")
+			return nil, false, errors.New("本地存储文件类型无效")
 		}
 		found = true
 		if info.Size() > nativeStoreMaxFileSize {
 			if err := store.quarantineFileLocked(candidate); err != nil {
-				return nil, fmt.Errorf("%w：%s：%v", errNativeStoreCorrupt, name, err)
+				return nil, false, fmt.Errorf("%w：%s：%v", errNativeStoreCorrupt, name, err)
 			}
 			corrupt = fmt.Errorf("%w：%s", errNativeStoreCorrupt, name)
 			continue
 		}
 		data, err := os.ReadFile(candidate)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var value any
 		if utf8.Valid(data) {
 			if err := json.Unmarshal(data, &value); err == nil {
-				return value, nil
+				return value, candidate != file || value == nil, nil
 			}
 		}
 		if err := store.quarantineFileLocked(candidate); err != nil {
-			return nil, fmt.Errorf("%w：%s：%v", errNativeStoreCorrupt, name, err)
+			return nil, false, fmt.Errorf("%w：%s：%v", errNativeStoreCorrupt, name, err)
 		}
 		corrupt = fmt.Errorf("%w：%s", errNativeStoreCorrupt, name)
 	}
 	if found {
 		if corrupt != nil {
-			return nil, corrupt
+			return nil, false, corrupt
 		}
-		return nil, fmt.Errorf("%w：%s", errNativeStoreCorrupt, name)
+		return nil, false, fmt.Errorf("%w：%s", errNativeStoreCorrupt, name)
 	}
-	return nil, nil
+	entries, err := os.ReadDir(filepath.Dir(file))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, false, err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(file)+".") && strings.HasSuffix(entry.Name(), ".corrupt") {
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 func (store *nativeWALStore) write(name string, value json.RawMessage, flush bool) error {
@@ -237,6 +278,9 @@ func (store *nativeWALStore) write(name string, value json.RawMessage, flush boo
 	}
 	if len(value) == 0 || !utf8.Valid(value) || !json.Valid(value) {
 		return errors.New("本地存储内容无效")
+	}
+	if len(value) > nativeStoreMaxFileSize {
+		return errors.New("本地存储内容超过大小限制")
 	}
 	nativeStoreGlobalMu.Lock()
 	defer nativeStoreGlobalMu.Unlock()
@@ -274,6 +318,9 @@ func (store *nativeWALStore) replaceAll(files map[string]json.RawMessage) error 
 		if len(value) == 0 || !utf8.Valid(value) || !json.Valid(value) {
 			return errors.New("本地存储内容无效")
 		}
+		if len(value) > nativeStoreMaxFileSize {
+			return errors.New("本地存储内容超过大小限制")
+		}
 		if _, exists := cleanFiles[clean]; exists {
 			return errors.New("本地存储路径重复")
 		}
@@ -284,9 +331,7 @@ func (store *nativeWALStore) replaceAll(files map[string]json.RawMessage) error 
 	if err := store.ensureOpenLocked(); err != nil {
 		return err
 	}
-	return store.transactLocked(nativeStoreTransaction{
-		Version: nativeStoreWALVersion, Operation: "replaceAll", Files: cleanFiles, Flush: true,
-	}, true)
+	return store.replaceAllLocked(cleanFiles)
 }
 
 func (store *nativeWALStore) remove(directory string) error {
@@ -485,9 +530,12 @@ func (store *nativeWALStore) applyTransactionLocked(transaction nativeStoreTrans
 		if len(transaction.Value) == 0 || !utf8.Valid(transaction.Value) || !json.Valid(transaction.Value) {
 			return errors.New("本地存储事务内容无效")
 		}
+		if len(transaction.Value) > nativeStoreMaxFileSize {
+			return errors.New("本地存储内容超过大小限制")
+		}
 		return store.writeAtomicLocked(transaction.Name, transaction.Value, transaction.Flush)
 	case "replaceAll":
-		return store.replaceAllLocked(transaction.Files, transaction.Flush)
+		return store.replaceAllLocked(transaction.Files)
 	case "quarantine":
 		return store.quarantineLocked(transaction.Name)
 	case "remove":
@@ -498,6 +546,9 @@ func (store *nativeWALStore) applyTransactionLocked(transaction nativeStoreTrans
 }
 
 func (store *nativeWALStore) writeAtomicLocked(name string, data json.RawMessage, flush bool) error {
+	if len(data) > nativeStoreMaxFileSize {
+		return errors.New("本地存储内容超过大小限制")
+	}
 	target, err := store.target(name, true)
 	if err != nil {
 		return err
@@ -569,27 +620,64 @@ func (store *nativeWALStore) writeAtomicLocked(name string, data json.RawMessage
 	return nil
 }
 
-func (store *nativeWALStore) replaceAllLocked(files map[string]json.RawMessage, flush bool) error {
+func copyNativeStoreQuarantine(source, target string) error {
+	before, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !before.Mode().IsRegular() {
+		return errors.New("本地存储隔离文件类型无效")
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
+		return errors.New("本地存储隔离文件已变更")
+	}
+	output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	written, err := io.Copy(output, input)
+	if err == nil && written != info.Size() {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = output.Sync()
+	}
+	return errors.Join(err, output.Close())
+}
+
+func (store *nativeWALStore) replaceAllLocked(files map[string]json.RawMessage) error {
 	for name, value := range files {
 		if _, err := validateNativeStoreName(name); err != nil || len(value) == 0 || !utf8.Valid(value) || !json.Valid(value) {
 			return errors.New("本地存储替换内容无效")
 		}
 	}
+	stage, previous := store.root+".wal-stage", store.root+".wal-previous"
+	if err := os.RemoveAll(stage); err != nil {
+		return err
+	}
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	staged := &nativeWALStore{root: stage}
 	entries, err := os.ReadDir(store.root)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() == filepath.Base(store.walPath) || strings.HasSuffix(entry.Name(), ".corrupt") {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(store.root, entry.Name())); err != nil {
-			return err
-		}
-	}
-	if flush {
-		if err := syncNativeStoreDirectory(store.root); err != nil {
-			return err
+		if strings.HasSuffix(entry.Name(), ".corrupt") && entry.Type().IsRegular() {
+			if err := copyNativeStoreQuarantine(filepath.Join(store.root, entry.Name()), filepath.Join(stage, entry.Name())); err != nil {
+				return err
+			}
 		}
 	}
 	names := make([]string, 0, len(files))
@@ -598,9 +686,41 @@ func (store *nativeWALStore) replaceAllLocked(files map[string]json.RawMessage, 
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := store.writeAtomicLocked(name, files[name], flush); err != nil {
+		if len(files[name]) > nativeStoreMaxFileSize {
+			return errors.New("本地存储替换内容过大")
+		}
+		if err := staged.writeAtomicLocked(name, files[name], true); err != nil {
 			return err
 		}
+	}
+	for _, name := range names {
+		file, err := staged.target(name, false)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(data, files[name]) {
+			return errors.New("本地存储替换校验失败")
+		}
+	}
+	if err := syncNativeStoreDirectory(stage); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(previous); err != nil {
+		return err
+	}
+	if err := os.Rename(store.root, previous); err != nil {
+		return err
+	}
+	parent := filepath.Dir(store.root)
+	if err = syncNativeStoreDirectory(parent); err == nil {
+		err = os.Rename(stage, store.root)
+	}
+	if err != nil {
+		return errors.Join(err, os.Rename(previous, store.root))
+	}
+	if syncNativeStoreDirectory(parent) == nil {
+		_ = os.RemoveAll(previous)
 	}
 	return nil
 }
@@ -698,6 +818,19 @@ func (store *nativeWALStore) cleanTemporaryFilesLocked() error {
 }
 
 func (store *nativeWALStore) preserveCorruptBytesLocked(source string, data []byte) error {
+	isWAL := filepath.Clean(source) == filepath.Clean(store.walPath)
+	hash := ""
+	if isWAL {
+		sum := sha256.Sum256(data)
+		hash = hex.EncodeToString(sum[:])
+		if store.lastCorruptWALHash == hash {
+			return nil
+		}
+		if nativeStoreHasCorruptReplica(source, int64(len(data)), sum) {
+			store.lastCorruptWALHash = hash
+			return nil
+		}
+	}
 	target, err := uniqueNativeStoreCorruptPath(source)
 	if err != nil {
 		return err
@@ -717,7 +850,44 @@ func (store *nativeWALStore) preserveCorruptBytesLocked(source string, data []by
 	if writeErr != nil {
 		return writeErr
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	_ = syncNativeStoreDirectory(filepath.Dir(target))
+	if isWAL {
+		store.lastCorruptWALHash = hash
+	}
+	return nil
+}
+
+func nativeStoreHasCorruptReplica(source string, size int64, want [32]byte) bool {
+	directory := filepath.Dir(source)
+	prefix := filepath.Base(source) + "."
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".corrupt") {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+			continue
+		}
+		existing, err := os.ReadFile(filepath.Join(directory, name))
+		if err != nil {
+			continue
+		}
+		if sha256.Sum256(existing) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func uniqueNativeStoreCorruptPath(source string) (string, error) {
