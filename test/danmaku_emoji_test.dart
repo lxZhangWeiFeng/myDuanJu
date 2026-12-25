@@ -2,8 +2,28 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:duanju_app/danmaku_emoji.dart';
+import 'package:duanju_app/danmaku_style.dart';
 
 void main() {
+  test('danmaku cache keys compare full content and stroke values', () {
+    DanmakuPaintKey key({
+      bool stroke = true,
+      double width = 2,
+      String text = '好[赞]',
+      double scale = 1,
+    }) => DanmakuStyle(stroke: width).paintKey(
+      parseDanmakuSegments(text),
+      fontSize: 16,
+      scaler: TextScaler.linear(scale),
+      outline: stroke,
+    );
+    final cache = {key(): 'stroke', key(stroke: false): 'fill'};
+    expect(cache[key()], 'stroke');
+    expect(cache[key(stroke: false)], 'fill');
+    expect(cache[key(width: 3)], isNull);
+    expect(cache[key(text: '好[爱心]')], isNull);
+    expect(cache[key(scale: 1.5)], isNull);
+  });
   test('解析文字与表情片段', () {
     final segments = parseDanmakuSegments('道友们，你们爱的皇篇，又更新了[爽][爽][爽]');
     expect(segments.length, 4);

@@ -210,7 +210,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     var changed = false;
     if (_motionRevision != controller.motionRevision) {
       _motionRevision = controller.motionRevision;
-      _clockBaseMs = controller.positionMs.toDouble();
+      _clockBaseMs = controller.estimatedPositionMs;
       _rate = controller.rate;
       _tickerElapsed = Duration.zero;
       _clock.value = _clockBaseMs;
@@ -219,6 +219,12 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
       _nextFlight = null;
       _scheduledStart = null;
       changed = true;
+    } else if (!_ticker.isActive && controller.moving) {
+      final estimated = controller.estimatedPositionMs;
+      if (estimated > _clockBaseMs) {
+        _clockBaseMs = estimated;
+        _clock.value = _clockBaseMs;
+      }
     }
     final signature = (
       widget.width,
@@ -256,18 +262,18 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     maxDensity: widget.style.maxDensity,
     showTop: widget.style.showTop,
     showBottom: widget.style.showBottom,
-    measure: (item, segments) => _cache.measure(
-      segments,
-      danmakuTextStyle(
-        fontSize: widget.fontSize,
-        style: widget.style,
-        color: widget.style.useSourceColor && item.color != null
-            ? Color(item.color!)
-            : null,
-      ),
-      scaler: widget.scaler,
-      fontSize: widget.fontSize,
-    ),
+    measure: (item, segments) => _cache
+        .painter(
+          segments,
+          widget.style,
+          widget.scaler,
+          widget.fontSize,
+          color: widget.style.useSourceColor && item.color != null
+              ? Color(item.color!)
+              : null,
+        )
+        .painter
+        .width,
   );
 
   double get _nowMs =>
@@ -310,6 +316,13 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
         widget.rows == 0) {
       _stop();
       return;
+    }
+    if (!_ticker.isActive) {
+      final estimated = widget.controller.estimatedPositionMs;
+      if (estimated > _clockBaseMs) {
+        _clockBaseMs = estimated;
+        _clock.value = _clockBaseMs;
+      }
     }
     scheduler.prune(_nowMs);
     if (scheduler.hasActive(_nowMs)) {
@@ -407,16 +420,18 @@ class _DanmakuPainter extends CustomPainter {
       final origin = Offset(x, 8 + flight.lane * rowHeight);
       final fill = cache.painter(
         flight.segments,
-        danmakuTextStyle(fontSize: fontSize, style: style, color: color),
+        style,
         scaler,
         fontSize,
+        color: color,
       );
       if (style.hasStroke) {
         final outline = cache.painter(
           flight.segments,
-          danmakuTextStyle(fontSize: fontSize, style: style, stroke: true),
+          style,
           scaler,
           fontSize,
+          stroke: true,
         );
         outline.painter.paint(canvas, origin);
       }
@@ -447,7 +462,7 @@ class _DanmakuPaintCache {
   _DanmakuPaintCache({required this.onImageReady});
 
   final VoidCallback onImageReady;
-  final _entries = <String, _DanmakuPaintEntry>{};
+  final _entries = <DanmakuPaintKey, _DanmakuPaintEntry>{};
   final _images = <String, ui.Image>{};
   final _loading = <String, Future<void>>{};
   final _failed = <String>{};
@@ -455,24 +470,30 @@ class _DanmakuPaintCache {
 
   _DanmakuPaintEntry painter(
     List<DanmakuSegment> segments,
-    TextStyle style,
+    DanmakuStyle appearance,
     TextScaler scaler,
-    double fontSize,
-  ) {
-    final signature = segments
-        .map(
-          (segment) => segment.text == null
-              ? 'e${segment.asset}'
-              : 't${segment.text!.length}:${segment.text}',
-        )
-        .join('|');
-    final key =
-        '${signature.hashCode}:${style.hashCode}:${scaler.hashCode}:$fontSize';
+    double fontSize, {
+    Color? color,
+    bool stroke = false,
+  }) {
+    final key = appearance.paintKey(
+      segments,
+      fontSize: fontSize,
+      scaler: scaler,
+      outline: stroke,
+      sourceColor: color,
+    );
     final old = _entries.remove(key);
     if (old != null) {
       _entries[key] = old;
       return old;
     }
+    final style = danmakuTextStyle(
+      fontSize: fontSize,
+      style: appearance,
+      color: color,
+      stroke: stroke,
+    );
     final extent = danmakuEmojiExtent(fontSize: fontSize, textScaler: scaler);
     final spans = <InlineSpan>[];
     final assets = <String>[];
@@ -512,13 +533,6 @@ class _DanmakuPaintCache {
     }
     return entry;
   }
-
-  double measure(
-    List<DanmakuSegment> segments,
-    TextStyle style, {
-    required TextScaler scaler,
-    required double fontSize,
-  }) => painter(segments, style, scaler, fontSize).painter.width;
 
   void paintEmojis(
     Canvas canvas,

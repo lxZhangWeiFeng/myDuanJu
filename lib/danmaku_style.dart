@@ -1,6 +1,19 @@
 import 'package:flutter/painting.dart';
 
+import 'danmaku_emoji.dart';
 import 'playback_preferences.dart';
+
+typedef DanmakuPaintKey = ({
+  String signature,
+  double fontSize,
+  TextScaler scaler,
+  bool stroke,
+  Color color,
+  bool bold,
+  double opacity,
+  double strokeWidth,
+  double shadow,
+});
 
 class DanmakuStyle {
   const DanmakuStyle({
@@ -45,6 +58,27 @@ class DanmakuStyle {
   final bool useSourceColor;
   final bool showTop;
   final bool showBottom;
+
+  DanmakuPaintKey paintKey(
+    List<DanmakuSegment> segments, {
+    required double fontSize,
+    required TextScaler scaler,
+    required bool outline,
+    Color? sourceColor,
+  }) => (
+    signature: segments.map((segment) {
+      final value = segment.text ?? segment.asset ?? '';
+      return '${segment.isEmoji ? 'e' : 't'}${value.length}:$value';
+    }).join(),
+    fontSize: fontSize,
+    scaler: scaler,
+    stroke: outline,
+    color: outline ? const Color(0xff000000) : sourceColor ?? color,
+    bold: bold,
+    opacity: opacity,
+    strokeWidth: outline ? stroke : 0,
+    shadow: outline ? 0 : shadow,
+  );
 
   bool get hasStroke => stroke > 0;
   bool get hasShadow => shadow > 0;

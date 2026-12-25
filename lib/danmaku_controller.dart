@@ -289,6 +289,16 @@ class DanmakuController extends ChangeNotifier {
       durationMs > 0 &&
       positionMs < durationMs;
   bool get moving => visible && _playing && !_buffering;
+  double get estimatedPositionMs {
+    if (_seeking || !_anchorMoving || _anchorTime == null) {
+      return positionMs.toDouble();
+    }
+    final elapsedMs = _now().difference(_anchorTime!).inMicroseconds / 1000;
+    return (_anchorPosition + math.max(0.0, elapsedMs) * _anchorRate)
+        .clamp(0.0, danmakuMaxDurationMs.toDouble())
+        .toDouble();
+  }
+
   bool get loading => _pendingStart != null || binding;
   bool get canRetry => _sourceFailed || visible && _failures.isNotEmpty;
   List<String> get blockedWords => _words;

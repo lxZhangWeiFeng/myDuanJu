@@ -655,4 +655,36 @@ void main() {
       expect(controller.motionRevision, hiddenMotion + 1);
     },
   );
+
+  test(
+    'estimatedPositionMs advances with clock during idle playback and freezes when paused or seeking',
+    () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final controller = _open(_DanmakuRepository(), now: () => now);
+      _update(controller, position: 0, duration: 120000, speed: 1.5);
+      await _flush();
+      expect(controller.moving, isTrue);
+      final motion = controller.motionRevision;
+
+      now = now.add(const Duration(seconds: 22));
+      expect(controller.motionRevision, motion);
+      expect(controller.estimatedPositionMs, closeTo(33000, 1e-6));
+
+      _update(
+        controller,
+        position: 33000,
+        duration: 120000,
+        speed: 1.5,
+        playing: false,
+      );
+      now = now.add(const Duration(seconds: 10));
+      expect(controller.estimatedPositionMs, 33000);
+
+      controller.beginSeek();
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.estimatedPositionMs, 33000);
+      controller.endSeek(const Duration(seconds: 40));
+      expect(controller.estimatedPositionMs, 40000);
+    },
+  );
 }
