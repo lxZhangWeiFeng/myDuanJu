@@ -3,6 +3,7 @@ import UIKit
 import DuanjuCore
 import CFNetwork
 import AVFoundation
+import AVKit
 import Network
 import Photos
 import MediaPlayer
@@ -67,6 +68,25 @@ import MediaPlayer
         switch call.method {
         case "networkType":
           result(self.cachedNetworkType)
+          return
+        case "showAirPlayPicker":
+          DispatchQueue.main.async {
+            guard let window = self.keyWindow else {
+              result(false)
+              return
+            }
+            let picker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 48, height: 48))
+            picker.alpha = 0.01
+            window.addSubview(picker)
+            DispatchQueue.main.async {
+              let button = picker.subviews.compactMap { $0 as? UIButton }.first
+              button?.sendActions(for: .touchUpInside)
+              result(button != nil)
+              DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                picker.removeFromSuperview()
+              }
+            }
+          }
           return
         case "beginBackgroundTask":
           if self.backgroundTask != .invalid { result(true); return }

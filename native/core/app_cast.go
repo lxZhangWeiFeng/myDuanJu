@@ -22,18 +22,24 @@ import (
 )
 
 type castDevice struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	control string
-	service string
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	HasVolume        bool   `json:"hasVolume"`
+	control          string
+	service          string
+	renderingControl string
+	renderingService string
 }
 
 type nativeCast struct {
-	mu      sync.Mutex
-	devices map[string]castDevice
-	device  castDevice
-	token   string
-	active  bool
+	mu              sync.Mutex
+	devices         map[string]castDevice
+	device          castDevice
+	token           string
+	active          bool
+	searching       bool
+	discoverCancel  context.CancelFunc
+	discoverVersion uint64
 }
 
 type castDescriptionDevice struct {
@@ -52,6 +58,12 @@ type castDescription struct {
 
 var castClient = &http.Client{
 	Timeout: 6 * time.Second,
+	CheckRedirect: func(request *http.Request, via []*http.Request) error {
+		if len(via) == 0 || request.URL.Host != via[0].URL.Host || request.URL.Scheme != via[0].URL.Scheme {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
 	Transport: &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: coreDialKeepAlive}).DialContext,
 		ResponseHeaderTimeout: 5 * time.Second,
@@ -83,54 +95,71 @@ func castLocation(packet []byte) string {
 	return ""
 }
 
+func castSearchLocationsStream(ctx context.Context) <-chan string {
+	locations := make(chan string, 32)
+	go func() {
+		defer close(locations)
+		bind := []net.IP{nil}
+		if addresses, err := net.InterfaceAddrs(); err == nil {
+			for _, address := range addresses {
+				if network, ok := address.(*net.IPNet); ok {
+					if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
+						bind = append(bind, ip)
+					}
+				}
+			}
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
+			deadline = contextDeadline
+		}
+		target := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
+		var group sync.WaitGroup
+		for _, ip := range bind {
+			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+			if err != nil {
+				continue
+			}
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				defer conn.Close()
+				stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+				defer stop()
+				_ = conn.SetReadDeadline(deadline)
+				for range 2 {
+					for _, search := range castSearchTargets {
+						if _, err := conn.WriteToUDP(castSearch(search), target); err != nil {
+							break
+						}
+					}
+				}
+				buffer := make([]byte, 4096)
+				for {
+					size, _, err := conn.ReadFromUDP(buffer)
+					if err != nil {
+						return
+					}
+					if location := castLocation(buffer[:size]); location != "" {
+						select {
+						case locations <- location:
+						case <-ctx.Done():
+							return
+						}
+					}
+				}
+			}()
+		}
+		group.Wait()
+	}()
+	return locations
+}
+
 func castSearchLocations(ctx context.Context) []string {
-	bind := []net.IP{nil}
-	if addresses, err := net.InterfaceAddrs(); err == nil {
-		for _, address := range addresses {
-			if network, ok := address.(*net.IPNet); ok {
-				if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
-					bind = append(bind, ip)
-				}
-			}
-		}
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	target := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
-	var mu sync.Mutex
-	var group sync.WaitGroup
 	found := map[string]bool{}
-	for _, ip := range bind {
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
-		if err != nil {
-			continue
-		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			defer conn.Close()
-			stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
-			defer stop()
-			_ = conn.SetReadDeadline(deadline)
-			for range 2 {
-				for _, search := range castSearchTargets {
-					_, _ = conn.WriteToUDP(castSearch(search), target)
-				}
-			}
-			buffer := make([]byte, 4096)
-			for {
-				size, _, err := conn.ReadFromUDP(buffer)
-				if err != nil {
-					return
-				}
-				if location := castLocation(buffer[:size]); location != "" {
-					mu.Lock()
-					found[location] = true
-					mu.Unlock()
-				}
-			}
-		}()
+	for location := range castSearchLocationsStream(ctx) {
+		found[location] = true
 	}
-	group.Wait()
 	locations := make([]string, 0, len(found))
 	for location := range found {
 		locations = append(locations, location)
@@ -138,21 +167,48 @@ func castSearchLocations(ctx context.Context) []string {
 	return locations
 }
 
-func castTransportService(device castDescriptionDevice) (string, string, bool) {
+func castService(device castDescriptionDevice, name string) (string, string, bool) {
+	prefix := "urn:schemas-upnp-org:service:" + name + ":"
 	for _, service := range device.Services {
-		if strings.Contains(service.Type, ":service:AVTransport:") {
-			return strings.TrimSpace(service.Type), strings.TrimSpace(service.Control), true
+		serviceType := strings.TrimSpace(service.Type)
+		control := strings.TrimSpace(service.Control)
+		if strings.HasPrefix(serviceType, prefix) && control != "" && !strings.ContainsAny(serviceType, "\x00\r\n") {
+			return serviceType, control, true
 		}
 	}
 	for _, child := range device.Devices {
-		if service, control, found := castTransportService(child); found {
+		if service, control, found := castService(child, name); found {
 			return service, control, true
 		}
 	}
 	return "", "", false
 }
 
+func castTransportService(device castDescriptionDevice) (string, string, bool) {
+	return castService(device, "AVTransport")
+}
+
+func castSafeHTTPURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || parsed.User != nil || strings.ContainsAny(raw, "\x00\r\n") {
+		return nil, errors.New("设备地址无效")
+	}
+	if ip := net.ParseIP(parsed.Hostname()); ip != nil {
+		if !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			return nil, errors.New("设备地址必须位于局域网")
+		}
+	} else if parsed.Hostname() != "localhost" && !strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".local") {
+		return nil, errors.New("设备地址必须位于局域网")
+	}
+	return parsed, nil
+}
+
 func castDescribe(ctx context.Context, location string) (castDevice, error) {
+	parsedLocation, err := castSafeHTTPURL(location)
+	if err != nil {
+		return castDevice{}, err
+	}
+	location = parsedLocation.String()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return castDevice{}, err
@@ -162,6 +218,9 @@ func castDescribe(ctx context.Context, location string) (castDevice, error) {
 		return castDevice{}, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return castDevice{}, fmt.Errorf("设备描述请求失败（HTTP %d）", response.StatusCode)
+	}
 	var description castDescription
 	decoder := xml.NewDecoder(io.LimitReader(response.Body, 1<<20))
 	decoder.CharsetReader = charset.NewReaderLabel
@@ -172,12 +231,20 @@ func castDescribe(ctx context.Context, location string) (castDevice, error) {
 	if !found {
 		return castDevice{}, errors.New("设备不支持视频投屏")
 	}
+	renderingService, renderingControl, hasVolume := castService(
+		description.Device,
+		"RenderingControl",
+	)
 	base, err := url.Parse(location)
 	if err != nil {
 		return castDevice{}, err
 	}
 	if declared, err := url.Parse(strings.TrimSpace(description.URLBase)); err == nil && declared.Host != "" {
 		base = declared
+	}
+	base, err = castSafeHTTPURL(base.String())
+	if err != nil || base.Host != parsedLocation.Host {
+		return castDevice{}, errors.New("设备描述包含不安全地址")
 	}
 	reference, err := url.Parse(control)
 	if err != nil {
@@ -187,7 +254,30 @@ func castDescribe(ctx context.Context, location string) (castDevice, error) {
 	if name == "" {
 		name = base.Hostname()
 	}
-	return castDevice{ID: location, Name: name, control: base.ResolveReference(reference).String(), service: service}, nil
+	controlURL := base.ResolveReference(reference)
+	if safeControl, safeErr := castSafeHTTPURL(controlURL.String()); safeErr != nil || safeControl.Host != base.Host {
+		return castDevice{}, errors.New("设备控制地址不安全")
+	}
+	renderingURL := ""
+	if hasVolume {
+		renderingReference, parseErr := url.Parse(renderingControl)
+		if parseErr != nil {
+			return castDevice{}, parseErr
+		}
+		renderingURL = base.ResolveReference(renderingReference).String()
+		if safeRendering, safeErr := castSafeHTTPURL(renderingURL); safeErr != nil || safeRendering.Host != base.Host {
+			return castDevice{}, errors.New("设备音量控制地址不安全")
+		}
+	}
+	return castDevice{
+		ID:               location,
+		Name:             name,
+		HasVolume:        hasVolume,
+		control:          controlURL.String(),
+		service:          service,
+		renderingControl: renderingURL,
+		renderingService: renderingService,
+	}, nil
 }
 
 func (engine *nativeEngine) castDiscover(ctx context.Context) []castDevice {
@@ -226,23 +316,30 @@ func castEscape(value string) string {
 	return buffer.String()
 }
 
-func castInvoke(ctx context.Context, device castDevice, action string, arguments ...string) (map[string]string, error) {
+func castInvokeService(
+	ctx context.Context,
+	controlURL string,
+	serviceType string,
+	deviceName string,
+	action string,
+	arguments ...string,
+) (map[string]string, error) {
 	var body strings.Builder
 	body.WriteString(`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
-	fmt.Fprintf(&body, `<u:%s xmlns:u="%s"><InstanceID>0</InstanceID>`, action, castEscape(device.service))
+	fmt.Fprintf(&body, `<u:%s xmlns:u="%s"><InstanceID>0</InstanceID>`, action, castEscape(serviceType))
 	for index := 0; index+1 < len(arguments); index += 2 {
 		fmt.Fprintf(&body, "<%s>%s</%s>", arguments[index], castEscape(arguments[index+1]), arguments[index])
 	}
 	fmt.Fprintf(&body, `</u:%s></s:Body></s:Envelope>`, action)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, device.control, strings.NewReader(body.String()))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, controlURL, strings.NewReader(body.String()))
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
-	request.Header["SOAPACTION"] = []string{`"` + device.service + "#" + action + `"`}
+	request.Header["SOAPACTION"] = []string{`"` + serviceType + "#" + action + `"`}
 	response, err := castClient.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("连接不上投屏设备「%s」：%w", device.Name, err)
+		return nil, fmt.Errorf("连接不上投屏设备「%s」：%w", deviceName, err)
 	}
 	defer response.Body.Close()
 	values := map[string]string{}
@@ -269,9 +366,13 @@ func castInvoke(ctx context.Context, device castDevice, action string, arguments
 		if code := values["errorCode"]; code != "" {
 			detail = "错误码 " + code + " " + values["errorDescription"]
 		}
-		return nil, fmt.Errorf("投屏设备「%s」拒绝了 %s 操作（%s）", device.Name, action, strings.TrimSpace(detail))
+		return nil, fmt.Errorf("投屏设备「%s」拒绝了 %s 操作（%s）", deviceName, action, strings.TrimSpace(detail))
 	}
 	return values, nil
+}
+
+func castInvoke(ctx context.Context, device castDevice, action string, arguments ...string) (map[string]string, error) {
+	return castInvokeService(ctx, device.control, device.service, device.Name, action, arguments...)
 }
 
 func castClock(milliseconds int64) string {
@@ -324,17 +425,77 @@ func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	status := map[string]any{
 		"state":      castState(transport["CurrentTransportState"]),
 		"positionMs": castMilliseconds(position["RelTime"]),
 		"durationMs": castMilliseconds(position["TrackDuration"]),
-	}, nil
+		"canVolume":  device.HasVolume,
+		"volume":     0,
+		"muted":      false,
+	}
+	if device.HasVolume {
+		volumeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if values, invokeErr := castInvokeService(
+			volumeCtx,
+			device.renderingControl,
+			device.renderingService,
+			device.Name,
+			"GetVolume",
+			"Channel",
+			"Master",
+		); invokeErr == nil {
+			if volume, parseErr := strconv.Atoi(values["CurrentVolume"]); parseErr == nil {
+				status["volume"] = max(0, min(volume, 100))
+			}
+		}
+		if values, invokeErr := castInvokeService(
+			volumeCtx,
+			device.renderingControl,
+			device.renderingService,
+			device.Name,
+			"GetMute",
+			"Channel",
+			"Master",
+		); invokeErr == nil {
+			status["muted"] = values["CurrentMute"] == "1" || strings.EqualFold(values["CurrentMute"], "true")
+		}
+	}
+	return status, nil
 }
 
 func castMetadata(title, address, contentType string) string {
+	mime, class := castMediaType(address, contentType)
 	return `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>` +
-		castEscape(title) + `</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:` + contentType + `:*">` +
+		castEscape(title) + `</dc:title><upnp:class>` + class + `</upnp:class><res protocolInfo="http-get:*:` + mime + `:*">` +
 		castEscape(address) + `</res></item></DIDL-Lite>`
+}
+
+func castMediaType(address, contentType string) (string, string) {
+	parsed, _ := url.Parse(address)
+	extension := strings.ToLower(filepath.Ext(parsed.Path))
+	switch extension {
+	case ".m3u8":
+		return "application/vnd.apple.mpegurl", "object.item.videoItem"
+	case ".m4a":
+		return "audio/mp4", "object.item.audioItem.musicTrack"
+	case ".mp3":
+		return "audio/mpeg", "object.item.audioItem.musicTrack"
+	case ".aac":
+		return "audio/aac", "object.item.audioItem.musicTrack"
+	case ".flac":
+		return "audio/flac", "object.item.audioItem.musicTrack"
+	case ".ogg":
+		return "audio/ogg", "object.item.audioItem.musicTrack"
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	if mediaType == "application/vnd.apple.mpegurl" || mediaType == "application/x-mpegurl" {
+		return "application/vnd.apple.mpegurl", "object.item.videoItem"
+	}
+	if strings.HasPrefix(mediaType, "audio/") {
+		return mediaType, "object.item.audioItem.musicTrack"
+	}
+	return "video/mp4", "object.item.videoItem"
 }
 
 func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (any, error) {
@@ -406,8 +567,10 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	}
 	address := origin + localURL.EscapedPath()
 	contentType := "video/mp4"
-	if strings.HasSuffix(local, ".m3u8") {
+	if strings.HasSuffix(strings.ToLower(localURL.Path), ".m3u8") {
 		contentType = "application/vnd.apple.mpegurl"
+	} else if media != nil {
+		contentType, _ = castMediaType(media.URL, "")
 	}
 	if wasActive {
 		_, _ = castInvoke(ctx, previous, "Stop")
@@ -463,9 +626,195 @@ func (engine *nativeEngine) castRelease() {
 	}
 }
 
+func castSortedDevices(devices map[string]castDevice) []castDevice {
+	items := make([]castDevice, 0, len(devices))
+	for _, device := range devices {
+		items = append(items, device)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Name == items[j].Name {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].Name < items[j].Name
+	})
+	return items
+}
+
+func (engine *nativeEngine) castRemember(device castDevice) {
+	engine.cast.mu.Lock()
+	if engine.cast.devices == nil {
+		engine.cast.devices = map[string]castDevice{}
+	}
+	engine.cast.devices[device.ID] = device
+	engine.cast.mu.Unlock()
+}
+
+func castManualCandidates(address string) ([]string, error) {
+	trimmed := strings.TrimSpace(address)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
+		return nil, errors.New("请输入电视 IP 或设备描述地址")
+	}
+	if strings.Contains(trimmed, "://") {
+		parsed, err := castSafeHTTPURL(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		return []string{parsed.String()}, nil
+	}
+	host := trimmed
+	port := 0
+	if parsedHost, parsedPort, err := net.SplitHostPort(trimmed); err == nil {
+		host = parsedHost
+		port, err = strconv.Atoi(parsedPort)
+		if err != nil || port < 1 || port > 65535 {
+			return nil, errors.New("设备端口无效")
+		}
+	} else if strings.Count(trimmed, ":") == 1 {
+		parts := strings.SplitN(trimmed, ":", 2)
+		host = parts[0]
+		var parseErr error
+		port, parseErr = strconv.Atoi(parts[1])
+		if parseErr != nil || port < 1 || port > 65535 {
+			return nil, errors.New("设备端口无效")
+		}
+	}
+	host = strings.Trim(host, "[]")
+	if net.ParseIP(host) == nil {
+		return nil, errors.New("请输入有效的局域网 IP")
+	}
+	if _, err := castSafeHTTPURL("http://" + net.JoinHostPort(host, "80")); err != nil {
+		return nil, err
+	}
+	paths := []struct {
+		port int
+		path string
+	}{
+		{80, "/description.xml"},
+		{80, "/desc.xml"},
+		{80, "/rootDesc.xml"},
+		{80, "/dlna/Render/desc.xml"},
+		{49152, "/description.xml"},
+		{49152, "/desc.xml"},
+		{49152, "/rootDesc.xml"},
+		{49152, "/dlna/Render/desc.xml"},
+		{49153, "/description.xml"},
+		{55000, "/dmr/ddd.xml"},
+		{1400, "/xml/device_description.xml"},
+		{8200, "/rootDesc.xml"},
+	}
+	candidates := make([]string, 0, len(paths))
+	for _, candidate := range paths {
+		if port != 0 && candidate.port != port {
+			continue
+		}
+		candidates = append(candidates, "http://"+net.JoinHostPort(host, strconv.Itoa(candidate.port))+candidate.path)
+	}
+	return candidates, nil
+}
+
+func (engine *nativeEngine) castAddDevice(ctx context.Context, address string) (castDevice, error) {
+	candidates, err := castManualCandidates(address)
+	if err != nil {
+		return castDevice{}, err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	found := make(chan castDevice, 1)
+	var once sync.Once
+	for _, candidate := range candidates {
+		go func(location string) {
+			device, describeErr := castDescribe(probeCtx, location)
+			if describeErr == nil {
+				once.Do(func() { found <- device })
+			}
+		}(candidate)
+	}
+	select {
+	case device := <-found:
+		engine.castRemember(device)
+		return device, nil
+	case <-probeCtx.Done():
+		return castDevice{}, errors.New("未找到支持 DLNA 投屏的设备，请检查 IP 和局域网连接")
+	}
+}
+
+func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
+	engine.cast.mu.Lock()
+	if engine.cast.discoverCancel != nil {
+		engine.cast.discoverCancel()
+	}
+	searchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	engine.cast.discoverCancel = cancel
+	engine.cast.discoverVersion++
+	version := engine.cast.discoverVersion
+	engine.cast.searching = true
+	engine.cast.devices = map[string]castDevice{}
+	if engine.cast.active {
+		engine.cast.devices[engine.cast.device.ID] = engine.cast.device
+	}
+	engine.cast.mu.Unlock()
+	go func() {
+		seen := map[string]bool{}
+		var group sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for location := range castSearchLocationsStream(searchCtx) {
+			if seen[location] {
+				continue
+			}
+			seen[location] = true
+			select {
+			case sem <- struct{}{}:
+			case <-searchCtx.Done():
+				break
+			}
+			if searchCtx.Err() != nil {
+				break
+			}
+			group.Add(1)
+			go func(location string) {
+				defer group.Done()
+				defer func() { <-sem }()
+				if device, err := castDescribe(searchCtx, location); err == nil {
+					engine.castRemember(device)
+				}
+			}(location)
+		}
+		group.Wait()
+		cancel()
+		engine.cast.mu.Lock()
+		if engine.cast.discoverVersion == version {
+			engine.cast.searching = false
+			engine.cast.discoverCancel = nil
+		}
+		engine.cast.mu.Unlock()
+	}()
+}
+
+func (engine *nativeEngine) castDiscoverPoll() map[string]any {
+	engine.cast.mu.Lock()
+	items := castSortedDevices(engine.cast.devices)
+	searching := engine.cast.searching
+	engine.cast.mu.Unlock()
+	return map[string]any{"items": items, "searching": searching}
+}
+
 func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (any, error) {
 	if input.Command == "discover" {
 		return map[string]any{"items": engine.castDiscover(ctx)}, nil
+	}
+	if input.Command == "discoverStart" {
+		engine.castDiscoverStart(ctx)
+		return engine.castDiscoverPoll(), nil
+	}
+	if input.Command == "discoverPoll" {
+		return engine.castDiscoverPoll(), nil
+	}
+	if input.Command == "addDevice" {
+		address := input.URL
+		if strings.TrimSpace(address) == "" {
+			address = input.Address
+		}
+		return engine.castAddDevice(ctx, address)
 	}
 	if input.Command == "play" {
 		return engine.castPlay(ctx, input)
@@ -482,6 +831,45 @@ func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (
 	switch input.Command {
 	case "status":
 		return engine.castStatus(ctx, device)
+	case "volume":
+		if !device.HasVolume {
+			return nil, errors.New("当前投屏设备不支持音量控制")
+		}
+		if input.Volume < 0 || input.Volume > 100 {
+			return nil, errors.New("投屏音量必须在 0 到 100 之间")
+		}
+		_, err := castInvokeService(
+			ctx,
+			device.renderingControl,
+			device.renderingService,
+			device.Name,
+			"SetVolume",
+			"Channel",
+			"Master",
+			"DesiredVolume",
+			strconv.Itoa(input.Volume),
+		)
+		return true, err
+	case "mute":
+		if !device.HasVolume {
+			return nil, errors.New("当前投屏设备不支持静音控制")
+		}
+		muted := "0"
+		if input.Muted {
+			muted = "1"
+		}
+		_, err := castInvokeService(
+			ctx,
+			device.renderingControl,
+			device.renderingService,
+			device.Name,
+			"SetMute",
+			"Channel",
+			"Master",
+			"DesiredMute",
+			muted,
+		)
+		return true, err
 	case "pause":
 		_, err := castInvoke(ctx, device, "Pause")
 		return true, err

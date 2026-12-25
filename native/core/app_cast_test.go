@@ -41,13 +41,17 @@ func castTestRenderer(t *testing.T, calls *[]string) *httptest.Server {
 			_, _ = io.WriteString(writer, castTestDescription)
 			return
 		}
-		if request.URL.Path != "/transport" {
+		if request.URL.Path != "/transport" && request.URL.Path != "/rendering" {
 			t.Errorf("控制请求发到了 %s", request.URL.Path)
 		}
 		body, _ := io.ReadAll(request.Body)
 		action := strings.Trim(request.Header.Get("SOAPACTION"), `"`)
 		*calls = append(*calls, action+"\n"+string(body))
 		switch {
+		case strings.HasSuffix(action, "#GetVolume"):
+			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetVolumeResponse xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><CurrentVolume>42</CurrentVolume></u:GetVolumeResponse></s:Body></s:Envelope>`)
+		case strings.HasSuffix(action, "#GetMute"):
+			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetMuteResponse xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><CurrentMute>1</CurrentMute></u:GetMuteResponse></s:Body></s:Envelope>`)
 		case strings.HasSuffix(action, "#GetTransportInfo"):
 			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>`)
 		case strings.HasSuffix(action, "#GetPositionInfo"):
@@ -70,7 +74,7 @@ func TestCastControlsRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if device.Name != "客厅电视" || device.control != renderer.URL+"/transport" {
+	if device.Name != "客厅电视" || device.control != renderer.URL+"/transport" || !device.HasVolume || device.renderingControl != renderer.URL+"/rendering" {
 		t.Fatalf("设备描述解析成了 %+v", device)
 	}
 	engine := &nativeEngine{}
@@ -80,8 +84,17 @@ func TestCastControlsRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	values := status.(map[string]any)
-	if values["state"] != "paused" || values["positionMs"] != int64(63500) || values["durationMs"] != int64(125000) {
+	if values["state"] != "paused" || values["positionMs"] != int64(63500) || values["durationMs"] != int64(125000) || values["canVolume"] != true || values["volume"] != 42 || values["muted"] != true {
 		t.Fatalf("状态解析成了 %v", values)
+	}
+	if _, err := engine.nativeCast(ctx, nativeInput{Command: "volume", Volume: 67}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.nativeCast(ctx, nativeInput{Command: "mute", Muted: false}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(calls[len(calls)-2], "#SetVolume") || !strings.Contains(calls[len(calls)-2], "<DesiredVolume>67</DesiredVolume>") || !strings.Contains(calls[len(calls)-1], "<DesiredMute>0</DesiredMute>") {
+		t.Fatalf("音量控制请求不正确：%v", calls[len(calls)-2:])
 	}
 	if _, err := engine.nativeCast(ctx, nativeInput{Command: "seek", StartMS: 3725000}); err != nil {
 		t.Fatal(err)
@@ -104,10 +117,110 @@ func TestCastControlsRenderer(t *testing.T) {
 	}
 }
 
+func TestCastStatusToleratesRenderingFailures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/description.xml" {
+			_, _ = io.WriteString(writer, castTestDescription)
+			return
+		}
+		switch request.URL.Path {
+		case "/transport":
+			if strings.HasSuffix(request.Header.Get("SOAPACTION"), "#GetTransportInfo\"") {
+				_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><CurrentTransportState>PLAYING</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>`)
+			} else {
+				_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><TrackDuration>0:01:00</TrackDuration><RelTime>0:00:03</RelTime></u:GetPositionInfoResponse></s:Body></s:Envelope>`)
+			}
+		case "/rendering":
+			writer.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>701</errorCode><errorDescription>Unsupported</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+		}
+	}))
+	defer server.Close()
+	device, err := castDescribe(context.Background(), server.URL+"/description.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &nativeEngine{}
+	status, err := engine.castStatus(context.Background(), device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status["state"] != "playing" || status["positionMs"] != int64(3000) || status["canVolume"] != true || status["volume"] != 0 || status["muted"] != false {
+		t.Fatalf("RenderingControl 失败时状态不完整：%v", status)
+	}
+}
+
+func TestCastDiscoverStartPollCanCancel(t *testing.T) {
+	engine := &nativeEngine{}
+	engine.castDiscoverStart(context.Background())
+	engine.cast.mu.Lock()
+	searching := engine.cast.searching
+	cancel := engine.cast.discoverCancel
+	engine.cast.mu.Unlock()
+	if !searching || cancel == nil {
+		t.Fatal("discoverStart 没有启动异步搜索")
+	}
+	cancel()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if !engine.castDiscoverPoll()["searching"].(bool) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("discoverStart 取消后仍在搜索")
+}
+
+func TestCastDiscoveryPollSortsAndDeduplicatesDevices(t *testing.T) {
+	engine := &nativeEngine{}
+	engine.castRemember(castDevice{ID: "z", Name: "Living room"})
+	engine.castRemember(castDevice{ID: "a", Name: "Bedroom"})
+	engine.castRemember(castDevice{ID: "a", Name: "Bedroom (updated)"})
+	result := engine.castDiscoverPoll()
+	items := result["items"].([]castDevice)
+	if result["searching"] != false || len(items) != 2 || items[0].ID != "a" || items[1].ID != "z" {
+		t.Fatalf("发现列表没有排序去重：%v", result)
+	}
+}
+
 func TestCastMetadataEscapesAddress(t *testing.T) {
 	metadata := castMetadata("剧 <1> & 2", "http://192.168.1.2:8000/a/b.m3u8?x=1&y=2", "application/vnd.apple.mpegurl")
-	if !strings.Contains(metadata, "剧 &lt;1&gt; &amp; 2") || !strings.Contains(metadata, "?x=1&amp;y=2</res>") {
+	if !strings.Contains(metadata, "剧 &lt;1&gt; &amp; 2") || !strings.Contains(metadata, "?x=1&amp;y=2</res>") || !strings.Contains(metadata, "object.item.videoItem") {
 		t.Fatalf("元数据是 %s", metadata)
+	}
+	for address, mime := range map[string]string{
+		"http://192.168.1.2/track.m4a":  "audio/mp4",
+		"http://192.168.1.2/track.mp3":  "audio/mpeg",
+		"http://192.168.1.2/track.aac":  "audio/aac",
+		"http://192.168.1.2/track.flac": "audio/flac",
+		"http://192.168.1.2/track.ogg":  "audio/ogg",
+	} {
+		value := castMetadata("音频", address, "")
+		if !strings.Contains(value, "object.item.audioItem.musicTrack") || !strings.Contains(value, mime) {
+			t.Fatalf("音频元数据 %s = %s", address, value)
+		}
+	}
+	defaultVideo := castMetadata("视频", "http://192.168.1.2/track.unknown", "video/webm")
+	if !strings.Contains(defaultVideo, "protocolInfo=\"http-get:*:video/mp4:*") || !strings.Contains(defaultVideo, "object.item.videoItem") {
+		t.Fatalf("未知媒体类型没有回退到 MP4：%s", defaultVideo)
+	}
+}
+
+func TestCastManualDeviceAndAddressValidation(t *testing.T) {
+	renderer := castTestRenderer(t, new([]string))
+	defer renderer.Close()
+	engine := &nativeEngine{cast: nativeCast{devices: map[string]castDevice{}}}
+	device, err := engine.castAddDevice(context.Background(), renderer.URL+"/description.xml")
+	if err != nil || device.Name != "客厅电视" {
+		t.Fatalf("手动添加设备失败：%v %+v", err, device)
+	}
+	if len(engine.cast.devices) != 1 {
+		t.Fatalf("手动设备没有写入缓存：%v", engine.cast.devices)
+	}
+	for _, address := range []string{"ftp://192.168.1.2/description.xml", "http://8.8.8.8/description.xml", "192.168.1.2:bad"} {
+		if _, err := castManualCandidates(address); err == nil {
+			t.Fatalf("非法设备地址被接受：%s", address)
+		}
 	}
 }
 

@@ -157,6 +157,79 @@ void main() {
   });
 
   test(
+    'cast bridge handles streaming discovery, manual devices, and volume',
+    () async {
+      final commands = <String>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          final request = jsonDecode(body) as Map;
+          commands.add(request['command'] as String);
+          switch (request['command']) {
+            case 'discoverPoll':
+              return {
+                'ok': true,
+                'data': {
+                  'searching': true,
+                  'items': [
+                    {'id': 'tv', 'name': '客厅电视', 'hasVolume': true},
+                  ],
+                },
+              };
+            case 'addDevice':
+              return {
+                'ok': true,
+                'data': {'id': 'manual', 'name': '手动电视', 'hasVolume': false},
+              };
+            case 'status':
+              return {
+                'ok': true,
+                'data': {
+                  'state': 'playing',
+                  'positionMs': 1200,
+                  'durationMs': 5000,
+                  'canVolume': true,
+                  'volume': 42,
+                  'muted': true,
+                },
+              };
+            default:
+              return {'ok': true, 'data': <String, dynamic>{}};
+          }
+        },
+      );
+      await repository.castDiscoverStart();
+      final discovered = await repository.castDiscoverPoll();
+      final manual = await repository.castAddDevice('192.168.1.20');
+      final status = await repository.castStatus();
+      await repository.castSetVolume(67);
+      await repository.castSetMute(false);
+      expect(discovered.items.single, (
+        id: 'tv',
+        name: '客厅电视',
+        hasVolume: true,
+      ));
+      expect(discovered.searching, isTrue);
+      expect(manual, (id: 'manual', name: '手动电视', hasVolume: false));
+      expect(status, (
+        state: 'playing',
+        position: 1.2,
+        duration: 5.0,
+        canVolume: true,
+        volume: 42,
+        muted: true,
+      ));
+      expect(commands, [
+        'discoverStart',
+        'discoverPoll',
+        'addDevice',
+        'status',
+        'volume',
+        'mute',
+      ]);
+    },
+  );
+
+  test(
     'health checks send only enabled permitted IDs and parse native results',
     () async {
       installSourceFixture();

@@ -392,6 +392,11 @@ abstract class AppRepository {
   }) async => null;
   Future<List<CastDevice>> castDevices() async =>
       throw AppFailure(tr('当前环境不支持投屏'));
+  Future<void> castDiscoverStart() async {}
+  Future<({List<CastDevice> items, bool searching})> castDiscoverPoll() async =>
+      (items: await castDevices(), searching: false);
+  Future<CastDevice> castAddDevice(String address) async =>
+      throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castPlay(
     CastDevice device,
     Drama drama,
@@ -400,6 +405,8 @@ abstract class AppRepository {
     double position = 0,
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
+  Future<void> castSetVolume(int volume) async {}
+  Future<void> castSetMute(bool muted) async {}
   Future<void> castControl(String command, {double position = 0}) async {}
   Future<void> cancelDanmaku() async {}
   Future<DanmakuPage> danmaku(
@@ -936,13 +943,45 @@ class NativeRepository extends AppRepository {
     return item == null ? const [] : [item];
   }
 
+  CastDevice _castDevice(Map row) => (
+    id: row['id'] as String? ?? '',
+    name: row['name'] as String? ?? '',
+    hasVolume: row['hasVolume'] == true,
+  );
+
+  List<CastDevice> _castDevices(Object? value) => [
+    for (final row in (value as List? ?? const []).whereType<Map>())
+      _castDevice(row),
+  ];
+
   @override
   Future<List<CastDevice>> castDevices() async {
     final result = await _call({'action': 'cast', 'command': 'discover'});
-    return [
-      for (final row in (result['items'] as List? ?? []).whereType<Map>())
-        (id: row['id'] as String? ?? '', name: row['name'] as String? ?? ''),
-    ];
+    return _castDevices(result['items']);
+  }
+
+  @override
+  Future<void> castDiscoverStart() async {
+    await _call({'action': 'cast', 'command': 'discoverStart'});
+  }
+
+  @override
+  Future<({List<CastDevice> items, bool searching})> castDiscoverPoll() async {
+    final result = await _call({'action': 'cast', 'command': 'discoverPoll'});
+    return (
+      items: _castDevices(result['items']),
+      searching: result['searching'] == true,
+    );
+  }
+
+  @override
+  Future<CastDevice> castAddDevice(String address) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'addDevice',
+      'url': address.trim(),
+    });
+    return _castDevice(result);
   }
 
   @override
@@ -972,7 +1011,24 @@ class NativeRepository extends AppRepository {
       state: result['state'] as String? ?? 'stopped',
       position: intValue(result['positionMs']) / 1000,
       duration: intValue(result['durationMs']) / 1000,
+      canVolume: result['canVolume'] == true,
+      volume: intValue(result['volume']).clamp(0, 100),
+      muted: result['muted'] == true,
     );
+  }
+
+  @override
+  Future<void> castSetVolume(int volume) async {
+    await _call({
+      'action': 'cast',
+      'command': 'volume',
+      'volume': volume.clamp(0, 100),
+    });
+  }
+
+  @override
+  Future<void> castSetMute(bool muted) async {
+    await _call({'action': 'cast', 'command': 'mute', 'muted': muted});
   }
 
   @override

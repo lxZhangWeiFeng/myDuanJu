@@ -581,8 +581,15 @@ typedef DownloadConversion = ({
   String output,
   bool direct,
 });
-typedef CastDevice = ({String id, String name});
-typedef CastStatus = ({String state, double position, double duration});
+typedef CastDevice = ({String id, String name, bool hasVolume});
+typedef CastStatus = ({
+  String state,
+  double position,
+  double duration,
+  bool canVolume,
+  int volume,
+  bool muted,
+});
 
 List<Map<String, dynamic>> readJsonList(String? value) {
   try {

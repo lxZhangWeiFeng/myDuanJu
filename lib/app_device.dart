@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -257,6 +258,15 @@ class AppDevice {
       return await channel.invokeMethod<bool>('requestVideoExport') ?? false;
     } on PlatformException catch (error) {
       throw AppFailure(tr(error.message ?? '无法申请存储权限'));
+    }
+  }
+
+  static Future<bool> showAirPlayPicker() async {
+    if (!Platform.isIOS) return false;
+    try {
+      return await channel.invokeMethod<bool>('showAirPlayPicker') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 

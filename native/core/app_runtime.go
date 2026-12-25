@@ -118,6 +118,7 @@ type nativeInput struct {
 	File            string                  `json:"file"`
 	Filename        string                  `json:"filename"`
 	URL             string                  `json:"url"`
+	Address         string                  `json:"address"`
 	Token           string                  `json:"token"`
 	Tokens          []string                `json:"tokens"`
 	Credential      string                  `json:"credential"`
@@ -131,6 +132,8 @@ type nativeInput struct {
 	Headers         map[string]string       `json:"headers"`
 	Body            string                  `json:"body"`
 	MaxBytes        int                     `json:"maxBytes"`
+	Volume          int                     `json:"volume"`
+	Muted           bool                    `json:"muted"`
 
 	StoreValue json.RawMessage            `json:"value"`
 	StoreFiles map[string]json.RawMessage `json:"files"`

@@ -26,6 +26,14 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将下载和合并的本地视频保存到系统相册。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于发现局域网内的 DLNA 和 AirPlay 投屏设备。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+		<string>_raop._tcp</string>
+		<string>_ssdp._udp</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../media_controls.dart';
@@ -14,7 +15,7 @@ import '../theme/android_design.dart';
 import 'playback_sheets.dart';
 import 'player_surface.dart' show formatClock;
 
-bool get castSupported => !Platform.isIOS;
+bool get castSupported => true;
 
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
   session.pause();
@@ -56,6 +57,7 @@ class _CastDevices extends StatefulWidget {
 
 class _CastDevicesState extends State<_CastDevices> {
   List<CastDevice> _devices = const [];
+  Timer? _pollTimer;
   bool _searching = false;
   String? _error;
 
@@ -69,15 +71,93 @@ class _CastDevicesState extends State<_CastDevices> {
     if (_searching) return;
     setState(() {
       _searching = true;
+      _devices = const [];
       _error = null;
     });
     try {
-      final devices = await widget.repository.castDevices();
-      if (mounted) setState(() => _devices = devices);
+      await widget.repository.castDiscoverStart();
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(
+        const Duration(milliseconds: 350),
+        (_) => unawaited(_poll()),
+      );
+      await _poll();
+    } catch (error) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      if (mounted) {
+        setState(() {
+          _error = '$error';
+          _searching = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _poll() async {
+    if (!mounted || !_searching) return;
+    try {
+      final result = await widget.repository.castDiscoverPoll();
+      if (!mounted) return;
+      setState(() {
+        _devices = result.items;
+        _searching = result.searching;
+      });
+      if (!result.searching) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+      }
+    } catch (error) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      if (mounted) {
+        setState(() {
+          _error = '$error';
+          _searching = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _manual() async {
+    final controller = TextEditingController();
+    final address = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('手动输入设备')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(hintText: tr('输入电视 IP 或设备描述地址')),
+          onSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(tr('连接')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || address == null || address.trim().isEmpty) return;
+    try {
+      final device = await widget.repository.castAddDevice(address);
+      if (mounted) widget.onPick(device);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
-    if (mounted) setState(() => _searching = false);
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   Widget _message(String text) => Center(
@@ -122,10 +202,31 @@ class _CastDevicesState extends State<_CastDevices> {
               ),
             ],
           ),
+        SizedBox(
+          height: 48,
+          child: TextButton.icon(
+            onPressed: _manual,
+            icon: const Icon(Icons.dns_outlined),
+            label: Text(tr('手动输入设备')),
+          ),
+        ),
+        if (Platform.isIOS)
+          SizedBox(
+            height: 56,
+            child: Card(
+              child: ListTile(
+                leading: const Icon(Icons.airplay_rounded),
+                title: Text(tr('AirPlay 隔空播放')),
+                subtitle: Text(tr('打开系统投屏设备选择器')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => unawaited(AppDevice.showAirPlayPicker()),
+              ),
+            ),
+          ),
         Expanded(
-          child: _searching
+          child: _devices.isEmpty && _searching
               ? const Center(child: CircularProgressIndicator())
-              : _error != null
+              : _error != null && _devices.isEmpty
               ? _message(_error!)
               : _devices.isEmpty
               ? _message(
@@ -136,6 +237,7 @@ class _CastDevicesState extends State<_CastDevices> {
                       ? const EdgeInsets.fromLTRB(12, 4, 12, 16)
                       : null,
                   children: [
+                    if (_searching) const LinearProgressIndicator(minHeight: 2),
                     for (final device in _devices)
                       if (cine)
                         Padding(
@@ -207,6 +309,11 @@ class _CastPageState extends State<CastPage> {
   bool _polling = false;
   bool _leaving = false;
   bool _intent = true;
+  bool _canVolume = false;
+  int _volume = 0;
+  bool _muted = false;
+  Timer? _volumeTimer;
+  int? _pendingVolume;
 
   PlaybackSession get _session => widget.session;
   List<Episode> get _episodes => _session.detail.episodes;
@@ -214,6 +321,7 @@ class _CastPageState extends State<CastPage> {
   @override
   void initState() {
     super.initState();
+    _canVolume = widget.device.hasVolume;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
     _play(_index, position: _session.currentPosition);
   }
@@ -221,6 +329,7 @@ class _CastPageState extends State<CastPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _volumeTimer?.cancel();
     MediaControls.instance.release(this);
     if (!_leaving) {
       unawaited(
@@ -325,6 +434,11 @@ class _CastPageState extends State<CastPage> {
         if (status.state == 'playing' && _state != 'playing') _intent = true;
         _position = status.position;
         if (status.duration > 0) _duration = status.duration;
+        _canVolume = status.canVolume;
+        if (status.canVolume) {
+          _volume = status.volume.clamp(0, 100);
+          _muted = status.muted;
+        }
         if (++_ticks % 5 == 0) _save();
       } else if (status.state == 'stopped' && _played) {
         _played = false;
@@ -377,6 +491,117 @@ class _CastPageState extends State<CastPage> {
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
+  }
+
+  void _queueVolume(int value, {bool flush = false}) {
+    final next = value.clamp(0, 100);
+    if (mounted) setState(() => _volume = next);
+    _pendingVolume = next;
+    _volumeTimer?.cancel();
+    if (flush) {
+      _pendingVolume = null;
+      unawaited(_sendVolume(next));
+    } else {
+      _volumeTimer = Timer(const Duration(milliseconds: 250), () {
+        final pending = _pendingVolume;
+        _pendingVolume = null;
+        if (pending != null) unawaited(_sendVolume(pending));
+      });
+    }
+  }
+
+  Future<void> _sendVolume(int value) async {
+    try {
+      await _session.repository.castSetVolume(value);
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _setMute(bool muted) async {
+    setState(() => _muted = muted);
+    try {
+      await _session.repository.castSetMute(muted);
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _chooseEpisode() async {
+    if (_busy || _leaving) return;
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: GridView.builder(
+            shrinkWrap: true,
+            itemCount: _episodes.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 5,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.5,
+            ),
+            itemBuilder: (context, index) => OutlinedButton(
+              style: index == _index
+                  ? OutlinedButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    )
+                  : null,
+              onPressed: () => Navigator.pop(context, index),
+              child: Text('${_episodes[index].number}'),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted && picked != _index) _play(picked);
+  }
+
+  Widget _volumeControls() {
+    if (!_canVolume) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: () => unawaited(_setMute(!_muted)),
+              icon: Icon(
+                _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+              ),
+              tooltip: _muted ? tr('取消静音') : tr('静音'),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
+            IconButton(
+              onPressed: () => _queueVolume(_volume - 5, flush: true),
+              icon: const Icon(Icons.remove_rounded),
+              tooltip: tr('降低音量'),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
+            Expanded(
+              child: Slider(
+                value: _volume.toDouble(),
+                min: 0,
+                max: 100,
+                label: '$_volume',
+                onChanged: (value) => _queueVolume(value.round()),
+                onChangeEnd: (value) =>
+                    _queueVolume(value.round(), flush: true),
+              ),
+            ),
+            IconButton(
+              onPressed: () => _queueVolume(_volume + 5, flush: true),
+              icon: const Icon(Icons.add_rounded),
+              tooltip: tr('提高音量'),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _exit() async {
@@ -488,6 +713,15 @@ class _CastPageState extends State<CastPage> {
                                 ),
                               ),
                               Text(title, textAlign: TextAlign.center),
+                              SizedBox(
+                                height: 48,
+                                child: OutlinedButton.icon(
+                                  onPressed: _chooseEpisode,
+                                  icon: const Icon(Icons.list_rounded),
+                                  label: Text(tr('选集')),
+                                ),
+                              ),
+                              _volumeControls(),
                               Text(_label, style: muted),
                               if (_error case final error?)
                                 Text(
@@ -637,6 +871,15 @@ class _CastPageState extends State<CastPage> {
                           style: design.body,
                           textAlign: TextAlign.center,
                         ),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            onPressed: _chooseEpisode,
+                            icon: const Icon(Icons.list_rounded),
+                            label: Text(tr('选集')),
+                          ),
+                        ),
+                        _volumeControls(),
                         Text(
                           _label,
                           style: playerStatusStyle.copyWith(color: playerMuted),

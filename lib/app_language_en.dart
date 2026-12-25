@@ -1203,6 +1203,12 @@ const englishTexts = <String, String>{
   '投屏': 'Cast',
   '播放设置': 'Playback settings',
   '选择投屏设备': 'Choose a cast device',
+  '手动输入设备': 'Enter a device manually',
+  '输入电视 IP 或设备描述地址': 'Enter the TV IP or device description URL',
+  '连接': 'Connect',
+  '打开系统投屏设备选择器': 'Open the system cast device picker',
+  'AirPlay 隔空播放': 'AirPlay',
+  '提高音量': 'Increase volume',
   '重新搜索': 'Search again',
   '没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。':
       'No cast devices found.\nMake sure the TV or box is on and connected to the same Wi-Fi as this device, then search again.',
