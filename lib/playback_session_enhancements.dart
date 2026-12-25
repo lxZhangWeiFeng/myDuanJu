@@ -28,6 +28,8 @@ extension PlaybackSessionEnhancements on PlaybackSession {
   double get subtitleScale => _subtitleScale;
   double get subtitleBottom => _subtitleBottom;
   bool get subtitleTranslationEnabled => _subtitleWindow != null;
+  SubtitleTranslationError? get subtitleTranslationError =>
+      _subtitleTranslationError;
   bool get autoSkip => store.playbackPreferences.autoSkip;
   SkipRule get skipRule =>
       (incognito
@@ -68,6 +70,17 @@ extension PlaybackSessionEnhancements on PlaybackSession {
       _privateSkipRules[key] = rule;
     } else {
       await store.setEpisodeSkipRule(key, rule, source: detail.drama.source);
+    }
+    if (rule.introSeconds != previous.introSeconds &&
+        rule.introSeconds > 0 &&
+        player.state.position < Duration(seconds: rule.introSeconds)) {
+      _introHandled = false;
+    }
+    if (rule.outroSeconds != previous.outroSeconds) {
+      _outroConsumed = false;
+    }
+    if (autoSkip) {
+      _applyTimeline(player.state.position);
     }
     _notify();
   }
@@ -143,8 +156,7 @@ extension PlaybackSessionEnhancements on PlaybackSession {
     if (!_playIntent ||
         !player.state.playing ||
         player.state.buffering ||
-        _repeatSeek ||
-        _outroConsumed) {
+        _repeatSeek) {
       return;
     }
     final duration = player.state.duration;
@@ -167,7 +179,8 @@ extension PlaybackSessionEnhancements on PlaybackSession {
       }
     }
     final outroStart = duration - Duration(seconds: rule.outroSeconds);
-    if (loopMode == PlaybackLoop.sequential &&
+    if (!_outroConsumed &&
+        loopMode == PlaybackLoop.sequential &&
         hasNext &&
         !_sleepAtEpisodeEnd &&
         rule.outroSeconds > 0 &&
@@ -304,17 +317,30 @@ extension PlaybackSessionEnhancements on PlaybackSession {
 
   Future<bool> enableSubtitleTranslation(
     TranslateLanguage source,
-    TranslateLanguage target,
-  ) async {
+    TranslateLanguage target, {
+    bool allowCellular = false,
+  }) async {
     if (!hasExternalSubtitle || !_usable) return false;
     disableSubtitleTranslation();
     final ticket = _subtitleRequest;
-    final lease = await SubtitleTranslator.open(source, target);
-    if (lease == null) return false;
+    final opened = await SubtitleTranslator.openDetailed(
+      source,
+      target,
+      allowCellular: allowCellular,
+    );
+    final lease = opened.translator;
+    if (lease == null) {
+      if (_usable && !_exiting && ticket == _subtitleRequest) {
+        _subtitleTranslationError = opened.error;
+        _notify();
+      }
+      return false;
+    }
     if (!_usable || _exiting || ticket != _subtitleRequest) {
       lease.release();
       return false;
     }
+    _subtitleTranslationError = null;
     _subtitleLease = lease;
     _subtitleWindow = SubtitleTranslationWindow(
       lease.translate,
@@ -333,6 +359,7 @@ extension PlaybackSessionEnhancements on PlaybackSession {
 
   void _detachSubtitleTranslation() {
     _subtitleRequest++;
+    _subtitleTranslationError = null;
     _subtitleWindow?.dispose();
     _subtitleWindow = null;
     _subtitleLease?.release();

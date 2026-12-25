@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:duanju_app/core_bridge.dart';
@@ -1923,6 +1924,117 @@ void main() {
 
       expect(session.index, 0);
       expect(player.opened, hasLength(1));
+    },
+  );
+
+  test(
+    'replaying the same episode from zero and editing skip rules mid-playback re-evaluates intro skip',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+      await session.setAutoSkip(true);
+      await session.setSkipRule(introSeconds: 15);
+
+      player.progress(_seconds(2), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(player.seeks, [_seconds(15)]);
+
+      await session.play(0, position: 0);
+      await pumpEventQueue();
+      player.progress(_seconds(1), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(player.seeks, [_seconds(15), _seconds(15)]);
+
+      await session.setSkipRule(introSeconds: 25);
+      await pumpEventQueue();
+      expect(player.seeks, [_seconds(15), _seconds(15), _seconds(25)]);
+    },
+  );
+
+  test(
+    'AB loop works inside outro window and resets cleanly on replay',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final (session, player) = await _open(repository, store);
+      await session.setAutoSkip(true);
+      await session.setSkipRule(outroSeconds: 10);
+
+      player.progress(_seconds(91), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(session.index, 1);
+
+      await session.play(0, position: 85);
+      await pumpEventQueue();
+      await session.setAutoSkip(false);
+      player.progress(_seconds(88), duration: _seconds(100));
+      await pumpEventQueue();
+      session.markLoopA();
+      player.progress(_seconds(94), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(await session.markLoopB(), isTrue);
+
+      final seeksBefore = player.seeks.length;
+      await session.setAutoSkip(true);
+      await pumpEventQueue();
+      expect(session.index, 0);
+      expect(player.seeks.length, greaterThan(seeksBefore));
+      expect(player.seeks.last, _seconds(88));
+
+      final seeksAfterFirstLoop = player.seeks.length;
+      player.progress(_seconds(95), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(session.index, 0);
+      expect(player.seeks.length, greaterThan(seeksAfterFirstLoop));
+      expect(player.seeks.last, _seconds(88));
+
+      await session.setLoopMode(PlaybackLoop.sequential);
+      player.progress(_seconds(92), duration: _seconds(100));
+      await pumpEventQueue();
+      expect(session.index, 1);
+    },
+  );
+
+  test(
+    'ShaderAssetCache does not cache failures and recreates deleted shader files',
+    () async {
+      final root = await Directory.systemTemp.createTemp('shader-cache-test-');
+      addTearDown(() => root.delete(recursive: true));
+      var failLoad = true;
+      var loads = 0;
+      var dirCount = 0;
+      final cache = ShaderAssetCache(
+        loadAsset: (name) async {
+          loads++;
+          if (failLoad) throw StateError('asset load failed');
+          return Uint8List.fromList('//!HOOK $name'.codeUnits);
+        },
+        createDirectory: () async {
+          dirCount++;
+          final dir = Directory('${root.path}/dir-$dirCount');
+          await dir.create(recursive: true);
+          return dir;
+        },
+      );
+
+      await expectLater(cache.resolve('Sharpen.glsl'), throwsStateError);
+      failLoad = false;
+
+      final firstPath = await cache.resolve('Sharpen.glsl');
+      expect(await File(firstPath).exists(), isTrue);
+      expect(loads, 2);
+      expect(await cache.resolve('Sharpen.glsl'), firstPath);
+      expect(loads, 2);
+
+      await File(firstPath).parent.delete(recursive: true);
+      expect(await File(firstPath).exists(), isFalse);
+
+      final recoveredPath = await cache.resolve('Sharpen.glsl');
+      expect(recoveredPath, isNot(firstPath));
+      expect(await File(recoveredPath).exists(), isTrue);
+      expect(loads, 3);
+      expect(dirCount, 2);
     },
   );
 }

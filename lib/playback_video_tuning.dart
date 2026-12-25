@@ -183,19 +183,85 @@ List<String> _shaders(VideoEnhancement mode) => switch (mode) {
   ],
 };
 
-final _shaderDirectory = Directory.systemTemp.createTemp('guoapp-shaders-');
-final _shaderPaths = <String, Future<String>>{};
+class ShaderAssetCache {
+  ShaderAssetCache({
+    Future<Uint8List> Function(String name)? loadAsset,
+    Future<Directory> Function()? createDirectory,
+  }) : _loadAsset = loadAsset ?? _loadBundledShader,
+       _createDirectory = createDirectory ?? _createTempShaderDirectory;
 
-Future<String> _path(String name) => _shaderPaths.putIfAbsent(name, () async {
+  final Future<Uint8List> Function(String name) _loadAsset;
+  final Future<Directory> Function() _createDirectory;
+  Future<Directory>? _directory;
+  final _inflight = <String, Future<String>>{};
+  final _paths = <String, String>{};
+
+  Future<Directory> _ensureDirectory() async {
+    final existing = _directory;
+    if (existing != null) {
+      try {
+        final dir = await existing;
+        if (await dir.exists()) return dir;
+      } catch (_) {}
+      if (identical(_directory, existing)) _directory = null;
+    }
+    final created = _createDirectory();
+    _directory = created;
+    try {
+      return await created;
+    } catch (_) {
+      if (identical(_directory, created)) _directory = null;
+      rethrow;
+    }
+  }
+
+  Future<String> resolve(String name) async {
+    final cached = _paths[name];
+    if (cached != null) {
+      final file = File(cached);
+      if (await file.exists() && await file.length() > 0) {
+        return cached;
+      }
+      _paths.remove(name);
+    }
+    final active = _inflight[name];
+    if (active != null) return active;
+    final future = _write(name);
+    _inflight[name] = future;
+    try {
+      final path = await future;
+      _paths[name] = path;
+      return path;
+    } finally {
+      if (identical(_inflight[name], future)) {
+        _inflight.remove(name);
+      }
+    }
+  }
+
+  Future<String> _write(String name) async {
+    final data = await _loadAsset(name);
+    if (data.isEmpty) {
+      throw StateError('empty shader asset: $name');
+    }
+    final dir = await _ensureDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}$name');
+    await file.writeAsBytes(data, flush: true);
+    return file.path;
+  }
+}
+
+Future<Uint8List> _loadBundledShader(String name) async {
   final data = await rootBundle.load('assets/shaders/$name');
-  final file = File(
-    '${(await _shaderDirectory).path}${Platform.pathSeparator}$name',
-  );
-  await file.writeAsBytes(
-    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-  );
-  return file.path;
-});
+  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+}
+
+Future<Directory> _createTempShaderDirectory() =>
+    Directory.systemTemp.createTemp('guoapp-shaders-');
+
+final _shaderCache = ShaderAssetCache();
+
+Future<String> _path(String name) => _shaderCache.resolve(name);
 
 DateTime? _lastPowerRead;
 Future<bool>? _power;

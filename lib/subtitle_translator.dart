@@ -4,7 +4,40 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
+import 'app_device.dart';
 import 'subtitle_parser.dart';
+
+enum SubtitleTranslationError {
+  unsupported,
+  sameLanguage,
+  offline,
+  wifiRequired,
+  downloadFailed,
+}
+
+typedef SubtitleTranslatorOpenResult = ({
+  SubtitleTranslator? translator,
+  SubtitleTranslationError? error,
+});
+
+abstract class SubtitleModelStore {
+  Future<bool> isModelDownloaded(String code);
+  Future<bool> downloadModel(String code, {required bool isWifiRequired});
+}
+
+class _MlKitSubtitleModelStore implements SubtitleModelStore {
+  _MlKitSubtitleModelStore() : _manager = OnDeviceTranslatorModelManager();
+
+  final OnDeviceTranslatorModelManager _manager;
+
+  @override
+  Future<bool> isModelDownloaded(String code) =>
+      _manager.isModelDownloaded(code);
+
+  @override
+  Future<bool> downloadModel(String code, {required bool isWifiRequired}) =>
+      _manager.downloadModel(code, isWifiRequired: isWifiRequired);
+}
 
 class SubtitleTranslationWindow {
   SubtitleTranslationWindow(
@@ -95,6 +128,16 @@ class SubtitleTranslationWindow {
 class SubtitleTranslator {
   SubtitleTranslator._(this._entry);
 
+  @visibleForTesting
+  factory SubtitleTranslator.forTesting(
+    Future<String> Function(String) translate,
+  ) => SubtitleTranslator._(
+    _ModelLease((
+      TranslateLanguage.english,
+      TranslateLanguage.chinese,
+    ), translate).._users = 1,
+  );
+
   static bool get supported =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
   static final _pool = <(TranslateLanguage, TranslateLanguage), _ModelLease>{};
@@ -103,21 +146,66 @@ class SubtitleTranslator {
 
   static Future<SubtitleTranslator?> open(
     TranslateLanguage source,
-    TranslateLanguage target,
-  ) async {
-    if (!supported || source == target) return null;
+    TranslateLanguage target, {
+    bool allowCellular = false,
+  }) async => (await openDetailed(
+    source,
+    target,
+    allowCellular: allowCellular,
+  )).translator;
+
+  static Future<SubtitleTranslatorOpenResult> openDetailed(
+    TranslateLanguage source,
+    TranslateLanguage target, {
+    bool allowCellular = false,
+    SubtitleModelStore? modelStore,
+    Future<String> Function()? networkType,
+    bool? supportedOverride,
+  }) async {
+    final isSupported = supportedOverride ?? supported;
+    if (!isSupported) {
+      return (translator: null, error: SubtitleTranslationError.unsupported);
+    }
+    if (source == target) {
+      return (translator: null, error: SubtitleTranslationError.sameLanguage);
+    }
+    final useCustom = modelStore != null || networkType != null;
     final key = (source, target);
-    final entry = _pool.putIfAbsent(key, () => _ModelLease(key));
+    final entry = useCustom
+        ? _ModelLease(key)
+        : _pool.putIfAbsent(key, () => _ModelLease(key));
     entry._idle?.cancel();
     entry._users++;
     final lease = SubtitleTranslator._(entry);
-    final available = await (entry._prepare ??= entry._prepareModels());
-    if (!available) {
-      entry._prepare = null;
-      lease.release();
-      return null;
+    final Future<SubtitleTranslationError?> preparation;
+    if (useCustom) {
+      preparation = entry._prepareModels(
+        allowCellular: allowCellular,
+        modelStore: modelStore,
+        networkType: networkType,
+      );
+    } else if (entry._prepare != null &&
+        (!allowCellular || entry._prepareAllowsCellular)) {
+      preparation = entry._prepare!;
+    } else {
+      entry._prepareAllowsCellular = allowCellular;
+      preparation = entry._prepare = entry._prepareModels(
+        allowCellular: allowCellular,
+      );
     }
-    return lease;
+    final error = await preparation;
+    if (error != null) {
+      if (identical(entry._prepare, preparation)) {
+        entry._prepare = null;
+        entry._prepareAllowsCellular = false;
+      }
+      lease.release();
+      if (useCustom) {
+        unawaited(entry.close());
+      }
+      return (translator: null, error: error);
+    }
+    return (translator: lease, error: null);
   }
 
   Future<String?> translate(String text) =>
@@ -128,6 +216,10 @@ class SubtitleTranslator {
     _released = true;
     final entry = _entry;
     if (--entry._users != 0) return;
+    if (entry._translate != null) {
+      unawaited(entry.close());
+      return;
+    }
     entry._idle = Timer(const Duration(seconds: 60), () {
       _pool.remove(entry.key);
       unawaited(entry.close());
@@ -136,34 +228,50 @@ class SubtitleTranslator {
 }
 
 class _ModelLease {
-  _ModelLease(this.key);
+  _ModelLease(this.key, [this._translate]);
+
+  final Future<String> Function(String)? _translate;
 
   final (TranslateLanguage, TranslateLanguage) key;
   final _cache = <String, String?>{};
   final _pending = <String, Future<String?>>{};
   Future<void> _serial = Future.value();
-  Future<bool>? _prepare;
+  Future<SubtitleTranslationError?>? _prepare;
+  bool _prepareAllowsCellular = false;
   Timer? _idle;
   OnDeviceTranslator? _translator;
   int _users = 0;
   bool _closed = false;
 
-  Future<bool> _prepareModels() async {
+  Future<SubtitleTranslationError?> _prepareModels({
+    required bool allowCellular,
+    SubtitleModelStore? modelStore,
+    Future<String> Function()? networkType,
+  }) async {
     try {
-      final manager = OnDeviceTranslatorModelManager();
+      final store = modelStore ?? _MlKitSubtitleModelStore();
+      final readNetwork = networkType ?? AppDevice.networkType;
       for (final language in {key.$1, key.$2}) {
         if (language == TranslateLanguage.english) continue;
         final code = language.bcpCode;
-        if (!await manager.isModelDownloaded(code) &&
-            !await manager
-                .downloadModel(code, isWifiRequired: true)
-                .timeout(const Duration(minutes: 5))) {
-          return false;
+        if (await store.isModelDownloaded(code)) continue;
+        final network = await readNetwork();
+        if (network == 'none') {
+          return SubtitleTranslationError.offline;
+        }
+        if (!allowCellular && network != 'wifi' && network != 'ethernet') {
+          return SubtitleTranslationError.wifiRequired;
+        }
+        final ok = await store
+            .downloadModel(code, isWifiRequired: !allowCellular)
+            .timeout(const Duration(minutes: 5));
+        if (!ok) {
+          return SubtitleTranslationError.downloadFailed;
         }
       }
-      return true;
+      return null;
     } catch (_) {
-      return false;
+      return SubtitleTranslationError.downloadFailed;
     }
   }
 
@@ -178,10 +286,13 @@ class _ModelLease {
           .then((_) async {
             if (_closed || _users == 0) return null;
             try {
-              final result = (await (_translator ??= OnDeviceTranslator(
-                sourceLanguage: key.$1,
-                targetLanguage: key.$2,
-              )).translateText(text)).trim();
+              final translate =
+                  _translate ??
+                  (_translator ??= OnDeviceTranslator(
+                    sourceLanguage: key.$1,
+                    targetLanguage: key.$2,
+                  )).translateText;
+              final result = (await translate(text)).trim();
               if (_closed) return null;
               final translated = result.isEmpty || result == text
                   ? null
@@ -193,7 +304,9 @@ class _ModelLease {
               return null;
             }
           })
-          .whenComplete(() => _pending.remove(text));
+          .whenComplete(() {
+            _pending.remove(text);
+          });
       _serial = task.then<void>((_) {});
       return task;
     });

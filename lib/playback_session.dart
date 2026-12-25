@@ -191,6 +191,7 @@ class PlaybackSession extends ChangeNotifier {
   int _subtitleRequest = 0;
   SubtitleTranslator? _subtitleLease;
   SubtitleTranslationWindow? _subtitleWindow;
+  SubtitleTranslationError? _subtitleTranslationError;
 
   static Future<void> disposeForAppExit() async {
     final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -1576,7 +1577,8 @@ class PlaybackSession extends ChangeNotifier {
     _repeatSeek = false;
     _enhancementWidth = _enhancementHeight = 0;
     _syncEpisodeEnhancements();
-    if (position == 0 && recovery == null && preparedPlan == null) {
+    _outroConsumed = false;
+    if (position == 0 && recovery == null) {
       _introHandled = false;
     }
     _audioDetected = false;
@@ -1734,6 +1736,8 @@ class PlaybackSession extends ChangeNotifier {
     _player = next;
     _standby = previous;
     _syncEpisodeEnhancements();
+    _introHandled = false;
+    _outroConsumed = false;
     final params = next.state.videoParams;
     _enhancementWidth = params.w ?? params.dw ?? 0;
     _enhancementHeight = params.h ?? params.dh ?? 0;
@@ -1894,6 +1898,8 @@ class PlaybackSession extends ChangeNotifier {
     _index = index;
     _openedIndex = index;
     _syncEpisodeEnhancements();
+    _introHandled = false;
+    _outroConsumed = false;
     _audioDetected = false;
     _error = null;
     _localFailure = false;
@@ -2337,6 +2343,13 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     if (succeeded && _current(generation) && ticket == _seekSequence) {
+      final outroSeconds = skipRule.outroSeconds;
+      final duration = player.state.duration;
+      if (outroSeconds > 0 &&
+          duration > Duration.zero &&
+          target < duration - Duration(seconds: outroSeconds)) {
+        _outroConsumed = false;
+      }
       _watchSeek(target);
     }
     return succeeded;

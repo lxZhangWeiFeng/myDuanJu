@@ -222,6 +222,7 @@ class _TrackSettings extends StatefulWidget {
 class _TrackSettingsState extends State<_TrackSettings> {
   var _source = TranslateLanguage.chinese;
   var _target = TranslateLanguage.english;
+  bool _allowCellular = false;
   bool _working = false;
   String? _status;
 
@@ -266,6 +267,17 @@ class _TrackSettingsState extends State<_TrackSettings> {
     }
   }
 
+  String _translationErrorText(SubtitleTranslationError? error) =>
+      switch (error) {
+        SubtitleTranslationError.offline => tr('当前无网络连接，无法下载离线翻译模型'),
+        SubtitleTranslationError.wifiRequired => tr(
+          '当前非 Wi-Fi 网络，首次下载离线翻译模型需连接 Wi-Fi 或允许使用移动网络',
+        ),
+        SubtitleTranslationError.downloadFailed => tr('离线翻译模型下载失败，请检查网络后重试'),
+        SubtitleTranslationError.unsupported => tr('此平台不支持设备端字幕翻译，仍可使用外挂字幕'),
+        _ => tr('离线模型不可用，请检查网络后重试'),
+      };
+
   Future<void> _translate(bool enabled) async {
     if (!enabled) {
       _session.disableSubtitleTranslation();
@@ -274,13 +286,21 @@ class _TrackSettingsState extends State<_TrackSettings> {
     }
     setState(() {
       _working = true;
-      _status = tr('正在准备离线模型（首次需使用 Wi-Fi）');
+      _status = _allowCellular
+          ? tr('正在准备离线翻译模型…')
+          : tr('正在准备离线模型（首次需使用 Wi-Fi）');
     });
-    final ready = await _session.enableSubtitleTranslation(_source, _target);
+    final ready = await _session.enableSubtitleTranslation(
+      _source,
+      _target,
+      allowCellular: _allowCellular,
+    );
     if (mounted) {
       setState(() {
         _working = false;
-        _status = ready ? null : tr('离线模型不可用，请连接 Wi-Fi 后重试');
+        _status = ready
+            ? null
+            : _translationErrorText(_session.subtitleTranslationError);
       });
     }
   }
@@ -420,6 +440,14 @@ class _TrackSettingsState extends State<_TrackSettings> {
                           ? null
                           : (selected) => setState(() => _target = selected),
                     ),
+                    CheckboxListTile(
+                      title: Text(tr('允许使用移动网络下载模型')),
+                      value: _allowCellular,
+                      onChanged: _working
+                          ? null
+                          : (value) =>
+                                setState(() => _allowCellular = value ?? false),
+                    ),
                   ],
                   SwitchListTile(
                     title: Text(tr('离线双语字幕')),
@@ -435,7 +463,22 @@ class _TrackSettingsState extends State<_TrackSettings> {
                         : null,
                   ),
                 ],
-                if (_status case final status?) ListTile(title: Text(status)),
+                if (_status case final status?)
+                  ListTile(
+                    title: Text(status),
+                    trailing:
+                        !_working &&
+                            _session.hasExternalSubtitle &&
+                            SubtitleTranslator.supported &&
+                            !_session.subtitleTranslationEnabled &&
+                            _session.subtitleTranslationError != null &&
+                            _source != _target
+                        ? TextButton(
+                            onPressed: () => _translate(true),
+                            child: Text(tr('重试')),
+                          )
+                        : null,
+                  ),
               ],
             );
           },

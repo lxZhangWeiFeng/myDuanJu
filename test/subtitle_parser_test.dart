@@ -3,10 +3,90 @@ import 'dart:async';
 import 'package:duanju_app/subtitle_parser.dart';
 import 'package:duanju_app/subtitle_translator.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
+
+class _FakeSubtitleModelStore implements SubtitleModelStore {
+  final Set<String> downloaded = {};
+  final List<(String, bool)> downloadCalls = [];
+  bool downloadResult = true;
+  Object? downloadError;
+
+  @override
+  Future<bool> isModelDownloaded(String code) async =>
+      downloaded.contains(code);
+
+  @override
+  Future<bool> downloadModel(
+    String code, {
+    required bool isWifiRequired,
+  }) async {
+    downloadCalls.add((code, isWifiRequired));
+    if (downloadError != null) throw downloadError!;
+    if (downloadResult) downloaded.add(code);
+    return downloadResult;
+  }
+}
 
 Duration _s(int seconds) => Duration(seconds: seconds);
 
 void main() {
+  test(
+    'model lease deduplicates, serializes and recovers after translation errors',
+    () async {
+      final gate = Completer<String>();
+      final calls = <String>[];
+      final translator = SubtitleTranslator.forTesting((text) async {
+        calls.add(text);
+        if (text == 'first') return gate.future;
+        if (text == 'error' && calls.where((s) => s == text).length == 1) {
+          throw StateError('single failure');
+        }
+        return 'translated $text';
+      });
+      addTearDown(translator.release);
+      final first = translator.translate('first');
+      expect(translator.translate('first'), same(first));
+      final second = translator.translate('second');
+      final failed = translator.translate('error');
+      final later = translator.translate('later');
+      await pumpEventQueue();
+      expect(calls, ['first']);
+      gate.complete('translated first');
+      expect(await Future.wait([first, second, failed, later]).timeout(_s(2)), [
+        'translated first',
+        'translated second',
+        null,
+        'translated later',
+      ]);
+      expect(
+        await translator.translate('error').timeout(_s(2)),
+        'translated error',
+      );
+      expect(await translator.translate('first'), 'translated first');
+      expect(calls, ['first', 'second', 'error', 'later', 'error']);
+    },
+  );
+
+  test(
+    'closing the model lease drains active and queued translations',
+    () async {
+      final gate = Completer<String>();
+      final translator = SubtitleTranslator.forTesting((text) => gate.future);
+      final active = translator.translate('active');
+      final queued = translator.translate('queued');
+      await pumpEventQueue();
+      translator.release();
+      gate.complete('ignored');
+      expect(
+        await Future.wait([
+          active,
+          queued,
+          translator.translate('released'),
+        ]).timeout(_s(2)),
+        [null, null, null],
+      );
+    },
+  );
   test(
     'SRT reads BOM, CRLF, multiline and overlapping cues with signed offsets',
     () {
@@ -140,6 +220,73 @@ Dialogue: 0,0:00:04.00,0:00:06.00,Default,{\p1}m 0 0 l 50 50
       await pumpEventQueue();
       expect(calls, ['first']);
       expect(window.cached('first'), isNull);
+    },
+  );
+
+  test(
+    'openDetailed reports offline, wifiRequired, cellular opt-in, and download failures',
+    () async {
+      final store = _FakeSubtitleModelStore();
+
+      final offline = await SubtitleTranslator.openDetailed(
+        TranslateLanguage.chinese,
+        TranslateLanguage.english,
+        modelStore: store,
+        networkType: () async => 'none',
+        supportedOverride: true,
+      );
+      expect(offline.translator, isNull);
+      expect(offline.error, SubtitleTranslationError.offline);
+      expect(store.downloadCalls, isEmpty);
+
+      final wifiRequired = await SubtitleTranslator.openDetailed(
+        TranslateLanguage.chinese,
+        TranslateLanguage.english,
+        modelStore: store,
+        networkType: () async => 'cellular',
+        supportedOverride: true,
+      );
+      expect(wifiRequired.translator, isNull);
+      expect(wifiRequired.error, SubtitleTranslationError.wifiRequired);
+      expect(store.downloadCalls, isEmpty);
+
+      store.downloadResult = false;
+      final failed = await SubtitleTranslator.openDetailed(
+        TranslateLanguage.chinese,
+        TranslateLanguage.english,
+        allowCellular: true,
+        modelStore: store,
+        networkType: () async => 'cellular',
+        supportedOverride: true,
+      );
+      expect(failed.translator, isNull);
+      expect(failed.error, SubtitleTranslationError.downloadFailed);
+      expect(store.downloadCalls, [('zh', false)]);
+
+      store.downloadResult = true;
+      final cellularOk = await SubtitleTranslator.openDetailed(
+        TranslateLanguage.chinese,
+        TranslateLanguage.english,
+        allowCellular: true,
+        modelStore: store,
+        networkType: () async => 'cellular',
+        supportedOverride: true,
+      );
+      expect(cellularOk.error, isNull);
+      expect(cellularOk.translator, isNotNull);
+      cellularOk.translator!.release();
+      expect(store.downloadCalls, [('zh', false), ('zh', false)]);
+
+      final cachedOffline = await SubtitleTranslator.openDetailed(
+        TranslateLanguage.chinese,
+        TranslateLanguage.english,
+        modelStore: store,
+        networkType: () async => 'none',
+        supportedOverride: true,
+      );
+      expect(cachedOffline.error, isNull);
+      expect(cachedOffline.translator, isNotNull);
+      cachedOffline.translator!.release();
     },
   );
 }
