@@ -50,10 +50,10 @@ class WebDavSyncController extends ChangeNotifier {
   }) : _providedNodeId = nodeId,
        _clock = clock ?? DateTime.now,
        _knownEpoch = store.profileEpoch {
-    _configReady = _loadConfig();
+    _loadConfig();
     store.sessionListenable.addListener(_onStoreChanged);
     store.addSyncListener(_onSyncDataChanged);
-    if (_canAutoSync) _schedule(startDelay);
+    unawaited(_startAfterUnlock());
   }
 
   final LocalStore store;
@@ -79,13 +79,16 @@ class WebDavSyncController extends ChangeNotifier {
   String? _etagProfile;
   Timer? _timer;
   Future<void>? _active;
-  late final Future<void> _configReady;
+  bool _credentialLoaded = false;
+  Future<void>? _credentialLoad;
+  int? _credentialEpoch;
   ResourceSettings? _networkSettings;
   final String? _providedNodeId;
   String? _nodeId;
   String? _loadedSyncScope;
   SyncBaseline _baseline = {};
   HybridClock? _hybridClock;
+  List<String> _retiredChunks = const [];
   final _remoteShardCache = <String, SyncShard>{};
 
   WebDavConfig get config => _config;
@@ -94,9 +97,13 @@ class WebDavSyncController extends ChangeNotifier {
   bool get syncing => _syncing;
   bool get configured => _config.configured;
   bool get _canAutoSync =>
-      !_disposed && !store.locked && _config.configured && _config.autoSync;
+      !_disposed &&
+      !store.locked &&
+      _credentialLoaded &&
+      _config.configured &&
+      _config.autoSync;
 
-  Future<void> _loadConfig() async {
+  void _loadConfig() {
     final raw = store.preferences.getString(_configKey);
     var loaded = const WebDavConfig();
     if (raw != null && raw.isNotEmpty) {
@@ -109,30 +116,68 @@ class WebDavSyncController extends ChangeNotifier {
         loaded = const WebDavConfig();
       }
     }
-    final repository = _repository;
-    if (repository != null) {
-      try {
-        if (loaded.password.isNotEmpty) {
-          await repository.saveWebDavCredential(loaded.password);
-          loaded = loaded.copyWith(password: '');
-          await store.preferences.setString(
-            _configKey,
-            jsonEncode(loaded.toJson()),
-          );
-        }
-        final credential = await repository.loadWebDavCredential();
-        if (loaded.password.isEmpty && credential.isNotEmpty) {
-          loaded = loaded.copyWith(password: credential);
-        }
-      } catch (_) {}
-    }
     _config = loaded;
     final lastMs = store.preferences.getInt(_lastSyncKey);
     if (lastMs != null && lastMs > 0) {
       _lastSyncAt = DateTime.fromMillisecondsSinceEpoch(lastMs);
     }
-    if (_canAutoSync) _schedule(startDelay);
+    _credentialLoaded = _repository == null;
+  }
+
+  Future<void> ensureCredentialLoaded() async {
+    if (store.locked) throw StateError(tr('当前用户已锁定，无法同步'));
+    if (_disposed) throw StateError(tr('同步服务已关闭'));
+    final epoch = store.profileEpoch;
+    while (_credentialLoad != null && _credentialEpoch != epoch) {
+      await _credentialLoad!.catchError((Object _) {});
+    }
+    if (!_currentEpoch(epoch)) throw StateError(tr('当前用户已变更，请重试'));
+    if (_credentialLoaded) return;
+    _credentialEpoch = epoch;
+    await (_credentialLoad ??= _readCredential().whenComplete(() {
+      _credentialLoad = null;
+    }));
+    if (!_currentEpoch(epoch) || !_credentialLoaded) {
+      throw StateError(tr('当前用户已变更，请重试'));
+    }
+  }
+
+  Future<void> _readCredential() async {
+    final repository = _repository!;
+    final epoch = store.profileEpoch;
+    if (_config.password.isNotEmpty) {
+      await repository.saveWebDavCredential(_config.password);
+      if (!_currentEpoch(epoch)) return;
+      await _saveStoredConfig(_config);
+      if (!_currentEpoch(epoch)) return;
+    }
+    final credential = await repository.loadWebDavCredential();
+    if (!_currentEpoch(epoch)) return;
+    _config = _config.copyWith(password: credential);
+    _credentialLoaded = true;
+    _lastError = null;
     _notify();
+  }
+
+  Future<void> _waitForCredentialLoad() async {
+    while (_credentialLoad != null) {
+      await _credentialLoad!.catchError((Object _) {});
+    }
+  }
+
+  Future<void> _startAfterUnlock() async {
+    if (store.locked || (!_config.configured && _config.password.isEmpty)) {
+      return;
+    }
+    final epoch = store.profileEpoch;
+    try {
+      if (!_credentialLoaded) await ensureCredentialLoaded();
+      if (_currentEpoch(epoch) && _canAutoSync) _schedule(startDelay);
+    } catch (error) {
+      if (!_currentEpoch(epoch)) return;
+      _lastError = '$error';
+      _notify();
+    }
   }
 
   Future<void> _refreshNetworkSettings() async {
@@ -167,11 +212,18 @@ class WebDavSyncController extends ChangeNotifier {
     _loadedSyncScope = null;
     _baseline = {};
     _hybridClock = null;
+    _retiredChunks = const [];
     _remoteShardCache.clear();
     _dirty = false;
     _timer?.cancel();
     _timer = null;
-    if (_canAutoSync) _schedule(startDelay);
+    if (_repository != null) {
+      _credentialLoaded = false;
+      _credentialEpoch = null;
+      _config = _config.copyWith(password: '');
+    }
+    _lastError = null;
+    unawaited(_startAfterUnlock());
     _notify();
   }
 
@@ -208,7 +260,11 @@ class WebDavSyncController extends ChangeNotifier {
   }
 
   Future<void> testConnection(WebDavConfig candidate) async {
-    await _configReady;
+    final current = identical(candidate, _config);
+    if (current || (candidate.password.isEmpty && _config.configured)) {
+      await ensureCredentialLoaded();
+      if (current) candidate = _config;
+    }
     candidate.validate();
     await _refreshNetworkSettings();
     await _client(candidate).testConnection();
@@ -227,7 +283,21 @@ class WebDavSyncController extends ChangeNotifier {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
-    await _configReady;
+    final epoch = store.profileEpoch;
+    final pendingPassword =
+        !_credentialLoaded &&
+        next.password.isEmpty &&
+        next.url == _config.url &&
+        next.username == _config.username;
+    if (next.password.isEmpty) {
+      await ensureCredentialLoaded();
+      if (pendingPassword) next = next.copyWith(password: _config.password);
+    } else {
+      await _waitForCredentialLoad();
+      if (!_currentEpoch(epoch)) {
+        throw StateError(tr('当前用户已变更，请重试'));
+      }
+    }
     next.validate();
     final cleaned = next.copyWith(
       url: next.url.trim(),
@@ -238,7 +308,10 @@ class WebDavSyncController extends ChangeNotifier {
       await repository.saveWebDavCredential(cleaned.password);
     }
     await _saveStoredConfig(cleaned);
+    if (!_currentEpoch(epoch)) throw StateError(tr('当前用户已变更，请重试'));
     _config = cleaned;
+    _credentialLoaded = true;
+    _credentialEpoch = epoch;
     _etag = null;
     _etagProfile = null;
     _lastError = null;
@@ -251,7 +324,7 @@ class WebDavSyncController extends ChangeNotifier {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
-    await _configReady;
+    await ensureCredentialLoaded();
     final next = _config.copyWith(autoSync: enabled);
     await _saveStoredConfig(next);
     _config = next;
@@ -265,7 +338,9 @@ class WebDavSyncController extends ChangeNotifier {
     if (store.locked || !store.profile.admin) {
       throw StateError(tr('仅管理员可以修改 WebDAV 设置'));
     }
-    await _configReady;
+    final epoch = store.profileEpoch;
+    await _waitForCredentialLoad();
+    if (!_currentEpoch(epoch)) throw StateError(tr('当前用户已变更，请重试'));
     _timer?.cancel();
     _timer = null;
     await _repository?.saveWebDavCredential('');
@@ -277,6 +352,8 @@ class WebDavSyncController extends ChangeNotifier {
     _etag = null;
     _etagProfile = null;
     _dirty = false;
+    _credentialLoaded = true;
+    _credentialEpoch = epoch;
     _notify();
   }
 
@@ -284,14 +361,14 @@ class WebDavSyncController extends ChangeNotifier {
       _runExclusive(() => _sync(manual: true));
 
   Future<void> pushOverwrite() => _runExclusive(() async {
-    await _configReady;
+    await ensureCredentialLoaded();
     await _refreshNetworkSettings();
     _requireReady();
     await _syncV2(manual: true, mode: 'push');
   });
 
   Future<void> pullOverwrite() => _runExclusive(() async {
-    await _configReady;
+    await ensureCredentialLoaded();
     await _refreshNetworkSettings();
     _requireReady();
     await _syncV2(manual: true, mode: 'pull');
@@ -338,7 +415,7 @@ class WebDavSyncController extends ChangeNotifier {
   }
 
   Future<WebDavSyncResult> _sync({required bool manual}) async {
-    await _configReady;
+    await ensureCredentialLoaded();
     await _refreshNetworkSettings();
     _requireReady();
     return _syncV2(manual: manual);

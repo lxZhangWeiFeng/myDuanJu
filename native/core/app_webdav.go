@@ -21,7 +21,7 @@ func (engine *nativeEngine) webDavRequest(ctx context.Context, input nativeInput
 		return nil, errors.New("WebDAV 地址无效")
 	}
 	switch input.Method {
-	case "GET", "PUT", "PROPFIND", "OPTIONS", "MKCOL":
+	case "GET", "PUT", "DELETE", "PROPFIND", "OPTIONS", "MKCOL":
 	default:
 		return nil, errors.New("WebDAV 请求方法无效")
 	}

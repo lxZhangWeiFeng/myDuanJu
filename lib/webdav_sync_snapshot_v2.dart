@@ -26,7 +26,7 @@ Map<String, SyncShard> createSyncShards(
   }
   if (snapshot.meta.historyClearedAt > 0) {
     history['history/*'] = SyncField(
-      null,
+      snapshot.meta.historyClearedAt,
       legacy(snapshot.meta.historyClearedAt),
       deleted: true,
     );
@@ -75,7 +75,7 @@ Map<String, SyncShard> createSyncShards(
   }
   if (snapshot.meta.searchClearedAt > 0) {
     follows['searches/*'] = SyncField(
-      null,
+      snapshot.meta.searchClearedAt,
       legacy(snapshot.meta.searchClearedAt),
       deleted: true,
     );

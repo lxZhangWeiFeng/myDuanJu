@@ -269,6 +269,15 @@ class WebDavClient {
     });
   }
 
+  Future<void> delete(String fileName) async {
+    config.validate();
+    await _withClient((client) async {
+      final uri = config.fileUri(fileName);
+      final response = await _send(client, 'DELETE', uri);
+      _expectStatus(response.status, const {200, 202, 204, 404, 410});
+    });
+  }
+
   Future<void> _ensureDirectory(HttpClient client, {String? fileName}) async {
     final directories = config.directoryUris();
     if (fileName != null) {

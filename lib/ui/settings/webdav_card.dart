@@ -22,12 +22,31 @@ class WebDavCard extends StatelessWidget {
 
   final LocalStore store;
 
+  Future<bool> _loadCredential(
+    BuildContext context,
+    WebDavSyncController controller,
+  ) async {
+    try {
+      await controller.ensureCredentialLoaded();
+      return true;
+    } catch (failure) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('读取原密码失败，请重新输入密码或清除配置：{0}', ['$failure']))),
+        );
+      }
+      return false;
+    }
+  }
+
   Future<void> _openEditor(
     BuildContext context,
     WebDavSyncController controller, {
     WebDavConfig? draft,
     bool fromLan = false,
   }) async {
+    if (controller.configured) await _loadCredential(context, controller);
+    if (!context.mounted) return;
     final result = await showDialog<_ConfigResult>(
       context: context,
       animationStyle: cineDialogAnimation(context),
@@ -75,6 +94,8 @@ class WebDavCard extends StatelessWidget {
     BuildContext context,
     WebDavSyncController controller,
   ) async {
+    if (controller.configured) await _loadCredential(context, controller);
+    if (!context.mounted) return;
     final received = await showLanWebDavDialog(
       context,
       initial: controller.config,

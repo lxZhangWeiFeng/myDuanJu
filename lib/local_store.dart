@@ -1888,9 +1888,15 @@ class LocalStore extends ChangeNotifier {
     return _queue(() async {
       if (locked || epoch != _epoch) return;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final clearedAt = nowMs > _syncMeta.historyClearedAt
-          ? nowMs
-          : _syncMeta.historyClearedAt;
+      var maxExisting = _syncMeta.historyClearedAt;
+      for (final entry in _history.values) {
+        final ms = entry.updatedAt.millisecondsSinceEpoch;
+        if (ms > maxExisting) maxExisting = ms;
+      }
+      for (final ms in _syncMeta.historyDeletedAt.values) {
+        if (ms > maxExisting) maxExisting = ms;
+      }
+      final clearedAt = nowMs > maxExisting ? nowMs : maxExisting + 1;
       await _saveHistory(const []);
       await _saveSyncMeta(
         _syncMeta.copyWith(

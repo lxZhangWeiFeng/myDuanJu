@@ -474,13 +474,18 @@ class SyncClockCursor {
 SyncShard stampSyncShard(
   SyncShard local,
   Map<String, SyncBaselineEntry> baseline,
-  SyncClockCursor cursor,
-) {
+  SyncClockCursor cursor, {
+  bool inferDeletions = true,
+}) {
   final fields = <String, SyncField>{};
   for (final entry in local.fields.entries) {
     final old = baseline[entry.key];
     final field = entry.value;
-    final unchanged = old?.fingerprint == field.fingerprint;
+    final unchanged =
+        old?.fingerprint == field.fingerprint &&
+        !(entry.key.endsWith('/*') &&
+            old != null &&
+            field.clock.compareTo(old.clock) > 0);
     final clock = unchanged
         ? old!.clock
         : old != null ||
@@ -489,6 +494,7 @@ SyncShard stampSyncShard(
         : field.clock;
     fields[entry.key] = field.withClock(clock);
   }
+  if (!inferDeletions) return SyncShard(local.name, fields);
   for (final entry in baseline.entries) {
     if (!fields.containsKey(entry.key)) {
       final deletedHash = syncContentHash({'value': null, 'deleted': true});

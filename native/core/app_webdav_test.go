@@ -30,6 +30,10 @@ func TestWebDavRequestValidatesMethodsURLsHeadersAndResponseLimit(t *testing.T) 
 	if _, err := engine.webDavRequest(context.Background(), nativeInput{Method: "GET", URL: server.URL, MaxBytes: 4}); err == nil {
 		t.Fatal("oversized response accepted")
 	}
+	deleted, err := engine.webDavRequest(context.Background(), nativeInput{Method: http.MethodDelete, URL: server.URL})
+	if err != nil || deleted["status"] != http.StatusOK {
+		t.Fatalf("DELETE request failed: %+v err=%v", deleted, err)
+	}
 }
 
 func TestWebDavRequestReturnsBoundedBodyAndConditionalHeaders(t *testing.T) {

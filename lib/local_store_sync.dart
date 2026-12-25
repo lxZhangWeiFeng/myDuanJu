@@ -143,6 +143,19 @@ extension LocalStoreSyncV2 on LocalStore {
     return applied;
   }
 
+  Future<void> markSyncShardsRestored(
+    Set<String> shards, {
+    required int epoch,
+  }) => _queue(() async {
+    if (locked || epoch != _epoch || !_incompleteShards.any(shards.contains)) {
+      return;
+    }
+    final remaining = _incompleteShards.difference(shards);
+    await _write(_userFile(_current, 'syncIncomplete'), remaining.toList());
+    _incompleteShards = remaining;
+    if (shards.contains('sources')) _sourcesIncomplete = false;
+  });
+
   Future<Map<String, Object?>> readSyncV2State(
     String scope, {
     required int epoch,

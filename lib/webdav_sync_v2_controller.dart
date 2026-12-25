@@ -1,5 +1,25 @@
 part of 'webdav_sync.dart';
 
+final _syncChunkPathPattern = RegExp(
+  r'^chunks/[a-f0-9]{64}/(history|follows|prefs|sources)\.json\.gz$',
+);
+const _maxRetiredChunks = 128;
+
+List<String> _decodeRetiredChunks(Object? raw) {
+  if (raw is! List) return const [];
+  final seen = <String>{};
+  final paths = <String>[];
+  for (final item in raw) {
+    if (item is String &&
+        _syncChunkPathPattern.hasMatch(item) &&
+        seen.add(item)) {
+      paths.add(item);
+      if (paths.length >= _maxRetiredChunks) break;
+    }
+  }
+  return paths;
+}
+
 class _RemoteSyncV2 {
   const _RemoteSyncV2({
     this.manifest,
@@ -33,6 +53,7 @@ extension _WebDavSyncV2 on WebDavSyncController {
     final raw = await store.readSyncV2State(scope, epoch: epoch);
     if (!_currentEpoch(epoch)) return;
     _baseline = decodeSyncBaseline(raw['baseline']);
+    _retiredChunks = _decodeRetiredChunks(raw['retiredChunks']);
     HybridClock? saved;
     try {
       saved = HybridClock.fromJson(raw['hlc']).bounded(_clock());
@@ -46,14 +67,24 @@ extension _WebDavSyncV2 on WebDavSyncController {
     _remoteShardCache.clear();
   }
 
-  Future<Map<String, SyncShard>> _exportV2(String node, int epoch) async {
+  Future<Map<String, SyncShard>> _exportV2(
+    String node,
+    int epoch,
+    Set<String> enabled,
+  ) async {
     for (var attempt = 0; ; attempt++) {
       final sequence = _localMutationSeq;
       final values = await Future.wait<Object>([
         store.exportSyncSnapshot(),
-        _repository?.exportSyncPreferences(store) ??
-            store.exportSyncPreferences(),
-        _repository?.exportSyncSources(store) ?? store.exportSyncSources(),
+        if (enabled.contains('prefs'))
+          _repository?.exportSyncPreferences(store) ??
+              store.exportSyncPreferences()
+        else
+          Future.value(const <String, Object?>{}),
+        if (enabled.contains('sources') && store.profile.admin)
+          _repository?.exportSyncSources(store) ?? store.exportSyncSources()
+        else
+          Future.value(const <String, Object?>{}),
       ]);
       if (!_currentEpoch(epoch)) throw StateError(tr('当前用户已变更，请重试'));
       if (sequence != _localMutationSeq && attempt < 2) continue;
@@ -153,6 +184,7 @@ extension _WebDavSyncV2 on WebDavSyncController {
     Map<String, SyncShard> merged,
     Map<String, SyncShard> local,
     Set<String> enabled,
+    Set<String> restoring,
     int epoch,
   ) async {
     var changed = false;
@@ -160,7 +192,8 @@ extension _WebDavSyncV2 on WebDavSyncController {
     if (enabled.any(
       (name) =>
           {'history', 'follows'}.contains(name) &&
-          _valueSignature(local[name]) != _valueSignature(merged[name]),
+          (restoring.contains(name) ||
+              _valueSignature(local[name]) != _valueSignature(merged[name])),
     )) {
       final all = {
         ...local,
@@ -172,34 +205,81 @@ extension _WebDavSyncV2 on WebDavSyncController {
         epoch: epoch,
       );
       if (!applied) return false;
+      await store.markSyncShardsRestored(
+        restoring.intersection({'history', 'follows'}),
+        epoch: epoch,
+      );
       changed = true;
     }
     if (!_currentEpoch(epoch)) return changed;
     if (enabled.contains('prefs') &&
         merged['prefs'] != null &&
-        _valueSignature(local['prefs']) != _valueSignature(merged['prefs'])) {
+        (restoring.contains('prefs') ||
+            _valueSignature(local['prefs']) !=
+                _valueSignature(merged['prefs']))) {
       final data = syncPreferencesFromShard(merged['prefs']!);
-      changed =
-          (await (_repository?.applySyncPreferences(
-                store,
-                data,
-                epoch: epoch,
-              ) ??
-              store.applySyncPreferences(data, epoch: epoch))) ||
-          changed;
+      final applied =
+          await (_repository?.applySyncPreferences(store, data, epoch: epoch) ??
+              store.applySyncPreferences(data, epoch: epoch));
+      if (applied) {
+        if (restoring.contains('prefs')) {
+          await store.markSyncShardsRestored({'prefs'}, epoch: epoch);
+        }
+        changed = true;
+      }
     }
     if (!_currentEpoch(epoch)) return changed;
     if (enabled.contains('sources') &&
         merged['sources'] != null &&
-        _valueSignature(local['sources']) !=
-            _valueSignature(merged['sources'])) {
+        (restoring.contains('sources') ||
+            _valueSignature(local['sources']) !=
+                _valueSignature(merged['sources']))) {
       final data = syncSourcesFromShard(merged['sources']!);
-      changed =
-          (await (_repository?.applySyncSources(store, data, epoch: epoch) ??
-              store.applySyncSources(data, epoch: epoch))) ||
-          changed;
+      final applied =
+          await (_repository?.applySyncSources(store, data, epoch: epoch) ??
+              store.applySyncSources(data, epoch: epoch));
+      if (applied) {
+        if (restoring.contains('sources')) {
+          await store.markSyncShardsRestored({'sources'}, epoch: epoch);
+        }
+        changed = true;
+      }
     }
     return changed;
+  }
+
+  SyncShard _restoreShard(
+    SyncShard cloud,
+    SyncShard local,
+    Map<String, SyncBaselineEntry> baseline,
+  ) {
+    if (cloud.name != 'history' && cloud.name != 'follows') return cloud;
+    final additions = <String, SyncField>{};
+    for (final entry in local.fields.entries) {
+      final key = entry.key, field = entry.value;
+      if (field.deleted ||
+          cloud.fields.containsKey(key) ||
+          baseline.containsKey(key) ||
+          key == 'searches/@order') {
+        continue;
+      }
+      if (key.startsWith('followStates/')) {
+        final favorite = key.replaceFirst('followStates/', 'favorites/');
+        if (cloud.fields.containsKey(favorite) ||
+            baseline.containsKey(favorite) ||
+            local.fields[favorite]?.deleted != false) {
+          continue;
+        }
+      }
+      final boundary = cloud.fields['${key.split('/').first}/*'];
+      if (boundary != null && field.clock.compareTo(boundary.clock) <= 0) {
+        continue;
+      }
+      additions[key] = field;
+    }
+    return additions.isEmpty
+        ? cloud
+        : SyncShard(cloud.name, {...cloud.fields, ...additions});
   }
 
   Future<WebDavSyncResult> _syncV2({
@@ -226,6 +306,7 @@ extension _WebDavSyncV2 on WebDavSyncController {
     final cursor = SyncClockCursor(_hybridClock!, _clock());
     final client = _client(config);
     final startSequence = _localMutationSeq;
+    final incomplete = store.incompleteSyncShards.intersection(enabled);
     final pending = <String, SyncShard>{};
     final prepared = <String>{};
     var uploaded = false;
@@ -233,6 +314,7 @@ extension _WebDavSyncV2 on WebDavSyncController {
       final conditional =
           attempt == 0 &&
           !manual &&
+          incomplete.isEmpty &&
           !_dirty &&
           _etagProfile == scope &&
           _etag != null;
@@ -256,10 +338,14 @@ extension _WebDavSyncV2 on WebDavSyncController {
       for (final shard in remote.shards.values) {
         cursor.tick(shard.modifiedClock);
       }
-      final rawLocal = await _exportV2(node, epoch);
+      final recovering = mode == 'merge'
+          ? incomplete.intersection(remote.shards.keys.toSet())
+          : const <String>{};
+      final rawLocal = await _exportV2(node, epoch, enabled);
       final exportedSequence = _localMutationSeq;
       final local = <String, SyncShard>{...rawLocal};
       for (final name in enabled) {
+        if (recovering.contains(name)) continue;
         final stampBase = <String, SyncBaselineEntry>{
           ...baseline[name] ?? const {},
           for (final entry
@@ -270,7 +356,12 @@ extension _WebDavSyncV2 on WebDavSyncController {
               entry.value.clock,
             ),
         };
-        local[name] = stampSyncShard(rawLocal[name]!, stampBase, cursor);
+        local[name] = stampSyncShard(
+          rawLocal[name]!,
+          stampBase,
+          cursor,
+          inferDeletions: mode == 'push' || !incomplete.contains(name),
+        );
         pending[name] = local[name]!;
       }
       final merged = <String, SyncShard>{...local};
@@ -279,23 +370,34 @@ extension _WebDavSyncV2 on WebDavSyncController {
         if (mode == 'pull') {
           if (remote.shards.containsKey(name)) merged[name] = cloud;
         } else if (mode == 'push') {
+          final source = local[name]!.fields;
           final fields = <String, SyncField>{
-            for (final entry in local[name]!.fields.entries)
-              entry.key: entry.value.withClock(
-                cursor.tick(cloud.fields[entry.key]?.clock),
-              ),
+            for (final entry in cloud.fields.entries)
+              if (!source.containsKey(entry.key))
+                entry.key: SyncField(
+                  null,
+                  cursor.tick(entry.value.clock),
+                  deleted: true,
+                ),
           };
-          for (final entry in cloud.fields.entries) {
-            fields.putIfAbsent(
-              entry.key,
-              () => SyncField(
-                null,
-                cursor.tick(entry.value.clock),
-                deleted: true,
-              ),
+          final ordered = name == 'history'
+              ? source.entries.toList().reversed
+              : source.entries;
+          for (final entry in [
+            ...source.entries.where((entry) => entry.key.endsWith('/*')),
+            ...ordered.where((entry) => !entry.key.endsWith('/*')),
+          ]) {
+            fields[entry.key] = entry.value.withClock(
+              cursor.tick(cloud.fields[entry.key]?.clock),
             );
           }
           merged[name] = SyncShard(name, fields);
+        } else if (recovering.contains(name)) {
+          merged[name] = _restoreShard(
+            cloud,
+            rawLocal[name]!,
+            baseline[name] ?? const {},
+          );
         } else {
           merged[name] = mergeSyncShards(
             local[name]!,
@@ -305,55 +407,79 @@ extension _WebDavSyncV2 on WebDavSyncController {
         }
       }
       var etag = remote.etag;
+      var nextRetired = List<String>.of(_retiredChunks);
       if (mode != 'pull') {
         final descriptors = <String, SyncShardDescriptor>{
           ...remote.manifest?.shards ?? const {},
         };
-        var manifestChanged = remote.manifest == null;
+        final uploads =
+            <
+              ({
+                String name,
+                SyncShard shard,
+                SyncShardDescriptor? previous,
+                String path,
+              })
+            >[];
         for (final name in enabled) {
+          if (mode == 'merge' &&
+              incomplete.contains(name) &&
+              !remote.shards.containsKey(name)) {
+            continue;
+          }
           final shard = merged[name]!;
           final previous = descriptors[name];
           if (previous?.hash == shard.hash) continue;
-          manifestChanged = true;
-          final path = 'chunks/${shard.hash}/$name.json.gz';
-          if (!prepared.contains(path)) {
+          uploads.add((
+            name: name,
+            shard: shard,
+            previous: previous,
+            path: 'chunks/${shard.hash}/$name.json.gz',
+          ));
+        }
+        final manifestChanged = remote.manifest == null || uploads.isNotEmpty;
+        if (manifestChanged &&
+            remote.manifest != null &&
+            (remote.etag == null ||
+                remote.etag!.isEmpty ||
+                remote.etag!.startsWith('W/'))) {
+          throw WebDavException(tr('WebDAV 未提供有效 ETag，无法安全合并同步'));
+        }
+        for (final upload in uploads) {
+          if (!prepared.contains(upload.path)) {
             try {
               await client.uploadBytes(
-                '$root/$path',
-                shard.encodeGzip(),
+                '$root/${upload.path}',
+                upload.shard.encodeGzip(),
                 ifNoneMatch: '*',
               );
             } on WebDavException catch (failure) {
               if (failure.statusCode != HttpStatus.preconditionFailed) rethrow;
-              final existing = await client.downloadBytes('$root/$path');
+              final existing = await client.downloadBytes(
+                '$root/${upload.path}',
+              );
               if (existing.bytes == null) rethrow;
               SyncShard.decodeGzip(
-                name,
+                upload.name,
                 existing.bytes!,
-                expectedHash: shard.hash,
+                expectedHash: upload.shard.hash,
                 now: _clock(),
               );
             }
-            prepared.add(path);
+            prepared.add(upload.path);
           }
           if (!_currentEpoch(epoch)) {
             return const WebDavSyncResult(skipped: true);
           }
-          descriptors[name] = SyncShardDescriptor(
-            hash: shard.hash,
-            version: minSyncVersion(previous?.version),
-            clock: cursor.tick(shard.modifiedClock),
+          descriptors[upload.name] = SyncShardDescriptor(
+            hash: upload.shard.hash,
+            version: minSyncVersion(upload.previous?.version),
+            clock: cursor.tick(upload.shard.modifiedClock),
             nodeId: node,
-            path: path,
+            path: upload.path,
           );
         }
         if (manifestChanged) {
-          if (remote.manifest != null &&
-              (remote.etag == null ||
-                  remote.etag!.isEmpty ||
-                  remote.etag!.startsWith('W/'))) {
-            throw WebDavException(tr('WebDAV 未提供有效 ETag，无法安全合并同步'));
-          }
           final manifest = SyncManifest(
             shards: descriptors,
             clock: cursor.tick(),
@@ -374,15 +500,60 @@ extension _WebDavSyncV2 on WebDavSyncController {
             rethrow;
           }
           uploaded = true;
+          final activePaths = {
+            for (final descriptor in descriptors.values) descriptor.path,
+          };
+          final remainingRetired = <String>[];
+          final retiredSeen = <String>{};
+          for (final oldPath in _retiredChunks) {
+            if (!_syncChunkPathPattern.hasMatch(oldPath) ||
+                activePaths.contains(oldPath) ||
+                !retiredSeen.add(oldPath)) {
+              continue;
+            }
+            if (!_currentEpoch(epoch)) break;
+            try {
+              await client.delete('$root/$oldPath');
+            } catch (_) {
+              remainingRetired.add(oldPath);
+            }
+          }
+          for (final entry
+              in remote.manifest?.shards.entries ??
+                  const <MapEntry<String, SyncShardDescriptor>>[]) {
+            final previousPath = entry.value.path;
+            final currentPath = descriptors[entry.key]?.path;
+            if (previousPath != currentPath &&
+                _syncChunkPathPattern.hasMatch(previousPath) &&
+                !activePaths.contains(previousPath) &&
+                retiredSeen.add(previousPath)) {
+              remainingRetired.add(previousPath);
+            }
+          }
+          if (remainingRetired.length > _maxRetiredChunks) {
+            nextRetired = remainingRetired.sublist(
+              remainingRetired.length - _maxRetiredChunks,
+            );
+          } else {
+            nextRetired = remainingRetired;
+          }
         }
       }
       if (!_currentEpoch(epoch)) return const WebDavSyncResult(skipped: true);
       var appliedTarget = merged;
       var applyLocal = rawLocal;
       if (_localMutationSeq != exportedSequence) {
-        applyLocal = await _exportV2(node, epoch);
+        applyLocal = await _exportV2(node, epoch, enabled);
         appliedTarget = {...merged};
         for (final name in enabled) {
+          if (recovering.contains(name)) {
+            appliedTarget[name] = _restoreShard(
+              remote.shards[name]!,
+              applyLocal[name]!,
+              baseline[name] ?? const {},
+            );
+            continue;
+          }
           final pendingBase = {
             for (final entry in local[name]!.fields.entries)
               entry.key: SyncBaselineEntry(
@@ -390,11 +561,16 @@ extension _WebDavSyncV2 on WebDavSyncController {
                 entry.value.clock,
               ),
           };
-          final latest = stampSyncShard(applyLocal[name]!, pendingBase, cursor);
+          final latest = stampSyncShard(
+            applyLocal[name]!,
+            pendingBase,
+            cursor,
+            inferDeletions: mode == 'push' || !incomplete.contains(name),
+          );
           appliedTarget[name] = mergeSyncShards(
             latest,
             merged[name]!,
-            baseline: baseline[name] ?? const {},
+            baseline: pendingBase,
           );
         }
       }
@@ -402,19 +578,25 @@ extension _WebDavSyncV2 on WebDavSyncController {
         appliedTarget,
         applyLocal,
         enabled,
+        mode == 'push'
+            ? incomplete
+            : incomplete.intersection(remote.shards.keys.toSet()),
         epoch,
       );
       if (!_currentEpoch(epoch)) return const WebDavSyncResult(skipped: true);
       final nextBaseline = <String, Map<String, SyncBaselineEntry>>{
         ...baseline,
         for (final name in enabled)
-          name: {
-            for (final entry in merged[name]!.fields.entries)
-              entry.key: SyncBaselineEntry(
-                entry.value.fingerprint,
-                entry.value.clock,
-              ),
-          },
+          if (mode == 'push' ||
+              !incomplete.contains(name) ||
+              remote.shards.containsKey(name))
+            name: {
+              for (final entry in merged[name]!.fields.entries)
+                entry.key: SyncBaselineEntry(
+                  entry.value.fingerprint,
+                  entry.value.clock,
+                ),
+            },
       };
       final saved = await store.saveSyncV2State(scope, {
         'schema': 2,
@@ -426,12 +608,14 @@ extension _WebDavSyncV2 on WebDavSyncController {
                 field.key: field.value.toJson(),
             },
         },
+        if (nextRetired.isNotEmpty) 'retiredChunks': nextRetired,
       }, epoch: epoch);
       if (!saved || !_currentEpoch(epoch)) {
         return const WebDavSyncResult(skipped: true);
       }
       _baseline = nextBaseline;
       _hybridClock = cursor.clock;
+      _retiredChunks = nextRetired;
       _etag = etag;
       _etagProfile = scope;
       if (_localMutationSeq == startSequence) {
