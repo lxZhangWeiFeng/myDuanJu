@@ -1388,6 +1388,40 @@ const englishTexts = <String, String>{
   '无法读取已安装模块，尚未写出备份文件：{0}':
       'Can\'t read installed modules; no backup file was written: {0}',
   '备份已保存': 'Backup saved',
+  '备份已保存，包含 {0} 个站源': 'Backup saved with {0} sources',
+  '正在整理备份数据…': 'Preparing your backup…',
+  '正在备份 {0} 个站源…': 'Backing up {0} sources…',
+  '当前环境不支持备份站源文件': 'Source file backups are unavailable on this device',
+  '无法备份站源文件': 'Could not back up source files',
+  '{0}。可改为保存 JSON 备份，其中只有站源清单，手动导入的站源需另行保存。':
+      '{0}. You can save a JSON backup with only the source list. Keep a separate copy of manually installed sources.',
+  '仅导出配置': 'Save JSON only',
+  '备份压缩包损坏或站源文件不完整': 'The backup is damaged or source files are missing',
+  '备份中的站源文件合计超过 128 MiB': 'Source files exceed the 128 MiB limit',
+  '备份压缩包超过 64 MiB': 'The backup archive exceeds 64 MiB',
+  '正在读取并校验备份…': 'Reading and checking your backup…',
+  '包含 {0} 个用户和 {1} 个站源的清单与脚本。请仅恢复可信备份。':
+      'Includes {0} users and the manifests and scripts for {1} sources. Only restore a backup you trust.',
+  '将替换本机订阅源。': 'Repositories on this device will be replaced.',
+  '正在恢复用户、记录和设置…': 'Restoring users, history and settings…',
+  '保留本机已有站源。管理员登录后可确认安装缺少的站源。':
+      'Existing sources are kept. An admin can confirm installation of missing sources after signing in.',
+  '仅恢复站源': 'Restore sources only',
+  '从 ZIP 补装缺少的站源。旧版 JSON 使用本机订阅源。保留当前用户、记录和设置。':
+      'Install missing sources from a ZIP. Older JSON backups use your current repositories. Your users, history and settings are kept.',
+  '备份中没有需要安装的站源': 'There are no missing sources to install from this backup.',
+  '将补装 {0} 个站源，保留本机已有站源和当前开关设置。':
+      'Install {0} missing sources. Existing sources and your current source settings are kept.',
+  '已恢复 {0} 个用户的记录和设置。': 'Restored history and settings for {0} users. ',
+  '还有 {0} 个站源待确认安装。': '{0} sources are ready to install. ',
+  '请使用备份中的管理员账号登录。': 'Sign in with the admin account from the backup.',
+  '正在检查本机站源…': 'Checking installed sources…',
+  '正在从订阅源查找站源…': 'Looking up sources in your repositories…',
+  '本地备份': 'Local backup',
+  '站源已安装，已保留本机版本':
+      'This source is already installed. The local version was kept.',
+  '将直接安装备份中的脚本，请仅安装信任来源的模块。':
+      'Scripts will be installed directly from the backup. Only install modules you trust.',
   '备份文件过大或无法读取': 'The backup file is too large or can\'t be read',
   '恢复备份？': 'Restore backup?',
   '包含 {0} 个用户、{1} 个模块。': 'Contains {0} users and {1} modules. ',
@@ -1619,11 +1653,11 @@ const englishTexts = <String, String>{
   '播放调试日记': 'Playback debug logs',
   '查看并复制应用运行与播放器的详细事件日志': 'View and copy detailed app and player event logs',
   '导出备份': 'Export backup',
-  '包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件':
-      'Includes local users, follows, watch history, settings, source switches and installed modules, but not video files',
+  '备份用户、追剧、观看记录和设置。已安装的站源会随 ZIP 一起保存，不含视频。':
+      'Back up users, follows, history and settings. ZIP backups include installed sources and exclude videos.',
   '恢复备份': 'Restore backup',
-  '替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块':
-      'Replaces users, follows, watch history, settings and source switches on this device; downloaded videos are kept, and you can install the backup\'s modules afterwards',
+  '支持 ZIP 和旧版 JSON 备份。保留下载的视频和已有站源，可安装缺少的站源。':
+      'Restore a ZIP or older JSON backup. Keep downloads and existing sources and optionally install missing ones.',
   '开启兼容渲染模式？': 'Turn on compatible rendering?',
   '关闭兼容渲染模式？': 'Turn off compatible rendering?',
   '需要重启应用才能生效，正在进行的下载会中断。':

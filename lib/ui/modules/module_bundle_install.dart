@@ -42,7 +42,7 @@ Future<void> installLocalModuleBundle(
     rethrow;
   }
   if (file == null || !context.mounted || !authorized()) return;
-  final items = await _prepareBundle(repository, file);
+  final items = await withPickedZip(file, repository.prepareModuleBundle);
   try {
     if (!context.mounted || !authorized()) return;
     final selected = await showDialog<List<SourceModule>>(
@@ -128,12 +128,12 @@ Future<void> installLocalModuleBundle(
   }
 }
 
-Future<List<ModuleBundleItem>> _prepareBundle(
-  AppRepository repository,
+Future<T> withPickedZip<T>(
   PlatformFile file,
+  Future<T> Function(String) read,
 ) async {
   if (file.path case final location?) {
-    return repository.prepareModuleBundle(location);
+    return read(location);
   }
   const limit = 64 * 1024 * 1024;
   if ((file.lengthSync() ?? 0) > limit) {
@@ -154,7 +154,7 @@ Future<List<ModuleBundleItem>> _prepareBundle(
     } finally {
       await output.close();
     }
-    return await repository.prepareModuleBundle(location);
+    return await read(location);
   } finally {
     try {
       await folder.delete(recursive: true);

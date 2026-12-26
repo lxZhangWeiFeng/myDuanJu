@@ -17,6 +17,7 @@ Future<void> runModuleInstallQueue(
   required Future<bool> Function() ensurePython,
   required Future<bool> Function(ModuleIndexEntry, SourceModule) install,
   required void Function(ModuleIndexEntry, Object) onFailure,
+  Map<String, SourceModule>? prepared,
   bool serial = false,
 }) async {
   Future<bool>? python;
@@ -26,6 +27,13 @@ Future<void> runModuleInstallQueue(
         return (entry: entry, module: null, error: tr('未安装 Python 运行环境'));
       }
       if (!canContinue()) return (entry: entry, module: null, error: null);
+      if (prepared != null) {
+        final module = prepared[entry.id];
+        if (module == null || module.id != entry.id || module.token.isEmpty) {
+          throw AppFailure(tr('备份模块列表无效'));
+        }
+        return (entry: entry, module: module, error: null);
+      }
       final module = await repository.prepareModule(
         indexed: entry.id,
         repositoryId: entry.repositoryId,

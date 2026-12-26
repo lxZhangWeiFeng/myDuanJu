@@ -220,7 +220,7 @@ func (engine *nativeEngine) prepareModuleBundle(ctx context.Context, file string
 }
 
 func (engine *nativeEngine) discardModulePackages(tokens []string) error {
-	if len(tokens) > moduleBundleItems {
+	if len(tokens) > backupModuleLimit {
 		return errors.New("安装包数量过多")
 	}
 	folder := filepath.Join(engine.cacheDirectory, modulePackageFolder)

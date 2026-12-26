@@ -14,8 +14,8 @@ import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'local_store_persistence.dart';
 import 'models.dart';
-import 'module_repositories.dart';
 import 'playback_preferences.dart';
+import 'source_modules.dart';
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
 
@@ -946,12 +946,15 @@ class LocalStore extends ChangeNotifier {
   }
 
   List<String> _restoredModules = const [];
+  BackupPackages? _restoredPackages;
 
   List<String> get restoredModules => _restoredModules;
+  BackupPackages? get restoredPackages => _restoredPackages;
 
   List<String> takeRestoredModules({List<String> keep = const []}) {
     final modules = _restoredModules;
     _restoredModules = List.unmodifiable(keep);
+    _restoredPackages = null;
     return modules;
   }
 
@@ -2421,7 +2424,37 @@ class LocalStore extends ChangeNotifier {
     return data;
   }
 
-  Future<void> _installBackup(Map<String, dynamic> data) async {
+  List<String> _backupModuleIds(
+    Map<String, dynamic> data,
+    BackupPackages? packages,
+  ) {
+    final ids = (data['modules'] as List? ?? const []).cast<String>();
+    if (packages != null) {
+      final listed = ids.toSet();
+      for (final entry in packages.modules.entries) {
+        if (!listed.contains(entry.key) ||
+            entry.key != entry.value.id ||
+            entry.value.token.isEmpty) {
+          throw FormatException(tr('备份模块列表无效'));
+        }
+      }
+    }
+    return List.unmodifiable(packages?.modules.keys ?? ids);
+  }
+
+  List<String> prepareBackupModules(
+    String content, {
+    BackupPackages? packages,
+  }) {
+    _requireAdmin();
+    return _backupModuleIds(validateBackup(content), packages);
+  }
+
+  Future<void> _installBackup(
+    Map<String, dynamic> data,
+    BackupPackages? packages,
+  ) async {
+    final ids = _backupModuleIds(data, packages);
     final settings = {..._settings, 'largeTextMode': false};
     if (data['moduleRepositories'] case final List repositories) {
       settings.remove(_pendingRepositories);
@@ -2490,9 +2523,9 @@ class LocalStore extends ChangeNotifier {
     }
     await _removeLegacy();
     await _initialize();
-    _restoredModules = List.unmodifiable([
-      if (data['modules'] case final List modules) ...modules.cast<String>(),
-    ]);
+    await _restoredPackages?.discard();
+    _restoredPackages = ids.isEmpty ? null : packages;
+    _restoredModules = ids;
     _epoch++;
     _notify({
       _StoreChannel.appearance,
@@ -2506,10 +2539,11 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
-  Future<void> importBackup(String content) => _queue(() async {
-    _requireAdmin();
-    await _installBackup(validateBackup(content));
-  });
+  Future<void> importBackup(String content, {BackupPackages? packages}) =>
+      _queue(() async {
+        _requireAdmin();
+        await _installBackup(validateBackup(content), packages);
+      });
 
   Future<LocalProfile?> _originalAdmin() async {
     Object? records;
@@ -2540,23 +2574,26 @@ class LocalStore extends ChangeNotifier {
     return null;
   }
 
-  Future<void> recoverBackup(String content, {required String pin}) =>
-      _queue(() async {
-        if (_configurationError == null) throw StateError(tr('请从设置中恢复备份'));
-        final data = validateBackup(content);
-        final originalAdmin = await _originalAdmin();
-        final backupAdmin = _readProfiles(
-          data['profiles'],
-        ).firstWhere((profile) => profile.admin);
-        final verifier = originalAdmin?.protected == true
-            ? originalAdmin!
-            : backupAdmin;
-        if (!verifier.protected) {
-          throw StateError(tr('无法验证管理员身份，请使用包含管理员密码的备份恢复'));
-        }
-        await _checkPin(verifier, pin);
-        await _installBackup(data);
-      });
+  Future<void> recoverBackup(
+    String content, {
+    required String pin,
+    BackupPackages? packages,
+  }) => _queue(() async {
+    if (_configurationError == null) throw StateError(tr('请从设置中恢复备份'));
+    final data = validateBackup(content);
+    final originalAdmin = await _originalAdmin();
+    final backupAdmin = _readProfiles(
+      data['profiles'],
+    ).firstWhere((profile) => profile.admin);
+    final verifier = originalAdmin?.protected == true
+        ? originalAdmin!
+        : backupAdmin;
+    if (!verifier.protected) {
+      throw StateError(tr('无法验证管理员身份，请使用包含管理员密码的备份恢复'));
+    }
+    await _checkPin(verifier, pin);
+    await _installBackup(data, packages);
+  });
 
   Future<String> exportRecoveryData() async {
     if (_configurationError == null) throw StateError(tr('请从设置中导出备份'));

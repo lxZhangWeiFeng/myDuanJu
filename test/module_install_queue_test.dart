@@ -40,6 +40,30 @@ void main() {
     for (final id in ['first', 'second', 'third'])
       ModuleIndexEntry(id: id, name: id, version: '1.0.0'),
   ];
+  test('从备份安装站源时只使用已校验的本地包，缺失时不会联网替换', () async {
+    final repository = _QueueRepository();
+    final tokens = <String>[];
+    final failed = <String>[];
+    await runModuleInstallQueue(
+      repository,
+      entries,
+      prepared: const {
+        'first': SourceModule(id: 'first', name: '本地', token: 'zip-token'),
+        'second': SourceModule(id: 'other', name: '不匹配', token: 'wrong'),
+      },
+      canContinue: () => true,
+      ensurePython: () async => fail('不需要 Python 环境'),
+      install: (entry, module) async {
+        tokens.add(module.token);
+        return true;
+      },
+      onFailure: (entry, failure) => failed.add(entry.id),
+    );
+    expect(repository.pending, isEmpty);
+    expect(tokens, ['zip-token']);
+    expect(failed, ['second', 'third']);
+  });
+
   test(
     'two preparations, ordered serial installs and independent failures',
     () async {

@@ -38,7 +38,9 @@ class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
   Future<void> _open() async {
     if (!mounted) return;
     final repository = AppScope.of(context).repository;
-    final sources = SourceSite.values.where((site) => site.devices).toList();
+    final sources = SourceSite.values
+        .where((site) => site.devices && widget.store.sourceEnabled(site.id))
+        .toList();
     final pending = await Future.wait([
       for (final site in sources)
         repository.sourceDevices(site.id).catchError((_) => false),

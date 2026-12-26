@@ -467,6 +467,10 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
+  Future<Uint8List> exportBackupArchive(String content) async =>
+      throw AppFailure(tr('当前环境不支持备份站源文件'));
+  Future<BackupArchive> prepareBackupArchive(String file) async =>
+      throw AppFailure(tr('当前环境不支持备份站源文件'));
   Future<void> warmPythonImport() async {}
   Future<PythonRuntimeInfo> pythonRuntime({String command = 'status'}) async =>
       throw AppFailure(tr('当前环境不支持 Python 站源'));
@@ -519,7 +523,7 @@ abstract class AppRepository {
   Future<List<ModuleBundleItem>> prepareModuleBundle(String file) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> discardModulePackages(List<String> tokens) async {}
-  Future<String> installModule(String token) async =>
+  Future<String> installModule(String token, {String? restoreId}) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
@@ -1794,6 +1798,68 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<Uint8List> exportBackupArchive(String content) async {
+    _adminPermission();
+    final epoch = access?.profileEpoch;
+    final result = await _call({
+      'action': 'exportBackupArchive',
+      'body': content,
+    }, verifiedBackup: true);
+    final file = File(result['file'] as String);
+    try {
+      final bytes = await file.readAsBytes();
+      _adminPermission();
+      if (epoch != access?.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+      return bytes;
+    } finally {
+      await file.delete();
+    }
+  }
+
+  @override
+  Future<BackupArchive> prepareBackupArchive(String file) async {
+    if (access?.configurationError == null) _adminPermission();
+    final epoch = access?.profileEpoch;
+    final result = await _call({
+      'action': 'prepareBackupArchive',
+      'file': file,
+    }, verifiedBackup: true);
+    final items = (result['items'] as List? ?? const [])
+        .cast<Map<String, dynamic>>();
+    final tokens = [for (final item in items) item['token'] as String];
+    Future<void> discard() async {
+      if (tokens.isEmpty) return;
+      try {
+        await _call({
+          'action': 'discardModulePackages',
+          'tokens': tokens,
+        }, verifiedBackup: true);
+      } catch (_) {}
+    }
+
+    try {
+      if (epoch != access?.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+      return (
+        content: result['body'] as String,
+        packages: (
+          modules: Map<String, SourceModule>.unmodifiable({
+            for (final item in items)
+              item['id'] as String: SourceModule.fromJson(item),
+          }),
+          discard: discard,
+        ),
+      );
+    } catch (_) {
+      await discard();
+      rethrow;
+    }
+  }
+
+  @override
   Future<ModuleStore> moduleIndex({
     bool force = false,
     bool updatesOnly = false,
@@ -2016,9 +2082,13 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<String> installModule(String token) async {
+  Future<String> installModule(String token, {String? restoreId}) async {
     _adminPermission();
-    final result = await _call({'action': 'installModule', 'token': token});
+    final result = await _call({
+      'action': 'installModule',
+      'token': token,
+      'source': ?restoreId,
+    });
     _installSources(result['sources']);
     return result['source'] as String;
   }

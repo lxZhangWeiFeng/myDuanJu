@@ -530,6 +530,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "modules":
 		items, err := engine.modules()
 		return map[string]any{"items": items}, err
+	case "exportBackupArchive":
+		file, err := engine.exportBackupArchive(ctx, []byte(input.Body))
+		return map[string]string{"file": file}, err
+	case "prepareBackupArchive":
+		body, items, err := engine.prepareBackupArchive(ctx, input.File)
+		return map[string]any{"body": body, "items": items}, err
 	case "checkSourceHealth":
 		items, err := engine.checkSourceHealth(ctx, input.SourceIDs)
 		return map[string]any{"items": items}, err
@@ -570,7 +576,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "discardModulePackages":
 		return true, engine.discardModulePackages(input.Tokens)
 	case "installModule":
-		return engine.installModule(input.Token)
+		return engine.installModulePackage(input.Token, input.Source)
 	case "uninstallModule":
 		return engine.uninstallModule(input.Source)
 	case "sourceDevices":

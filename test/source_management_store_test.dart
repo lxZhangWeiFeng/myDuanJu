@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/local_snapshot.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/source_modules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -111,6 +112,7 @@ void main() {
         store.setSourcesEnabledBatch([hongguoSourceId, _cinema], false),
         throwsStateError,
       );
+      expect(() => store.prepareBackupModules('{}'), throwsStateError);
       expect(files.writes, 0);
     }
   });
@@ -152,6 +154,86 @@ void main() {
       expect(restored.sourceGroupOf(_cinema), isEmpty);
     },
   );
+
+  test('ZIP 恢复保留站源开关，只提示缺少的站源，再次恢复时释放旧包', () async {
+    final source = await openStore();
+    await source.setSourceEnabled(_cinema, false);
+    final raw = await source.exportBackup(modules: [_cinema, _audio]);
+    final restored = await openStore();
+    var discarded = 0;
+    final BackupPackages packages = (
+      modules: const {
+        _cinema: SourceModule(id: _cinema, name: '影院', token: 'local'),
+      },
+      discard: () async {
+        discarded++;
+      },
+    );
+    await restored.importBackup(raw, packages: packages);
+    expect(restored.sourceEnabled(_cinema), isFalse);
+    expect(restored.restoredModules, [_cinema]);
+    expect(restored.restoredPackages?.modules[_cinema]?.token, 'local');
+    expect(discarded, 0);
+    await restored.importBackup(raw);
+    expect(discarded, 1);
+    expect(restored.restoredPackages, isNull);
+    expect(restored.takeRestoredModules(), [_cinema, _audio]);
+  });
+
+  test('重启后仅补装站源保留当前用户、记录和设置，不复用过期的暂存包', () async {
+    final store = await openStore();
+    final raw = await store.exportBackup(modules: [_cinema, _audio]);
+    BackupPackages packages(String token) => (
+      modules: {_cinema: SourceModule(id: _cinema, name: '影院', token: token)},
+      discard: () async {},
+    );
+    await store.importBackup(raw, packages: packages('first'));
+    final restarted = await restartStore(store);
+    expect(restarted.restoredModules, isEmpty);
+    await restarted.setThemeMode('dark');
+    await restarted.rememberSearch('重启后的记录');
+    await restarted.setSourceEnabled(_cinema, false);
+    final before = await restarted.files.dump();
+    final epoch = restarted.profileEpoch;
+    expect(restarted.prepareBackupModules(raw, packages: packages('new')), [
+      _cinema,
+    ]);
+    expect(restarted.prepareBackupModules(raw), [_cinema, _audio]);
+    expect(
+      restarted.prepareBackupModules(
+        raw,
+        packages: (modules: const {}, discard: () async {}),
+      ),
+      isEmpty,
+    );
+    expect(restarted.restoredModules, isEmpty);
+    expect(restarted.restoredPackages, isNull);
+    expect(restarted.profileEpoch, epoch);
+    expect(restarted.sourceEnabled(_cinema), isFalse);
+    expect(await restarted.files.dump(), before);
+  });
+
+  test('拒绝包含清单之外的站源的备份，不替换现有配置', () async {
+    final store = await openStore();
+    final raw = await store.exportBackup(modules: [_audio]);
+    final before = await store.files.dump();
+    final BackupPackages packages = (
+      modules: const {
+        _cinema: SourceModule(id: _cinema, name: '影院', token: 'local'),
+      },
+      discard: () async {},
+    );
+    expect(
+      () => store.prepareBackupModules(raw, packages: packages),
+      throwsFormatException,
+    );
+    await expectLater(
+      store.importBackup(raw, packages: packages),
+      throwsFormatException,
+    );
+    expect(await store.files.dump(), before);
+    expect(store.restoredModules, isEmpty);
+  });
 
   test('超过 100 个站源时可完整导出并恢复备份', () async {
     final ids = List.generate(125, (index) => 'module-$index');

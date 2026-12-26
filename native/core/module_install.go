@@ -203,6 +203,10 @@ func (engine *nativeEngine) stageModulePackage(folder string, raw []byte, manife
 }
 
 func (engine *nativeEngine) installModule(token string) (map[string]any, error) {
+	return engine.installModulePackage(token, "")
+}
+
+func (engine *nativeEngine) installModulePackage(token, restoreID string) (map[string]any, error) {
 	if !modulePackageToken.MatchString(token) {
 		return nil, errors.New("安装包已失效，请重新选择")
 	}
@@ -229,6 +233,17 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 		return nil, err
 	}
 	id := module.manifest.ID
+	if restoreID != "" {
+		if restoreID != id {
+			return nil, errBackupArchive
+		}
+		if _, err := os.Lstat(filepath.Join(d.moduleRoot(), id)); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return nil, err
+			}
+			return nil, errors.New("站源已安装，已保留本机版本")
+		}
+	}
 	if err := d.writeModuleEntryLocked(id, module.manifest.entryName(), manifest, code); err != nil {
 		return nil, err
 	}

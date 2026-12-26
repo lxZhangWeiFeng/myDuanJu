@@ -230,7 +230,7 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     final cellHeight = named
         ? math.max(48.0, scaler.scale(13.5) * 2.64 + 12)
         : math.max(
-            46.0,
+            48.0,
             scaler.scale(14) * 1.32 + math.max(15, scaler.scale(10) * 1.2) + 10,
           );
     return LayoutBuilder(
@@ -440,42 +440,31 @@ class _EpisodeTile extends StatelessWidget {
                 ),
               )
             : Padding(
-                padding: const EdgeInsets.fromLTRB(4, 3, 4, 5),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (icon != null)
-                      PositionedDirectional(
-                        top: 0,
-                        start: 0,
-                        child: Icon(icon, size: 14, color: ink),
-                      ),
-                    if (episode.vip)
-                      PositionedDirectional(
-                        top: 0,
-                        end: 0,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 26),
-                          child: FittedBox(fit: BoxFit.scaleDown, child: vip),
-                        ),
-                      ),
-                    Align(
-                      alignment: icon == null && !episode.vip
-                          ? Alignment.center
-                          : Alignment.bottomCenter,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '${episode.number}',
-                          style: tabular(design.cardTitle).copyWith(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: ink,
+                padding: const EdgeInsets.all(3),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 2,
+                    children: [
+                      if (episode.vip) vip,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 2,
+                        children: [
+                          if (icon != null) Icon(icon, size: 14, color: ink),
+                          Text(
+                            '${episode.number}',
+                            style: tabular(design.cardTitle).copyWith(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: ink,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
       ),
@@ -507,7 +496,7 @@ class AndroidEpisodePlaceholder extends StatelessWidget {
                       for (var cell = 0; cell < 5; cell++)
                         Expanded(
                           child: Container(
-                            height: 46,
+                            height: 48,
                             decoration: BoxDecoration(
                               color: design.shimmerBase,
                               borderRadius: BorderRadius.circular(

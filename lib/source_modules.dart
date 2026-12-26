@@ -110,6 +110,13 @@ class SourceModule {
   final PythonCompatibility? pythonCompatibility;
 }
 
+typedef BackupPackages = ({
+  Map<String, SourceModule> modules,
+  Future<void> Function() discard,
+});
+
+typedef BackupArchive = ({String content, BackupPackages? packages});
+
 class ModuleBundleItem {
   const ModuleBundleItem(this.path, this.module, this.error);
 

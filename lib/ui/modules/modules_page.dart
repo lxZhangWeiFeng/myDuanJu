@@ -463,9 +463,18 @@ class _ModulesPageState extends State<ModulesPage>
     };
     if (ids.isEmpty) return;
     final repository = _repository;
+    final epoch = _store.profileEpoch;
     await saveSetting(context, () async {
       await _store.setSourcesEnabledBatch(ids, enabled);
-      if (!enabled && repository.supportsDownloads) {
+      if (enabled) {
+        for (final id in ids) {
+          if (!mounted || !_canManageModules(_store, epoch)) return;
+          final warning = await initializeEnabledModule(repository, _store, id);
+          if (warning != null && mounted && _canManageModules(_store, epoch)) {
+            _show(warning);
+          }
+        }
+      } else if (repository.supportsDownloads) {
         await Future.wait([
           for (final id in ids)
             repository.controlDownloads('pauseSource', id: id),

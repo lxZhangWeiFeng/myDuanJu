@@ -11,6 +11,7 @@ import '../../source_modules.dart';
 import '../android/components/cine_cards.dart';
 import '../android/components/cine_collection.dart';
 import '../app_scope.dart';
+import '../settings/backup_progress.dart';
 import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 
@@ -19,32 +20,53 @@ Future<String?> applyModuleInstall(
   LocalStore store,
   SourceModule module, {
   bool enable = true,
+  bool restoring = false,
 }) async {
-  final id = await repository.installModule(module.token);
-  if (enable && !module.installed) {
+  final id = await repository.installModule(
+    module.token,
+    restoreId: restoring ? module.id : null,
+  );
+  if (!restoring && enable && !module.installed) {
     await store.setSourceEnabled(id, true);
   }
+  return initializeEnabledModule(repository, store, id);
+}
+
+Future<String?> initializeEnabledModule(
+  AppRepository repository,
+  LocalStore store,
+  String id,
+) async {
+  final epoch = store.profileEpoch;
+  bool enabled() =>
+      store.profileEpoch == epoch &&
+      !store.locked &&
+      store.profile.admin &&
+      store.sourceEnabled(id);
+  if (!enabled()) return null;
   final site = SourceSite.byId(id);
-  if (site.devices && !await repository.sourceDevices(id)) {
+  if (site.devices) {
     try {
-      if (!await repository.sourceDevices(id, register: true)) {
+      if (!await repository.sourceDevices(id) &&
+          enabled() &&
+          !await repository.sourceDevices(id, register: true)) {
         throw AppFailure(tr('设备注册未完成'));
       }
     } catch (failure) {
-      return tr('{0} 已安装，但{1}；下次打开应用时会再次注册', [module.name, failure]);
+      return tr('{0} 已安装，但{1}；下次打开应用时会再次注册', [site.name, failure]);
     }
   }
-  if (site.account) {
+  if (site.account && enabled()) {
     try {
       final account = await repository.sourceAccount(id);
-      if (account.guest && !account.loggedIn) {
+      if (account.guest && !account.loggedIn && enabled()) {
         final result = await repository.ensureGuestSourceAccount(id);
         if (!result.loggedIn) {
           throw AppFailure(tr('游客账号注册未完成'));
         }
       }
     } catch (failure) {
-      return tr('{0} 已安装，但{1}；稍后可在模块页手动登录', [module.name, failure]);
+      return tr('{0} 已安装，但{1}；稍后可在模块页手动登录', [site.name, failure]);
     }
   }
   return null;
@@ -151,7 +173,9 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
   LocalStore store,
   List<ModuleIndexEntry> entries, {
   bool enable = true,
+  bool restoring = false,
   String? verb,
+  Map<String, SourceModule>? prepared,
   bool Function()? canContinue,
 }) async {
   final failures = <String>[];
@@ -169,6 +193,7 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
     repository,
     entries,
     canContinue: allowed,
+    prepared: prepared,
     serial: AppScope.maybeOf(context)?.lowPower == true,
     ensurePython: () =>
         configurePythonModuleRuntime(context, repository, canContinue: allowed),
@@ -184,6 +209,7 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
         store,
         module,
         enable: enable,
+        restoring: restoring,
       );
       succeeded++;
       if (warning != null) notices.add(warning);
@@ -208,23 +234,38 @@ Future<void> offerRestoredModules(
   BuildContext context,
   LocalStore store, {
   bool force = false,
+  ({List<String> ids, BackupPackages? packages})? selected,
 }) async {
   if (!store.profile.admin || store.locked) return;
   final messenger = ScaffoldMessenger.of(context);
-  if (store.hasPendingModuleRepositories) {
+  final packages = selected == null
+      ? store.restoredPackages
+      : selected.packages;
+  if (selected == null && store.hasPendingModuleRepositories) {
     messenger.showSnackBar(
       SnackBar(content: Text(tr('用户数据已恢复，订阅源尚未保存，下次启动时将自动重试。'))),
     );
+    if (packages == null) return;
+  }
+  final wanted = selected?.ids ?? store.restoredModules;
+  void noMissingModules() {
+    if (selected != null) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('备份中没有需要安装的站源'))));
+    }
+  }
+
+  if (wanted.isEmpty) {
+    noMissingModules();
     return;
   }
-  final wanted = store.restoredModules;
-  if (wanted.isEmpty) return;
   final epoch = store.profileEpoch;
   final repository = AppScope.of(context).repository;
   bool allowed() =>
       store.profileEpoch == epoch && store.profile.admin && !store.locked;
+  bool current() =>
+      allowed() && (selected != null || store.restoredModules == wanted);
 
-  void retry(String message) {
+  void retry(String message, List<String> remaining) {
     messenger.showSnackBar(
       SnackBar(
         content: Text(message),
@@ -232,7 +273,14 @@ Future<void> offerRestoredModules(
           label: tr('重试'),
           onPressed: () {
             if (context.mounted && allowed()) {
-              offerRestoredModules(context, store, force: true);
+              offerRestoredModules(
+                context,
+                store,
+                force: true,
+                selected: selected == null
+                    ? null
+                    : (ids: remaining, packages: null),
+              );
             }
           },
         ),
@@ -241,47 +289,68 @@ Future<void> offerRestoredModules(
   }
 
   final List<ModuleIndexEntry> entries;
-  final List<String> unknown;
-  final bool syncFailed;
-  try {
-    final installed = {
-      for (final module in await repository.modules()) module.id,
-    };
-    if (!context.mounted || !allowed()) return;
-    final missing = [
-      for (final id in wanted)
-        if (!installed.contains(id)) id,
+  var unknown = const <String>[];
+  var syncFailed = false;
+  if (packages != null) {
+    entries = [
+      for (final module in packages.modules.values)
+        ModuleIndexEntry(
+          id: module.id,
+          name: module.name,
+          version: module.version,
+          adult: module.adult,
+          runtime: module.runtime,
+          repositoryName: tr('本地备份'),
+        ),
     ];
-    if (missing.isEmpty) {
-      store.takeRestoredModules();
+  } else {
+    try {
+      final installed = await runBackupTask(
+        context,
+        tr('正在检查本机站源…'),
+        () async => {
+          for (final module in await repository.modules()) module.id,
+        },
+      );
+      if (!context.mounted || !current()) return;
+      final missing = [
+        for (final id in wanted)
+          if (!installed.contains(id)) id,
+      ];
+      if (missing.isEmpty) {
+        if (selected == null) store.takeRestoredModules();
+        noMissingModules();
+        return;
+      }
+      final index = await runBackupTask(
+        context,
+        tr('正在从订阅源查找站源…'),
+        () => repository.moduleIndex(force: force),
+      );
+      syncFailed = index.repositories.any(
+        (repo) => repo.active && repo.lastError.isNotEmpty,
+      );
+      final latest = latestModuleEntries(index.entries);
+      entries = [for (final id in missing) ?latest[id]];
+      unknown = [
+        for (final id in missing)
+          if (!latest.containsKey(id)) id,
+      ];
+    } catch (failure) {
+      if (context.mounted && current()) {
+        retry(tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure]), wanted);
+      }
       return;
     }
-    final index = await repository.moduleIndex(force: force);
-    syncFailed = index.repositories.any(
-      (repo) => repo.active && repo.lastError.isNotEmpty,
-    );
-    final latest = latestModuleEntries(index.entries);
-    entries = [for (final id in missing) ?latest[id]];
-    unknown = [
-      for (final id in missing)
-        if (!latest.containsKey(id)) id,
-    ];
-  } catch (failure) {
-    if (context.mounted && allowed()) {
-      retry(tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure]));
-    }
-    return;
   }
-  if (!context.mounted || !allowed() || store.restoredModules != wanted) {
-    return;
-  }
+  if (!context.mounted || !current()) return;
   final needsRetry = syncFailed && unknown.isNotEmpty;
   final syncMessage = tr('部分订阅源同步失败，暂时无法确认 {0} 个模块是否可用。', [unknown.length]);
   if (entries.isEmpty) {
     if (needsRetry) {
-      retry(tr('订阅源同步失败，已保留 {0} 个待安装模块，请重试。', [unknown.length]));
+      retry(tr('订阅源同步失败，已保留 {0} 个待安装模块，请重试。', [unknown.length]), unknown);
     } else {
-      store.takeRestoredModules();
+      if (selected == null) store.takeRestoredModules();
       messenger.showSnackBar(
         SnackBar(
           content: Text(tr('备份里的 {0} 个模块不在仓库里，需要手动安装。', [unknown.length])),
@@ -296,7 +365,10 @@ Future<void> offerRestoredModules(
       entries: entries,
       title: tr('安装备份里的模块？'),
       message: [
-        tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
+        selected != null
+            ? tr('将补装 {0} 个站源，保留本机已有站源和当前开关设置。', [entries.length])
+            : tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
+        if (packages != null) tr('将直接安装备份中的脚本，请仅安装信任来源的模块。'),
         if (needsRetry)
           syncMessage
         else if (unknown.isNotEmpty)
@@ -304,28 +376,32 @@ Future<void> offerRestoredModules(
       ].join(''),
     ),
   );
-  if (!context.mounted || !allowed() || store.restoredModules != wanted) {
-    return;
+  if (!context.mounted || !current()) return;
+  if (selected == null) {
+    store.takeRestoredModules(keep: needsRetry ? unknown : const []);
   }
-  store.takeRestoredModules(keep: needsRetry ? unknown : const []);
+  final consumed = selected == null ? packages : null;
   if (accepted != true) {
-    if (needsRetry) retry(syncMessage);
+    await consumed?.discard();
+    if (needsRetry) retry(syncMessage, unknown);
     return;
   }
-  messenger.showSnackBar(
-    SnackBar(content: Text(tr('正在安装 {0} 个模块', [entries.length]))),
-  );
-  final result = await installIndexedModules(
+  final result = await runBackupTask(
     context,
-    repository,
-    store,
-    entries,
-    enable: false,
-    canContinue: allowed,
-  );
+    tr('正在安装 {0} 个模块', [entries.length]),
+    () => installIndexedModules(
+      context,
+      repository,
+      store,
+      entries,
+      prepared: packages?.modules,
+      restoring: true,
+      canContinue: allowed,
+    ),
+  ).whenComplete(() async => consumed?.discard());
   if (context.mounted && allowed()) {
     if (needsRetry) {
-      retry('${result.message}\n$syncMessage');
+      retry('${result.message}\n$syncMessage', unknown);
     } else {
       messenger.showSnackBar(SnackBar(content: Text(result.message)));
     }

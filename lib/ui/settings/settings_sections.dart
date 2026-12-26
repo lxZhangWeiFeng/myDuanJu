@@ -955,12 +955,13 @@ class _BackupCardState extends State<_BackupCard> {
   var _busy = false;
 
   Future<void> _run(Future<String?> Function() task) async {
+    if (_busy) return;
     setState(() => _busy = true);
     String? message;
     try {
       message = await task();
     } catch (failure) {
-      message = '$failure';
+      message = failure is StateError ? failure.message : '$failure';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -979,7 +980,7 @@ class _BackupCardState extends State<_BackupCard> {
         SettingsTile(
           title: tr('导出备份'),
           subtitle: admin
-              ? tr('包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件')
+              ? tr('备份用户、追剧、观看记录和设置。已安装的站源会随 ZIP 一起保存，不含视频。')
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => exportBackupFile(context, widget.store)),
@@ -987,10 +988,19 @@ class _BackupCardState extends State<_BackupCard> {
         SettingsTile(
           title: tr('恢复备份'),
           subtitle: admin
-              ? tr('替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块')
+              ? tr('支持 ZIP 和旧版 JSON 备份。保留下载的视频和已有站源，可安装缺少的站源。')
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
+        ),
+        SettingsTile(
+          title: tr('仅恢复站源'),
+          subtitle: admin
+              ? tr('从 ZIP 补装缺少的站源。旧版 JSON 使用本机订阅源。保留当前用户、记录和设置。')
+              : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () =>
+              _run(() => restoreBackupModulesFile(context, widget.store)),
         ),
       ],
     );

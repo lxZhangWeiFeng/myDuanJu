@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/models.dart';
 import 'package:duanju_app/module_updates.dart';
+import 'package:duanju_app/source_account.dart';
 import 'package:duanju_app/source_modules.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/modules/module_install.dart';
@@ -41,10 +43,13 @@ class FailingBackupFiles extends LocalFiles {
 class _InstallRepository extends FakeRepository {
   final prepared = <(String, String, String)>[];
   final installed = <String>[];
+  final restoreIds = <String?>[];
+  final initialized = <String>[];
   final discarded = <String>[];
   final refreshes = <bool>[];
   ModuleStore index = const ModuleStore([], repositories: [custom]);
   Completer<void>? preparing;
+  Completer<bool>? checkingDevice;
   bool failDiscard = false;
 
   @override
@@ -78,9 +83,29 @@ class _InstallRepository extends FakeRepository {
   }
 
   @override
-  Future<String> installModule(String token) async {
+  Future<String> installModule(String token, {String? restoreId}) async {
     installed.add(token);
-    return token;
+    restoreIds.add(restoreId);
+    return restoreId ?? token;
+  }
+
+  @override
+  Future<bool> sourceDevices(String source, {bool register = false}) async {
+    initialized.add(register ? 'register' : 'devices');
+    if (!register && checkingDevice != null) return checkingDevice!.future;
+    return register;
+  }
+
+  @override
+  Future<SourceAccount> sourceAccount(String source) async {
+    initialized.add('account');
+    return const SourceAccount(guest: true);
+  }
+
+  @override
+  Future<SourceAccount> ensureGuestSourceAccount(String source) async {
+    initialized.add('guest');
+    return const SourceAccount(loggedIn: true);
   }
 
   @override
@@ -114,53 +139,46 @@ Future<BuildContext> _installContext(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets(
-    '已停用的订阅源不再参与筛选，退出模块页仍回收单装暂存包',
-    (tester) async {
-      final store = await openStore();
-      const old = ModuleRepository(
-        id: 'old',
-        name: '原订阅源',
-        url: 'https://example.com/old.json',
-      );
-      final repository = _InstallRepository()
-        ..index = ModuleStore(
-          [],
-          repositories: [old, custom.withEnabled(false)],
-        );
-      await tester.pumpWidget(
-        AppScope(
-          repository: repository,
-          child: MaterialApp(home: ModulesPage(store: store)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('在线仓库'));
-      await tester.pumpAndSettle();
-      expect(find.text(custom.name), findsNothing);
-      await tester.tap(find.text(old.name));
-      await tester.pumpAndSettle();
-      repository.index = ModuleStore(
-        [_entry('one')],
-        repositories: [old.withEnabled(false), custom.withEnabled(true)],
-      );
-      await tester.tap(find.byTooltip('刷新'));
-      await tester.pumpAndSettle();
-      expect(find.text(old.name), findsNothing);
-      expect(find.text(custom.name), findsOneWidget);
+  testWidgets('已停用的订阅源不再参与筛选，退出模块页仍回收单装暂存包', (tester) async {
+    final store = await openStore();
+    const old = ModuleRepository(
+      id: 'old',
+      name: '原订阅源',
+      url: 'https://example.com/old.json',
+    );
+    final repository = _InstallRepository()
+      ..index = ModuleStore([], repositories: [old, custom.withEnabled(false)]);
+    await tester.pumpWidget(
+      AppScope(
+        repository: repository,
+        child: MaterialApp(home: ModulesPage(store: store)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在线仓库'));
+    await tester.pumpAndSettle();
+    expect(find.text(custom.name), findsNothing);
+    await tester.tap(find.text(old.name));
+    await tester.pumpAndSettle();
+    repository.index = ModuleStore(
+      [_entry('one')],
+      repositories: [old.withEnabled(false), custom.withEnabled(true)],
+    );
+    await tester.tap(find.byTooltip('刷新'));
+    await tester.pumpAndSettle();
+    expect(find.text(old.name), findsNothing);
+    expect(find.text(custom.name), findsOneWidget);
 
-      final preparing = repository.preparing = Completer<void>();
-      await tester.tap(find.text('安装'));
-      await tester.pump();
-      expect(repository.prepared, [('one', custom.url, '2.0.0')]);
-      await tester.pumpWidget(const SizedBox.shrink());
-      preparing.complete();
-      await tester.pump();
-      expect(repository.discarded, ['one']);
-      expect(repository.installed, isEmpty);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+    final preparing = repository.preparing = Completer<void>();
+    await tester.tap(find.text('安装'));
+    await tester.pump();
+    expect(repository.prepared, [('one', custom.url, '2.0.0')]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    preparing.complete();
+    await tester.pump();
+    expect(repository.discarded, ['one']);
+    expect(repository.installed, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('订阅源编辑器使用支持负数的优先级键盘', (tester) async {
     final repository = _InstallRepository();
@@ -197,6 +215,7 @@ void main() {
       ('other', custom.url, '2.0.0'),
     ]);
     expect(repository.installed, ['other']);
+    expect(repository.restoreIds, [null]);
     expect(repository.discarded, ['restricted']);
   });
 
@@ -211,6 +230,69 @@ void main() {
     expect(repository.installed, isEmpty);
     expect(repository.discarded, ['first']);
     expect(repository.prepared, hasLength(1));
+  });
+
+  test('恢复停用站源跳过初始化，重新启用后才注册，检查中再次停用时中止', () async {
+    final previous = SourceSite.allValues;
+    addTearDown(() => SourceSite.install(previous));
+    SourceSite.install(const [
+      SourceSite('one', '站源', '', devices: true, account: true),
+    ]);
+    final store = await openStore();
+    final repository = _InstallRepository();
+    const module = SourceModule(id: 'one', name: '站源', token: 'local');
+    await store.setSourceEnabled('one', false);
+    await applyModuleInstall(repository, store, module, restoring: true);
+    expect(repository.installed, ['local']);
+    expect(store.sourceEnabled('one'), isFalse);
+    expect(repository.initialized, isEmpty);
+    await store.setSourceEnabled('one', true);
+    final check = repository.checkingDevice = Completer<bool>();
+    final initializing = initializeEnabledModule(repository, store, 'one');
+    await store.setSourceEnabled('one', false);
+    check.complete(false);
+    await initializing;
+    expect(repository.initialized, ['devices']);
+    repository.initialized.clear();
+    await store.setSourceEnabled('one', true);
+    await initializeEnabledModule(repository, store, 'one');
+    expect(repository.installed, ['local']);
+    expect(repository.initialized, ['devices', 'register', 'account', 'guest']);
+  });
+
+  testWidgets('ZIP 补装与旧 JSON 恢复都按站源 ID 防止覆盖，补装保留原待装列表', (tester) async {
+    final store = await openStore();
+    await store.importBackup(await store.exportBackup(modules: ['one']));
+    final repository = _InstallRepository()
+      ..index = ModuleStore([_entry('one')]);
+    final context = await _installContext(tester, repository);
+    final BackupPackages packages = (
+      modules: const {'two': SourceModule(id: 'two', name: '本地', token: 'zip')},
+      discard: () async {},
+    );
+    final selected = offerRestoredModules(
+      context,
+      store,
+      selected: (ids: ['two'], packages: packages),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部安装'));
+    await tester.pumpAndSettle();
+    await selected;
+    expect(store.restoredModules, ['one']);
+    expect(repository.prepared, isEmpty);
+    expect(repository.refreshes, isEmpty);
+    expect(repository.installed, ['zip']);
+    expect(repository.restoreIds, ['two']);
+
+    final restore = offerRestoredModules(context, store);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部安装'));
+    await tester.pumpAndSettle();
+    await restore;
+    expect(store.restoredModules, isEmpty);
+    expect(repository.installed, ['zip', 'one']);
+    expect(repository.restoreIds, ['two', 'one']);
   });
 
   testWidgets('恢复遇到同步失败时保留列表，重试后区分部分失败与模块不存在', (tester) async {
@@ -520,7 +602,56 @@ void main() {
       {'id': 'official', 'priority': '过时字段'},
     ]);
     expect(restored.map((repo) => repo.toJson()), customRows);
-    expect(readModuleRepositoryBackup([{'id': 'official'}]), isEmpty);
+    expect(
+      readModuleRepositoryBackup([
+        {'id': 'official'},
+      ]),
+      isEmpty,
+    );
+  });
+
+  test('备份预览仅向管理员开放，切换用户时仍能清理暂存包', () async {
+    final store = await openStore();
+    await store.saveProfile(name: '访客', sources: [], download: false);
+    final visitor = store.profiles.firstWhere((profile) => !profile.admin);
+    final calls = <Map<String, dynamic>>[];
+    final core = NativeRepository(
+      request: (body) async {
+        final input = jsonDecode(body) as Map<String, dynamic>;
+        calls.add(input);
+        return {
+          'ok': true,
+          'data': {
+            'body': 'backup',
+            'items': [
+              {'id': 'local', 'name': '本地站源', 'token': 'prepared'},
+            ],
+          },
+        };
+      },
+    )..access = store;
+    final backup = await core.prepareBackupArchive('backup.zip');
+    expect(backup.content, 'backup');
+    expect(backup.packages!.modules['local']!.token, 'prepared');
+    await store.switchProfile(visitor.id);
+    await expectLater(
+      core.prepareBackupArchive('other.zip'),
+      throwsA(isA<AppFailure>()),
+    );
+    await expectLater(
+      core.exportBackupArchive('backup'),
+      throwsA(isA<AppFailure>()),
+    );
+    await expectLater(
+      core.installModule('prepared', restoreId: 'local'),
+      throwsA(isA<AppFailure>()),
+    );
+    await backup.packages!.discard();
+    expect(calls.map((input) => input['action']), [
+      'prepareBackupArchive',
+      'discardModulePackages',
+    ]);
+    expect(calls.last['tokens'], ['prepared']);
   });
 
   test(
