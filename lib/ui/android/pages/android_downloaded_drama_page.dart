@@ -64,6 +64,13 @@ extension _AndroidOfflinePresentation on _DownloadedDramaPageState {
                       ? () => _merge(item, selection)
                       : null,
                 ),
+                CineFilterPill(
+                  icon: Icons.view_comfy_rounded,
+                  label: tr('生成预览图'),
+                  onPressed: canAct
+                      ? () => _generatePreviews(item, selection)
+                      : null,
+                ),
                 if (danmaku)
                   CineFilterPill(
                     icon: Icons.subtitles_outlined,

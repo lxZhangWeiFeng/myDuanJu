@@ -50,6 +50,12 @@ func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoic
 		}
 		seen[identity] = true
 		option.Variants = nil
+		if len(option.Preview) == 0 {
+			option.Preview = media.Preview
+		}
+		if _, valid := parseSeekPreview(option.Preview); !valid {
+			option.Preview = nil
+		}
 		choice.media = append(choice.media, option)
 		if option.Quality > 0 {
 			qualities[option.Quality] = true
@@ -101,8 +107,9 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		return nativePlan{}, errors.New("无法初始化播放会话")
 	}
 	plan := nativePlan{
-		DanmakuID: choice.danmakuVideo,
-		URL:       media.URL, Headers: map[string]string{"User-Agent": UserAgent, "Referer": media.Referer},
+		DanmakuID:  choice.danmakuVideo,
+		HasPreview: len(media.Preview) > 0,
+		URL:        media.URL, Headers: map[string]string{"User-Agent": UserAgent, "Referer": media.Referer},
 		Key: hex.EncodeToString(media.CENCKey), Quality: media.Quality, Qualities: choice.qualities,
 		RouteIndex: choice.index, RouteCount: len(choice.media), Session: hex.EncodeToString(tokenBytes),
 	}

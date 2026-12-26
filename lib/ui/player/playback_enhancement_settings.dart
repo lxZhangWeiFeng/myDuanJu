@@ -78,17 +78,47 @@ class SkipPlaybackSettings extends StatelessWidget {
     listenable: session,
     builder: (context, _) {
       final rule = session.skipRule;
+      final series = session.seriesSkipRule;
+      final overridden = session.hasEpisodeSkipRule;
+      final origin = overridden
+          ? tr('本集设置')
+          : series != null
+          ? tr('整剧设置')
+          : !rule.isEmpty
+          ? tr('站源标记')
+          : '';
       final duration = session.player.state.duration;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SwitchListTile(
             title: Text(tr('自动跳过片头片尾')),
-            subtitle: Text(session.episode.label),
+            subtitle: Text(
+              [
+                session.episode.label,
+                if (origin.isNotEmpty) origin,
+              ].join(' · '),
+            ),
             value: session.autoSkip,
             onChanged: (enabled) =>
                 _change(() => session.setAutoSkip(enabled), onFailure),
           ),
+          if (session.autoSkip && !session.incognito && !session.audio)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Text(
+                tr('同一部剧中，若两集手动跳过的时长相近，将建议整剧应用。'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          if (!session.skipSuggestion.isEmpty)
+            ListTile(
+              title: Text(tr('建议跳过{0}', [session.skipSuggestionLabel])),
+              trailing: FilledButton.tonal(
+                onPressed: session.acceptSkipSuggestion,
+                child: Text(tr('应用到整剧')),
+              ),
+            ),
           _StepSetting(
             label: tr('片头终点 · {0} 秒', [rule.introSeconds]),
             onMinus: rule.introSeconds == 0
@@ -153,15 +183,46 @@ class SkipPlaybackSettings extends StatelessWidget {
                         ),
                   child: Text(tr('设为片尾起点')),
                 ),
-                TextButton(
-                  onPressed: rule.isEmpty
-                      ? null
-                      : () => _change(
-                          () => session.setSkipRule(clear: true),
-                          onFailure,
-                        ),
-                  child: Text(tr('清除片头片尾')),
-                ),
+                if (!rule.isEmpty &&
+                    session.detail.episodes.length > 1 &&
+                    (series?.introSeconds != rule.introSeconds ||
+                        series?.outroSeconds != rule.outroSeconds))
+                  TextButton(
+                    onPressed: () => _change(
+                      () => session.setSkipRule(
+                        series: true,
+                        introSeconds: rule.introSeconds,
+                        outroSeconds: rule.outroSeconds,
+                      ),
+                      onFailure,
+                    ),
+                    child: Text(tr('应用到整剧')),
+                  ),
+                if (overridden)
+                  TextButton(
+                    onPressed: () => _change(
+                      () => session.setSkipRule(clear: true),
+                      onFailure,
+                    ),
+                    child: Text(tr('清除本集设置')),
+                  )
+                else if (!rule.isEmpty)
+                  TextButton(
+                    onPressed: () => _change(
+                      () =>
+                          session.setSkipRule(introSeconds: 0, outroSeconds: 0),
+                      onFailure,
+                    ),
+                    child: Text(tr('本集不跳过')),
+                  ),
+                if (series != null)
+                  TextButton(
+                    onPressed: () => _change(
+                      () => session.setSkipRule(series: true, clear: true),
+                      onFailure,
+                    ),
+                    child: Text(tr('清除整剧设置')),
+                  ),
               ],
             ),
           ),

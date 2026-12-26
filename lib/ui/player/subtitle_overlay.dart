@@ -129,6 +129,12 @@ class PlaybackNoticeCapsule extends StatelessWidget {
               onPressed: session.undoSkipIntro,
               child: Text(tr('撤销')),
             ),
+          if (notice.suggestion)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: session.acceptSkipSuggestion,
+              child: Text(tr('应用到整剧')),
+            ),
         ],
       );
       return SafeArea(

@@ -11,6 +11,7 @@ import '../../playback_session.dart';
 import '../android/player/android_player_chrome.dart';
 import '../theme/android_design.dart';
 import 'fade_presence.dart';
+import 'seek_preview.dart';
 import 'player_surface.dart';
 
 const _seekSpan = 120000;
@@ -48,6 +49,7 @@ class _SwipeControlsState extends State<SwipeControls> {
   Offset? _seekDown;
   Offset? _verticalDown;
   int? _seekFrom;
+  int? _seekGeneration;
   double _seekOffset = 0;
   double _seekStartY = 0;
   bool _seekCancelled = false;
@@ -64,8 +66,12 @@ class _SwipeControlsState extends State<SwipeControls> {
   @override
   void didUpdateWidget(SwipeControls oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled ||
+        oldWidget.session != _session ||
+        _seekFrom != null && _seekGeneration != _session.videoGeneration) {
+      _seekCancel();
+    }
     if (widget.enabled) return;
-    _seekCancel();
     _levelEnd();
     _episodeCancel();
   }
@@ -94,6 +100,7 @@ class _SwipeControlsState extends State<SwipeControls> {
     }
     unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     setState(() {
+      _seekGeneration = _session.videoGeneration;
       _seekFrom = _session.player.state.position.inMilliseconds;
       _seekOffset = 0;
       _seekStartY = details.localPosition.dy;
@@ -128,8 +135,8 @@ class _SwipeControlsState extends State<SwipeControls> {
       _seekFrom = null;
       _seekCancelled = false;
     });
-    if (!cancelled) {
-      unawaited(_session.seekTo(Duration(milliseconds: target)));
+    if (!cancelled && _seekGeneration == _session.videoGeneration) {
+      unawaited(_session.seekTo(Duration(milliseconds: target), manual: true));
     }
   }
 
@@ -251,7 +258,8 @@ class _SwipeControlsState extends State<SwipeControls> {
   void _episodeEnd(DragEndDetails _) {
     final step = _episodeStep;
     _episodeCancel();
-    if (step != 0) unawaited(_session.play(_session.index + step));
+    if (step == 1) unawaited(_session.next());
+    if (step == -1) unawaited(_session.previous());
   }
 
   void _episodeCancel() {
@@ -319,7 +327,15 @@ class _SwipeControlsState extends State<SwipeControls> {
         ),
         FadePresence(
           child: _seekFrom != null
-              ? _badge(_seekLabel())
+              ? _badge(
+                  _seekCancelled
+                      ? _seekLabel()
+                      : SeekPreview(
+                          session: _session,
+                          positionMs: _seekTarget,
+                          child: _seekLabel(),
+                        ),
+                )
               : level != null && value != null
               ? _badge(_levelBar(level, value))
               : episodeLabel != null

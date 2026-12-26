@@ -13,6 +13,7 @@ import '../../core_bridge.dart';
 import '../../download_collections.dart';
 import '../../download_export.dart';
 import '../../download_merge.dart';
+import '../../local_seek_preview.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
@@ -58,6 +59,7 @@ class DownloadedDramaPage extends StatefulWidget {
 
 class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   DownloadCollectionUpdater? _updater;
+  LocalPreviewGenerator? _previewGenerator;
   Set<String>? _selection;
   bool _busy = false;
   bool _playing = false;
@@ -73,6 +75,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
 
   @override
   void dispose() {
+    _previewGenerator?.cancel();
     _updater?.dispose();
     super.dispose();
   }
@@ -199,6 +202,93 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         _busy = false;
         _selection = null;
       });
+    }
+  }
+
+  Future<void> _generatePreviews(DownloadedDrama item, Set<String> ids) async {
+    if (_busy || _playing || ids.isEmpty) return;
+    final scope = AppScope.of(context);
+    if (scope.backgroundPlayback?.active == true) {
+      showMessage(context, tr('请先关闭后台播放器，再生成预览图'));
+      return;
+    }
+    final store = widget.store;
+    bool allowed() =>
+        store.canDownload &&
+        store.allowsPlaybackSource(item.drama.source) &&
+        !store.isIncognito(item.drama.source);
+    if (!allowed()) {
+      showMessage(context, tr('当前用户或无痕模式不支持生成预览图'));
+      return;
+    }
+    final jobs = item.episodes.where((job) => ids.contains(job.id)).toList();
+    if (jobs.isEmpty) return;
+    final epoch = store.profileEpoch;
+    final generator = LocalPreviewGenerator(scope.repository, store.profile.id);
+    _previewGenerator = generator;
+    void checkAccess() {
+      if (epoch != store.profileEpoch ||
+          !allowed() ||
+          scope.backgroundPlayback?.active == true) {
+        generator.cancel();
+      }
+    }
+
+    store.sessionListenable.addListener(checkAccess);
+    store.sourceListenable.addListener(checkAccess);
+    scope.backgroundPlayback?.addListener(checkAccess);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final progress = ValueNotifier(0);
+    setState(() => _busy = true);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => _downloadProgressDialog(
+        context,
+        title: tr('生成进度条预览图'),
+        count: progress,
+        total: jobs.length,
+        label: (count) => tr('已处理 {0} / {1} 集', [count, jobs.length]),
+        actions: [
+          TextButton(onPressed: generator.cancel, child: Text(tr('停止'))),
+        ],
+      ),
+    );
+    var succeeded = 0;
+    try {
+      unawaited(navigator.push(dialog));
+      for (final job in jobs) {
+        if (generator.cancelled) break;
+        try {
+          if (await generator.generate(job)) succeeded++;
+        } catch (_) {
+          if (generator.cancelled) break;
+        }
+        progress.value++;
+      }
+      await generator.trimCache().catchError((Object _) {});
+    } finally {
+      store.sessionListenable.removeListener(checkAccess);
+      store.sourceListenable.removeListener(checkAccess);
+      scope.backgroundPlayback?.removeListener(checkAccess);
+      _previewGenerator = null;
+      if (navigator.mounted && dialog.isActive) navigator.removeRoute(dialog);
+      progress.dispose();
+      if (mounted) {
+        setState(() => _busy = false);
+        if (epoch == store.profileEpoch && allowed()) {
+          showMessage(
+            context,
+            generator.cancelled
+                ? tr('已停止，{0} 集预览图可用', [succeeded])
+                : tr('{0} 集预览图可用，{1} 集未生成', [
+                    succeeded,
+                    jobs.length - succeeded,
+                  ]),
+          );
+        }
+      }
     }
   }
 
@@ -544,6 +634,12 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
               enabled: selection.length >= 2 && !_busy,
               onPressed: () => _merge(item, selection),
             ),
+            _phoneBarAction(
+              icon: Icons.view_comfy_rounded,
+              label: tr('预览图'),
+              enabled: selection.isNotEmpty && !_busy,
+              onPressed: () => _generatePreviews(item, selection),
+            ),
             if (SourceSite.byId(item.drama.source).danmaku)
               _phoneBarAction(
                 icon: Icons.subtitles_outlined,
@@ -737,6 +833,14 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                                 _fillButton(drama),
                                 _selectAll(item, selection),
                                 _mergeButton(item, selection),
+                                IconButton(
+                                  tooltip: tr('生成进度条预览图'),
+                                  icon: const Icon(Icons.view_comfy_rounded),
+                                  onPressed: selection.isEmpty || _busy
+                                      ? null
+                                      : () =>
+                                            _generatePreviews(item, selection),
+                                ),
                                 if (SourceSite.byId(item.drama.source).danmaku)
                                   _danmakuButton(item, selection),
                                 if (Platform.isAndroid)

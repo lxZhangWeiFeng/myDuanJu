@@ -34,6 +34,7 @@ import 'player_surface.dart';
 import 'player_input.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'seek_preview.dart';
 import 'subtitle_overlay.dart';
 
 const _maskHeight = 68.0;
@@ -75,6 +76,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final _lockOverlayKey = GlobalKey<PlayerLockOverlayState>();
   Player? _bound;
+  int? _boundGeneration;
   Timer? _hintTimer;
   String _hint = '';
   bool _scrolling = false;
@@ -137,6 +139,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       _session.setForeground(playerVisible(state));
 
   void _bind() {
+    if (_boundGeneration != _session.videoGeneration) {
+      _boundGeneration = _session.videoGeneration;
+      _dragging = false;
+      _endSeek();
+    }
     final player = _session.player;
     if (identical(player, _bound)) return;
     _bound = player;
@@ -298,7 +305,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       if (page != _session.index &&
           page >= 0 &&
           page < _session.detail.episodes.length) {
-        unawaited(_session.play(page));
+        if (page == _session.index + 1) {
+          unawaited(_session.next());
+        } else {
+          unawaited(_session.play(page));
+        }
         setState(_wake);
       }
     }
@@ -1284,7 +1295,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   Widget _seekBubble(double value) {
-    final time = Text.rich(
+    final label = Text.rich(
       TextSpan(
         text: formatClock(Duration(milliseconds: value.round())),
         children: [
@@ -1300,6 +1311,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         fontWeight: FontWeight.w700,
         fontFeatures: [FontFeature.tabularFigures()],
       ),
+    );
+    final time = SeekPreview(
+      session: _session,
+      positionMs: value.round(),
+      child: label,
     );
     return isAndroidUi(context)
         ? AndroidPlayerHud(child: time)
@@ -1331,7 +1347,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final generation = session.videoGeneration;
     final slider = Slider(
+      key: ValueKey(generation),
       value: position,
       max: max,
       secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
@@ -1357,6 +1375,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ? (value) => setState(() => _seekValue = value)
           : null,
       onChangeEnd: (value) {
+        if (generation != session.videoGeneration) return;
         _dragging = false;
         _wake();
         if (seekable) {
@@ -1365,7 +1384,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           _seekTimer = Timer(const Duration(seconds: 2), () {
             if (mounted) setState(_endSeek);
           });
-          unawaited(session.seekTo(Duration(milliseconds: value.round())));
+          unawaited(
+            session.seekTo(Duration(milliseconds: value.round()), manual: true),
+          );
           setState(() {});
         } else {
           setState(_endSeek);

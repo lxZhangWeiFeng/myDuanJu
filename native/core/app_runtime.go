@@ -165,6 +165,7 @@ type nativePlan struct {
 	PrefetchedBytes int64             `json:"prefetchedBytes,omitempty"`
 	DanmakuID       string            `json:"danmakuId,omitempty"`
 	DanmakuLocal    bool              `json:"danmakuLocal,omitempty"`
+	HasPreview      bool              `json:"hasPreview,omitempty"`
 	Local           bool              `json:"local"`
 	URL             string            `json:"url"`
 	DecryptedURL    string            `json:"decryptedUrl,omitempty"`
@@ -450,9 +451,15 @@ func nativeDispatch(input nativeInput) (any, error) {
 	if engine == nil {
 		return nil, errors.New("应用核心尚未就绪，请重新打开应用")
 	}
+	if input.Action == "cancelRead" {
+		engine.cancelRead(input)
+		return true, nil
+	}
 	mode := input.Incognito
 	if validIncognitoMode(mode) {
-		engine.syncIncognito(mode, input.Action == "setIncognito" && input.Clear)
+		if input.Action != "seekPreview" {
+			engine.syncIncognito(mode, input.Action == "setIncognito" && input.Clear)
+		}
 	} else if input.Action == "setIncognito" {
 		return nil, errors.New("无痕模式无效")
 	} else {
@@ -472,12 +479,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 		duration = 2 * time.Minute
 	} else if input.Action == "danmaku" {
 		duration = 10 * time.Second
+	} else if input.Action == "seekPreview" {
+		duration = 1200 * time.Millisecond
 	} else if input.Action == "preload" {
 		duration = 15 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), nativeIncognitoKey{}, mode), duration)
 	defer cancel()
-	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons") {
+	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -516,13 +525,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.downloads.controlBatch(ctx, input.JobIDs, input.Command)
 	case "preload":
 		return engine.nativePreload(ctx, input)
+	case "seekPreview":
+		return engine.nativeSeekPreview(ctx, input)
 	case "danmaku":
 		return engine.nativeDanmaku(ctx, input)
 	case "openDanmakuMatch", "openDanmakuSearch", "openDanmakuComments":
 		return engine.nativeOpenDanmaku(ctx, input)
-	case "cancelRead":
-		engine.cancelRead(input)
-		return true, nil
 	case "recommendations":
 		return engine.nativeRecommendations(ctx, input)
 	case "cachedRecommendations":

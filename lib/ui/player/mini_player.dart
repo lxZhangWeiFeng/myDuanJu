@@ -12,6 +12,7 @@ import '../../playback_session.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/focus_ring.dart';
 import 'playback_handle.dart';
+import 'seek_preview.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
 import 'player_input.dart';
@@ -81,10 +82,12 @@ class _MiniWindowViewState extends State<MiniWindowView> {
     scope: PlayerInputScope.mini,
   );
   bool _hover = false;
-  double? _seekValue;
+  ({int generation, double value})? _seek;
   bool _passthrough = PictureInPicture.instance.windowPassthrough;
 
   PlaybackSession get _session => widget.handle.session;
+  double? get _seekValue =>
+      _seek?.generation == _session.videoGeneration ? _seek?.value : null;
 
   @override
   void initState() {
@@ -106,7 +109,7 @@ class _MiniWindowViewState extends State<MiniWindowView> {
     setState(() {
       _passthrough = passthrough;
       _hover = false;
-      _seekValue = null;
+      _seek = null;
     });
   }
 
@@ -223,32 +226,49 @@ class _MiniWindowViewState extends State<MiniWindowView> {
             ],
           ),
         ),
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _icon(
-                Icons.skip_previous_rounded,
-                tr('上一集'),
-                session.hasPrevious
-                    ? () => unawaited(session.previous())
-                    : null,
+        if (_seekValue case final value?)
+          Positioned.fill(
+            bottom: 24,
+            child: IgnorePointer(
+              child: Center(
+                child: SeekPreview(
+                  session: session,
+                  positionMs: value.round(),
+                  child: Text(
+                    formatClock(Duration(milliseconds: value.round())),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
               ),
-              _icon(
-                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                playing ? tr('暂停') : tr('播放'),
-                session.ready ? session.togglePlayback : null,
-                size: 48,
-                iconSize: 32,
-              ),
-              _icon(
-                Icons.skip_next_rounded,
-                tr('下一集'),
-                session.hasNext ? () => unawaited(session.next()) : null,
-              ),
-            ],
+            ),
+          )
+        else
+          Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _icon(
+                  Icons.skip_previous_rounded,
+                  tr('上一集'),
+                  session.hasPrevious
+                      ? () => unawaited(session.previous())
+                      : null,
+                ),
+                _icon(
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  playing ? tr('暂停') : tr('播放'),
+                  session.ready ? session.togglePlayback : null,
+                  size: 48,
+                  iconSize: 32,
+                ),
+                _icon(
+                  Icons.skip_next_rounded,
+                  tr('下一集'),
+                  session.hasNext ? () => unawaited(session.next()) : null,
+                ),
+              ],
+            ),
           ),
-        ),
         Positioned(
           left: 4,
           right: 4,
@@ -265,6 +285,7 @@ class _MiniWindowViewState extends State<MiniWindowView> {
 
   Widget _progress(BuildContext context) {
     final session = _session;
+    final generation = session.videoGeneration;
     final state = session.player.state;
     final duration = state.duration.inMilliseconds;
     final max = duration > 0 ? duration.toDouble() : 1.0;
@@ -281,6 +302,7 @@ class _MiniWindowViewState extends State<MiniWindowView> {
       ),
       child: ContainedSlider(
         slider: Slider(
+          key: ValueKey(generation),
           value: (_seekValue ?? state.position.inMilliseconds.toDouble()).clamp(
             0.0,
             max,
@@ -289,12 +311,20 @@ class _MiniWindowViewState extends State<MiniWindowView> {
           semanticFormatterCallback: (value) =>
               formatClock(Duration(milliseconds: value.round())),
           onChanged: enabled
-              ? (value) => setState(() => _seekValue = value)
+              ? (value) => setState(
+                  () => _seek = (generation: generation, value: value),
+                )
               : null,
           onChangeEnd: (value) {
-            setState(() => _seekValue = null);
+            if (generation != session.videoGeneration) return;
+            setState(() => _seek = null);
             if (enabled) {
-              unawaited(session.seekTo(Duration(milliseconds: value.round())));
+              unawaited(
+                session.seekTo(
+                  Duration(milliseconds: value.round()),
+                  manual: true,
+                ),
+              );
             }
           },
         ),

@@ -137,19 +137,20 @@ type jsCredentials struct {
 }
 
 type jsMedia struct {
-	Credentials *jsCredentials `json:"credentials"`
-	URL         string         `json:"url"`
-	Referer     string         `json:"referer"`
-	Playlist    string         `json:"playlist"`
-	HLSKey      []byte         `json:"hlsKey"`
-	CENCKey     []byte         `json:"cencKey"`
-	Quality     int            `json:"quality"`
-	DurationMS  int64          `json:"durationMs"`
-	Variants    []jsMedia      `json:"variants"`
+	Credentials *jsCredentials  `json:"credentials"`
+	URL         string          `json:"url"`
+	Referer     string          `json:"referer"`
+	Playlist    string          `json:"playlist"`
+	HLSKey      []byte          `json:"hlsKey"`
+	CENCKey     []byte          `json:"cencKey"`
+	Quality     int             `json:"quality"`
+	DurationMS  int64           `json:"durationMs"`
+	Variants    []jsMedia       `json:"variants"`
+	Preview     json.RawMessage `json:"preview,omitempty"`
 }
 
 func (media jsMedia) providerMedia() ProviderMedia {
-	converted := ProviderMedia{URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
+	converted := ProviderMedia{Preview: media.Preview, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
@@ -165,7 +166,7 @@ func (media jsMedia) providerMedia() ProviderMedia {
 }
 
 func moduleMedia(media ProviderMedia) jsMedia {
-	converted := jsMedia{URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
+	converted := jsMedia{Preview: media.Preview, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds()}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &jsCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,

@@ -1,7 +1,7 @@
 part of 'playback_session.dart';
 
 typedef SubtitleFrame = ({String original, String? translation});
-typedef PlaybackNotice = ({String text, Duration? undo});
+typedef PlaybackNotice = ({String text, Duration? undo, bool suggestion});
 
 String episodeSkipKey(Drama drama, Episode episode) => jsonEncode([
   drama.source,
@@ -10,6 +10,66 @@ String episodeSkipKey(Drama drama, Episode episode) => jsonEncode([
 ]);
 
 extension PlaybackSessionEnhancements on PlaybackSession {
+  int get seekSequence => _seekSequence;
+
+  bool get canPreview {
+    final plan = _plan;
+    if (plan == null ||
+        !(plan.local || plan.hasPreview && plan.session.isNotEmpty) ||
+        !_usable ||
+        _exiting ||
+        !_visible ||
+        _docked ||
+        !videoOpened ||
+        audio ||
+        locked ||
+        store.locked ||
+        !store.allowsPlaybackSource(detail.drama.source) ||
+        incognito ||
+        player.state.duration <= Duration.zero) {
+      return false;
+    }
+    if (plan.local && (!store.canDownload || plan.decryptionKey.isNotEmpty)) {
+      return false;
+    }
+    if (_seekPreview?.ready == true) return true;
+    if (_seekPreview?.canLoad == false) return false;
+    final state = player.state;
+    return _startupComplete &&
+        !state.buffering &&
+        !stalled &&
+        !awaitingFirstFrame &&
+        !_preloader.loading &&
+        (plan.local ||
+            state.buffer >= state.duration ||
+            (state.buffer - state.position).inMilliseconds >= 8000 * _rate);
+  }
+
+  bool get previewCached => _seekPreview?.ready == true;
+
+  Future<SeekSheet?> loadSeekPreview() async {
+    if (!canPreview) return null;
+    final plan = _plan!;
+    if (_seekPreview?.plan != plan) _clearSeekPreview();
+    final cache = _seekPreview ??= SeekPreviewCache(
+      repository,
+      plan,
+      store.profile.id,
+    );
+    final sheet = await cache.load();
+    if (sheet == null || !identical(cache, _seekPreview) || !canPreview) {
+      return null;
+    }
+    return SeekSheet(sheet.image.clone(), sheet.grid);
+  }
+
+  void cancelSeekPreview() => _seekPreview?.cancel();
+
+  void _clearSeekPreview() {
+    _seekPreview?.dispose();
+    _seekPreview = null;
+  }
+
   PlaybackLoop get loopMode => store.playbackPreferences.loop;
   Duration? get loopA => _loopA;
   Duration? get loopB => _loopB;
@@ -31,12 +91,93 @@ extension PlaybackSessionEnhancements on PlaybackSession {
   SubtitleTranslationError? get subtitleTranslationError =>
       _subtitleTranslationError;
   bool get autoSkip => store.playbackPreferences.autoSkip;
-  SkipRule get skipRule =>
-      (incognito
-          ? _privateSkipRules
-          : store.playbackPreferences.skipRules)[_episodeKey] ??
-      const SkipRule();
-  String get _episodeKey => episodeSkipKey(detail.drama, episode);
+  String get _episodeKey =>
+      _enhancementsEpisode ?? episodeSkipKey(detail.drama, episode);
+  String get _seriesKey =>
+      _seriesSkipKey ?? jsonEncode([detail.drama.source, detail.drama.id]);
+  Map<String, SkipRule> get _skipRules =>
+      incognito ? _privateSkipRules : store.playbackPreferences.skipRules;
+  SkipRule? get seriesSkipRule => _skipRules[_seriesKey];
+  bool get hasEpisodeSkipRule => _skipRules.containsKey(_episodeKey);
+  SkipRule get skipSuggestion => _skipLearning?.suggestion ?? const SkipRule();
+
+  SkipRule get skipRule {
+    final rules = _skipRules;
+    final saved = rules[_episodeKey] ?? rules[_seriesKey];
+    if (saved != null) return saved;
+    if (audio) return const SkipRule();
+    return _sourceSkipRule ??= _readSourceSkipRule();
+  }
+
+  SkipRule _readSourceSkipRule() {
+    int seconds(Object? value) =>
+        value is int && value > 0 && value <= 180 ? value : 0;
+    return SkipRule(
+      introSeconds: seconds(episode.raw['introSeconds']),
+      outroSeconds: seconds(episode.raw['outroSeconds']),
+    );
+  }
+
+  bool _learnSkip(Duration from, Duration to) {
+    if (!autoSkip ||
+        !_usable ||
+        !videoOpened ||
+        _exiting ||
+        incognito ||
+        audio ||
+        _sleepAtEpisodeEnd ||
+        _repeatActive ||
+        hasEpisodeSkipRule ||
+        detail.episodes.length < 2) {
+      return false;
+    }
+    return (_skipLearning ??= SkipLearning()).record(
+      episode: _episodeKey,
+      from: from,
+      to: to,
+      duration: player.state.duration,
+      rule: skipRule,
+    );
+  }
+
+  void _resetLearning() {
+    _skipLearning = null;
+    if (notice.value?.suggestion == true) notice.value = null;
+  }
+
+  String get skipSuggestionLabel {
+    final rule = skipSuggestion;
+    return [
+      if (rule.introSeconds > 0) tr('片头 {0} 秒', [rule.introSeconds]),
+      if (rule.outroSeconds > 0) tr('片尾 {0} 秒', [rule.outroSeconds]),
+    ].join(' · ');
+  }
+
+  void _suggestSkip() {
+    if (!_usable || _exiting || skipSuggestion.isEmpty) return;
+    if (notice.value?.undo == null) {
+      _showPlaybackNotice(
+        tr('建议跳过{0}', [skipSuggestionLabel]),
+        suggestion: true,
+      );
+    }
+    _notify();
+  }
+
+  Future<void> acceptSkipSuggestion() async {
+    final rule = skipSuggestion;
+    if (rule.isEmpty || incognito || !autoSkip) return;
+    try {
+      await setSkipRule(
+        series: true,
+        introSeconds: rule.introSeconds > 0 ? rule.introSeconds : null,
+        outroSeconds: rule.outroSeconds > 0 ? rule.outroSeconds : null,
+      );
+    } catch (_) {
+      _showPlaybackNotice(tr('播放偏好未能保存，请重试'));
+    }
+  }
+
   bool get _repeatActive =>
       loopMode == PlaybackLoop.episode ||
       loopMode == PlaybackLoop.ab && _loopA != null && _loopB != null;
@@ -44,39 +185,50 @@ extension PlaybackSessionEnhancements on PlaybackSession {
   Future<void> setAutoSkip(bool enabled) async {
     await _savePreferences(_preferences.copyWith(autoSkip: enabled));
     _applyTimeline(player.state.position);
+    _notify();
   }
 
   Future<void> setSkipRule({
     int? introSeconds,
     int? outroSeconds,
     bool clear = false,
+    bool series = false,
   }) async {
     if (!_usable || _exiting) return;
-    final key = _episodeKey;
+    final current = _episodeKey;
+    final key = series ? _seriesKey : current;
     final previous = skipRule;
+    final base = series ? seriesSkipRule ?? const SkipRule() : previous;
     final rule = clear
         ? const SkipRule()
         : SkipRule(
-            introSeconds: (introSeconds ?? previous.introSeconds).clamp(
-              0,
-              86400,
-            ),
-            outroSeconds: (outroSeconds ?? previous.outroSeconds).clamp(
-              0,
-              86400,
-            ),
+            introSeconds: (introSeconds ?? base.introSeconds).clamp(0, 86400),
+            outroSeconds: (outroSeconds ?? base.outroSeconds).clamp(0, 86400),
           );
+    final keepEmpty = !series && !clear;
     if (incognito) {
-      _privateSkipRules[key] = rule;
+      if (rule.isEmpty && !keepEmpty) {
+        _privateSkipRules.remove(key);
+      } else {
+        _privateSkipRules[key] = rule;
+      }
     } else {
-      await store.setEpisodeSkipRule(key, rule, source: detail.drama.source);
+      await store.setEpisodeSkipRule(
+        key,
+        rule,
+        source: detail.drama.source,
+        keepEmpty: keepEmpty,
+      );
     }
-    if (rule.introSeconds != previous.introSeconds &&
-        rule.introSeconds > 0 &&
-        player.state.position < Duration(seconds: rule.introSeconds)) {
+    if (!_usable || _exiting || current != _episodeKey) return;
+    _resetLearning();
+    final effective = skipRule;
+    if (effective.introSeconds != previous.introSeconds &&
+        effective.introSeconds > 0 &&
+        player.state.position < Duration(seconds: effective.introSeconds)) {
       _introHandled = false;
     }
-    if (rule.outroSeconds != previous.outroSeconds) {
+    if (effective.outroSeconds != previous.outroSeconds) {
       _outroConsumed = false;
     }
     if (autoSkip) {
@@ -126,16 +278,28 @@ extension PlaybackSessionEnhancements on PlaybackSession {
     unawaited(seekTo(target));
   }
 
-  void _showPlaybackNotice(String message, {Duration? undo}) {
+  void _showPlaybackNotice(
+    String message, {
+    Duration? undo,
+    bool suggestion = false,
+  }) {
     if (!_usable || _exiting) return;
     _noticeTimer?.cancel();
-    notice.value = (text: message, undo: undo);
+    notice.value = (text: message, undo: undo, suggestion: suggestion);
     _noticeTimer = Timer(const Duration(seconds: 5), () => notice.value = null);
   }
 
   void _syncEpisodeEnhancements() {
-    final key = _episodeKey;
+    _clearSeekPreview();
+    _sourceSkipRule = null;
+    final key = episodeSkipKey(detail.drama, episode);
     if (key == _enhancementsEpisode) return;
+    final series = jsonEncode([detail.drama.source, detail.drama.id]);
+    if (_seriesSkipKey != series) {
+      _seriesSkipKey = series;
+      _resetLearning();
+    }
+    _skipPrivate = incognito;
     _enhancementsEpisode = key;
     _introHandled = false;
     _outroConsumed = false;
@@ -146,13 +310,7 @@ extension PlaybackSessionEnhancements on PlaybackSession {
   }
 
   void _applyTimeline(Duration position) {
-    if (!_usable ||
-        _exiting ||
-        !ready ||
-        _openedIndex != _index ||
-        !_acceptErrors) {
-      return;
-    }
+    if (!_usable || _exiting || !videoOpened || !_acceptErrors) return;
     if (!_playIntent ||
         !player.state.playing ||
         player.state.buffering ||
@@ -170,6 +328,12 @@ extension PlaybackSessionEnhancements on PlaybackSession {
     }
     if (!autoSkip) return;
     final rule = skipRule;
+    if (rule.isEmpty) return;
+    final total = rule.introSeconds + rule.outroSeconds;
+    if ((duration.inSeconds < 15 || total * 2 > duration.inSeconds) &&
+        !hasEpisodeSkipRule) {
+      return;
+    }
     final introEnd = Duration(seconds: rule.introSeconds);
     if (!_introHandled) {
       _introHandled = true;
@@ -179,11 +343,11 @@ extension PlaybackSessionEnhancements on PlaybackSession {
       }
     }
     final outroStart = duration - Duration(seconds: rule.outroSeconds);
-    if (!_outroConsumed &&
+    if (rule.outroSeconds > 0 &&
+        !_outroConsumed &&
         loopMode == PlaybackLoop.sequential &&
         hasNext &&
         !_sleepAtEpisodeEnd &&
-        rule.outroSeconds > 0 &&
         outroStart > introEnd &&
         position >= outroStart &&
         position < duration) {

@@ -17,6 +17,7 @@ import 'danmaku_style.dart';
 import 'diary_service.dart';
 import 'follow_state.dart';
 import 'ios_mpv_queue_player.dart';
+import 'local_seek_preview.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
 import 'models.dart';
@@ -25,6 +26,8 @@ import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_video_tuning.dart';
+import 'seek_preview.dart';
+import 'skip_learning.dart';
 import 'subtitle_parser.dart';
 import 'subtitle_translator.dart';
 
@@ -113,6 +116,7 @@ class PlaybackSession extends ChangeNotifier {
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
+    LocalPreviewGenerator.stopForPlayback();
     final preferences = store.playbackPreferences;
     _speed = preferences.speed;
     _quality = preferences.quality;
@@ -175,6 +179,11 @@ class PlaybackSession extends ChangeNotifier {
   final _privateSkipRules = <String, SkipRule>{};
   Timer? _noticeTimer;
   String? _enhancementsEpisode;
+  SeekPreviewCache? _seekPreview;
+  String? _seriesSkipKey;
+  SkipLearning? _skipLearning;
+  SkipRule? _sourceSkipRule;
+  bool? _skipPrivate;
   bool _introHandled = false;
   bool _outroConsumed = false;
   bool _repeatSeek = false;
@@ -272,6 +281,7 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.buffering.listen((buffering) {
         if (_exiting) return;
+        if (buffering) _seekPreview?.cancel();
         _syncDownloadPolicy();
         _buffering(buffering);
         if (!buffering) _applyTimeline(player.state.position);
@@ -308,6 +318,7 @@ class PlaybackSession extends ChangeNotifier {
             : _audioDetected;
         if (next == _audioDetected) return;
         _audioDetected = next;
+        if (next) _clearSeekPreview();
         _notify();
       }),
       stream.videoParams.listen((parameters) {
@@ -796,21 +807,34 @@ class PlaybackSession extends ChangeNotifier {
 
   void _accessChanged() {
     if (_closed) return;
-    if (store.profileEpoch != _epoch || store.locked) {
+    final privacyChanged = _skipPrivate != incognito;
+    final accessLost = !_usable || store.locked;
+    final previewDenied =
+        _seekPreview != null &&
+        (!store.allowsPlaybackSource(detail.drama.source) ||
+            local && !store.canDownload);
+    if (privacyChanged || accessLost) {
+      _privateSkipRules.clear();
+      _skipPrivate = incognito;
+      _resetLearning();
+    }
+    if (!autoSkip && _skipLearning != null) _resetLearning();
+    if (accessLost) {
       _preloader.clear();
       _dropStandby();
       _dropQueuedNext();
       _playIntent = false;
       endBoost();
       unawaited(player.pause());
-      _notify();
     }
-    if (store.profileEpoch != _epoch ||
-        store.locked ||
-        !store.allowsSource(detail.drama.source)) {
+    if (accessLost || !store.allowsSource(detail.drama.source)) {
       danmaku.setPlan(null);
       if (_subtitleTimeline != null) _clearExternalSubtitle();
       _syncVideoTuning();
+    }
+    if (privacyChanged || accessLost || previewDenied) {
+      _clearSeekPreview();
+      _notify();
     }
   }
 
@@ -1517,6 +1541,7 @@ class PlaybackSession extends ChangeNotifier {
         !_online) {
       return _swap(index, playWhenReady);
     }
+    unawaited(saveProgress());
     if (preparedPlan == null &&
         recovery == null &&
         position == 0 &&
@@ -1562,10 +1587,6 @@ class PlaybackSession extends ChangeNotifier {
     if (recovery == null) {
       _recovery.reset();
       _playIntent = playWhenReady;
-    }
-    final progress = _progressSnapshot();
-    if (progress != null) {
-      unawaited(_saveProgressSnapshot(progress, quiet: false));
     }
     _resumePosition = position;
     _seekAllowDropUntil = null;
@@ -1767,6 +1788,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
+    if (_preloader.loading) _seekPreview?.cancel();
     final next = _index + 1;
     if (_closed ||
         _exiting ||
@@ -2164,7 +2186,10 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<bool> next() async {
     if (!hasNext) return false;
-    await play(_index + 1);
+    final nextIndex = _index + 1;
+    final suggested = _learnSkip(player.state.position, player.state.duration);
+    await play(nextIndex);
+    if (suggested && ready && _index == nextIndex) _suggestSkip();
     return true;
   }
 
@@ -2317,8 +2342,12 @@ class PlaybackSession extends ChangeNotifier {
     _standbyIdleTimer = null;
   }
 
-  Future<bool> seekTo(Duration target) async {
+  Future<bool> seekTo(Duration target, {bool manual = false}) async {
     if (!_usable || !ready) return false;
+    _seekPreview?.cancel();
+    final from = manual && autoSkip && !incognito
+        ? player.state.position
+        : null;
     _startupComplete = true;
     _cancelResumeWatchdog();
     final ticket = ++_seekSequence;
@@ -2343,6 +2372,7 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     if (succeeded && _current(generation) && ticket == _seekSequence) {
+      if (from != null && _learnSkip(from, target)) _suggestSkip();
       final outroSeconds = skipRule.outroSeconds;
       final duration = player.state.duration;
       if (outroSeconds > 0 &&
@@ -2447,6 +2477,7 @@ class PlaybackSession extends ChangeNotifier {
   void setLocked(bool locked) {
     if (_locked == locked) return;
     _locked = locked;
+    if (locked) _clearSeekPreview();
     _notify();
   }
 
@@ -2693,6 +2724,7 @@ class PlaybackSession extends ChangeNotifier {
   void setDocked(bool docked) {
     if (_closed || _docked == docked) return;
     _docked = docked;
+    if (docked) _clearSeekPreview();
     if (docked && _subtitleTimeline != null) disableSubtitleTranslation();
     _syncVideoVisibility();
     _sync();
@@ -2729,6 +2761,7 @@ class PlaybackSession extends ChangeNotifier {
   void _setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
+    if (!visible) _clearSeekPreview();
     _syncVideoTuning();
     if (!visible && _backgroundPlayback) {
       _diary('[Play] 应用不可见，后台继续播放');
@@ -2813,6 +2846,7 @@ class PlaybackSession extends ChangeNotifier {
   void prepareForExit() {
     if (_closed || _exiting) return;
     _exiting = true;
+    _clearSeekPreview();
     _syncDownloadPolicy();
     _syncVideoTuning();
     _detachSubtitleTranslation();
@@ -2859,6 +2893,7 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> _disposeSession() async {
     final progress = saveProgress();
+    _clearSeekPreview();
     _closed = true;
     _syncDownloadPolicy();
     _generation++;

@@ -1483,6 +1483,7 @@ class LocalStore extends ChangeNotifier {
     String key,
     SkipRule rule, {
     required String source,
+    bool keepEmpty = false,
   }) {
     final epoch = _epoch;
     return _queue(() async {
@@ -1490,7 +1491,7 @@ class LocalStore extends ChangeNotifier {
       if (isIncognito(source)) return;
       final playback = playbackPreferences;
       final rules = {...playback.skipRules};
-      if (rule.isEmpty) {
+      if (rule.isEmpty && !keepEmpty) {
         rules.remove(key);
       } else {
         rules[key] = rule;

@@ -40,6 +40,7 @@ import 'fade_presence.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'seek_preview.dart';
 import 'subtitle_overlay.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
@@ -77,6 +78,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _Panel.fit: LayerLink(),
   };
   Player? _bound;
+  int? _boundGeneration;
   Timer? _hideTimer;
   Timer? _tapTimer;
   Timer? _streakTimer;
@@ -164,6 +166,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _session.setForeground(playerVisible(state));
 
   void _bind() {
+    if (_boundGeneration != _session.videoGeneration) {
+      _boundGeneration = _session.videoGeneration;
+      _streakTimer?.cancel();
+      _streak = 0;
+      _dragging = false;
+      _endSeek();
+    }
     final player = _session.player;
     if (identical(player, _bound)) {
       _refresh();
@@ -1461,7 +1470,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final generation = session.videoGeneration;
     final slider = Slider(
+      key: ValueKey(generation),
       value: position,
       max: max,
       secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
@@ -1488,6 +1499,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           ? (value) => setState(() => _seekValue = value)
           : null,
       onChangeEnd: (value) {
+        if (generation != session.videoGeneration) return;
         _dragging = false;
         if (seekable) {
           _seekTarget = value;
@@ -1495,7 +1507,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           _seekTimer = Timer(const Duration(seconds: 2), () {
             if (mounted) setState(_endSeek);
           });
-          unawaited(session.seekTo(Duration(milliseconds: value.round())));
+          unawaited(
+            session.seekTo(Duration(milliseconds: value.round()), manual: true),
+          );
           setState(() {});
         } else {
           setState(_endSeek);
@@ -1562,7 +1576,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   );
 
   Widget _seekBubble(double value) {
-    final content = Text.rich(
+    final label = Text.rich(
       TextSpan(
         text: formatClock(Duration(milliseconds: value.round())),
         children: [
@@ -1578,6 +1592,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         fontWeight: FontWeight.w700,
         fontFeatures: [FontFeature.tabularFigures()],
       ),
+    );
+    final content = SeekPreview(
+      session: _session,
+      positionMs: value.round(),
+      child: label,
     );
     return isAndroidUi(context)
         ? AndroidPlayerHud(child: content)

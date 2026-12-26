@@ -409,6 +409,8 @@ abstract class AppRepository {
   Future<void> castSetMute(bool muted) async {}
   Future<void> castControl(String command, {double position = 0}) async {}
   Future<void> cancelDanmaku() async {}
+  Future<Map<String, dynamic>?> seekPreview(String session) async => null;
+  Future<void> cancelSeekPreview(String session) async {}
   Future<DanmakuPage> danmaku(
     PlaybackPlan plan, {
     required int startMs,
@@ -816,6 +818,18 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> cancelDanmaku() => _cancelReads('danmaku');
+
+  @override
+  Future<Map<String, dynamic>?> seekPreview(String session) => _read(
+    'seekPreview',
+    {'action': 'seekPreview', 'playbackSession': session},
+    scope: session,
+    timeout: const Duration(seconds: 2),
+  );
+
+  @override
+  Future<void> cancelSeekPreview(String session) =>
+      _cancelReads('seekPreview', scope: session);
 
   @override
   Future<void> cancelPreload() => _cancelReads('preload');
@@ -1730,6 +1744,7 @@ class NativeRepository extends AppRepository {
             'detail',
             'seasons',
             'danmaku',
+            'seekPreview',
             'preload',
           }.contains(input['action'])) {
         unawaited(

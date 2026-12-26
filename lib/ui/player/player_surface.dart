@@ -30,6 +30,7 @@ import 'player_lock.dart';
 import 'player_status.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
+import 'seek_preview.dart';
 import 'subtitle_overlay.dart';
 
 String formatClock(Duration value) {
@@ -98,9 +99,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _tabletSheet = false;
   _Popup? _popup;
   double? _seekValue;
+  final _hoverPosition = ValueNotifier<int?>(null);
   double? _seekTarget;
   Timer? _seekTimer;
   Player? _bound;
+  int? _boundGeneration;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -118,6 +121,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _bind() {
+    if (_boundGeneration != _session.videoGeneration) {
+      _boundGeneration = _session.videoGeneration;
+      _streakTimer?.cancel();
+      _streak = 0;
+      _hoverPosition.value = null;
+      _endSeek();
+    }
     final player = _session.player;
     if (identical(player, _bound)) return;
     _bound = player;
@@ -154,6 +164,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   @override
   void dispose() {
     _session.removeListener(_bind);
+    _hoverPosition.dispose();
     _hideTimer?.cancel();
     _pointerTimer?.cancel();
     _closeTimer?.cancel();
@@ -613,6 +624,45 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 ),
               ),
             _hint(),
+            if (visible && !locked)
+              ValueListenableBuilder<int?>(
+                valueListenable: _hoverPosition,
+                builder: (context, hover, _) {
+                  final position = _seekTarget == null
+                      ? _seekValue?.round() ?? hover
+                      : null;
+                  if (position == null || !_session.ready) {
+                    return const SizedBox.shrink();
+                  }
+                  return IgnorePointer(
+                    child: Align(
+                      alignment: const Alignment(0, -.32),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: SeekPreview(
+                          session: _session,
+                          positionMs: position,
+                          child: Text(
+                            formatClock(Duration(milliseconds: position)),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
             if (!locked) PlaybackNoticeCapsule(session: _session),
             if (_session.saveWarning case final warning?) _saveWarning(warning),
             PlayerLockOverlay(
@@ -708,7 +758,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final generation = _session.videoGeneration;
     final slider = Slider(
+      key: ValueKey(generation),
       value: position,
       max: max,
       secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
@@ -720,6 +772,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       onChangeStart: _session.ready && duration > Duration.zero
           ? (_) {
               _hideTimer?.cancel();
+              _hoverPosition.value = null;
               _seekTimer?.cancel();
               _seekTarget = null;
             }
@@ -728,13 +781,20 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           ? (value) => setState(() => _seekValue = value)
           : null,
       onChangeEnd: (value) {
+        if (generation != _session.videoGeneration) return;
         if (_session.ready && duration > Duration.zero) {
           _seekTarget = value;
           _seekTimer?.cancel();
           _seekTimer = Timer(const Duration(seconds: 2), () {
             if (mounted) setState(_endSeek);
           });
-          unawaited(_session.seekTo(Duration(milliseconds: value.round())));
+          unawaited(
+            _session.seekTo(
+              Duration(milliseconds: value.round()),
+              manual: true,
+            ),
+          );
+          setState(() {});
         } else {
           setState(_endSeek);
         }
@@ -815,7 +875,28 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           right: 6,
           bottom: 52,
           height: 28,
-          child: progressSlider,
+          child: widget.touch
+              ? progressSlider
+              : LayoutBuilder(
+                  builder: (context, constraints) => MouseRegion(
+                    onExit: (_) => _hoverPosition.value = null,
+                    onHover: (event) {
+                      if (!visible ||
+                          !_session.ready ||
+                          duration <= Duration.zero ||
+                          _seekValue != null ||
+                          constraints.maxWidth <= 28) {
+                        return;
+                      }
+                      final fraction =
+                          ((event.localPosition.dx - 14) /
+                                  (constraints.maxWidth - 28))
+                              .clamp(0.0, 1.0);
+                      _hoverPosition.value = (fraction * max).round();
+                    },
+                    child: progressSlider,
+                  ),
+                ),
         ),
         Positioned(
           left: 12,

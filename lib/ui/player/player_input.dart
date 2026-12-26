@@ -72,7 +72,7 @@ class PlayerInputController {
           onHint?.call(index < 0 ? tr('已经是第一集') : tr('已经是最后一集'));
           return;
         }
-        unawaited(playback.play(index));
+        unawaited(direction == 1 ? playback.next() : playback.previous());
         onHint?.call(tr('第 {0} 集', [playback.detail.episodes[index].number]));
       case PlayerInputAction.seekForward || PlayerInputAction.seekBackward:
         final seconds = action == PlayerInputAction.seekForward

@@ -426,6 +426,7 @@ class PlaybackPlan {
     this.session = '',
     this.danmakuId = '',
     this.danmakuLocal = false,
+    this.hasPreview = false,
     this.prefetchedBytes = 0,
     this.expiresAt = 0,
     this.routeIndex = 0,
@@ -441,6 +442,7 @@ class PlaybackPlan {
   final String session;
   final String danmakuId;
   final bool danmakuLocal;
+  final bool hasPreview;
   final int prefetchedBytes;
   final int expiresAt;
   final int routeIndex;
@@ -463,6 +465,7 @@ class PlaybackPlan {
     session: json['session'] as String? ?? '',
     danmakuId: json['danmakuId'] as String? ?? '',
     danmakuLocal: json['danmakuLocal'] == true,
+    hasPreview: json['hasPreview'] == true,
     prefetchedBytes: intValue(json['prefetchedBytes']),
     expiresAt: intValue(json['expiresAt']),
     routeIndex: intValue(json['routeIndex']),

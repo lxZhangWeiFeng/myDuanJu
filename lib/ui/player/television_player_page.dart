@@ -21,6 +21,7 @@ import 'playback_sheets.dart';
 import 'player_status.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
+import 'seek_preview.dart';
 import 'subtitle_overlay.dart';
 
 enum _Menu { speed, quality, fit }
@@ -69,6 +70,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   Timer? _hideTimer;
   Timer? _seekCommit;
   Timer? _seekDisplay;
+  int? _boundGeneration;
   bool _visible = true;
   bool _failed = false;
   _Menu? _menu;
@@ -125,6 +127,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   void _changed() {
+    if (_boundGeneration != _session.videoGeneration) {
+      _boundGeneration = _session.videoGeneration;
+      _seekCommit?.cancel();
+      _seekDisplay?.cancel();
+      _seekTarget = null;
+      _seekShown = false;
+      _seekOffset = 0;
+    }
     final player = _session.player;
     if (!identical(player, _bound)) {
       _bound = player;
@@ -235,7 +245,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _seekTarget = resolved;
       _seekShown = false;
     });
-    unawaited(_session.seekTo(resolved));
+    unawaited(_session.seekTo(resolved, manual: true));
     _seekDisplay = Timer(const Duration(milliseconds: 250), () {
       if (mounted) setState(() => _seekTarget = null);
     });
@@ -266,7 +276,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   void _commitSeek() {
     final target = _seekTarget;
     if (target == null) return;
-    unawaited(_session.seekTo(target));
+    unawaited(_session.seekTo(target, manual: true));
     _seekDisplay = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted) return;
       setState(() {
@@ -274,6 +284,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _seekTarget = null;
       });
     });
+    setState(() {});
   }
 
   void _episode(int direction) {
@@ -677,6 +688,21 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     FadePresence(
                       child: !_visible && _seekShown ? _bubble() : null,
                     ),
+                    if (_seekShown &&
+                        _seekTarget != null &&
+                        _seekDisplay?.isActive != true)
+                      Positioned.fill(
+                        bottom: 88,
+                        child: IgnorePointer(
+                          child: Align(
+                            alignment: const Alignment(0, -.28),
+                            child: SeekPreview(
+                              session: _session,
+                              positionMs: _seekTarget!.inMilliseconds,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (!_visible && _seekShown)
                       _progress(bottom: 27, focusable: false),
                     PlaybackNoticeCapsule(session: _session),
@@ -1045,6 +1071,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         );
         if (!focusable) return bar;
         return GestureDetector(
+          key: ValueKey(_session.videoGeneration),
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) => _commitPointerSeek(
             _seekFraction(details.localPosition.dx, width),
