@@ -369,40 +369,43 @@ class AndroidDetailAmbience extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final tint = Color.lerp(design.canvas, colors.primaryContainer, .22)!;
     return RepaintBoundary(
-      child: ClipRect(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: 28,
-                sigmaY: 28,
-                tileMode: TileMode.clamp,
-              ),
-              child: DramaCover(
-                drama: drama,
-                radius: 0,
-                details: false,
-                adaptiveDecode: true,
-              ),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    tint.withValues(alpha: .80),
-                    tint.withValues(alpha: .68),
-                    design.canvas.withValues(alpha: .9),
-                    design.canvas,
-                  ],
-                  stops: const [0, .28, .70, 1],
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            bottom: CineSpace.spaceXXS,
+            child: ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: 28,
+                  sigmaY: 28,
+                  tileMode: TileMode.clamp,
+                ),
+                child: DramaCover(
+                  drama: drama,
+                  radius: 0,
+                  details: false,
+                  adaptiveDecode: true,
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  tint.withValues(alpha: .80),
+                  tint.withValues(alpha: .68),
+                  design.canvas.withValues(alpha: .9),
+                  design.canvas,
+                ],
+                stops: const [0, .28, .70, .90],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
