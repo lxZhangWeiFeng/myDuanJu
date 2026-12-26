@@ -20,6 +20,12 @@ class SourceHealthBadge extends StatelessWidget {
   final bool compact;
   final bool showUnknown;
 
+  static double compactHeight(BuildContext context) {
+    final style = AppDesign.of(context).micro;
+    final scaler = MediaQuery.textScalerOf(context);
+    return (scaler.scale(style.fontSize!) * style.height!).ceilToDouble() + 2;
+  }
+
   @override
   Widget build(BuildContext context) {
     final registry = AppScope.of(context).repository.sourceHealth;

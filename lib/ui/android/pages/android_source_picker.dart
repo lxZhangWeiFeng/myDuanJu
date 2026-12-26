@@ -187,7 +187,12 @@ class AndroidSourcePicker extends StatelessWidget {
     final columns = (width / (scaler.scale(13.5) > 22 ? 180 : 120))
         .floor()
         .clamp(1, 5);
-    final extent = 14 + scaler.scale(13.5) * 1.32;
+    final title = AndroidDesign.of(context).cardTitle;
+    final titleHeight = scaler.scale(title.fontSize!) * title.height!;
+    final badgeHeight = organizing
+        ? 0.0
+        : SourceHealthBadge.compactHeight(context);
+    final extent = 6 + titleHeight.ceilToDouble() + badgeHeight;
     return [
       if (sources.isEmpty)
         SliverToBoxAdapter(
@@ -282,7 +287,7 @@ class _SourceChip extends StatelessWidget {
       haptic: CineHaptic.none,
       child: AnimatedContainer(
         duration: Motion.of(context, Motion.short),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
         decoration: BoxDecoration(
           color: active
               ? Color.lerp(design.surfaceCard, colors.primaryContainer, .68)
@@ -292,37 +297,47 @@ class _SourceChip extends StatelessWidget {
             color: current || active ? colors.primary : design.hairline,
           ),
         ),
-        child: Row(
-          spacing: 6,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (checked != null)
-              Icon(
-                checked!
-                    ? Icons.check_circle_rounded
-                    : Icons.radio_button_unchecked_rounded,
-                size: 16,
-                color: ink,
-              )
-            else if (current)
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: colors.primary,
-                  shape: BoxShape.circle,
+            Row(
+              spacing: 6,
+              children: [
+                if (checked != null)
+                  Icon(
+                    checked!
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 16,
+                    color: ink,
+                  )
+                else if (current)
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: colors.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                Expanded(
+                  child: Text(
+                    site.name,
+                    style: design.cardTitle.copyWith(color: ink),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            Expanded(
-              child: Text(
-                site.name,
-                style: design.cardTitle.copyWith(color: ink),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+                if (site.adult)
+                  Icon(
+                    Icons.lock_outline_rounded,
+                    size: 12,
+                    color: colors.error,
+                  ),
+              ],
             ),
             if (checked == null) SourceHealthBadge(id: site.id, compact: true),
-            if (site.adult)
-              Icon(Icons.lock_outline_rounded, size: 12, color: colors.error),
           ],
         ),
       ),

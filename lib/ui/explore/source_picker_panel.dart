@@ -203,6 +203,13 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
         : form == FormFactor.phone
         ? const EdgeInsets.symmetric(vertical: 6)
         : const EdgeInsets.all(6);
+    final title = _SourceCell.titleStyle(form);
+    final scaler = MediaQuery.textScalerOf(context);
+    final titleHeight = scaler.scale(title.fontSize!) * title.height!;
+    final badgeHeight = _organizing
+        ? 0.0
+        : SourceHealthBadge.compactHeight(context);
+    final extent = 2 + titleHeight.ceilToDouble() + badgeHeight;
     final delegate = SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: switch (form) {
         FormFactor.phone => ChoiceGrid.sources.phone,
@@ -211,10 +218,10 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
       },
       mainAxisSpacing: spacing,
       crossAxisSpacing: spacing,
-      mainAxisExtent: switch (form) {
-        FormFactor.phone || FormFactor.television => 48,
-        FormFactor.pad || FormFactor.window => 36,
-      },
+      mainAxisExtent: math.max(
+        form == FormFactor.phone || television ? 48.0 : 36.0,
+        extent,
+      ),
     );
     return [
       for (final section in visibleSections.entries) ...[
@@ -608,6 +615,11 @@ class _SourceCell extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onMore;
 
+  static TextStyle titleStyle(FormFactor form) => TextStyle(
+    fontSize: form == FormFactor.television ? 15 : 14,
+    height: 1.25,
+  );
+
   @override
   State<_SourceCell> createState() => _SourceCellState();
 }
@@ -742,23 +754,29 @@ class _SourceCellState extends State<_SourceCell> {
                           ),
                         ),
                       Flexible(
-                        child: Text(
-                          widget.source.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: widget.form == FormFactor.television
-                                ? 15
-                                : 14,
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: foreground,
-                          ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              widget.source.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _SourceCell.titleStyle(widget.form)
+                                  .copyWith(
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: foreground,
+                                  ),
+                            ),
+                            if (!widget.organizing)
+                              SourceHealthBadge(
+                                id: widget.source.id,
+                                compact: true,
+                              ),
+                          ],
                         ),
                       ),
-                      if (!widget.organizing)
-                        SourceHealthBadge(id: widget.source.id, compact: true),
                     ],
                   ),
                 ),
