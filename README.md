@@ -19,7 +19,7 @@
 **[myDuanJu](https://github.com/lxZhangWeiFeng/myDuanJu) 是基于 [Xanerix/guoapp](https://github.com/Xanerix/guoapp) 二次开发的独立版本。** 感谢 Xanerix 开源分享，也感谢早期源码作者 [fish2018](https://github.com/fish2018) 和各位贡献者。
 
 > [!IMPORTANT]
-> 本文对应 `3.0.13+133` 开发快照，部分功能仍需在对应平台实机验证。升级或切换安装包前，请先[备份数据](#备份与同步)。
+> 本文对应 `3.0.14+134` 开发快照，部分功能仍需在对应平台实机验证。升级或切换安装包前，请先[备份数据](#备份与同步)。
 
 ## 安装
 
