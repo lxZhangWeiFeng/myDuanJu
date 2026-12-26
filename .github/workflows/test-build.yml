@@ -1,8 +1,6 @@
 name: Build Android and Windows test packages
 
 on:
-  push:
-    branches: [test-build]
   workflow_dispatch:
     inputs:
       platform:
@@ -16,15 +14,15 @@ on:
         default: all
         options: [all, arm64-v8a, armeabi-v7a, x86_64]
       bundle_hongguo:
-        description: Bundle Hongguo (requires read access to the module repository)
+        description: 内置红果（仅私有仓库可用，需有模块读取权限）
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: test-build-${{ github.ref }}
+  group: test-build-${{ github.ref }}-${{ github.triggering_actor }}
   cancel-in-progress: true
 
 env:
@@ -32,13 +30,16 @@ env:
   GOSUMDB: sum.golang.org
   PYTHONUTF8: '1'
   PACKAGE_NAME: com.todayHappy.app
-  BUNDLED_MODULES: ${{ (github.event_name != 'workflow_dispatch' || inputs.bundle_hongguo) && 'bundled-modules/hongguo' || '' }}
+  BUNDLED_MODULES: ${{ github.event.repository.private && inputs.bundle_hongguo && 'bundled-modules/hongguo' || '' }}
   PACKAGE_VERSION_SUFFIX: -test-${{ github.run_number }}
   BUILD_CHANNEL: test
 
 jobs:
   android:
-    if: github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.platform != 'windows')
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.platform != 'windows'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -174,7 +175,10 @@ jobs:
           compression-level: 0
 
   windows:
-    if: github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.platform != 'android')
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.platform != 'android'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

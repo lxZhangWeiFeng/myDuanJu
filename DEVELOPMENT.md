@@ -41,9 +41,11 @@ python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 
 其他脚本：`generate_brand_assets.py` 从 `brand_icon.svg` 生成各平台图标；`clear_app_data.py`、`clear_catalog_cache.py` 清理 Windows 上的应用数据和剧库缓存。
 
-### 私有 Android 自测签名
+### Android 和 Windows 自测包
 
-私有自测工作流使用独立的 WYKDJ 签名，不读取正式发布的签名 Secrets。在私库的 **Settings → Secrets and variables → Actions** 配置：
+仓库所有者可在 Actions 中手动运行 **Build Android and Windows test packages**，选择目标分支、平台和 Android 架构。只有所有者可以触发构建或重跑。公开仓库的自测包不内置站源，构建日志和产物对外可见。
+
+Android 自测包沿用独立的 WYKDJ 签名。请在仓库的 **Settings → Secrets and variables → Actions** 中配置以下三项。
 
 - Secret `WYKDJ_ANDROID_KEYSTORE_BASE64`：固定 PKCS#12 密钥库文件的 Base64（不换行）。密钥别名为 `wykdj`。
 - Secret `WYKDJ_ANDROID_KEYSTORE_PASSWORD`：密钥库和私钥共用的密码。
@@ -115,7 +117,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - JS 索引条目支持 `repo` + `tag`，按标签下载 `manifest.json` 与 `main.js`，并用对应的 `sha256` 映射校验。未声明 `version` 时从标签取得版本。也可用 `packageUrl`（别名 `url`）或 `manifestUrl` + `entryUrl`，这两种格式需填写 `version`（`X.Y.Z`）且支持相对地址。ZIP 用 `sha256` 字符串校验整包，散文件用以 `manifest.json`、`main.js` 为键的哈希映射。
 - Python 条目写 `"runtime":"python"`，可用 `scriptUrl` 指向 UTF-8 脚本，或用 `packageUrl` 指向含 `main.py` 的 ZIP。`sha256`（选填）校验对应脚本或 ZIP，安装时重新生成清单，沿用本地导入的静态检查、共享运行环境和公网端点限制。
 - 订阅资源有 SHA-256 且存在多个候选地址时，首选地址 800 毫秒未返回成功响应头可加发一路请求，按摘要校验后选用。无摘要时保留原顺序。批量安装最多同时准备两项，按选择顺序逐项写入；低功耗时串行准备。
-- 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。私有 Android / Windows 自测工作流也默认内置红果；需要在私有仓库配置对此模块仓库有读取权限的同名 Secret。仅测试外观时，可以手动运行工作流并关闭 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。
+- 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。Android / Windows 自测包默认不内置站源。私有仓库可配置同名 Secret 后手动勾选 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。
 - 内置模块由安装包版本更新，不再从独立云端接口热更新；用户可通过在线订阅源检查已安装站源模块更新。
 - 清单：`id`（小写字母、数字、`_`、`-`，最长 32 个字符，须与文件夹同名）、`name`、`version`、`description`、`runtime`（只支持 `js`）、`api`（支持 `1` 或 `2`）、`adult`（必填，是否限制级内容，`true` 或 `false`）、`hosts`（允许请求的静态域名，`*.example.com` 匹配子域名）、`dynamicHosts`（可选，需 `api: 2`，支持 `discovered` 导航页背书模式与 `script` 脚本注册模式：`mode`、`sources`（`discovered` 必填，支持域名、`*.suffix` 或精确 `https://` URL 前缀，且须已被 `hosts` 覆盖）、`max`（默认 `4`，上限 `8`）、`httpsOnly`（默认 `true`）、`includeSubdomains`（默认 `false`））、`capabilities`（可选能力，见下表）、`rankings`（榜单列表，每项 `id`、`name`、`description`）。`mediaAuthPaths`（声明 `mediaAuth` 时必填，见下表）。其余可选字段对应站源描述：`allowEmptyCatalog`、`group`、`groupName`、`entryName`、`skipVipPrompt`、`aliases`、`hostSuffixes`、`baseUrl`、`noHostRotation`、`keepDetailEpisodes`、`continuousFeed`、`browserFingerprint`。
 - 入口：`main.js` 是 CommonJS，用 `module.exports` 导出 `categories(force)`、`catalogPage(page, category)`、`detail(sourceId)`、`resolveMedia(task)`，以及可选的 `validCategory(category)`。`categories` 只取到部分分类时返回 `{ items, incomplete: true }`，应用稍后会重取；`catalogPage` 和 `search` 返回 `{ items, hasMore, warning }`，有剧集又有 `warning` 时作为提示显示。函数必须同步返回，不能是异步函数。需要用户登录时抛出带 `loginRequired = true` 属性的 `Error`。
