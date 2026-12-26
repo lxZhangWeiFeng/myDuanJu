@@ -23,6 +23,20 @@ class _PlaybackRepository extends FakeRepository {
   final resolved = <({int episode, int quality})>[];
   final released = <String>[];
   final preloaded = <int>[];
+  final previews = <String>[];
+  final cancelledPreviews = <String>[];
+  var previewResponse = Completer<Map<String, dynamic>?>();
+
+  @override
+  Future<Map<String, dynamic>?> seekPreview(String session) {
+    previews.add(session);
+    return previewResponse.future;
+  }
+
+  @override
+  Future<void> cancelSeekPreview(String session) async =>
+      cancelledPreviews.add(session);
+
   var fallbacks = 0;
   final manualRoutes = <int>[];
 
@@ -252,6 +266,303 @@ Future<void> _settle(FakePlayer player) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('两集手动拖过相似片头才建议，接受后下一集生效且可撤销', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    await session.setAutoSkip(true);
+    player.progress(_seconds(1), duration: _seconds(100));
+    await session.seekTo(_seconds(12), manual: true);
+    player.progress(_seconds(2));
+    await session.seekTo(_seconds(13), manual: true);
+    expect(session.skipSuggestion.isEmpty, isTrue);
+    await session.next();
+    player.progress(_seconds(1), duration: _seconds(100));
+    await session.seekTo(_seconds(12));
+    expect(session.skipSuggestion.isEmpty, isTrue);
+    player.progress(_seconds(1));
+    await session.seekTo(_seconds(12), manual: true);
+    expect(session.skipSuggestion.introSeconds, 12);
+    expect(session.notice.value?.suggestion, isTrue);
+    expect(store.playbackPreferences.skipRules, isEmpty);
+    await session.acceptSkipSuggestion();
+    expect(session.seriesSkipRule?.introSeconds, 12);
+    expect(session.skipSuggestion.isEmpty, isTrue);
+    player.seeks.clear();
+    await session.next();
+    await pumpEventQueue();
+    expect(player.seeks, [_seconds(12)]);
+    session.undoSkipIntro();
+    await pumpEventQueue();
+    expect(player.seeks.last, Duration.zero);
+  });
+
+  test('连续在片尾切集只生成建议，片尾按各集时长计算', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    await session.setAutoSkip(true);
+    player.progress(_seconds(90), duration: _seconds(100));
+    await session.next();
+    player.progress(_seconds(108), duration: _seconds(120));
+    await session.next();
+    expect(session.skipSuggestion.outroSeconds, 10);
+    expect(session.skipRule.isEmpty, isTrue);
+    await session.acceptSkipSuggestion();
+    await session.play(0);
+    player.progress(_seconds(69), duration: _seconds(80));
+    expect(session.index, 0);
+    player.progress(_seconds(70));
+    await pumpEventQueue();
+    expect(session.index, 1);
+  });
+
+  test('单集例外优先于整剧和站源标记，极短剧集不套用整剧规则', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    session.episode.raw['introSeconds'] = 8;
+    expect(session.skipRule.introSeconds, 8);
+    await session.setSkipRule(series: true, introSeconds: 14, outroSeconds: 12);
+    expect(session.skipRule.introSeconds, 14);
+    await session.setSkipRule(introSeconds: 0, outroSeconds: 0);
+    expect(session.hasEpisodeSkipRule, isTrue);
+    expect(session.skipRule.isEmpty, isTrue);
+    await session.setAutoSkip(true);
+    player.progress(_seconds(1), duration: _seconds(40));
+    await session.setSkipRule(clear: true);
+    player.progress(_seconds(32));
+    expect(player.seeks, isEmpty);
+    expect(session.index, 0);
+    await session.setSkipRule(series: true, clear: true);
+    expect(session.skipRule.introSeconds, 8);
+    await session.play(0);
+    await pumpEventQueue();
+    expect(player.seeks, [_seconds(8)]);
+  });
+
+  test('无痕不学习和持久化整剧规则，退出后丢弃临时规则', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    await session.setAutoSkip(true);
+    await store.setIncognitoBrowse('all');
+    for (var index = 0; index < 2; index++) {
+      await session.play(index);
+      player.progress(_seconds(1), duration: _seconds(90));
+      await session.seekTo(_seconds(12), manual: true);
+    }
+    expect(session.skipSuggestion.isEmpty, isTrue);
+    await session.setSkipRule(series: true, introSeconds: 10);
+    expect(session.skipRule.introSeconds, 10);
+    expect(store.playbackPreferences.skipRules, isEmpty);
+    await store.setIncognitoBrowse('off');
+    expect(session.skipRule.isEmpty, isTrue);
+  });
+
+  test('无痕时发起的拖动即使在退出无痕后完成也不参与学习', () async {
+    final store = await openStore();
+    final player = _SeekPlayer();
+    final (session, _) = await _open(
+      _PlaybackRepository(),
+      store,
+      activePlayer: player,
+    );
+    await session.setAutoSkip(true);
+    await store.setIncognitoBrowse('all');
+    player.progress(_seconds(1), duration: _seconds(100));
+    final pending = Completer<void>();
+    player.beforeSeek = (_) => pending.future;
+    final seek = session.seekTo(_seconds(12), manual: true);
+    await store.setIncognitoBrowse('off');
+    pending.complete();
+    await seek;
+    await session.next();
+    player.progress(_seconds(1), duration: _seconds(100));
+    await session.seekTo(_seconds(12), manual: true);
+    expect(session.skipSuggestion.isEmpty, isTrue);
+  });
+
+  test('播放器识别出纯音频后不再使用已缓存的站源片头', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    session.episode.raw['introSeconds'] = 8;
+    expect(session.skipRule.introSeconds, 8);
+    player.setTracks(hasAudio: true);
+    expect(session.skipRule.isEmpty, isTrue);
+    player.setTracks(hasAudio: true, hasVideo: true);
+    expect(session.skipRule.introSeconds, 8);
+  });
+
+  test('取消后再次拖动可立即取图，旧请求完成时不影响新请求', () async {
+    final store = await openStore();
+    final repository = _PlaybackRepository(
+      planBuilder: (_, id, _) => PlaybackPlan(
+        url: 'https://media.test/$id.mp4',
+        session: 'session-$id',
+        hasPreview: true,
+      ),
+    );
+    final (session, player) = await _open(repository, store);
+    player.progress(_seconds(1), duration: _seconds(100));
+    player.state = player.state.copyWith(buffer: _seconds(30));
+    final first = session.loadSeekPreview();
+    session.cancelSeekPreview();
+    final previous = repository.previewResponse;
+    repository.previewResponse = Completer<Map<String, dynamic>?>();
+    final second = session.loadSeekPreview();
+    expect(repository.previews, ['session-1', 'session-1']);
+    previous.complete(null);
+    expect(await first, isNull);
+    expect(await session.loadSeekPreview(), isNull);
+    expect(repository.previews, hasLength(2));
+    await store.setIncognitoBrowse('all');
+    expect(repository.cancelledPreviews, ['session-1', 'session-1']);
+    expect(session.canPreview, isFalse);
+    repository.previewResponse.complete(null);
+    expect(await second, isNull);
+  });
+
+  test('整剧规则跳过片尾时，无缝切集也会保存上一集的已看完状态', () async {
+    final store = await openStore();
+    final queue = FakeSeamlessPlatform();
+    final (session, player) = await _open(
+      _PlaybackRepository(),
+      store,
+      activePlayer: FakePlayer()..platform = queue,
+    );
+    await session.setAutoSkip(true);
+    await session.setSkipRule(series: true, outroSeconds: 10);
+    await _settle(player);
+    expect(queue.queued, hasLength(1));
+    player.progress(_seconds(90));
+    await pumpEventQueue();
+    expect(queue.advanceCalls, 1);
+    expect(session.index, 1);
+    expect(store.watched(_show.id)?.episode, 1);
+    expect(store.watched(_show.id)?.finished, isTrue);
+  });
+
+  test('锁定播放器或禁用站源会取消取图，并通知界面撤下预览', () async {
+    final store = await openStore();
+    final repository = _PlaybackRepository(
+      planBuilder: (_, id, _) => PlaybackPlan(
+        url: 'https://media.test/$id.mp4',
+        session: 'session-$id',
+        hasPreview: true,
+      ),
+    );
+    final (session, player) = await _open(repository, store);
+    player.progress(_seconds(1), duration: _seconds(100));
+    player.state = player.state.copyWith(buffer: _seconds(30));
+    final first = session.loadSeekPreview();
+    session.setLocked(true);
+    expect(session.canPreview, isFalse);
+    expect(repository.cancelledPreviews, ['session-1']);
+    repository.previewResponse.complete(null);
+    expect(await first, isNull);
+
+    session.setLocked(false);
+    repository.previewResponse = Completer<Map<String, dynamic>?>();
+    final second = session.loadSeekPreview();
+    var notified = false;
+    session.addListener(() => notified = true);
+    await store.setSourceEnabled(_show.source, false);
+    expect(notified, isTrue);
+    expect(session.canPreview, isFalse);
+    expect(repository.cancelledPreviews, ['session-1', 'session-1']);
+    repository.previewResponse.complete(null);
+    expect(await second, isNull);
+  });
+
+  test('旧的单集设置中片尾与片头重叠时，仍跳过有效片头且不会提前切集', () async {
+    final store = await openStore();
+    final (session, player) = await _open(_PlaybackRepository(), store);
+    await session.setSkipRule(introSeconds: 12, outroSeconds: 10);
+    await session.setAutoSkip(true);
+    player.progress(_seconds(1), duration: _seconds(20));
+    await pumpEventQueue();
+    expect(player.seeks, [_seconds(12)]);
+    player.progress(_seconds(15));
+    expect(session.index, 0);
+  });
+
+  test('起播和进度事件不请求预览，缓冲不足不取图，切集取消并丢弃旧结果', () async {
+    final store = await openStore();
+    final repository = _PlaybackRepository(
+      planBuilder: (episode, id, route) => PlaybackPlan(
+        url: 'https://media.test/$id.mp4',
+        session: 'session-$id',
+        hasPreview: true,
+      ),
+    );
+    final (session, player) = await _open(repository, store);
+    player.progress(_seconds(1), duration: _seconds(100));
+    expect(await session.loadSeekPreview(), isNull);
+    expect(repository.previews, isEmpty);
+    player.state = player.state.copyWith(buffer: _seconds(30));
+    for (var position = 2; position < 10; position++) {
+      player.progress(_seconds(position));
+    }
+    expect(repository.previews, isEmpty);
+    expect(session.canPreview, isTrue);
+    final pending = session.loadSeekPreview();
+    expect(await session.loadSeekPreview(), isNull);
+    expect(repository.previews, ['session-1']);
+    await session.next();
+    expect(repository.cancelledPreviews, ['session-1']);
+    repository.previewResponse.complete({'image': 'invalid'});
+    expect(await pending, isNull);
+    expect(session.previewCached, isFalse);
+    expect(repository.previews, hasLength(1));
+    expect(player.seeks, isEmpty);
+  });
+
+  test('拖动只解码同一张图，倍速下缓冲不足不请求，切集后释放缓存', () async {
+    final store = await openStore();
+    final repository = _PlaybackRepository(
+      planBuilder: (episode, id, route) => PlaybackPlan(
+        url: 'https://media.test/$id.mp4',
+        session: 'session-$id',
+        hasPreview: true,
+      ),
+    );
+    final (session, player) = await _open(repository, store);
+    await session.setSpeed(2);
+    player.progress(_seconds(4), duration: _seconds(100));
+    player.state = player.state.copyWith(buffer: _seconds(16));
+    expect(session.canPreview, isFalse);
+    player.state = player.state.copyWith(buffer: _seconds(24));
+    expect(session.canPreview, isTrue);
+    repository.previewResponse.complete({
+      'columns': 2,
+      'rows': 1,
+      'intervalMs': 0,
+      'image':
+          '/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAA'
+          'A6ABAAMAAAABAAEAAKACAAQAAAABAAAAEKADAAQAAAABAAAAEAAAAAD/7QA4UGhvdG9zaG9wIDMu'
+          'MAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAEAAQAwEiAAIR'
+          'AQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAAB'
+          'fQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5'
+          'OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeo'
+          'qaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMB'
+          'AQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYS'
+          'QVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNU'
+          'VVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5'
+          'usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMF'
+          'BgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgIC'
+          'BAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ'
+          'EBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A8/qxVerFfuHhn/zEf9u/+3H1X7Qf/mS/9zH/ALgP/9k=',
+    });
+    final first = await session.loadSeekPreview();
+    expect(first?.image.width, 16);
+    expect(first?.grid.frameAt(50000, 100000), 1);
+    first?.image.dispose();
+    final second = await session.loadSeekPreview();
+    expect(second?.image.height, 16);
+    expect(repository.previews, hasLength(1));
+    expect(session.previewCached, isTrue);
+    await session.next();
+    expect(session.previewCached, isFalse);
+    second?.image.dispose();
+  });
 
   test('intro skips once and undo can replay the opening', () async {
     final store = await openStore();
