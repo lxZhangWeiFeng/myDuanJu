@@ -34,6 +34,7 @@ class AndroidSearchPage<T> extends StatefulWidget {
     required this.protectedScope,
     required this.submitted,
     required this.clipboard,
+    required this.suggestionsPending,
     required this.suggestions,
     required this.results,
     required this.aggregate,
@@ -68,6 +69,7 @@ class AndroidSearchPage<T> extends StatefulWidget {
   final bool protectedScope;
   final String submitted;
   final String? clipboard;
+  final bool suggestionsPending;
   final List<String> suggestions;
   final DramaFeed? results;
   final AggregateSearchProgress? aggregate;
@@ -110,14 +112,12 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
   void _updateQuery() {
     final query = widget.controller.text.trim();
     if (_query == query) return;
-    final previous = _query;
-    _query = query;
-    if (previous.isEmpty != query.isEmpty ||
-        previous == widget.clipboard ||
-        query == widget.clipboard ||
-        widget.suggestions.isNotEmpty) {
-      setState(() {});
+    if (_query == widget.submitted ||
+        query == widget.submitted ||
+        query.isEmpty) {
+      _resetScroll();
     }
+    setState(() => _query = query);
   }
 
   void _updateGlass() {
@@ -185,10 +185,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             focusNode: widget.focus,
             autofocus: widget.autofocus,
             hint: widget.hint,
-            onChanged: (text) {
-              if (text.trim().isEmpty) _resetScroll();
-              widget.onChanged(text);
-            },
+            onChanged: widget.onChanged,
             onSubmitted: widget.onSubmit,
           )
         : Semantics(header: true, child: Text(tr('搜索')));
@@ -216,13 +213,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                 widget.health,
               ]),
               builder: (context, _) {
-                final feed = widget.results;
                 final query = _query;
-                final suggestions =
-                    widget.available &&
-                    query.isNotEmpty &&
-                    query != widget.submitted &&
-                    widget.suggestions.isNotEmpty;
+                final editing = query.isNotEmpty && query != widget.submitted;
+                final feed = editing ? null : widget.results;
+                final aggregate = editing ? null : widget.aggregate;
                 final clipboard = widget.available
                     ? clipboardSearchQuery(
                         widget.clipboard,
@@ -231,11 +225,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                       )
                     : null;
                 final scroll = CineShimmerScope(
-                  animate:
-                      !suggestions &&
-                      feed != null &&
-                      feed.loading &&
-                      feed.items.isEmpty,
+                  animate: feed != null && feed.loading && feed.items.isEmpty,
                   child: CustomScrollView(
                     controller: _scroll,
                     keyboardDismissBehavior:
@@ -280,14 +270,14 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                             description: tr('请返回剧库后重新选择。'),
                           ),
                         )
-                      else if (suggestions)
+                      else if (editing && widget.suggestions.isNotEmpty)
                         _block(inset, _suggestions(query))
-                      else if (widget.aggregate case final progress?)
-                        ..._aggregateSlivers(progress, inset)
+                      else if (aggregate != null)
+                        ..._aggregateSlivers(aggregate, inset)
                       else if (feed != null)
                         ..._resultSlivers(feed, inset)
                       else
-                        ..._recentSlivers(
+                        ..._inputSlivers(
                           inset,
                           query: query,
                           hasClipboard: clipboard != null,
@@ -297,9 +287,9 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                   ),
                 );
                 return AutoLoadMore(
-                  feed: suggestions ? null : feed,
+                  feed: feed,
                   child: AggregatePaging(
-                    progress: suggestions ? null : widget.aggregate,
+                    progress: aggregate,
                     loadMore: widget.onLoadMore,
                     child: scroll,
                   ),
@@ -356,7 +346,29 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
     ),
   );
 
-  List<Widget> _recentSlivers(
+  Widget _searchProgress(double inset, String message) => _empty(
+    inset,
+    Semantics(
+      liveRegion: true,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: CineSpace.spaceSM,
+        children: [
+          const ExcludeSemantics(
+            child: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+          Flexible(
+            child: Text(message, style: AndroidDesign.of(context).cardTitle),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  List<Widget> _inputSlivers(
     double inset, {
     required String query,
     required bool hasClipboard,
@@ -372,7 +384,21 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             icon: Icons.visibility_off_outlined,
           ),
         ),
-      if (query.isEmpty && searches.isNotEmpty)
+      if (widget.suggestionsPending)
+        _searchProgress(inset, tr('正在获取搜索建议…'))
+      else if (query.isNotEmpty)
+        _block(
+          inset,
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CineFilterPill(
+              label: tr('搜索「{0}」', [query]),
+              icon: Icons.search_rounded,
+              onPressed: () => widget.onSubmit(query),
+            ),
+          ),
+        )
+      else if (searches.isNotEmpty)
         _block(
           inset,
           Column(
@@ -425,6 +451,8 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         ),
       )
     else ...[
+      if (feed.loading && feed.items.isEmpty)
+        _searchProgress(inset, tr('正在搜索')),
       if (feed.warning.isNotEmpty)
         _block(
           inset,

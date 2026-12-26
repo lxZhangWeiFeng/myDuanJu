@@ -1337,6 +1337,8 @@ const englishTexts = <String, String>{
   '播放进度': 'Playback progress',
   '在 {0} 中搜索': 'Search in {0}',
   '正在搜索': 'Searching',
+  '正在获取搜索建议…': 'Loading search suggestions…',
+  '搜索「{0}」': 'Search for “{0}”',
   '搜索失败': 'Search failed',
   '没有找到「{0}」': 'No results for "{0}"',
   '换个关键词试试': 'Try another keyword',

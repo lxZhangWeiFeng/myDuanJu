@@ -435,27 +435,31 @@ class _SearchPageState extends State<SearchPage> {
       _startSearch('');
       return;
     }
+    final wasPending = _debounce != null;
     _debounce?.cancel();
     _debounce = null;
     final generation = ++_suggestion;
-    if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
     final source = _suggestionSource;
-    if (source == null || query == _submitted) return;
-    _debounce = Timer(const Duration(milliseconds: 250), () async {
-      try {
-        final items = await _repository.suggestions(
-          source.id,
-          query,
-          scope: _searchScope,
-        );
-        if (mounted && generation == _suggestion) {
-          setState(() => _suggestions = items);
-        }
-      } catch (_) {
-      } finally {
-        if (generation == _suggestion) _debounce = null;
-      }
-    });
+    if (source != null && query != _submitted) {
+      _debounce = Timer(const Duration(milliseconds: 250), () async {
+        List<String> items = const [];
+        try {
+          items = await _repository.suggestions(
+            source.id,
+            query,
+            scope: _searchScope,
+          );
+        } catch (_) {}
+        if (!mounted || generation != _suggestion) return;
+        setState(() {
+          _debounce = null;
+          _suggestions = items;
+        });
+      });
+    }
+    if (_suggestions.isNotEmpty || wasPending != (_debounce != null)) {
+      setState(() => _suggestions = const []);
+    }
   }
 
   void _open(Drama drama) {
@@ -530,6 +534,7 @@ class _SearchPageState extends State<SearchPage> {
     protectedScope: _scope != _SearchScope.current && _protectsAdult,
     submitted: _submitted,
     clipboard: _dismissedClipboard == _clipboardQuery ? null : _clipboardQuery,
+    suggestionsPending: _debounce != null,
     suggestions: _suggestions,
     results: _results,
     aggregate: _aggregateProgress,
