@@ -124,9 +124,6 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	}
 	root := manager.root
 	manager.mu.Unlock()
-	if engine.downloader != nil {
-		engine.downloader.python.shutdown()
-	}
 	manager.workers.Wait()
 	var leftover []string
 	if filepath.IsAbs(root) && filepath.Dir(root) != root {

@@ -72,12 +72,6 @@ extension _AndroidModulePresentation on _ModulesPageState {
           onTap: enabled ? _installBundle : null,
         ),
         _AndroidModuleAction(
-          icon: Icons.code_rounded,
-          title: tr('PY 沙箱'),
-          subtitle: tr('导入 Python 站源，管理运行环境与共享依赖'),
-          onTap: enabled ? _openPythonSandbox : null,
-        ),
-        _AndroidModuleAction(
           icon: Icons.link_rounded,
           title: tr('输入下载地址'),
           onTap: enabled ? _installAddress : null,
@@ -597,13 +591,10 @@ class _AndroidModuleIndexCard extends StatelessWidget {
                   label: entry.repositoryLabel,
                   tone: CineBadgeTone.source,
                 ),
-              if (entry.isPython) const CineBadge(label: 'Python'),
               if (entry.adult)
                 CineBadge(label: tr('限制级'), icon: Icons.warning_amber_rounded),
             ],
           ),
-          if (entry.isPython && Platform.isIOS)
-            Text(tr('当前环境不支持 Python 站源'), style: design.meta),
           if (entry.description.isNotEmpty)
             Text(entry.description, style: design.body),
           if (records case final records?)

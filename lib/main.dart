@@ -195,7 +195,7 @@ class AppBootstrap extends StatefulWidget {
 
 class _AppBootstrapState extends State<AppBootstrap>
     with WidgetsBindingObserver {
-  late final repository = NativeRepository(lowMemory: widget.lowPower);
+  late final repository = NativeRepository(lowPower: () => _lowPower);
   LocalStore? store;
   Object? error;
   late AppDevice device = widget.device;
@@ -223,11 +223,6 @@ class _AppBootstrapState extends State<AppBootstrap>
     WidgetsBinding.instance.removeObserver(this);
     store?.dispose();
     super.dispose();
-  }
-
-  @override
-  void didHaveMemoryPressure() {
-    unawaited(repository.releasePythonMemory().catchError((Object _) {}));
   }
 
   @override

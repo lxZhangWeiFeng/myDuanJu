@@ -2,6 +2,7 @@ package core
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,25 +54,29 @@ func readBackupFile(files fs.FS, name string, limit int) ([]byte, error) {
 	return readLimitedBody(file, limit)
 }
 
-func readBackupModule(files fs.FS, id string, installed bool) ([]byte, []byte, error) {
+func readBackupModule(files fs.FS, id string, installed bool) (bundledModule, error) {
 	if installed {
 		loadedModules.Lock()
 		defer loadedModules.Unlock()
 	}
 	dir, err := fs.Lstat(files, id)
 	if err != nil || !dir.IsDir() {
-		return nil, nil, errBackupArchive
+		return bundledModule{}, errBackupArchive
 	}
 	raw, err := readBackupFile(files, id+"/"+moduleManifest, moduleManifestBytes)
 	var manifest ModuleManifest
 	if err != nil || json.Unmarshal(raw, &manifest) != nil || manifest.ID != id {
-		return nil, nil, errBackupArchive
+		return bundledModule{}, errBackupArchive
 	}
-	code, err := readBackupFile(files, id+"/"+manifest.entryName(), moduleEntryBytes)
+	entry, limit := manifest.entryName(), moduleEntryBytes
+	if !installed && manifest.Runtime == "python" {
+		entry, limit = "main.py", 512<<10
+	}
+	code, err := readBackupFile(files, id+"/"+entry, limit)
 	if err != nil {
-		return nil, nil, errBackupArchive
+		return bundledModule{}, errBackupArchive
 	}
-	return raw, code, nil
+	return bundledModule{manifest: manifest, raw: raw, code: code}, nil
 }
 
 func visitBackupModules(ctx context.Context, files fs.FS, ids []string, installed bool, visit func(bundledModule) error) error {
@@ -80,19 +85,26 @@ func visitBackupModules(ctx context.Context, files fs.FS, ids []string, installe
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		raw, code, err := readBackupModule(files, id, installed)
+		entry, err := readBackupModule(files, id, installed)
 		if err != nil {
 			return fmt.Errorf("%s：%w", id, err)
 		}
-		remaining -= len(raw) + len(code)
+		remaining -= len(entry.raw) + len(entry.code)
 		if remaining < 0 {
 			return errors.New("备份中的站源文件合计超过 128 MiB")
 		}
-		module, err := parseInstalledModule(raw, code)
+		if !installed && entry.manifest.Runtime == "python" {
+			if len(entry.code) == 0 || !utf8.Valid(entry.code) || bytes.IndexByte(entry.code, 0) >= 0 {
+				return errBackupArchive
+			}
+			continue
+		}
+		module, err := parseInstalledModule(entry.raw, entry.code)
 		if err != nil {
 			return fmt.Errorf("%s：%w", id, err)
 		}
-		if err := visit(bundledModule{manifest: module.manifest, raw: raw, code: code}); err != nil {
+		entry.manifest = module.manifest
+		if err := visit(entry); err != nil {
 			return err
 		}
 	}
@@ -198,7 +210,9 @@ func (engine *nativeEngine) prepareBackupArchive(ctx context.Context, name strin
 		}
 	}()
 	var items []nativeModuleInfo
+	supported := make([]string, 0, len(ids))
 	err = visitBackupModules(ctx, files, ids, false, func(module bundledModule) error {
+		supported = append(supported, module.manifest.ID)
 		_, err := os.Lstat(filepath.Join(engine.downloader.moduleRoot(), module.manifest.ID))
 		if err == nil {
 			return nil
@@ -220,6 +234,23 @@ func (engine *nativeEngine) prepareBackupArchive(ctx context.Context, name strin
 	})
 	if err != nil {
 		return "", nil, err
+	}
+	if len(supported) != len(ids) {
+		var config map[string]json.RawMessage
+		if json.Unmarshal(body, &config) != nil {
+			return "", nil, errBackupArchive
+		}
+		config["modules"], err = json.Marshal(supported)
+		if err != nil {
+			return "", nil, err
+		}
+		var updated bytes.Buffer
+		encoder := json.NewEncoder(&updated)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(config); err != nil {
+			return "", nil, err
+		}
+		body = bytes.TrimSpace(updated.Bytes())
 	}
 	return string(body), items, ctx.Err()
 }

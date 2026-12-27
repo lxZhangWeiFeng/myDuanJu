@@ -3,7 +3,6 @@
 package core
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -23,8 +22,8 @@ import (
 )
 
 func TestPrepareRepositoryAssetFallbackAfterHeaderTimeout(t *testing.T) {
-	const raw = "https://raw.githubusercontent.com/owner/example/main/source.py"
-	const script = "class Spider: pass"
+	const raw = "https://raw.githubusercontent.com/owner/example/main/main.js"
+	const script = "function main() {}"
 	synctest.Test(t, func(t *testing.T) {
 		started := time.Now()
 		var mu sync.Mutex
@@ -57,7 +56,7 @@ func TestPrepareRepositoryAssetFallbackAfterHeaderTimeout(t *testing.T) {
 			}
 		})}}}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
-		data, err := e.fetchRepositoryAsset(t.Context(), raw, digest, pythonScriptLimit)
+		data, err := e.fetchRepositoryAsset(t.Context(), raw, digest, moduleEntryBytes)
 		if err != nil || string(data) != script || !slices.Equal(calls, repositoryAddresses(raw)[:5]) {
 			t.Fatalf("asset = %q, requests = %v, error = %v", data, calls, err)
 		}
@@ -69,7 +68,7 @@ func TestPrepareRepositoryAssetFallbackAfterHeaderTimeout(t *testing.T) {
 
 func TestVerifiedMirrorCancellationAndPreference(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const address = "https://raw.githubusercontent.com/owner/example/main/source.py"
+		const address = "https://raw.githubusercontent.com/owner/example/main/main.js"
 		urls := repositoryAddresses(address)
 		const code = "verified"
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(code)))
@@ -95,7 +94,7 @@ func TestVerifiedMirrorCancellationAndPreference(t *testing.T) {
 		})}}}
 		start := time.Now()
 		for i := range 2 {
-			data, err := e.fetchRepositoryAsset(t.Context(), address, digest, pythonScriptLimit)
+			data, err := e.fetchRepositoryAsset(t.Context(), address, digest, moduleEntryBytes)
 			synctest.Wait()
 			if err != nil || string(data) != code || !cancelled.Load() || count.Load() != int32(3+i) || active.Load() != 0 || time.Since(start) != moduleAssetHedgeDelay {
 				t.Fatalf("data=%q err=%v requests=%d active=%d time=%v", data, err, count.Load(), active.Load(), time.Since(start))
@@ -111,7 +110,7 @@ func TestPrepareRepositoryAssetMirrorBudget(t *testing.T) {
 			<-request.Context().Done()
 			return nil, context.Cause(request.Context())
 		})}}}
-		_, err := e.fetchRepositoryAsset(t.Context(), "https://raw.githubusercontent.com/owner/example/main/source.py", "", pythonScriptLimit)
+		_, err := e.fetchRepositoryAsset(t.Context(), "https://raw.githubusercontent.com/owner/example/main/main.js", "", moduleEntryBytes)
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != 30*time.Second {
 			t.Fatalf("asset deadline = %v, error = %v", time.Since(started), err)
 		}
@@ -146,10 +145,9 @@ func TestFetchRepositoryFilesFallsBackToOriginForUnmatchedIndexMirror(t *testing
 	}
 }
 
-func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
+func TestRepositoryPackagesAndValidation(t *testing.T) {
 	const origin = "https://example.com"
-	e := pythonFastEngine(t)
-	e.downloader.python.lowMemory.Store(true)
+	e := backupEngine(t)
 	example := filepath.Join("..", "module_example", "jsexample")
 	manifest, err := os.ReadFile(filepath.Join(example, moduleManifest))
 	if err != nil {
@@ -165,24 +163,16 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := []byte(testPythonSpider)
-	zippedPython, err := zipModuleEntry([]byte(`{"ignored":true}`), script, pythonEntry)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dig := func(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 	var indexHits atomic.Int32
 	index := fmt.Sprintf(`{"format":1,"baseUrl":"files","modules":[
     {"id":"jsexample","name":"ZIP","version":"1.0.0","url":"z.zip","sha256":%q},
     {"id":"files","name":"Files","version":"1.0.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"manifest.json":%q,"main.js":%q}},
     {"id":"older","name":"Older","version":"2.0.0","api":2,"repo":"owner/older","tag":"v2.0.0","sha256":{"manifest.json":%q,"main.js":%q}},
-    {"id":"test_python","name":"Python","version":"3.1.0","runtime":"python","scriptUrl":"source.py","sha256":%q},
-    {"id":"test_pyzip","name":"Python ZIP","version":"2.0.0","runtime":"python","packageUrl":"py.zip"},
-    {"id":"bad_py","name":"Bad Python","version":"1.0.0","runtime":"python","scriptUrl":"invalid.py"},
     {"id":"bad_hash","name":"Bad ZIP","version":"1.0.0","packageUrl":"z.zip","sha256":%q},
     {"id":"bad_url","name":"Bad URL","version":"1.0.0","packageUrl":"file:///tmp/z.zip"},
     {"id":"bad_map","name":"Bad hashes","version":"1.0.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"main.js":%q}}
-   ]}`, dig(packed), dig(scatterManifest), dig(code), dig(olderManifest), dig(code), dig(script), strings.Repeat("0", 64), dig(code))
+   ]}`, dig(packed), dig(scatterManifest), dig(code), dig(olderManifest), dig(code), strings.Repeat("0", 64), dig(code))
 	e.downloader.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		var body string
 		switch request.URL.Path {
@@ -199,12 +189,6 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 			body = string(scatterManifest)
 		case "/config/files/main.js", "/owner/older/v2.0.0/main.js":
 			body = string(code)
-		case "/config/files/source.py":
-			body = string(script)
-		case "/config/files/py.zip":
-			body = string(zippedPython)
-		case "/config/files/invalid.py":
-			body = "class Spider: pass"
 		default:
 			return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
 		}
@@ -216,11 +200,11 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	if _, err := e.saveModuleRepositories([]ModuleRepository{{ID: "external", Name: "External", URL: origin + "/redirect", Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if probe, err := e.testModuleRepository(t.Context(), origin+"/config/index.json"); err != nil || probe.ModuleCount != 7 {
+	if probe, err := e.testModuleRepository(t.Context(), origin+"/config/index.json"); err != nil || probe.ModuleCount != 4 {
 		t.Fatalf("probe=%+v %v", probe, err)
 	}
 	store, err := e.moduleStore(t.Context(), moduleIndexOptions{})
-	if err != nil || len(store["items"].([]moduleIndexEntry)) != 7 {
+	if err != nil || len(store["items"].([]moduleIndexEntry)) != 4 {
 		t.Fatalf("index=%+v %v", store, err)
 	}
 	prepare := func(id string) (nativeModuleInfo, error) {
@@ -232,7 +216,7 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/old", "1.0.0"); err == nil || !strings.Contains(err.Error(), "地址已变更") {
 		t.Fatalf("未拒绝旧订阅源：%v", err)
 	}
-	if _, err := e.prepareModule(t.Context(), "", "", "test_python", false, "external", origin+"/redirect", "3.0.0"); err == nil || !strings.Contains(err.Error(), "版本已变化") {
+	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "3.0.0"); err == nil || !strings.Contains(err.Error(), "版本已变化") {
 		t.Fatalf("未拒绝旧版本：%v", err)
 	}
 	if info, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "1.0.0"); err != nil || info.Token == "" {
@@ -244,36 +228,8 @@ func TestRepositoryPackagesAndPythonValidation(t *testing.T) {
 	if _, err := prepare("bad_hash"); err == nil || !strings.Contains(err.Error(), "校验不符") {
 		t.Fatalf("checksum error=%v", err)
 	}
-	if _, err := prepare("bad_py"); err == nil || !strings.Contains(err.Error(), "缺少 Spider") {
-		t.Fatalf("python syntax error=%v", err)
-	}
-	for id, version := range map[string]string{"test_python": "3.1.0", "test_pyzip": "2.0.0"} {
-		info, err := prepare(id)
-		if err != nil || info.ID != id || info.Name != "离线测试" || info.Version != version || info.Runtime != moduleRuntimePython || !info.Adult || len(info.Hosts) == 0 {
-			t.Fatalf("prepare Python=%+v %v", info, err)
-		}
-		staged, err := zip.OpenReader(filepath.Join(e.cacheDirectory, modulePackageFolder, info.Token+".zip"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(staged.File) != 2 || staged.File[1].Name != pythonEntry {
-			t.Fatal("Python stage does not contain main.py")
-		}
-		staged.Close()
-		if _, err := e.installModule(info.Token); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _, _ = e.uninstallModule(id) })
-		loaded, err := readModule(filepath.Join(e.downloader.moduleRoot(), id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if loaded.manifest.Version != version || loaded.manifest.PythonSHA256 != dig(script) || verifyPythonScript(loaded.manifest, append(bytes.Clone(script), ' ')) == nil {
-			t.Fatalf("invalid installed manifest: %+v", loaded.manifest)
-		}
-	}
-	if e.downloader.python.program != nil || indexHits.Load() != 2 {
-		t.Fatalf("static preview started VM or installs refetched index: hits=%d", indexHits.Load())
+	if indexHits.Load() != 2 {
+		t.Fatalf("installs refetched index: hits=%d", indexHits.Load())
 	}
 	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "missing"); err == nil {
 		t.Fatal("silently picked a different repository")

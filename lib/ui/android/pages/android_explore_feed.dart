@@ -69,7 +69,7 @@ class AndroidExploreFeed extends StatelessWidget {
     final inset = cinePageInset(context);
     final bottom = AndroidShellMetrics.bottomClearanceOf(context);
     final hasHero = resume != null || featured != null;
-    final inactive = source.python && !selected;
+    final inactive = !selected;
     final skeleton = feed.items.isEmpty && (inactive || feed.loading && !slow);
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: (notification) {
@@ -221,7 +221,7 @@ class AndroidExploreFeed extends StatelessWidget {
               ? tr('暂时无法加载')
               : tr('这里还没有剧'),
           description: slow
-              ? tr('正在启动 Python 或等待站源响应，请稍候。')
+              ? tr('正在等待站源响应，请稍候。')
               : error
               ? feed.error
               : tr('换一个分类看看'),

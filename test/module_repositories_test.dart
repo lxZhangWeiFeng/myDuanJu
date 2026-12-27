@@ -395,10 +395,10 @@ void main() {
     final store = ModuleStore.fromJson({
       'items': [
         {
-          'id': 'py',
-          'name': 'Python',
+          'id': 'sample',
+          'name': 'Sample',
           'version': '2.0.0',
-          'runtime': 'python',
+          'runtime': 'js',
           'repositoryId': 'manual',
           'repositoryName': '我的订阅源',
         },
@@ -410,7 +410,7 @@ void main() {
           ('low', '1.1.0', 50),
         ])
           {
-            'id': 'py',
+            'id': 'sample',
             'name': id,
             'version': version,
             'repositoryId': id,
@@ -428,7 +428,7 @@ void main() {
         for (final id in ['community', 'custom', 'low']) {'id': id, 'name': id},
       ],
     });
-    expect(store.entries.single.isPython, isTrue);
+    expect(store.entries.single.id, 'sample');
     expect(store.entries.single.repositoryLabel, '我的订阅源');
     final manual = store.repositories.first;
     expect(manual.moduleCount, 3);
@@ -437,7 +437,7 @@ void main() {
     expect(manual.toJson(), isNot(contains('lastError')));
     expect(store.repositories[1].label, 'community');
     final updates = availableModuleUpdates(
-      [const SourceModule(id: 'py', name: 'Installed', version: '1.0.0')],
+      [const SourceModule(id: 'sample', name: 'Installed', version: '1.0.0')],
       store.updateEntries,
       {},
     );
@@ -664,7 +664,7 @@ void main() {
           calls.add(input);
           return {
             'ok': true,
-            'data': {'id': 'sample', 'runtime': 'python'},
+            'data': {'id': 'sample', 'runtime': 'js'},
           };
         },
       );
@@ -691,7 +691,7 @@ void main() {
       expect(calls[1]['version'], '2.0.0');
       expect(calls[1]['source'], 'sample');
       expect(calls[2]['repositories'], [custom.toJson()]);
-      expect(module.isPython, isTrue);
+      expect(module.id, 'sample');
     },
   );
 }

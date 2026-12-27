@@ -20,16 +20,14 @@ import (
 
 const formerOfficialRepositoryURL = "https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"
 
-func TestRepositoryRuntimeSelection(t *testing.T) {
+func TestRepositoryOnlySupportsJavaScript(t *testing.T) {
 	raw := []byte(`{"format":1,"modules":[
-		{"id":"shared","name":"Python","version":"3.0.0","runtime":"python","scriptUrl":"source.py"},
+		{"id":"shared","name":"Unsupported","version":"3.0.0","runtime":"other","packageUrl":"source.zip"},
 		{"id":"shared","name":"JS","version":"2.0.0","packageUrl":"source.zip"}
 	]}`)
-	for platform, want := range map[string]string{"ios": "2.0.0", "android": "3.0.0"} {
-		index, err := parseRepositoryIndexForPlatform(raw, "https://example.com/index.json", platform)
-		if err != nil || len(index.items) != 1 || index.items[0].Version != want {
-			t.Errorf("%s 的可用版本不符：%+v %v", platform, index, err)
-		}
+	index, err := parseRepositoryIndex(raw, "https://example.com/index.json")
+	if err != nil || len(index.items) != 1 || index.items[0].Version != "2.0.0" {
+		t.Errorf("可用版本不符：%+v %v", index, err)
 	}
 }
 

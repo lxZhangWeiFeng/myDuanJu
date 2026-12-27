@@ -14,18 +14,13 @@ Future<void> runModuleInstallQueue(
   AppRepository repository,
   List<ModuleIndexEntry> entries, {
   required bool Function() canContinue,
-  required Future<bool> Function() ensurePython,
   required Future<bool> Function(ModuleIndexEntry, SourceModule) install,
   required void Function(ModuleIndexEntry, Object) onFailure,
   Map<String, SourceModule>? prepared,
   bool serial = false,
 }) async {
-  Future<bool>? python;
   Future<_Preparation> prepare(ModuleIndexEntry entry) async {
     try {
-      if (entry.isPython && !await (python ??= ensurePython())) {
-        return (entry: entry, module: null, error: tr('未安装 Python 运行环境'));
-      }
       if (!canContinue()) return (entry: entry, module: null, error: null);
       if (prepared != null) {
         final module = prepared[entry.id];
@@ -61,7 +56,6 @@ Future<void> runModuleInstallQueue(
     while (canContinue()) {
       while (next < entries.length && pending.length < limit && canContinue()) {
         final entry = entries[next];
-        if (entry.isPython && python == null && pending.isNotEmpty) break;
         pending.add(prepare(entry));
         next++;
       }

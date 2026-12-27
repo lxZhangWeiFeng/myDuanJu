@@ -611,8 +611,7 @@ class ExplorePageState extends State<ExplorePage> {
 
   Widget _status(ExploreFeed explore, DramaFeed feed, double inset) {
     final slow = explore.slow && feed == explore.feed;
-    final inactive = explore.source?.python == true && feed != explore.feed;
-    if (inactive || feed.loading && !slow) {
+    if (feed.loading && !slow) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
       return DramaGridSkeleton(
         key: const ValueKey('loading'),
@@ -626,7 +625,7 @@ class ExplorePageState extends State<ExplorePage> {
       return StatusView(
         key: ValueKey(slow ? 'slow' : 'error'),
         title: slow ? tr('仍在加载站源') : tr('暂时无法加载'),
-        message: slow ? tr('正在启动 Python 或等待站源响应，请稍候。') : feed.error,
+        message: slow ? tr('正在等待站源响应，请稍候。') : feed.error,
         icon: slow ? Icons.hourglass_top_rounded : Icons.cloud_off_rounded,
         action: slow ? null : tr('重试'),
         onAction: slow ? null : () => feed.reload(force: true),
@@ -742,9 +741,7 @@ class ExplorePageState extends State<ExplorePage> {
         return Stack(
           children: [
             AutoLoadMore(
-              feed: explore.source?.python == true && feed != explore.feed
-                  ? null
-                  : feed,
+              feed: feed,
               child: television
                   ? scroll
                   : PullRefresh(

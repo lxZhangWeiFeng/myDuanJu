@@ -2,7 +2,6 @@ package core
 
 import (
 	"archive/zip"
-	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -118,28 +117,6 @@ func TestBackupArchiveKeepsConcurrentInstall(t *testing.T) {
 	local, err := os.ReadFile(filepath.Join(engine.downloader.moduleRoot(), id, moduleEntry))
 	if err != nil || string(local) != "local" {
 		t.Fatal("未保留已安装脚本", err)
-	}
-}
-
-func TestBackupArchivePython(t *testing.T) {
-	src, dst := backupEngine(t), backupEngine(t)
-	script := []byte("class Spider: pass")
-	manifest := pythonManifest("示例", script, false)
-	raw, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := src.downloader.writeModuleEntryLocked(manifest.ID, pythonEntry, raw, script); err != nil {
-		t.Fatal(err)
-	}
-	config := `{"schema":1,"app":"zhenguojian","modules":["` + manifest.ID + `"]}`
-	file, err := src.exportBackupArchive(t.Context(), []byte(config))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, items, err := dst.prepareBackupArchive(t.Context(), file)
-	if err != nil || len(items) != 1 || items[0].Runtime != moduleRuntimePython || items[0].ID != manifest.ID {
-		t.Fatalf("Python 预览失败：%+v %v", items, err)
 	}
 }
 

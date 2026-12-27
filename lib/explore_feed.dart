@@ -34,7 +34,6 @@ class ExploreFeed extends ChangeNotifier {
   final _feeds = <String, DramaFeed>{};
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
-  int _refreshGeneration = 0;
   Timer? _slowTimer;
   bool _slow = false;
   (List<CatalogCategory>, List<RankingBoard>)? _tabInputs;
@@ -99,20 +98,10 @@ class ExploreFeed extends ChangeNotifier {
     final catalog = _catalog;
     final feed = _feed;
     if (catalog == null || feed == null) return;
-    if (!catalog.source.python && catalog.categories.length == 1) {
+    if (catalog.categories.length == 1) {
       unawaited(_loadCategories(catalog, force: true));
     }
-    final generation = ++_refreshGeneration;
-    final refreshCategories = catalog.source.python && _tab.id.isNotEmpty;
     await feed.reload(force: true);
-    if (refreshCategories &&
-        !_disposed &&
-        catalog == _catalog &&
-        generation == _refreshGeneration &&
-        !feed.loading &&
-        !feed.loadingMore) {
-      unawaited(_loadCategories(catalog, force: true));
-    }
   }
 
   void _open() {
@@ -129,7 +118,7 @@ class ExploreFeed extends ChangeNotifier {
     }
     final catalog = _catalog = SourceCatalog(repository, SourceSite.byId(id));
     _select(catalog.recommends ? recommendTab : CatalogCategory.all);
-    if (!catalog.source.python) unawaited(_loadCategories(catalog));
+    unawaited(_loadCategories(catalog));
   }
 
   Future<void> _loadCategories(
@@ -147,31 +136,14 @@ class ExploreFeed extends ChangeNotifier {
       );
     } catch (_) {}
     if (_disposed || catalog != _catalog) return;
-    if (catalog.source.python && force) {
-      final current = tabs.where((tab) => tab.id == _tab.id).firstOrNull;
-      if (current == null) {
-        _select(CatalogCategory.all);
-        return;
-      }
-      _tab = current;
-    }
     _prefetch();
     _notify();
   }
 
   void _select(CatalogCategory tab) {
-    _refreshGeneration++;
     _clearSlow();
     if (recommending) unawaited(repository.cancelRecommendations());
     final catalog = _catalog;
-    final previous = _feed;
-    if (catalog != null &&
-        catalog.source.python &&
-        previous != null &&
-        (previous.loading || previous.loadingMore)) {
-      previous.cancelPending();
-      unawaited(catalog.cancelPage());
-    }
     final target = _feeds[tab.id];
     final keepLane = target != null && (target.loading || target.loadingMore)
         ? _lane(tab)
@@ -221,7 +193,7 @@ class ExploreFeed extends ChangeNotifier {
               );
             },
           );
-    if (!catalog.source.python) unawaited(feed.reload());
+    unawaited(feed.reload());
     feed.addListener(() => _feedChanged(feed));
     return feed;
   }
@@ -239,7 +211,6 @@ class ExploreFeed extends ChangeNotifier {
     _clearSlow();
     final catalog = _catalog;
     if (catalog != null &&
-        catalog.source.python &&
         feed.items.isEmpty &&
         !feed.loading &&
         feed.error.isNotEmpty) {
@@ -257,7 +228,7 @@ class ExploreFeed extends ChangeNotifier {
 
   void _watchLoading(SourceCatalog catalog) {
     final feed = _feed;
-    if (!catalog.source.python || feed == null || feed.items.isNotEmpty) {
+    if (feed == null || feed.items.isNotEmpty) {
       return;
     }
     _slowTimer = Timer(const Duration(seconds: 8), () {
@@ -280,7 +251,6 @@ class ExploreFeed extends ChangeNotifier {
   }
 
   void _prefetch() {
-    if (source?.python == true) return;
     final feed = _feed;
     if (feed == null ||
         feed.loading ||

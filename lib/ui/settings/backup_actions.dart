@@ -38,7 +38,9 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   ) = await runBackupTask(context, tr('正在整理备份数据…'), () async {
     final List<SourceModule> modules;
     try {
-      modules = await repository.modules();
+      modules = (await repository.modules())
+          .where((module) => module.runtime != 'python')
+          .toList();
     } catch (failure) {
       throw StateError(tr('无法读取已安装模块，尚未写出备份文件：{0}', [failure]));
     }
@@ -170,7 +172,7 @@ Future<String?> _restore(
       context,
       title: recovery ? tr('从备份恢复用户与记录？') : tr('恢复备份？'),
       message: [
-        if (pending != null)
+        if (pending != null && modules > 0)
           tr('包含 {0} 个用户和 {1} 个站源的清单与脚本。请仅恢复可信备份。', [users, modules])
         else if (modules > 0)
           tr('包含 {0} 个用户、{1} 个模块。', [users, modules])
@@ -183,7 +185,7 @@ Future<String?> _restore(
           pending == null
               ? tr('将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。')
               : tr('将替换本机订阅源。'),
-        if (pending != null)
+        if (pending != null && modules > 0)
           tr('保留本机已有站源。管理员登录后可确认安装缺少的站源。')
         else if (modules > 0)
           tr('恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。')

@@ -52,7 +52,6 @@ void main() {
         'second': SourceModule(id: 'other', name: '不匹配', token: 'wrong'),
       },
       canContinue: () => true,
-      ensurePython: () async => fail('不需要 Python 环境'),
       install: (entry, module) async {
         tokens.add(module.token);
         return true;
@@ -74,7 +73,6 @@ void main() {
         repository,
         entries,
         canContinue: () => true,
-        ensurePython: () async => fail('unexpected runtime'),
         install: (entry, module) async {
           calls.add(module.id);
           if (module.id == 'first') await firstInstall.future;
@@ -106,7 +104,6 @@ void main() {
       entries.take(2).toList(),
       serial: true,
       canContinue: () => true,
-      ensurePython: () async => fail('unexpected runtime'),
       install: (entry, _) async {
         if (entry.id == 'first') throw StateError('failed');
         return true;
@@ -129,7 +126,6 @@ void main() {
       repository,
       entries,
       canContinue: () => allowed,
-      ensurePython: () async => fail('unexpected runtime'),
       install: (_, _) async => fail('install after cancellation'),
       onFailure: (_, _) => fail('unexpected error'),
     );
@@ -144,36 +140,6 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(repository.discarded, ['first', 'second']);
   });
-
-  test(
-    'one runtime confirmation, no Python preparation after refusal',
-    () async {
-      final repository = _QueueRepository();
-      var prompts = 0, failed = 0;
-      await runModuleInstallQueue(
-        repository,
-        [
-          for (final entry in entries)
-            ModuleIndexEntry(
-              id: entry.id,
-              name: entry.name,
-              version: entry.version,
-              runtime: 'python',
-            ),
-        ],
-        canContinue: () => true,
-        ensurePython: () async {
-          prompts++;
-          return false;
-        },
-        install: (_, _) async => fail('unexpected installation'),
-        onFailure: (_, _) => failed++,
-      );
-      expect(prompts, 1);
-      expect(failed, 3);
-      expect(repository.pending, isEmpty);
-    },
-  );
 
   test('a late preparation is discarded when the profile changes', () async {
     final store = await openStore();
@@ -191,7 +157,7 @@ void main() {
     )..access = store;
     final epoch = store.profileEpoch;
     final pending = expectLater(
-      repository.preparePythonModule('file', 'name.py'),
+      repository.prepareModule(file: 'name.zip'),
       throwsA(isA<AppFailure>()),
     );
     await store.switchProfile(visitor.id);

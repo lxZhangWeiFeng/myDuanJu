@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -100,7 +99,6 @@ type moduleIndexEntry struct {
 	packageURL         string
 	manifestURL        string
 	entryURL           string
-	scriptURL          string
 	digest             string
 }
 
@@ -137,14 +135,6 @@ type repositoryIndex struct {
 }
 
 func parseRepositoryIndex(raw []byte, address string) (repositoryIndex, error) {
-	return parseRepositoryIndexForPlatform(raw, address, runtime.GOOS)
-}
-
-func moduleRuntimeSupported(runtimeName, platform string) bool {
-	return runtimeName == moduleRuntimeJS || runtimeName == moduleRuntimePython && platform != "ios"
-}
-
-func parseRepositoryIndexForPlatform(raw []byte, address, platform string) (repositoryIndex, error) {
 	var input struct {
 		Format  int               `json:"format"`
 		Name    string            `json:"name"`
@@ -183,7 +173,7 @@ func parseRepositoryIndexForPlatform(raw []byte, address, platform string) (repo
 	positions := map[string]int{}
 	for _, raw := range input.Modules {
 		entry, ok := parseRepositoryEntry(raw, base)
-		if !ok || !moduleRuntimeSupported(entry.Runtime, platform) {
+		if !ok {
 			continue
 		}
 		if pos, exists := positions[entry.ID]; exists {
@@ -229,7 +219,6 @@ func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 		PackageURL  string          `json:"packageUrl"`
 		ManifestURL string          `json:"manifestUrl"`
 		EntryURL    string          `json:"entryUrl"`
-		ScriptURL   string          `json:"scriptUrl"`
 	}{moduleIndexEntry: &entry}
 	if json.Unmarshal(raw, &input) != nil {
 		return entry, false
@@ -265,7 +254,7 @@ func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 	if input.PackageURL == "" {
 		input.PackageURL = input.URL
 	}
-	direct := input.PackageURL != "" || input.ManifestURL != "" || input.EntryURL != "" || input.ScriptURL != ""
+	direct := input.PackageURL != "" || input.ManifestURL != "" || input.EntryURL != ""
 	if !direct {
 		if entry.Runtime != moduleRuntimeJS || !entry.usable() {
 			return entry, false
@@ -282,25 +271,16 @@ func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 		entry.API < moduleMinAPIVersion || entry.API > moduleAPIVersion {
 		return entry, false
 	}
-	switch entry.Runtime {
-	case moduleRuntimePython:
-		entry.Adult = true
-		if (input.PackageURL == "") == (input.ScriptURL == "") || input.EntryURL != "" || input.ManifestURL != "" {
-			return entry, false
-		}
-	case moduleRuntimeJS:
-		if input.ScriptURL != "" || (input.PackageURL == "" && (input.EntryURL == "" || input.ManifestURL == "")) ||
-			(input.PackageURL != "" && (input.EntryURL != "" || input.ManifestURL != "")) {
-			return entry, false
-		}
-	default:
+	if entry.Runtime != moduleRuntimeJS ||
+		input.PackageURL == "" && (input.EntryURL == "" || input.ManifestURL == "") ||
+		input.PackageURL != "" && (input.EntryURL != "" || input.ManifestURL != "") {
 		return entry, false
 	}
 	for _, asset := range []struct {
 		raw  string
 		dest *string
 	}{
-		{input.PackageURL, &entry.packageURL}, {input.ManifestURL, &entry.manifestURL}, {input.EntryURL, &entry.entryURL}, {input.ScriptURL, &entry.scriptURL},
+		{input.PackageURL, &entry.packageURL}, {input.ManifestURL, &entry.manifestURL}, {input.EntryURL, &entry.entryURL},
 	} {
 		resolved, err := resolveRepositoryAsset(base, asset.raw)
 		if err != nil {
@@ -314,11 +294,7 @@ func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 			return entry, false
 		}
 	case entry.SHA256 != nil:
-		key := "package.zip"
-		if entry.scriptURL != "" {
-			key = pythonEntry
-		}
-		entry.digest = entry.SHA256[key]
+		entry.digest = entry.SHA256["package.zip"]
 		if entry.digest == "" {
 			return entry, false
 		}

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -72,101 +70,6 @@ Future<String?> initializeEnabledModule(
   return null;
 }
 
-Future<bool> configurePythonModuleRuntime(
-  BuildContext context,
-  AppRepository repository, {
-  required bool Function() canContinue,
-  ValueChanged<String?>? onProgress,
-  ValueChanged<PythonRuntimeInfo>? onStatus,
-}) async {
-  if (!context.mounted || !canContinue()) return false;
-  if (Platform.isIOS) throw AppFailure(tr('当前环境不支持 Python 站源'));
-  final info = await repository.pythonRuntime();
-  if (!context.mounted || !canContinue()) return false;
-  onStatus?.call(info);
-  if (info.installed) return true;
-  final result = await changePythonModuleRuntime(
-    context,
-    repository,
-    info,
-    canContinue: canContinue,
-    onProgress: onProgress,
-  );
-  if (result == null || !context.mounted || !canContinue()) return false;
-  onStatus?.call(result);
-  return result.installed;
-}
-
-Future<PythonRuntimeInfo?> changePythonModuleRuntime(
-  BuildContext context,
-  AppRepository repository,
-  PythonRuntimeInfo info, {
-  required bool Function() canContinue,
-  ValueChanged<String?>? onProgress,
-}) async {
-  if (!context.mounted || !canContinue()) return null;
-  final size = (info.bytes / (1024 * 1024)).toStringAsFixed(1);
-  final title = info.installed ? tr('删除 Python 运行环境？') : tr('下载 Python 运行环境？');
-  final message = info.installed
-      ? tr('删除 Python {0} 可释放约 {1} MiB。已安装的站源会保留，兼容的站源可在重新下载后继续使用。', [
-          info.version,
-          size,
-        ])
-      : tr(
-          '将从 GitHub 下载 Python {0}，约 {1} MiB，所有 Python 站源共用。仅支持部分 Spider 脚本，请只导入可信文件。',
-          [info.version, size],
-        );
-  final action = info.installed ? tr('删除') : tr('下载');
-  final accepted = isAndroidUi(context)
-      ? await showCineConfirm(
-          context,
-          title: title,
-          message: message,
-          action: action,
-          danger: info.installed,
-        )
-      : await showDialog<bool>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-            title: Text(title),
-            content: SingleChildScrollView(child: Text(message)),
-            actions: [
-              FocusRing(
-                radius: 20,
-                child: TextButton(
-                  autofocus: true,
-                  onPressed: () => Navigator.pop(dialog, false),
-                  child: Text(tr('取消')),
-                ),
-              ),
-              FocusRing(
-                radius: 20,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(dialog, true),
-                  child: Text(action),
-                ),
-              ),
-            ],
-          ),
-        );
-  if (accepted != true || !context.mounted || !canContinue()) return null;
-  final progress = info.installed ? tr('正在删除运行环境…') : tr('正在下载并校验运行环境…');
-  if (onProgress == null) {
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(progress)));
-  }
-  onProgress?.call(progress);
-  try {
-    final result = await repository.pythonRuntime(
-      command: info.installed ? 'remove' : 'install',
-    );
-    return context.mounted && canContinue() ? result : null;
-  } finally {
-    if (context.mounted) onProgress?.call(null);
-  }
-}
-
 Future<({int succeeded, int failed, String message})> installIndexedModules(
   BuildContext context,
   AppRepository repository,
@@ -195,8 +98,6 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
     canContinue: allowed,
     prepared: prepared,
     serial: AppScope.maybeOf(context)?.lowPower == true,
-    ensurePython: () =>
-        configurePythonModuleRuntime(context, repository, canContinue: allowed),
     onFailure: (entry, failure) =>
         failures.add(tr('{0}：{1}', [entry.name, failure])),
     install: (entry, module) async {
@@ -213,9 +114,6 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
       );
       succeeded++;
       if (warning != null) notices.add(warning);
-      if (module.pythonCompatibility?.hasUnavailable == true) {
-        notices.add(tr('{0} 有不可用的导入，请到 PY 沙箱检查。', [module.name]));
-      }
       return true;
     },
   );
@@ -299,7 +197,6 @@ Future<void> offerRestoredModules(
           name: module.name,
           version: module.version,
           adult: module.adult,
-          runtime: module.runtime,
           repositoryName: tr('本地备份'),
         ),
     ];
@@ -478,7 +375,6 @@ class BatchInstallDialog extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
-                      if (entry.isPython) const Text('Python'),
                     ],
                   ),
                 ),

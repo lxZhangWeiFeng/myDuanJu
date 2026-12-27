@@ -29,8 +29,8 @@ class SourceCatalog {
   List<CatalogCategory>? _categories;
   final _library = <String, Drama>{};
   Future<CatalogPage>? _libraryRead;
-  int _pythonRequest = 0;
-  int _pythonCategoryRequest = 0;
+  Future<void>? _categoryRead;
+  int _categoryGeneration = 0;
 
   static const recommendGenre = 'find_drama';
   static const topicPrefix = 'tag:';
@@ -65,26 +65,37 @@ class SourceCatalog {
     ]);
   }
 
-  Future<void> loadCategories({
-    bool force = false,
-    VoidCallback? onUpdated,
-  }) async {
-    if (source.python && force) {
-      await _loadRemoteCategories(force: true);
-      return;
-    }
+  Future<void> loadCategories({bool force = false, VoidCallback? onUpdated}) {
+    if (force) _categoryRead = null;
+    return _categoryRead ??= _loadCategories(
+      ++_categoryGeneration,
+      force,
+      onUpdated,
+    );
+  }
 
+  Future<void> _loadCategories(
+    int generation,
+    bool force,
+    VoidCallback? onUpdated,
+  ) async {
     void notifyUpdated() {
+      if (generation != _categoryGeneration) return;
       try {
         onUpdated?.call();
       } catch (_) {}
     }
 
-    await Future.wait([
-      _loadLibrary().whenComplete(notifyUpdated),
-      if (!source.python) _loadBoards().whenComplete(notifyUpdated),
-      if (!source.python) _loadRemoteCategories(force: force),
-    ]);
+    try {
+      await Future.wait([
+        _loadLibrary().whenComplete(notifyUpdated),
+        _loadBoards(generation).whenComplete(notifyUpdated),
+        _loadRemoteCategories(generation, force: force),
+      ]);
+    } catch (_) {
+      if (generation == _categoryGeneration) _categoryRead = null;
+      rethrow;
+    }
   }
 
   Future<void> _loadLibrary() async {
@@ -93,19 +104,23 @@ class SourceCatalog {
     } catch (_) {}
   }
 
-  Future<void> _loadBoards() async {
+  Future<void> _loadBoards(int generation) async {
     try {
+      final boards = await repository.rankingBoards();
+      if (generation != _categoryGeneration) return;
       _boards = [
-        for (final board in await repository.rankingBoards())
+        for (final board in boards)
           if (board.source == source.id) board,
       ];
     } catch (_) {}
   }
 
-  Future<void> _loadRemoteCategories({required bool force}) async {
-    final request = source.python ? ++_pythonCategoryRequest : null;
+  Future<void> _loadRemoteCategories(
+    int generation, {
+    required bool force,
+  }) async {
     final categories = await repository.categories(source.id, force: force);
-    if (request != null && request != _pythonCategoryRequest) return;
+    if (generation != _categoryGeneration) return;
     _remote = categories;
     _categories = null;
   }
@@ -126,23 +141,9 @@ class SourceCatalog {
     }
   }
 
-  void _rememberPage(CatalogPage page, String category, {bool cached = false}) {
-    if (source.python &&
-        category.isEmpty &&
-        page.categories.isNotEmpty &&
-        (!cached || _remote.every((item) => item.id.isEmpty))) {
-      _remote = page.categories;
-      _categories = null;
-    }
-    remember(page.items);
-  }
-
   Future<CatalogPage> _readCache(String category) async {
-    final read = repository.cached(source.id, category: category);
-    final page = await (source.python
-        ? read.timeout(const Duration(seconds: 3))
-        : read);
-    _rememberPage(page, category, cached: true);
+    final page = await repository.cached(source.id, category: category);
+    remember(page.items);
     return page;
   }
 
@@ -155,11 +156,6 @@ class SourceCatalog {
   Future<CatalogPage> cached(CatalogCategory category) async =>
       _within(category, await _cached(_request(category)));
 
-  Future<void> cancelPage() {
-    _pythonRequest++;
-    return repository.cancelCatalog(source: source.id);
-  }
-
   Future<CatalogPage> fetch(
     CatalogCategory category, {
     int page = 1,
@@ -167,22 +163,14 @@ class SourceCatalog {
     bool force = false,
   }) async {
     final key = _request(category);
-    final request = source.python ? ++_pythonRequest : null;
-    if (source.python && key.isEmpty && page == 1) _pythonCategoryRequest++;
     final result = await repository.catalog(
       source.id,
       category: key,
       page: page,
       lane: lane,
       force: force,
-      timeout: source.python && page == 1
-          ? Duration(seconds: force ? 50 : 40)
-          : null,
     );
-    if (request != null && request != _pythonRequest) {
-      return CatalogPage(const []);
-    }
-    _rememberPage(result, key);
+    remember(result.items);
     return _within(category, result);
   }
 

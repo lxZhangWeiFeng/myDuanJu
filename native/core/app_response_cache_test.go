@@ -99,14 +99,12 @@ func TestResponseCacheClonesNestedChapterAndRankingValues(t *testing.T) {
 	vertical := true
 	detail := nativeDetailValue{Chapters: []Chapter{{
 		CurrentEpisode: json.RawMessage("1"), Vertical: &vertical,
-		Python: &pythonEpisode{Backups: []pythonRoute{{Flag: "backup", Token: "original"}}},
 	}}}
 	clonedDetail := cloneNativeDetail(detail)
 	clonedDetail.Chapters[0].CurrentEpisode[0] = '2'
 	*clonedDetail.Chapters[0].Vertical = false
-	clonedDetail.Chapters[0].Python.Backups[0].Token = "changed"
 	original := detail.Chapters[0]
-	if string(original.CurrentEpisode) != "1" || !*original.Vertical || original.Python.Backups[0].Token != "original" {
+	if string(original.CurrentEpisode) != "1" || !*original.Vertical {
 		t.Fatalf("详情副本共享了原始章节数据：%+v", original)
 	}
 

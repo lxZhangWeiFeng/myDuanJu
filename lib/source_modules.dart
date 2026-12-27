@@ -1,10 +1,7 @@
 import 'app_language.dart';
 import 'module_repositories.dart';
-import 'python_compatibility.dart';
 
 export 'module_repositories.dart';
-export 'python_compatibility.dart';
-export 'python_dependencies.dart';
 
 class DynamicHostPolicy {
   const DynamicHostPolicy({
@@ -39,26 +36,14 @@ class DynamicHostPolicy {
   bool get isDiscovered => mode == 'discovered';
 }
 
-class PythonRuntimeInfo {
-  const PythonRuntimeInfo({
-    required this.installed,
-    required this.version,
-    required this.bytes,
-  });
-
-  final bool installed;
-  final String version;
-  final int bytes;
-}
-
 class SourceModule {
   const SourceModule({
     required this.id,
     required this.name,
     this.version = '',
+    this.runtime = '',
     this.description = '',
     this.api = 1,
-    this.runtime = 'js',
     this.hosts = const [],
     this.dynamicHosts,
     this.capabilities = const [],
@@ -67,15 +52,14 @@ class SourceModule {
     this.previous = '',
     this.token = '',
     this.error = '',
-    this.pythonCompatibility,
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
     name: json['name'] as String? ?? '',
     version: json['version'] as String? ?? '',
+    runtime: json['runtime'] as String? ?? '',
     description: json['description'] as String? ?? '',
     api: json['api'] as int? ?? 1,
-    runtime: json['runtime'] as String? ?? 'js',
     hosts: (json['hosts'] as List? ?? const []).whereType<String>().toList(),
     dynamicHosts: json['dynamicHosts'] is Map<String, dynamic>
         ? DynamicHostPolicy.fromJson(
@@ -90,15 +74,13 @@ class SourceModule {
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: tr(json['error'] as String? ?? ''),
-    pythonCompatibility: PythonCompatibility.read(json['pythonCompatibility']),
   );
   final String id;
   final String name;
   final String version;
+  final String runtime;
   final String description;
   final int api;
-  final String runtime;
-  bool get isPython => runtime == 'python';
   final List<String> hosts;
   final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
@@ -107,7 +89,6 @@ class SourceModule {
   final String previous;
   final String token;
   final String error;
-  final PythonCompatibility? pythonCompatibility;
 }
 
 typedef BackupPackages = ({
@@ -177,7 +158,6 @@ class ModuleIndexEntry {
     this.repo = '',
     this.adult = false,
     this.bundled = false,
-    this.runtime = 'js',
     this.repositoryId = '',
     this.repositoryName = '',
     this.repositoryUrl = '',
@@ -192,7 +172,6 @@ class ModuleIndexEntry {
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
-        runtime: json['runtime'] as String? ?? 'js',
         repositoryId: json['repositoryId'] as String? ?? '',
         repositoryName: json['repositoryName'] as String? ?? '',
         repositoryUrl: json['repositoryUrl'] as String? ?? '',
@@ -205,13 +184,11 @@ class ModuleIndexEntry {
   final String repo;
   final bool adult;
   final bool bundled;
-  final String runtime;
   final String repositoryId;
   final String repositoryName;
   final String repositoryUrl;
   final int repositoryPriority;
 
-  bool get isPython => runtime == 'python';
   String get repositoryLabel => repositoryName;
 }
 

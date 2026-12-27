@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -25,7 +24,6 @@ import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../settings/settings_rows.dart';
 import '../settings/source_account_view.dart';
-import '../shell/app_shell.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/bar_button.dart';
@@ -42,9 +40,6 @@ import 'module_repository_dialog.dart';
 import 'module_uninstall.dart';
 
 part '../android/pages/android_modules_page.dart';
-part 'python_dependency_install.dart';
-part 'python_module_install.dart';
-part 'python_sandbox_page.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -268,15 +263,6 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
-  Future<void> _openPythonSandbox() => _run(() {
-    final repository = _repository;
-    final store = _store;
-    return openPage<void>(
-      context,
-      (_) => _PythonSandboxPage(repository: repository, store: store),
-    );
-  });
-
   Future<void> _run(Future<void> Function() work) async {
     if (!mounted || !_canInstall) return;
     setState(() => _busy = true);
@@ -295,16 +281,8 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _installIndexed(ModuleIndexEntry entry) => _run(() async {
     final epoch = _store.profileEpoch;
     bool canContinue() => mounted && _canManageModules(_store, epoch);
-    final repository = _repository;
-    if (entry.isPython &&
-        !await configurePythonModuleRuntime(
-          context,
-          repository,
-          canContinue: canContinue,
-        )) {
-      return;
-    }
     if (!canContinue()) return;
+    final repository = _repository;
     final module = await repository.prepareModule(
       indexed: entry.id,
       repositoryId: entry.repositoryId,
@@ -1150,9 +1128,6 @@ class _ModulesPageState extends State<ModulesPage>
               (selected.isEmpty || repo.id == selected),
         )
         .toList();
-    final installable = Platform.isIOS
-        ? entries.where((entry) => !entry.isPython).toList()
-        : entries;
     final header = [
       if (activeRepositories.isNotEmpty)
         _repositoryPills(
@@ -1181,22 +1156,22 @@ class _ModulesPageState extends State<ModulesPage>
           warning: true,
         ),
       if (recovery > 0) _androidRecoveryBanner(recovery),
-      if (!bundled && installable.isNotEmpty && query.isEmpty && android)
+      if (!bundled && entries.isNotEmpty && query.isEmpty && android)
         _AndroidModuleAction(
           icon: Icons.download_rounded,
           title: tr('安装全部站源'),
-          subtitle: tr('在线仓库里还有 {0} 个未安装', [installable.length]),
-          onTap: enabled ? () => _installAll(installable) : null,
+          subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
+          onTap: enabled ? () => _installAll(entries) : null,
         )
-      else if (!bundled && installable.isNotEmpty && query.isEmpty)
+      else if (!bundled && entries.isNotEmpty && query.isEmpty)
         SettingsCard(
           children: [
             SettingsTile(
               icon: Icons.download_rounded,
               title: tr('安装全部站源'),
-              subtitle: tr('在线仓库里还有 {0} 个未安装', [installable.length]),
+              subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
               enabled: enabled,
-              onTap: enabled ? () => _installAll(installable) : null,
+              onTap: enabled ? () => _installAll(entries) : null,
             ),
           ],
         ),
@@ -1233,9 +1208,7 @@ class _ModulesPageState extends State<ModulesPage>
       itemBuilder: (_, i) {
         if (i < header.length) return header[i];
         final entry = shown[i - header.length];
-        final install = enabled && (!entry.isPython || !Platform.isIOS)
-            ? () => _installIndexed(entry)
-            : null;
+        final install = enabled ? () => _installIndexed(entry) : null;
         return android
             ? _AndroidModuleIndexCard(
                 entry: entry,
@@ -1269,17 +1242,6 @@ class _ModulesPageState extends State<ModulesPage>
             title: tr('导入多源 ZIP'),
             enabled: enabled,
             onTap: enabled ? _installBundle : null,
-          ),
-        ],
-      ),
-      GroupCard(
-        children: [
-          SettingsTile(
-            icon: Icons.code_rounded,
-            title: tr('PY 沙箱'),
-            subtitle: tr('导入 Python 站源，管理运行环境与共享依赖'),
-            enabled: enabled,
-            onTap: enabled ? _openPythonSandbox : null,
           ),
         ],
       ),
@@ -1598,26 +1560,15 @@ class _IndexCard extends StatelessWidget {
                       style: meta,
                     ),
                     Text(tr('标识：{0}', [entry.id]), style: meta),
-                    if (entry.repositoryLabel.isNotEmpty || entry.isPython)
+                    if (entry.repositoryLabel.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
-                        child: Wrap(
-                          spacing: 5,
-                          runSpacing: 4,
-                          children: [
-                            if (entry.repositoryLabel.isNotEmpty)
-                              ModuleBadge(
-                                label: entry.repositoryLabel,
-                                color: colors.onSecondaryContainer,
-                                background: colors.secondaryContainer,
-                              ),
-                            if (entry.isPython)
-                              const ModuleBadge(label: 'Python'),
-                          ],
+                        child: ModuleBadge(
+                          label: entry.repositoryLabel,
+                          color: colors.onSecondaryContainer,
+                          background: colors.secondaryContainer,
                         ),
                       ),
-                    if (entry.isPython && Platform.isIOS)
-                      Text(tr('当前环境不支持 Python 站源'), style: meta),
                     if (entry.description.isNotEmpty || records != null)
                       const SizedBox(height: 6),
                     if (entry.description.isNotEmpty) Text(entry.description),
@@ -1692,15 +1643,6 @@ List<(String, String, int, bool, bool)> _moduleFacts(
       false,
     ),
     (tr('标识'), module.id, 1, false, false),
-    if (module.isPython) (tr('运行时'), 'Python', 1, false, false),
-    if (module.pythonCompatibility case final report?)
-      (
-        tr('依赖预检'),
-        _pythonCheckSummary(report),
-        4,
-        report.hasUnavailable,
-        false,
-      ),
     if (entry != null && entry.repositoryLabel.isNotEmpty)
       (tr('订阅源'), entry.repositoryLabel, 1, false, false),
     if (entry != null && entry.repositoryUrl.isNotEmpty)
@@ -1989,14 +1931,7 @@ class _ModuleDialog extends StatelessWidget {
         : module.installed
         ? tr('更新 {0}？', [module.name])
         : tr('安装 {0}？', [module.name]);
-    final missing =
-        module.pythonCompatibility
-            ?.unavailable(conditional: false)
-            .isNotEmpty ==
-        true;
-    final action = module.installed
-        ? (missing ? tr('仍要更新') : tr('更新'))
-        : (missing ? tr('仍要安装') : tr('安装'));
+    final action = module.installed ? tr('更新') : tr('安装');
     if (isAndroidUi(context)) {
       return CineDialogPanel(
         title: title,

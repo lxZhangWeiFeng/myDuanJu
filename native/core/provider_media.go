@@ -14,7 +14,6 @@ import (
 )
 
 type ProviderMedia struct {
-	python      *pythonPlayback
 	Credentials *MediaCredentials
 	URL         string
 	Referer     string

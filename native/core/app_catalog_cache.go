@@ -18,11 +18,10 @@ const nativeCatalogFlushDelay = 400 * time.Millisecond
 const nativeProviderStatesFile = "provider-states.json"
 
 type nativeCatalogState struct {
-	PythonLead string    `json:"pythonLead,omitempty"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	Page       int       `json:"page"`
-	HasMore    bool      `json:"hasMore"`
-	Warning    string    `json:"warning,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Page      int       `json:"page"`
+	HasMore   bool      `json:"hasMore"`
+	Warning   string    `json:"warning,omitempty"`
 }
 
 type nativeCatalogDisk struct {
@@ -175,7 +174,6 @@ func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 	engine.mu.Lock()
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
 	state, found := engine.catalogStates[source]
-	categories, version := engine.categoryOptions[source], engine.categoryVersions[source]
 	saveErr := engine.catalogSaveError
 	engine.mu.Unlock()
 	for index := range items {
@@ -186,13 +184,6 @@ func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 		Items: items, Page: max(1, state.Page), HasMore: !found || state.HasMore,
 		Fresh:   len(items) > 0 && state.Warning == "" && !state.UpdatedAt.IsZero() && age >= 0 && age < nativeCatalogTTL,
 		Warning: state.Warning,
-	}
-	if descriptor, ok := registeredDescriptor(source); ok && descriptor.python {
-		if p, ok := engine.downloader.provider(source); ok && len(categories) > 0 && version == providerModuleVersion(p) {
-			result.Categories = append([]Category(nil), categories...)
-		} else {
-			result.Fresh = false
-		}
 	}
 	if saveErr != nil {
 		result.Warning = joinNativeWarnings(result.Warning, saveErr.Error())
@@ -305,11 +296,6 @@ func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string,
 	state := engine.catalogStates[source]
 	var items []LibraryDrama
 	if result.Page == 1 {
-		pythonFirstPage := result.Categories != nil || state.PythonLead != ""
-		if pythonFirstPage {
-			state.Page = 1
-			state.PythonLead = result.pythonLead
-		}
 		items = result.Items
 		if len(previous) > 0 {
 			old := make(map[string]LibraryDrama, len(previous))
@@ -320,7 +306,7 @@ func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string,
 				items[index] = MergeNativeDrama(old[item.ID], item)
 			}
 		}
-		if !pythonFirstPage && len(previous) > 0 {
+		if len(previous) > 0 {
 			fresh := make(map[string]bool, len(items))
 			for _, item := range items {
 				fresh[item.ID] = true

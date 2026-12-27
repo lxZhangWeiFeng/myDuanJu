@@ -1,13 +1,9 @@
 package core
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"path"
-	"strings"
 	"sync"
 	"time"
 )
@@ -17,6 +13,8 @@ const (
 	moduleAssetHeaderTimeout = 4 * time.Second
 	moduleAssetHedgeDelay    = 800 * time.Millisecond
 )
+
+type moduleLowPowerKey struct{}
 
 func (engine *nativeEngine) prepareRepositoryModule(ctx context.Context, id, repositoryID string, expected ...string) (nativeModuleInfo, error) {
 	if repositoryID == "" {
@@ -48,9 +46,6 @@ func (engine *nativeEngine) prepareRepositoryModule(ctx context.Context, id, rep
 		}
 		if expectedVersion != "" && expectedVersion != entry.Version {
 			return nativeModuleInfo{}, errors.New("模块版本已变化，请刷新后重试")
-		}
-		if entry.Runtime == moduleRuntimePython {
-			return engine.prepareRepositoryPython(ctx, entry)
 		}
 		var raw []byte
 		if entry.packageURL != "" {
@@ -84,7 +79,7 @@ func (engine *nativeEngine) fetchRepositoryAsset(ctx context.Context, address, d
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	if len(candidates) > 1 && moduleIndexHash.MatchString(digest) && !engine.downloader.python.lowMemory.Load() {
+	if len(candidates) > 1 && ctx.Value(moduleLowPowerKey{}) != true && moduleIndexHash.MatchString(digest) {
 		return engine.fetchVerifiedMirror(ctx, candidates, digest, limit)
 	}
 	var failure error
@@ -214,48 +209,4 @@ func (engine *nativeEngine) fetchRepositoryFiles(ctx context.Context, repo Modul
 		return nil, err
 	}
 	return zipModuleFiles(manifest, code)
-}
-
-func (engine *nativeEngine) prepareRepositoryPython(ctx context.Context, entry moduleIndexEntry) (nativeModuleInfo, error) {
-	ctx, finish := engine.downloader.timePythonImport(ctx)
-	defer finish()
-	var script []byte
-	var err error
-	if entry.scriptURL != "" {
-		script, err = engine.fetchRepositoryAsset(ctx, entry.scriptURL, entry.digest, pythonScriptLimit)
-	} else {
-		var data []byte
-		data, err = engine.fetchRepositoryAsset(ctx, entry.packageURL, entry.digest, modulePackageBytes)
-		if err == nil {
-			script, err = pythonPackageScript(data)
-		}
-	}
-	markPythonImport(ctx, "download")
-	if err != nil {
-		return nativeModuleInfo{}, err
-	}
-	return engine.stagePythonScript(ctx, script, entry.Name, &entry)
-}
-
-func pythonPackageScript(data []byte) ([]byte, error) {
-	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, errors.New("Python 安装包不是有效的 zip 文件")
-	}
-	var script *zip.File
-	for _, file := range archive.File {
-		name := strings.TrimPrefix(strings.ReplaceAll(file.Name, `\`, "/"), "./")
-		folder, base := path.Split(name)
-		if base != pythonEntry || strings.Count(folder, "/") > 1 || name != path.Clean(name) || strings.HasPrefix(name, "../") || !file.Mode().IsRegular() {
-			continue
-		}
-		if script != nil {
-			return nil, errors.New("Python 安装包包含多个 main.py")
-		}
-		script = file
-	}
-	if script == nil {
-		return nil, errors.New("Python 安装包缺少 main.py")
-	}
-	return readPackageFile(script, pythonScriptLimit)
 }

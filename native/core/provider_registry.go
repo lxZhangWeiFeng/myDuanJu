@@ -31,7 +31,6 @@ type SourceDescriptor struct {
 	KeepDetailEpisodes bool
 	ContinuousFeed     bool
 	BrowserFingerprint bool
-	python             bool
 	ValidCategory      func(category string) bool
 	loadError          func() error
 	Rankings           []RankingBoard
@@ -201,14 +200,11 @@ func Unregister(source string) {
 	if _, ok := providerRegistry.factories[id]; !ok {
 		return
 	}
-	wasPython := providerRegistry.descriptors[id].python
 	delete(providerRegistry.factories, id)
 	delete(providerRegistry.descriptors, id)
 	maps.DeleteFunc(providerRegistry.aliases, func(_, target string) bool { return target == id })
 	providerRegistry.revisions[id]++
-	if !wasPython {
-		rebuildNetworkDescriptorsLocked()
-	}
+	rebuildNetworkDescriptorsLocked()
 }
 
 func Register(descriptor SourceDescriptor, factory ProviderFactory) {
@@ -241,15 +237,12 @@ func Replace(descriptor SourceDescriptor, factory ProviderFactory) {
 }
 
 func registerProviderLocked(id string, descriptor SourceDescriptor, factory ProviderFactory) {
-	previous, existed := providerRegistry.descriptors[id]
 	providerRegistry.factories[id] = factory
 	providerRegistry.descriptors[id] = descriptor
 	if !slices.Contains(providerRegistry.order, id) {
 		providerRegistry.order = append(providerRegistry.order, id)
-		if !descriptor.python {
-			providerRegistry.network = append(providerRegistry.network, descriptor)
-		}
-	} else if !descriptor.python || existed && !previous.python {
+		providerRegistry.network = append(providerRegistry.network, descriptor)
+	} else {
 		rebuildNetworkDescriptorsLocked()
 	}
 	providerRegistry.aliases[id] = id
@@ -261,7 +254,7 @@ func registerProviderLocked(id string, descriptor SourceDescriptor, factory Prov
 func rebuildNetworkDescriptorsLocked() {
 	var network []SourceDescriptor
 	for _, id := range providerRegistry.order {
-		if descriptor, ok := providerRegistry.descriptors[id]; ok && !descriptor.python {
+		if descriptor, ok := providerRegistry.descriptors[id]; ok {
 			network = append(network, descriptor)
 		}
 	}

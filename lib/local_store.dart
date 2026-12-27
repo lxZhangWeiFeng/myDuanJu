@@ -802,13 +802,7 @@ class LocalStore extends ChangeNotifier {
       SourceSite.isAvailable(source) &&
       profile.allows(source) &&
       sourceEnabled(source);
-  bool allowsPlaybackSource(String source) =>
-      allowsSource(source) ||
-      (!locked &&
-          canDownload &&
-          SourceSite.byId(source).offlineOnly &&
-          profile.allows(source) &&
-          sourceEnabled(source));
+  bool allowsPlaybackSource(String source) => allowsSource(source);
   List<SourceSite> get sources =>
       SourceSite.values.where((site) => allowsSource(site.id)).toList();
   List<SourceSite> get permittedSources => [

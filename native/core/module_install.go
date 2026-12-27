@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,7 +51,6 @@ type nativeModuleInfo struct {
 	Installed    bool                      `json:"installed"`
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
-	PythonCheck  *pythonCompatibility      `json:"pythonCompatibility,omitempty"`
 	Error        string                    `json:"error,omitempty"`
 }
 
@@ -108,16 +106,18 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 		}
 		module, err := readModule(filepath.Join(engine.downloader.moduleRoot(), entry.Name()))
 		if err != nil {
-			items = append(items, nativeModuleInfo{ID: entry.Name(), Name: entry.Name(), Error: err.Error()})
+			info := nativeModuleInfo{ID: entry.Name(), Name: entry.Name(), Error: err.Error()}
+			if module != nil && module.manifest.ID == entry.Name() {
+				info.Runtime = module.manifest.Runtime
+			}
+			items = append(items, info)
 			continue
 		}
 		info := moduleInfo(module.manifest)
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
 		}
-		if module.manifest.Runtime == moduleRuntimePython && !engine.downloader.python.ready.Load() {
-			info.Error = errPythonMissing.Error()
-		} else if !nativeSourceAvailable(module.manifest.ID) {
+		if !nativeSourceAvailable(module.manifest.ID) {
 			info.Error = "模块未能加载，详见诊断日志"
 		}
 		items = append(items, info)
@@ -224,9 +224,6 @@ func (engine *nativeEngine) installModulePackage(token, restoreID string) (map[s
 		return nil, err
 	}
 	d := engine.downloader
-	if module.manifest.Runtime == moduleRuntimePython && !d.pythonRuntime().ready.Load() {
-		return nil, errPythonMissing
-	}
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
 	if err := moduleConflict(module.manifest); err != nil {
@@ -247,13 +244,6 @@ func (engine *nativeEngine) installModulePackage(token, restoreID string) (map[s
 	if err := d.writeModuleEntryLocked(id, module.manifest.entryName(), manifest, code); err != nil {
 		return nil, err
 	}
-	if module.manifest.Runtime == moduleRuntimePython {
-		module.directory = filepath.Join(d.moduleRoot(), id)
-		module.entryInfo, err = os.Stat(filepath.Join(module.directory, pythonEntry))
-		if err != nil {
-			return nil, err
-		}
-	}
 	if err := d.markBundledRemoved(id, false); err != nil {
 		return nil, err
 	}
@@ -262,9 +252,6 @@ func (engine *nativeEngine) installModulePackage(token, restoreID string) (map[s
 	engine.clearDramaCaches(id)
 	if !registeredProviderSource(id) {
 		return nil, errors.New("模块已写入但未能加载，详见诊断日志")
-	}
-	if module.manifest.Runtime == moduleRuntimePython {
-		d.warmPython()
 	}
 	return map[string]any{"source": id, "sources": engine.sourceList()}, nil
 }
@@ -436,17 +423,7 @@ func modulePackageFiles(raw []byte) (manifest, code []byte, err error) {
 	if manifest, err = readPackageFile(files[prefixes[0]+moduleManifest], moduleManifestBytes); err != nil {
 		return nil, nil, err
 	}
-	entry, limit := moduleEntry, moduleEntryBytes
-	var header struct {
-		Runtime string `json:"runtime"`
-	}
-	if json.Unmarshal(manifest, &header) == nil && header.Runtime == moduleRuntimePython {
-		limit = pythonScriptLimit
-		if files[prefixes[0]+pythonEntry] != nil {
-			entry = pythonEntry
-		}
-	}
-	if code, err = readPackageFile(files[prefixes[0]+entry], limit); err != nil {
+	if code, err = readPackageFile(files[prefixes[0]+moduleEntry], moduleEntryBytes); err != nil {
 		return nil, nil, err
 	}
 	return manifest, code, nil

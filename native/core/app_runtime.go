@@ -24,7 +24,6 @@ type Config struct {
 }
 
 type Downloader struct {
-	python             pythonRuntime
 	rankings           rankingCache
 	cfg                Config
 	client             *http.Client
@@ -102,8 +101,8 @@ type nativeInput struct {
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`
-	LowMemory       bool                    `json:"lowMemory"`
 	Bundled         bool                    `json:"bundled"`
+	LowPower        bool                    `json:"lowPower"`
 	RepositoryID    string                  `json:"repositoryId"`
 	RepositoryURL   string                  `json:"repositoryUrl"`
 	Repository      ModuleRepository        `json:"repository"`
@@ -116,7 +115,6 @@ type nativeInput struct {
 	Account         json.RawMessage         `json:"account"`
 	Device          string                  `json:"device"`
 	File            string                  `json:"file"`
-	Filename        string                  `json:"filename"`
 	URL             string                  `json:"url"`
 	Address         string                  `json:"address"`
 	Token           string                  `json:"token"`
@@ -156,7 +154,6 @@ type nativeCatalogResult struct {
 	Warning     string         `json:"warning,omitempty"`
 	LocalSearch bool           `json:"localSearch"`
 	Fresh       bool           `json:"fresh"`
-	pythonLead  string
 	saveError   error
 }
 
@@ -394,14 +391,6 @@ func NativeRequest(raw string) (result string) {
 		}
 		if errors.Is(err, errModuleLoad) {
 			envelope["code"] = "module_load"
-		}
-		if diagnostic := pythonErrorDiagnostic(err); diagnostic != nil {
-			envelope["code"] = diagnostic.Code
-			if diagnostic.Dependency != "" {
-				envelope["pythonDependency"] = diagnostic.Dependency
-			}
-		}
-		if errors.Is(err, errModuleLoad) || errors.Is(err, errPythonMissing) || errors.Is(err, errPythonInvalid) {
 			nativeState.Lock()
 			engine := nativeState.engine
 			nativeState.Unlock()
@@ -439,10 +428,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 			nativeState.engine = engine
 		}
 		engine := nativeState.engine
-		if input.LowMemory {
-			engine.downloader.python.lowMemory.Store(true)
-			engine.downloader.python.releaseMemory()
-		}
 		nativeState.Unlock()
 		return map[string]any{"version": "0.2.17", "standalone": true, "sources": engine.sourceList()}, nil
 	}
@@ -471,7 +456,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
-	} else if input.Action == "pythonRuntime" || input.Action == "preparePythonModule" || input.Action == "prepareModule" || input.Action == "checkPythonCompatibility" || input.Action == "pythonDependencies" {
+	} else if input.Action == "prepareModule" {
 		duration = 3 * time.Minute
 	} else if input.Action == "moduleIndex" {
 		duration = 90 * time.Second
@@ -508,12 +493,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resetNetwork":
 		engine.resetNetwork()
-		return true, nil
-	case "warmPythonImport":
-		engine.warmPythonIfIdle()
-		return true, nil
-	case "releasePythonMemory":
-		engine.downloader.python.releaseMemory()
 		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil
@@ -565,18 +544,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.testModuleRepository(ctx, input.URL)
 	case "moduleIndex":
 		return engine.moduleStore(ctx, moduleIndexOptions{force: input.Force, updatesOnly: input.UpdatesOnly, repositoryID: input.RepositoryID})
-	case "pythonRuntime":
-		return engine.managePythonRuntime(ctx, input.Command)
-	case "pythonDependencies":
-		return engine.managePythonDependencies(ctx, input)
-	case "checkPythonCompatibility":
-		items, err := engine.checkPythonCompatibility(ctx)
-		return map[string]any{"items": items}, err
-	case "preparePythonModule":
-		ctx = context.WithValue(ctx, pythonPreviewScopeKey{}, input.ProfileEpoch)
-		return engine.preparePythonModule(ctx, input.File, input.Filename)
 	case "prepareModule":
-		ctx = context.WithValue(ctx, pythonPreviewScopeKey{}, input.ProfileEpoch)
+		if input.LowPower {
+			ctx = context.WithValue(ctx, moduleLowPowerKey{}, true)
+		}
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled, input.RepositoryID, input.RepositoryURL, input.Version)
 	case "prepareModuleBundle":
 		items, err := engine.prepareModuleBundle(ctx, input.File)
@@ -817,15 +788,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		return result, errors.New("请选择有效站源")
 	}
 	descriptor := registered.Descriptor()
-	if descriptor.python && page == 1 {
-		var finish func()
-		ctx, finish = d.startPythonDiscovery(ctx, input.Force)
-		defer finish()
-	}
 	unlock, lockErr := engine.lockSourceCatalog(ctx, source)
-	if timing, _ := ctx.Value(pythonDiscoveryKey{}).(*pythonDiscoveryTiming); timing != nil {
-		timing.queue = time.Since(timing.start)
-	}
 	if lockErr != nil {
 		return nativeCatalogResult{}, lockErr
 	}
@@ -848,14 +811,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 			ctx = context.WithValue(ctx, LibraryMoreKey{}, true)
 		}
 	}
-	if spider, ok := registered.(*jsProvider); ok && descriptor.python && category == "" {
-		items, result.HasMore, err = engine.pythonDiscoveryPage(ctx, spider, page, &result)
-	} else {
-		items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
-	}
-	if descriptor.python && ctx.Err() != nil {
-		return result, ctx.Err()
-	}
+	items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
 	if err != nil && len(items) == 0 {
 		return result, err
 	}

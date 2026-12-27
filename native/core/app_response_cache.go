@@ -336,11 +336,6 @@ func cloneNativeValue(value any) any {
 		}
 		cloned := cloneChapter(*value)
 		return &cloned
-	case *pythonEpisode:
-		if value == nil {
-			return (*pythonEpisode)(nil)
-		}
-		return &pythonEpisode{Backups: append([]pythonRoute(nil), value.Backups...)}
 	case *sortMetadataState:
 		if value == nil {
 			return (*sortMetadataState)(nil)
@@ -388,9 +383,6 @@ func cloneDrama(drama Drama) Drama {
 
 func cloneChapter(chapter Chapter) Chapter {
 	chapter.CurrentEpisode = append(json.RawMessage(nil), chapter.CurrentEpisode...)
-	if chapter.Python != nil {
-		chapter.Python = &pythonEpisode{Backups: append([]pythonRoute(nil), chapter.Python.Backups...)}
-	}
 	if chapter.Vertical != nil {
 		vertical := *chapter.Vertical
 		chapter.Vertical = &vertical
