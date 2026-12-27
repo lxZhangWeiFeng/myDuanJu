@@ -6,12 +6,12 @@ import '../../../app_language.dart';
 import '../../../drama_details.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
+import '../../detail/detail_copy_dialog.dart';
 import '../../detail/detail_landscape_hero.dart';
 import '../../detail/season_strip.dart';
 import '../../player/docked_playback_bar.dart';
 import '../../theme/android_design.dart';
 import '../../theme/motion.dart';
-import '../../widgets/copy_feedback.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/follow_button.dart';
 import '../../widgets/pull_refresh.dart';
@@ -23,7 +23,7 @@ import 'android_detail_stage.dart';
 import 'android_episode_console.dart';
 import 'android_quick_sheets.dart';
 
-enum _DetailAction { manageFollows, copy, aggregate }
+enum _DetailAction { manageFollows, copyDetails, aggregate }
 
 class AndroidDetailPage extends StatefulWidget {
   const AndroidDetailPage({
@@ -132,8 +132,9 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 ),
               CineMenuItem(
                 icon: Icons.copy_rounded,
-                label: tr('复制剧名'),
-                onPressed: () => Navigator.pop(panel, _DetailAction.copy),
+                label: tr('复制文案'),
+                onPressed: () =>
+                    Navigator.pop(panel, _DetailAction.copyDetails),
               ),
               if (store.canBrowse &&
                   store.sources.length > 1 &&
@@ -158,8 +159,8 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     switch (action) {
       case _DetailAction.manageFollows:
         if (widget.store.canManageOtherFollows) widget.onManageFollows?.call();
-      case _DetailAction.copy:
-        await copyWithFeedback(context, drama.title, tr('已复制剧名'));
+      case _DetailAction.copyDetails:
+        await copySelectedDramaText(context, details);
       case _DetailAction.aggregate:
         if (widget.store.canBrowse && widget.store.sources.length > 1) {
           widget.onAggregateSearch?.call();
@@ -394,7 +395,6 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       onPlay: widget.onPlay,
       onDownload: widget.onDownload,
       onFollow: () => quickFollow(context, widget.store, drama),
-      onMore: _more,
       onSearchTag: widget.onSearchTag,
     );
     return PullRefresh(

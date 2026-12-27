@@ -29,7 +29,6 @@ class AndroidDetailStage extends StatelessWidget {
     required this.coverRatio,
     this.landscapeLayout,
     required this.onFollow,
-    required this.onMore,
     this.onPlay,
     this.onDownload,
     this.onSearchTag,
@@ -46,7 +45,6 @@ class AndroidDetailStage extends StatelessWidget {
   final double coverRatio;
   final Widget Function(Widget title, Widget info)? landscapeLayout;
   final VoidCallback onFollow;
-  final VoidCallback onMore;
   final VoidCallback? onPlay;
   final VoidCallback? onDownload;
   final ValueChanged<String>? onSearchTag;
@@ -161,16 +159,11 @@ class AndroidDetailStage extends StatelessWidget {
       children: [
         Semantics(
           header: true,
-          child: CinePressable(
-            onLongPress: () =>
-                copyWithFeedback(context, drama.title, tr('已复制剧名')),
-            semanticHint: tr('长按或右键复制剧名'),
-            child: Text(
-              drama.title,
-              style: design.displayTitle,
-              maxLines: 5,
-              overflow: TextOverflow.ellipsis,
-            ),
+          child: Text(
+            drama.title,
+            style: design.displayTitle,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
         TranslatedText(drama.title, style: design.meta, maxLines: 2),
@@ -240,12 +233,6 @@ class AndroidDetailStage extends StatelessWidget {
           optical: true,
           onPressed: onDownload,
         ),
-      CineRoundAction(
-        icon: Icons.more_horiz_rounded,
-        label: tr('更多操作'),
-        optical: true,
-        onPressed: onMore,
-      ),
     ];
     final resume = resuming;
     final entry = watch;

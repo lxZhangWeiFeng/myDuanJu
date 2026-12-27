@@ -35,6 +35,7 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
 import '../widgets/translated_text.dart';
+import 'detail_copy_dialog.dart';
 import 'detail_landscape_hero.dart';
 import 'episode_group_strip.dart';
 import 'season_strip.dart';
@@ -651,15 +652,11 @@ class _DetailPageState extends State<DetailPage> {
       onSearchTag: (tag) => _searchTag(drama, tag),
       onPlay: ready ? () => _play(details.resumeIndex, resume: true) : null,
       onDownload: canDownload && ready ? _download : null,
+      onAggregateSearch: _canSearchAcrossSources(details)
+          ? () => _searchAcrossSources(details)
+          : null,
       onManageFollows: store.canManageOtherFollows
           ? () => _manageOtherFollows(drama)
-          : null,
-      onAggregateSearch:
-          details.allowed &&
-              store.canBrowse &&
-              store.sources.length > 1 &&
-              drama.title.trim().isNotEmpty
-          ? () => openAggregateSearchForDrama(context, store, drama)
           : null,
       onLogin:
           details.allowed &&
@@ -742,6 +739,7 @@ class _DetailPageState extends State<DetailPage> {
           onPressed: details.loading ? null : _refresh,
           icon: const Icon(Icons.refresh_rounded),
         ),
+        _moreButton(details),
         const SizedBox(width: 4),
       ],
     );
@@ -862,6 +860,7 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
         ),
+        _moreButton(details),
         const SizedBox(width: 8),
       ],
     );
@@ -947,11 +946,11 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Semantics(
           header: true,
-          child: _copyableTitle(drama.title, _phoneHeroTitleStyle(m)),
+          child: _titleText(drama.title, _phoneHeroTitleStyle(m)),
         ),
         TranslatedText(
           drama.title,
-          builder: (translation) => _copyableTitle(
+          builder: (translation) => _titleText(
             translation,
             TextStyle(
               fontSize: m.meta,
@@ -1271,24 +1270,45 @@ class _DetailPageState extends State<DetailPage> {
     ),
   );
 
-  Future<void> _phoneMore(DramaDetails details) async {
+  bool _canSearchAcrossSources(DramaDetails details) =>
+      details.allowed &&
+      widget.store.canBrowse &&
+      widget.store.sources.length > 1 &&
+      details.drama.title.trim().isNotEmpty;
+
+  void _searchAcrossSources(DramaDetails details) {
+    if (_canSearchAcrossSources(details)) {
+      unawaited(
+        openAggregateSearchForDrama(context, widget.store, details.drama),
+      );
+    }
+  }
+
+  Widget _moreButton(DramaDetails details) => IconButton(
+    icon: const Icon(Icons.more_horiz_rounded),
+    tooltip: tr('更多操作'),
+    onPressed: details.allowed ? () => _more(details) : null,
+  );
+
+  Future<void> _more(DramaDetails details) async {
+    if (!details.allowed) return;
+    if (!_canSearchAcrossSources(details)) {
+      return copySelectedDramaText(context, details);
+    }
     final drama = details.drama;
     final store = widget.store;
     final epoch = store.profileEpoch;
     final items = <ChoiceAction>[
       (
-        label: tr('复制剧名'),
+        label: tr('复制文案'),
         icon: Icons.copy_rounded,
-        onPressed: () => _copyText(drama.title, tr('已复制剧名')),
+        onPressed: () => copySelectedDramaText(context, details),
       ),
-      if (store.canBrowse &&
-          store.sources.length > 1 &&
-          drama.title.trim().isNotEmpty)
-        (
-          label: tr('跨站源搜索此剧'),
-          icon: Icons.travel_explore_rounded,
-          onPressed: () => openAggregateSearchForDrama(context, store, drama),
-        ),
+      (
+        label: tr('跨站源搜索此剧'),
+        icon: Icons.travel_explore_rounded,
+        onPressed: () => _searchAcrossSources(details),
+      ),
     ];
     final selected = await showDialog<VoidCallback>(
       context: context,
@@ -1300,6 +1320,7 @@ class _DetailPageState extends State<DetailPage> {
             children: [
               for (final item in items)
                 ListTile(
+                  autofocus: item == items.first,
                   leading: Icon(item.icon),
                   title: Text(item.label),
                   onTap: () => Navigator.pop(dialog, item.onPressed),
@@ -1542,7 +1563,7 @@ class _DetailPageState extends State<DetailPage> {
                 toolbarAction(
                   Icons.more_horiz_rounded,
                   tr('更多操作'),
-                  () => _phoneMore(details),
+                  () => _more(details),
                 ),
               ],
             ),
@@ -1749,6 +1770,7 @@ class _DetailPageState extends State<DetailPage> {
     return Scaffold(
       body: TelevisionDetail(
         key: _televisionDetail,
+        onMore: () => _more(details),
         details: details,
         store: widget.store,
         status: _episodeStatus(details, autofocus: true),
@@ -1870,7 +1892,7 @@ class _DetailPageState extends State<DetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: spacing,
       children: [
-        _copyableTitle(
+        _titleText(
           drama.title,
           TextStyle(
             fontSize: m.title,
@@ -1880,7 +1902,7 @@ class _DetailPageState extends State<DetailPage> {
         ),
         TranslatedText(
           drama.title,
-          builder: (translation) => _copyableTitle(translation, sub(m.meta)),
+          builder: (translation) => _titleText(translation, sub(m.meta)),
         ),
         Text(meta.join(' · '), style: sub(m.meta)),
         if (drama.score.isNotEmpty)
@@ -1964,27 +1986,12 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _copyText(String text, String toastLabel) =>
       copyWithFeedback(context, text, toastLabel);
 
-  Widget _copyableTitle(String title, TextStyle style, {int maxLines = 3}) {
-    final hint = tr('长按或右键复制剧名');
-    void copy() => unawaited(_copyText(title, tr('已复制剧名')));
-    final text = Tooltip(
-      message: hint,
-      excludeFromSemantics: true,
-      triggerMode: TooltipTriggerMode.manual,
-      child: Semantics(
-        hint: hint,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onLongPress: copy,
-          onSecondaryTap: copy,
-          child: Text(
-            title,
-            maxLines: maxLines,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
-        ),
-      ),
+  Widget _titleText(String title, TextStyle style, {int maxLines = 3}) {
+    final text = Text(
+      title,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+      style: style,
     );
     return desktopPlatform ? SelectionArea(child: text) : text;
   }

@@ -80,6 +80,7 @@ class TelevisionDetail extends StatefulWidget {
     required this.onResume,
     required this.onEpisode,
     required this.onSeason,
+    required this.onMore,
     required this.onDescription,
     this.onOtherFollows,
   });
@@ -89,6 +90,7 @@ class TelevisionDetail extends StatefulWidget {
   final VoidCallback? onResume;
   final ValueChanged<int> onEpisode;
   final ValueChanged<DramaSeason> onSeason;
+  final VoidCallback onMore;
   final VoidCallback onDescription;
   final VoidCallback? onOtherFollows;
 
@@ -128,10 +130,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _end => math.min(_start + _rangeSize, _episodes.length);
   int get _rows => ((_end - _start) / _columns).ceil();
   int get _maxTop => math.max(0, _rows - 2);
-  int get _actionCount =>
-      2 +
-      (widget.onOtherFollows == null ? 0 : 1) +
-      (_details.drama.description.isEmpty ? 0 : 1);
+  int get _actionCount => _actionItems.length;
 
   int get _seasonIndex =>
       _season ??
@@ -747,40 +746,52 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           widget.onDescription,
         ),
+      (
+        Icons.more_horiz_rounded,
+        tr('更多操作'),
+        FontWeight.w500,
+        16.0,
+        widget.onMore,
+      ),
     ];
   }
 
   Widget _actions() {
     final buttons = _actionItems;
-    return Row(
-      spacing: 12,
-      children: [
-        for (final (index, (icon, label, weight, padding, _))
-            in buttons.indexed)
-          Builder(
-            builder: (context) {
-              final focused = _focused(_Row.actions) && _action == index;
-              final color = focused ? _focusText : const Color(0xFFF2F2F5);
-              return _Surface(
-                focused: focused,
-                scale: 1.06,
-                color: Colors.white.withValues(alpha: .12),
-                radius: 20,
-                height: 40,
-                padding: padding,
-                onTap: () => _tap(_Row.actions, index),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    Icon(icon, size: 16, color: color),
-                    Text(label, style: _text(15, 20, color, weight)),
-                  ],
-                ),
-              );
-            },
-          ),
-      ],
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: [
+          for (final (index, (icon, label, weight, padding, _))
+              in buttons.indexed)
+            Builder(
+              builder: (context) {
+                final focused = _focused(_Row.actions) && _action == index;
+                final color = focused ? _focusText : const Color(0xFFF2F2F5);
+                return _Surface(
+                  focused: focused,
+                  scale: 1.06,
+                  color: Colors.white.withValues(alpha: .12),
+                  radius: 20,
+                  height: 40,
+                  padding: padding,
+                  onTap: () => _tap(_Row.actions, index),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 8,
+                    children: [
+                      Icon(icon, size: 16, color: color),
+                      Text(label, style: _text(15, 20, color, weight)),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 
