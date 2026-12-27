@@ -115,8 +115,8 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
   | 能力 | 导出函数 |
   | --- | --- |
   | `search` | `search(page, query)` |
-  | `account` | `account(command, payload)`：`command` 为空返回 `{ loggedIn, name, hint?, registerUrl?, captcha?, fields? }`（省略 `fields` 时默认 `identifier` + `password`；`fields` 每项含 `key`、`label`、`type`（`text`/`password`/`url`/`multiline`）、`required`、`hint`、`maxLength`；`captcha` 为 `slider` 时走滑块验证并调用 `command: "captcha"`）；`command: "login"` 接收表单字段（滑块模式附带 `captchaId` 与 `track`）并返回 `{ loggedIn, name }`；`command: "logout"` 退出登录并返回 `{ loggedIn: false, name: "" }` |
-  | `suggestions` | `suggestions(query)`，返回字符串数组 |
+  | `account` | `account(command, payload)`：`command` 为空返回 `{ loggedIn, name, hint?, registerUrl?, captcha?, guest?, fields? }`（省略 `fields` 时默认 `identifier` + `password`；`fields` 每项含 `key`、`label`、`type`（`text`/`password`/`url`/`multiline`）、`required`、`hint`、`maxLength`；`captcha` 为 `slider` 时走滑块验证并调用 `command: "captcha"`；`guest: true` 且未登录时，启用模块后使用本机 `installId` 注册，账号已存在或注册后未登录时再登录，只有声明 `captcha: "slider"` 时才请求滑块验证）；`command: "login"` / `"register"` 接收表单字段（滑块模式附带 `captchaId` 与 `track`）并返回 `{ loggedIn, name }`；`command: "logout"` 退出登录并返回 `{ loggedIn: false, name: "" }` |
+  | `suggestions` | `suggestions(query)`，数组元素可为字符串或 `{ text: "联想词" }` |
   | `recommendations` | `validRecommendation(genre, cursor)`（参数无效时抛错）、`recommendations(genre, cursor, seen)`，返回 `{ items, cursor, hasMore }` |
   | `danmaku` | `danmakuIds(task)`，返回 `{ series, video }` 或 `null`；`danmaku(series, video, startMs, durationMs)` |
   | `devices` | `devices(register)`，返回是否就绪 |
