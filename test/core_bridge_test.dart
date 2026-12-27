@@ -649,6 +649,71 @@ void main() {
     expect(await NativeRepository().seasons(drama('1')), isEmpty);
   });
 
+  test('未声明滑块的游客站源直接注册，已注册时使用同一设备登录', () async {
+    const id = '0123456789abcdef0123456789abcdef';
+    for (final exists in [false, true]) {
+      final commands = <String>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          final input = jsonDecode(body) as Map<String, dynamic>;
+          if (input['action'] == 'installId') {
+            return {
+              'ok': true,
+              'data': {'id': id},
+            };
+          }
+          expect(input['action'], 'sourceAccount');
+          final command = input['command'] as String? ?? '';
+          commands.add(command);
+          if (command.isEmpty) {
+            return {
+              'ok': true,
+              'data': {'guest': true},
+            };
+          }
+          expect(input['account'], {'identifier': id, 'password': id});
+          if (exists && command == 'register') {
+            return {'ok': false, 'error': '账号已存在'};
+          }
+          return {
+            'ok': true,
+            'data': {'loggedIn': true},
+          };
+        },
+      );
+      final result = await repository.ensureGuestSourceAccount('sorani');
+      expect(result.loggedIn, isTrue);
+      expect(commands, ['', 'register', if (exists) 'login']);
+    }
+  });
+
+  test('声明滑块的站源仍需先取得验证信息', () async {
+    final repository = NativeRepository(
+      request: (body) async {
+        final input = jsonDecode(body) as Map<String, dynamic>;
+        if (input['action'] == 'installId') {
+          return {
+            'ok': true,
+            'data': {'id': '1' * 32},
+          };
+        }
+        if (input['command'] == null) {
+          return {
+            'ok': true,
+            'data': {'guest': true, 'captcha': 'slider'},
+          };
+        }
+        expect(input['command'], 'captcha');
+        expect(input['account'], {'scene': 'register'});
+        return {'ok': false, 'error': '请完成安全验证'};
+      },
+    );
+    await expectLater(
+      repository.ensureGuestSourceAccount('sorani'),
+      _failure('请完成安全验证'),
+    );
+  });
+
   test('a user without browse permission cannot explore or search', () async {
     final store = await openStore({
       'profiles': jsonEncode([

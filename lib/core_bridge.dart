@@ -1458,38 +1458,45 @@ class NativeRepository extends AppRepository {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
       throw AppFailure(tr('设备号无效'));
     }
+    final slider = current.usesSliderCaptcha;
     try {
-      final registered = await _guestAccount(source, 'register', id);
+      final registered = await _guestAccount(
+        source,
+        'register',
+        id,
+        slider: slider,
+      );
       if (registered.loggedIn) return registered;
     } catch (failure) {
       if (!_guestAccountExists(failure)) rethrow;
     }
-    return _guestAccount(source, 'login', id);
+    return _guestAccount(source, 'login', id, slider: slider);
   }
 
   Future<SourceAccount> _guestAccount(
     String source,
     String command,
-    String id,
-  ) async {
+    String id, {
+    required bool slider,
+  }) async {
+    final account = <String, Object?>{'identifier': id, 'password': id};
+    Future<SourceAccount> submit() async => SourceAccount.fromJson(
+      await _call({
+        'action': 'sourceAccount',
+        'source': source,
+        'command': command,
+        'account': account,
+      }),
+    );
+    if (!slider) return submit();
     final scene = command == 'register' ? 'register' : 'login';
     for (var attempt = 0; attempt < 3; attempt++) {
       final captcha = await _guestCaptcha(source, scene);
       final track = await solveSliderCaptcha(captcha);
+      account['captchaId'] = captcha.id;
+      account['track'] = track.toJson();
       try {
-        return SourceAccount.fromJson(
-          await _call({
-            'action': 'sourceAccount',
-            'source': source,
-            'command': command,
-            'account': {
-              'identifier': id,
-              'password': id,
-              'captchaId': captcha.id,
-              'track': track.toJson(),
-            },
-          }),
-        );
+        return await submit();
       } catch (failure) {
         if (attempt == 2 || !_guestCaptchaFailure(failure)) rethrow;
       }
