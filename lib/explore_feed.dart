@@ -34,6 +34,7 @@ class ExploreFeed extends ChangeNotifier {
   final _feeds = <String, DramaFeed>{};
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
+  int _recoveryEpoch = 0;
   Timer? _slowTimer;
   bool _slow = false;
   (List<CatalogCategory>, List<RankingBoard>)? _tabInputs;
@@ -142,24 +143,10 @@ class ExploreFeed extends ChangeNotifier {
 
   void _select(CatalogCategory tab) {
     _clearSlow();
-    if (recommending) unawaited(repository.cancelRecommendations());
-    final catalog = _catalog;
-    final target = _feeds[tab.id];
-    final keepLane = target != null && (target.loading || target.loadingMore)
-        ? _lane(tab)
-        : '';
-    unawaited(
-      repository.cancelCatalogPrefetch(
-        keepSource: keepLane.isEmpty ? '' : catalog?.source.id ?? '',
-        keepLane: keepLane,
-      ),
-    );
+    _recoveryEpoch++;
     _tab = tab;
-    final kept = _feeds[tab.id];
-    final feed = _feed = kept ?? _create(tab);
-    if (feed.items.isEmpty && !feed.loading) {
-      unawaited(feed.reload());
-    }
+    final feed = _feed = feedOf(tab);
+    unawaited(feed.ensureLoaded());
     _prefetch();
     _notify();
   }
@@ -174,6 +161,7 @@ class ExploreFeed extends ChangeNotifier {
         ? DramaFeed(
             cumulative: true,
             cached: catalog.cachedRecommendations,
+            onFirstPageError: _recoverFirstPage,
             load: (page, force) =>
                 _saved(catalog.recommendations(more: page > 1, force: force)),
           )
@@ -184,6 +172,7 @@ class ExploreFeed extends ChangeNotifier {
           )
         : DramaFeed(
             cached: () => catalog.cached(tab),
+            onFirstPageError: tab.id.isEmpty ? _recoverFirstPage : null,
             load: (page, force) {
               if (page == 1 && catalog == _catalog && tab.id == _tab.id) {
                 _watchLoading(catalog);
@@ -206,8 +195,44 @@ class ExploreFeed extends ChangeNotifier {
     return index < current ? 'behind' : 'ahead';
   }
 
+  static final _catalogError = RegExp(
+    r'列表(?:数据|數據)?解析失[败敗]$|[没沒]有分[类類]$|^内容分类无效$',
+  );
+
+  bool _canTryCategory(Object? error) =>
+      error is AppFailure &&
+      error.code.isEmpty &&
+      error.retryAt == null &&
+      _catalogError.hasMatch(error.message.trim());
+
+  Future<void> _recoverFirstPage(DramaFeed origin, Object error) async {
+    if (origin != _feed || !_canTryCategory(error)) return;
+    final catalog = _catalog!;
+    final epoch = _recoveryEpoch;
+    bool current() =>
+        _feed == origin && origin.loading && _recoveryEpoch == epoch;
+    await catalog.loadCategories();
+    if (!current()) return;
+    final candidates = catalog.categories.where(
+      (tab) => !tab.local && tab.id.isNotEmpty && !tab.id.startsWith('app:'),
+    );
+    for (final tab in candidates.take(3)) {
+      final candidate = feedOf(tab);
+      await candidate.ensureLoaded();
+      if (!current()) return;
+      if (candidate.failure != null && !_canTryCategory(candidate.failure)) {
+        return;
+      }
+      if (candidate.items.isNotEmpty) {
+        _select(tab);
+        return;
+      }
+    }
+  }
+
   void _feedChanged(DramaFeed feed) {
     if (!identical(feed, _feed)) return;
+    if (feed.loading) _recoveryEpoch++;
     _clearSlow();
     final catalog = _catalog;
     if (catalog != null &&

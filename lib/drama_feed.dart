@@ -5,16 +5,23 @@ import 'models.dart';
 typedef PageLoader = Future<CatalogPage> Function(int page, bool force);
 
 class DramaFeed extends ChangeNotifier {
-  DramaFeed({required this.load, this.cached, this.cumulative = false});
+  DramaFeed({
+    required this.load,
+    this.cached,
+    this.cumulative = false,
+    this.onFirstPageError,
+  });
   final PageLoader load;
   final Future<CatalogPage> Function()? cached;
   final bool cumulative;
+  final Future<void> Function(DramaFeed feed, Object error)? onFirstPageError;
 
   List<Drama> _items = const [];
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = false;
-  String _error = '';
+  Object? _failure;
+  Future<void>? _reload;
   String _warning = '';
   int _next = 1;
   int _generation = 0;
@@ -24,17 +31,29 @@ class DramaFeed extends ChangeNotifier {
   bool get loading => _loading;
   bool get loadingMore => _loadingMore;
   bool get hasMore => _hasMore;
-  String get error => _error;
+  Object? get failure => _failure;
+  String get error => _failure?.toString() ?? _warning;
   String get warning => _warning;
   bool get canLoadMore =>
-      !_disposed && _hasMore && !_loading && !_loadingMore && _error.isEmpty;
+      !_disposed && _hasMore && !_loading && !_loadingMore && error.isEmpty;
 
-  Future<void> reload({bool force = false}) async {
+  Future<void> ensureLoaded() async {
+    if (_loading) {
+      await _reload;
+    } else if (_items.isEmpty) {
+      await reload();
+    }
+  }
+
+  Future<void> reload({bool force = false}) => _reload = _loadFirstPage(force);
+
+  Future<void> _loadFirstPage(bool force) async {
     if (_disposed) return;
     final generation = ++_generation;
     _loading = true;
     _loadingMore = false;
-    _error = _warning = '';
+    _failure = null;
+    _warning = '';
     _notify();
     if (!force && cached != null) {
       try {
@@ -66,7 +85,8 @@ class DramaFeed extends ChangeNotifier {
     if (_disposed || _loading || _loadingMore || !_hasMore) return;
     final generation = ++_generation;
     _loadingMore = true;
-    _error = _warning = '';
+    _failure = null;
+    _warning = '';
     _notify();
     await _fetch(generation, page: _next, force: false, more: true);
   }
@@ -91,9 +111,15 @@ class DramaFeed extends ChangeNotifier {
       _accept(result, more: more, requested: page);
     } catch (error) {
       if (generation != _generation) return;
+      if (!more && _items.isEmpty && onFirstPageError != null) {
+        try {
+          await onFirstPageError!(this, error);
+        } catch (_) {}
+        if (generation != _generation) return;
+      }
       if (!more) _hasMore = false;
       _warning = '';
-      _error = error.toString();
+      _failure = error;
     }
     _loading = _loadingMore = false;
     _notify();
@@ -113,7 +139,7 @@ class DramaFeed extends ChangeNotifier {
     final failed = page.warning.isNotEmpty;
     _next = failed ? requested : page.page + 1;
     _hasMore = page.hasMore || failed;
-    _error = _warning = page.warning;
+    _warning = page.warning;
   }
 
   void _notify() {

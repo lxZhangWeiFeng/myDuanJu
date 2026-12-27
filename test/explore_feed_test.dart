@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/explore_feed.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
@@ -10,8 +11,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 import 'support/source_fixture.dart';
 
-class _PendingPrefetchRepository extends FakeRepository {
-  final pending = Completer<CatalogPage>();
+class _ExploreRepository extends FakeRepository {
+  AppFailure? recommendationError;
+  AppFailure? categoryError;
+  final failures = <String, AppFailure>{};
+  final pending = <String, Completer<CatalogPage>>{};
+  int recommendationCancels = 0;
+
+  @override
+  Future<List<CatalogCategory>> categories(
+    String source, {
+    bool force = false,
+  }) async {
+    if (categoryError case final error?) throw error;
+    return super.categories(source, force: force);
+  }
+
+  @override
+  Future<void> cancelRecommendations() async {
+    recommendationCancels++;
+  }
+
+  @override
+  Future<CatalogPage> recommendations(
+    String source,
+    String genre, {
+    bool more = false,
+    bool force = false,
+  }) async {
+    final page = await super.recommendations(
+      source,
+      genre,
+      more: more,
+      force: force,
+    );
+    if (recommendationError case final error?) throw error;
+    return page;
+  }
 
   @override
   Future<CatalogPage> catalog(
@@ -23,18 +59,21 @@ class _PendingPrefetchRepository extends FakeRepository {
     String lane = '',
     bool force = false,
     Duration? timeout,
-  }) => category.isEmpty && lane == 'ahead'
-      ? pending.future
-      : super.catalog(
-          source,
-          page: page,
-          query: query,
-          searchScope: searchScope,
-          category: category,
-          lane: lane,
-          force: force,
-          timeout: timeout,
-        );
+  }) async {
+    final result = await super.catalog(
+      source,
+      page: page,
+      query: query,
+      searchScope: searchScope,
+      category: category,
+      lane: lane,
+      force: force,
+      timeout: timeout,
+    );
+    if (failures[category] case final error?) throw error;
+    if (pending[category] case final request?) return request.future;
+    return CatalogPage(result.items, page: page, hasMore: page == 1);
+  }
 }
 
 Future<ExploreFeed> _open(
@@ -82,18 +121,183 @@ void main() {
     expect(explore.featured?.title, '推荐剧一');
   });
 
-  test('switching tabs cancels abandoned catalog prefetch reads', () async {
-    final repository = FakeRepository();
+  test('切换分类保留推荐和预加载请求，切换站源才取消', () async {
+    final repository = _ExploreRepository();
     final explore = await _open(repository);
-
+    final before = repository.recommendationCancels;
     explore.select('');
     await pumpEventQueue();
     explore.select('short_play');
-    expect(repository.catalogPrefetchCancels, isNotEmpty);
-    expect(repository.catalogPrefetchCancels.last, (
-      keepSource: '',
-      keepLane: '',
-    ));
+    expect(repository.recommendationCancels, before);
+    expect(repository.catalogPrefetchCancels, isEmpty);
+    await explore.store.setSourceEnabled('hongguo', false);
+    expect(repository.recommendationCancels, greaterThan(before));
+  });
+
+  test('推荐首屏解析失败后使用真实分类的分页和刷新', () async {
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('示例 列表數據解析失敗')
+      ..categoryList = const [
+        CatalogCategory.all,
+        CatalogCategory('home', '首页'),
+        CatalogCategory('recent', '最新'),
+      ]
+      ..failures['home'] = AppFailure('示例 列表数据解析失败');
+    final explore = await _open(repository);
+    expect(explore.tab.id, 'recent');
+    expect(explore.tab.name, '最新');
+    expect(explore.feedOf(recommendTab).error, '示例 列表數據解析失敗');
+    expect(_titles(explore), ['分类recent']);
+    await explore.feed!.loadMore();
+    expect(explore.items.map((item) => item.id), [
+      'hongguo:recent-1',
+      'hongguo:recent-2',
+    ]);
+    await explore.refresh();
+    expect(
+      repository.catalogRequests.where((key) => key.contains('|recent|')),
+      ['hongguo|recent||1', 'hongguo|recent||2', 'hongguo|recent||1!'],
+    );
+    expect(repository.recommendRequests, hasLength(1));
+  });
+
+  test('不支持空分类时复用已有的分类预加载', () async {
+    final pending = Completer<CatalogPage>();
+    final repository = _ExploreRepository()
+      ..failures[''] = AppFailure('示例 没有分类 ')
+      ..pending['short_play'] = pending;
+    final explore = await _open(repository);
+    expect(explore.recommending, isTrue);
+    final category = explore.tabs.firstWhere((tab) => tab.id == 'short_play');
+    final target = explore.feedOf(category);
+    explore.select('');
+    await pumpEventQueue();
+    expect(explore.feed!.loading, isTrue);
+    pending.complete(CatalogPage([drama('ready')]));
+    await pumpEventQueue();
+    expect(explore.feed, same(target));
+    expect(explore.tab.id, 'short_play');
+    expect(
+      repository.catalogRequests.where((key) => key.contains('|short_play|')),
+      hasLength(1),
+    );
+  });
+
+  test('推荐有缓存或遇到登录、限流、网络错误时不切换分类', () async {
+    for (final error in [
+      AppFailure('站源响应超时，请重试'),
+      AppFailure('列表数据解析失败', code: 'source_login'),
+      AppFailure('列表数据解析失败', code: 'source_blocked'),
+      AppFailure('列表数据解析失败', code: 'source_unavailable'),
+    ]) {
+      final repository = _ExploreRepository()..recommendationError = error;
+      final explore = await _open(repository);
+      expect(explore.recommending, isTrue);
+      expect(explore.feed!.error, error.message);
+      expect(repository.catalogRequests, isEmpty);
+    }
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('列表数据解析失败')
+      ..cachedRecommendationPages['hongguo|find_drama'] = CatalogPage([
+        drama('cached'),
+      ]);
+    final explore = await _open(repository);
+    expect(explore.featured?.title, 'cached');
+    expect(repository.catalogRequests, isEmpty);
+  });
+
+  test('候选分类数量有上限，失败时可重试原推荐', () async {
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('示例 列表数据解析失败')
+      ..categoryList = [
+        for (var i = 1; i <= 6; i++) CatalogCategory('tab$i', '分类$i'),
+      ]
+      ..failure = '内容分类无效';
+    final explore = await _open(repository);
+    expect(repository.catalogRequests, hasLength(3));
+    expect(explore.recommending, isTrue);
+    expect(explore.feed!.error, '示例 列表数据解析失败');
+    repository.recommendationError = null;
+    await explore.refresh();
+    expect(explore.featured?.title, '推荐剧一');
+    expect(explore.feed!.error, isEmpty);
+  });
+
+  test('候选分类要求登录或超时后停止尝试，并保留首屏原错误', () async {
+    for (final failure in [
+      AppFailure('列表数据解析失败', code: 'source_login'),
+      AppFailure('列表数据解析失败', retryAt: DateTime(2099)),
+      AppFailure('站源响应超时，请重试'),
+    ]) {
+      final repository = _ExploreRepository()
+        ..recommendationError = AppFailure('示例 列表数据解析失败')
+        ..categoryList = const [
+          CatalogCategory('a', '分类一'),
+          CatalogCategory('b', '分类二'),
+        ]
+        ..failures['a'] = failure;
+      final explore = await _open(repository);
+      expect(explore.feed!.failure, same(repository.recommendationError));
+      expect(repository.catalogRequests, ['hongguo|a||1']);
+    }
+  });
+
+  test('读取分类失败时停止加载并保留推荐原错误', () async {
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('列表数据解析失败')
+      ..categoryError = AppFailure('分类读取失败');
+    final explore = await _open(repository);
+    expect(explore.feed!.failure, same(repository.recommendationError));
+    expect(explore.feed!.loading, isFalse);
+    expect(repository.catalogRequests, isEmpty);
+  });
+
+  test('首屏回退命中新鲜缓存后从该分类的下一页继续', () async {
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('示例 列表数据解析失败')
+      ..cachedPages['hongguo|short_play'] = CatalogPage(
+        [drama('saved')],
+        page: 3,
+        hasMore: true,
+        fresh: true,
+      );
+    final explore = await _open(repository);
+    expect(explore.tab.id, 'short_play');
+    expect(_titles(explore), ['saved']);
+    await explore.feed!.loadMore();
+    expect(
+      repository.catalogRequests.where((key) => key.contains('|short_play|')),
+      ['hongguo|short_play||4'],
+    );
+  });
+
+  test('回退期间刷新推荐成功后不再切换分类', () async {
+    final pending = Completer<CatalogPage>();
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('列表数据解析失败')
+      ..pending['short_play'] = pending;
+    final explore = await _open(repository);
+    repository.recommendationError = null;
+    await explore.refresh();
+    pending.complete(CatalogPage([drama('late')]));
+    await pumpEventQueue();
+    expect(explore.recommending, isTrue);
+    expect(explore.featured?.title, '推荐剧一');
+    expect(explore.feed!.error, isEmpty);
+  });
+
+  test('正在尝试的分类返回时不覆盖用户的新选择', () async {
+    final pending = Completer<CatalogPage>();
+    final repository = _ExploreRepository()
+      ..recommendationError = AppFailure('列表数据解析失败')
+      ..pending['short_play'] = pending;
+    final explore = await _open(repository);
+    expect(explore.feed!.loading, isTrue);
+    explore.select('');
+    pending.complete(CatalogPage([drama('late')]));
+    await pumpEventQueue();
+    expect(explore.tab.id, '');
+    expect(_titles(explore), ['分类']);
   });
 
   test('recent watching takes the lead on the first tab only', () async {
@@ -182,22 +386,20 @@ void main() {
         'hongguo|||1',
         'hongguo|short_play||1',
       ]);
-      expect(repository.catalogLanes, ['ahead', 'ahead']);
+      expect(repository.catalogLanes, ['', 'ahead']);
+      await explore.refresh();
+      expect(repository.catalogLanes.last, repository.catalogLanes.first);
     },
   );
 
   test('switching to a pending target preserves its prefetch read', () async {
-    final repository = _PendingPrefetchRepository();
+    final pending = Completer<CatalogPage>();
+    final repository = _ExploreRepository()..pending[''] = pending;
     final explore = await _open(repository);
 
     explore.select('');
-    expect(repository.catalogPrefetchCancels.last, (
-      keepSource: 'hongguo',
-      keepLane: 'ahead',
-    ));
-    repository.pending.complete(
-      CatalogPage([drama('all', title: '全部分类')], fresh: true),
-    );
+    expect(repository.catalogRequests, ['hongguo|||1']);
+    pending.complete(CatalogPage([drama('all', title: '全部分类')], fresh: true));
     await pumpEventQueue();
     expect(explore.items.single.title, '全部分类');
   });
