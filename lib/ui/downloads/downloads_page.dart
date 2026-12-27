@@ -10,7 +10,6 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../merge_queue.dart';
 import '../../models.dart';
-import '../../source_modules.dart';
 import '../android/components/cine_browse.dart';
 import '../android/components/cine_cards.dart';
 import '../android/components/cine_collection.dart';
@@ -471,6 +470,72 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
+  Widget? _missingDownloads(BuildContext context) {
+    if (_selection != null || !widget.downloads.available) return null;
+    final counts = widget.downloads.repository.missingSourceDownloads();
+    if (counts.isEmpty) return null;
+    final total = counts.values.fold(0, (sum, count) => sum + count);
+    final label = tr('管理失效站源的下载（{0} 集）', [total]);
+    final manage = _busy ? null : () => _manageMissing(counts);
+    return Center(
+      child: isAndroidUi(context)
+          ? CineFilterPill(label: label, onPressed: manage)
+          : _textButton(label, manage),
+    );
+  }
+
+  Future<void> _manageMissing(Map<String, int> counts) async {
+    final epoch = widget.store.profileEpoch;
+    final sources = counts.keys.toList()..sort();
+    final title = tr('选择要清理的站源');
+    String label(String source) => tr('{0} · {1} 集', [source, counts[source]!]);
+    final source = sources.length == 1
+        ? sources.single
+        : isAndroidUi(context)
+        ? await showCineChoices<String>(
+            context,
+            title: title,
+            choices: [for (final id in sources) CineChoice(id, label(id))],
+            selected: '',
+          )
+        : await showDialog<String>(
+            context: context,
+            builder: (dialog) => AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final id in sources)
+                      _textButton(label(id), () => Navigator.pop(dialog, id)),
+                  ],
+                ),
+              ),
+              actions: [_textButton(tr('取消'), () => Navigator.pop(dialog))],
+            ),
+          );
+    bool current() =>
+        mounted &&
+        !widget.store.locked &&
+        widget.store.profile.admin &&
+        widget.store.profileEpoch == epoch;
+    if (source == null || !mounted || !current()) return;
+    final count = counts[source]!;
+    if (!await confirmRemoval(
+          context,
+          title: tr('删除站源 {0} 的 {1} 集下载？', [source, count]),
+          message: tr('站源恢复后可重新查看这些下载。删除会同时清除已下载的视频、缓存弹幕和未完成的任务，无法撤销。'),
+          action: tr('删除'),
+        ) ||
+        !current()) {
+      return;
+    }
+    await _run(() async {
+      await widget.downloads.repository.removeMissingDownloads(source, count);
+      if (mounted && current()) showMessage(context, tr('已删除'));
+    });
+  }
+
   Widget _phone(BuildContext context, _View view, Widget body) {
     final selection = view.selection;
     return Scaffold(
@@ -528,6 +593,7 @@ class _DownloadsPageState extends State<DownloadsPage>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _wifiNotice(),
+            if (!_mergeTab) ?_missingDownloads(context),
             _chipsSlot(context, _sourceChips(view, inset: 16, scroll: true)),
             Expanded(child: body),
           ],
@@ -575,6 +641,7 @@ class _DownloadsPageState extends State<DownloadsPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _wifiNotice(),
+          if (!_mergeTab) ?_missingDownloads(context),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
             child: SizedBox(
@@ -720,11 +787,7 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Widget _pendingBody(BuildContext context, _View view) {
     if (view.pending.isEmpty) {
-      return StatusView(
-        title: tr('没有正在下载的剧集'),
-        message: _missingHint(context),
-        icon: Icons.download_rounded,
-      );
+      return StatusView(title: tr('没有正在下载的剧集'), icon: Icons.download_rounded);
     }
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     final inset = phone ? 16.0 : 24.0;
@@ -830,11 +893,6 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  String? _missingHint(BuildContext context) => missingSourceHint(
-    AppScope.of(context).repository.missingSourceDownloads(),
-    tr('集下载'),
-  );
-
   Widget _mergeList(BuildContext context) {
     final tasks = widget.merges.tasks.reversed.toList();
     if (tasks.isEmpty) {
@@ -885,7 +943,6 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (view.downloaded.isEmpty) {
       return StatusView(
         title: tr('没有下载完成的剧集'),
-        message: _missingHint(context),
         icon: Icons.download_done_rounded,
       );
     }

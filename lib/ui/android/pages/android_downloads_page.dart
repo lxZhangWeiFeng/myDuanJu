@@ -122,6 +122,9 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
                   slivers: [
                     if (widget.downloads.networkBlocked)
                       SliverToBoxAdapter(child: _wifiNotice()),
+                    if (page != 2)
+                      if (_missingDownloads(context) case final action?)
+                        _downloadBlock(inset, action),
                     if (model.sources.length >= 2)
                       _downloadBlock(
                         inset,
@@ -157,7 +160,7 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
         inset,
         CineEmptyState(
           title: tr('没有正在下载的剧集'),
-          description: _missingHint(context) ?? '',
+          description: '',
           icon: Icons.download_rounded,
         ),
       );
@@ -219,8 +222,6 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
               ],
             ),
           ),
-        if (_missingHint(context) case final hint?)
-          _downloadBlock(inset, CineNotice(message: hint)),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: inset),
           sliver: SliverList.separated(
@@ -259,7 +260,7 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
         inset,
         CineEmptyState(
           title: tr('没有下载完成的剧集'),
-          description: _missingHint(context) ?? '',
+          description: '',
           icon: Icons.download_done_rounded,
         ),
       );
@@ -276,8 +277,6 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
         final tile = (width - gap * (columns - 1)) / columns;
         return SliverMainAxisGroup(
           slivers: [
-            if (_missingHint(context) case final hint?)
-              _downloadBlock(inset, CineNotice(message: hint)),
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: inset),
               sliver: SliverGrid.builder(

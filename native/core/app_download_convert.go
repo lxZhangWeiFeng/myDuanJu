@@ -138,20 +138,25 @@ func (manager *nativeDownloads) resumeState(record nativeDownloadRecord) string 
 }
 
 func (manager *nativeDownloads) removeFiles(record nativeDownloadRecord) error {
-	if err := os.RemoveAll(manager.jobDirectory(record.nativeDownloadJob)); err != nil {
+	root, err := os.OpenRoot(manager.root)
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(manager.danmakuFile(record.ID)); err != nil && !os.IsNotExist(err) {
+	defer root.Close()
+	if err := root.RemoveAll(record.relativeDirectory()); err != nil {
+		return err
+	}
+	if err := root.Remove(filepath.Join("danmaku", record.ID+".json")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if record.Output == "" {
 		return nil
 	}
-	file := manager.outputFile(record.Output)
-	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+	file := filepath.FromSlash(record.Output)
+	if err := root.Remove(file); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	_ = os.Remove(filepath.Dir(file))
+	_ = root.Remove(filepath.Dir(file))
 	return nil
 }
 

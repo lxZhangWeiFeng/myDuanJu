@@ -490,6 +490,8 @@ abstract class AppRepository {
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
   Map<String, int> missingSourceDownloads() => const {};
+  Future<void> removeMissingDownloads(String source, int count) async =>
+      throw AppFailure(tr('当前环境不支持下载'));
   Future<List<String>> suggestions(
     String source,
     String query, {
@@ -1364,6 +1366,7 @@ class NativeRepository extends AppRepository {
 
   int _playbackSequence = DateTime.now().microsecondsSinceEpoch;
   (String, List<DownloadJob>) _downloadCache = ('', const []);
+  Map<String, int> _missingDownloads = const {};
   List<DownloadJob> _visibleDownloads = const [];
 
   @override
@@ -1954,16 +1957,35 @@ class NativeRepository extends AppRepository {
     _installSources(result['sources']);
   }
 
+  bool get _canManageMissingDownloads {
+    final store = access;
+    return store != null &&
+        !store.locked &&
+        store.profile.admin &&
+        store.canDownload;
+  }
+
   @override
-  Map<String, int> missingSourceDownloads() {
-    final counts = <String, int>{};
-    for (final job in _downloadCache.$2) {
-      final source = job.drama.source;
-      if (!SourceSite.isAvailable(source)) {
-        counts[source] = (counts[source] ?? 0) + 1;
-      }
+  Map<String, int> missingSourceDownloads() =>
+      _canManageMissingDownloads ? _missingDownloads : const {};
+
+  @override
+  Future<void> removeMissingDownloads(String source, int count) async {
+    if (!_canManageMissingDownloads) {
+      throw AppFailure(tr('当前用户没有此操作权限'));
     }
-    return counts;
+    if (count <= 0 || _missingDownloads[source] != count) {
+      throw AppFailure(tr('站源或下载任务已变化，请刷新后重试'));
+    }
+    try {
+      await _call({
+        'action': 'removeMissingDownloads',
+        'source': source,
+        'expectedCount': count,
+      });
+    } finally {
+      notifyDownloadsChanged();
+    }
   }
 
   @override
@@ -2333,7 +2355,11 @@ class NativeRepository extends AppRepository {
     final result = await _call({
       'action': 'downloads',
       'since': _downloadCache.$1,
+      if (_canManageMissingDownloads) 'includeMissing': true,
     });
+    _missingDownloads = _canManageMissingDownloads && result['missing'] is Map
+        ? Map<String, int>.unmodifiable(result['missing'] as Map)
+        : const {};
     if (result['jobs'] case final List jobs) {
       _downloadCache = (
         result['fingerprint'] as String? ?? '',

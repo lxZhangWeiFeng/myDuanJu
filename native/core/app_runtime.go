@@ -79,6 +79,8 @@ type nativeInput struct {
 	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
 	Settings        nativeResourceSettings  `json:"settings"`
 	JobIDs          []string                `json:"jobIds"`
+	IncludeMissing  bool                    `json:"includeMissing"`
+	ExpectedCount   int                     `json:"expectedCount"`
 	PlaybackSession string                  `json:"playbackSession"`
 	StartMS         int64                   `json:"startMs"`
 	DurationMS      int64                   `json:"durationMs"`
@@ -632,7 +634,13 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "downloadPolicy", "playbackActivity":
 		return true, engine.downloads.policy.update(input)
 	case "downloads":
-		return engine.downloads.snapshotSince(input.Since)
+		snapshot, err := engine.downloads.snapshotSince(input.Since)
+		if !input.IncludeMissing {
+			delete(snapshot, "missing")
+		}
+		return snapshot, err
+	case "removeMissingDownloads":
+		return true, engine.downloads.removeMissingDownloads(input.Source, input.ExpectedCount)
 	case "enqueueDownloads":
 		added, err := engine.downloads.enqueueContext(ctx, input)
 		return map[string]int{"added": added}, err

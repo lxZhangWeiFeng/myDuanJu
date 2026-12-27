@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -198,6 +199,7 @@ type nativeDownloads struct {
 	cachedValid     bool
 	cachedVersion   uint64
 	cachedSources   providerRegistryStamp
+	cachedMissing   map[string]int
 	cachedData      []byte
 	cachedFP        string
 }
@@ -205,6 +207,7 @@ type nativeDownloads struct {
 func (manager *nativeDownloads) invalidateSnapshotLocked() {
 	manager.version++
 	manager.cachedValid = false
+	manager.cachedMissing = nil
 	manager.cachedData = nil
 	manager.cachedFP = ""
 }
@@ -217,7 +220,7 @@ func nativeDownloadID(drama string, episode int) string {
 func (manager *nativeDownloads) pendingCountLocked() int {
 	count := 0
 	for _, job := range manager.jobs {
-		if job.State != "completed" && job.State != "removing" {
+		if job.State != "completed" && job.State != "removing" && nativeDownloadAvailable(job.nativeDownloadJob) {
 			count++
 		}
 	}
@@ -279,18 +282,18 @@ func (manager *nativeDownloads) load() error {
 		}
 	}
 	manager.invalidateSnapshotLocked()
+	recoveredRemoval := false
 	for _, record := range records {
 		record.Drama = migrateNativeDrama(record.Drama)
-		if !nativeDownloadAvailable(record.nativeDownloadJob) {
-			manager.jobs[record.ID] = record
-			continue
-		}
 		switch record.State {
 		case "removing":
-			if err := manager.removeFiles(*record); err != nil {
-				return err
+			if nativeDownloadAvailable(record.nativeDownloadJob) || record.missingSource() {
+				recoveredRemoval = true
+				if err := manager.removeFiles(*record); err == nil {
+					continue
+				}
+				record.State, record.Error = "failed", "文件无法删除，请稍后重试"
 			}
-			continue
 		case "downloading", "queued":
 			record.State = "paused"
 			record.Error = "上次下载已暂停，点击继续"
@@ -299,6 +302,9 @@ func (manager *nativeDownloads) load() error {
 			continue
 		}
 		manager.jobs[record.ID] = record
+	}
+	if recoveredRemoval {
+		return manager.saveLocked()
 	}
 	return nil
 }
@@ -354,7 +360,12 @@ func sortNativeDownloadJobs(jobs []nativeDownloadJob) {
 	})
 }
 
-func (manager *nativeDownloads) snapshotLocked() ([]nativeDownloadJob, error) {
+func (record *nativeDownloadRecord) missingSource() bool {
+	source := record.Drama.Source
+	return moduleIDPattern.MatchString(source) && strings.HasPrefix(record.Drama.ID, source+":") && !nativeSourceAvailable(source)
+}
+
+func (manager *nativeDownloads) snapshotLocked(missing map[string]int) ([]nativeDownloadJob, error) {
 	if manager.loadErr != nil {
 		return nil, manager.loadErr
 	}
@@ -362,6 +373,8 @@ func (manager *nativeDownloads) snapshotLocked() ([]nativeDownloadJob, error) {
 	for _, record := range manager.jobs {
 		if nativeDownloadAvailable(record.nativeDownloadJob) {
 			jobs = append(jobs, record.nativeDownloadJob)
+		} else if missing != nil && record.missingSource() {
+			missing[record.Drama.Source]++
 		}
 	}
 	return jobs, nil
@@ -369,7 +382,7 @@ func (manager *nativeDownloads) snapshotLocked() ([]nativeDownloadJob, error) {
 
 func (manager *nativeDownloads) snapshot() ([]nativeDownloadJob, error) {
 	manager.mu.Lock()
-	jobs, err := manager.snapshotLocked()
+	jobs, err := manager.snapshotLocked(nil)
 	manager.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -389,14 +402,13 @@ func (manager *nativeDownloads) snapshotSince(since string) (map[string]any, err
 	if manager.cachedValid && manager.cachedVersion == manager.version && manager.cachedSources == sources {
 		fingerprint := manager.cachedFP
 		data := manager.cachedData
+		missing := manager.cachedMissing
 		manager.mu.Unlock()
-		if since == fingerprint {
-			return map[string]any{"fingerprint": fingerprint}, nil
-		}
-		return map[string]any{"jobs": json.RawMessage(data), "fingerprint": fingerprint}, nil
+		return downloadSnapshot(since, fingerprint, data, missing), nil
 	}
 	version := manager.version
-	jobs, err := manager.snapshotLocked()
+	missing := make(map[string]int)
+	jobs, err := manager.snapshotLocked(missing)
 	manager.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -413,14 +425,20 @@ func (manager *nativeDownloads) snapshotSince(since string) (map[string]any, err
 		manager.cachedValid = true
 		manager.cachedVersion = version
 		manager.cachedSources = sources
+		manager.cachedMissing = missing
 		manager.cachedData = data
 		manager.cachedFP = fingerprint
 	}
 	manager.mu.Unlock()
-	if since == fingerprint {
-		return map[string]any{"fingerprint": fingerprint}, nil
+	return downloadSnapshot(since, fingerprint, data, missing), nil
+}
+
+func downloadSnapshot(since, fingerprint string, data []byte, missing map[string]int) map[string]any {
+	result := map[string]any{"fingerprint": fingerprint, "missing": missing}
+	if since != fingerprint {
+		result["jobs"] = json.RawMessage(data)
 	}
-	return map[string]any{"jobs": json.RawMessage(data), "fingerprint": fingerprint}, nil
+	return result
 }
 
 func (manager *nativeDownloads) enqueueContext(ctx context.Context, input nativeInput) (int, error) {

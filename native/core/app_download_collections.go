@@ -8,11 +8,15 @@ import (
 	"strings"
 )
 
-func (manager *nativeDownloads) jobDirectory(job nativeDownloadJob) string {
+func (job nativeDownloadJob) relativeDirectory() string {
 	if job.Folder != "" {
-		return filepath.Join(manager.root, filepath.FromSlash(job.Folder))
+		return filepath.FromSlash(job.Folder)
 	}
-	return filepath.Join(manager.root, job.ID)
+	return job.ID
+}
+
+func (manager *nativeDownloads) jobDirectory(job nativeDownloadJob) string {
+	return filepath.Join(manager.root, job.relativeDirectory())
 }
 
 func (manager *nativeDownloads) localFilesValid(record nativeDownloadRecord) bool {
@@ -75,6 +79,60 @@ func (manager *nativeDownloads) rawFilesValid(record nativeDownloadRecord) bool 
 type nativeDownloadControlResult struct {
 	Completed []string          `json:"completed"`
 	Failures  map[string]string `json:"failures"`
+}
+
+func (manager *nativeDownloads) removeMissingDownloads(source string, expected int) error {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.loadErr != nil {
+		return manager.loadErr
+	}
+	if manager.moving {
+		return errors.New("下载目录正在迁移或队列已关闭，请稍后重试")
+	}
+	type removal struct {
+		job   *nativeDownloadRecord
+		state string
+	}
+	var selected []removal
+	for id, job := range manager.jobs {
+		if job.Drama.Source != source || !job.missingSource() {
+			continue
+		}
+		if manager.active[id] != nil || manager.converting[id] {
+			return errors.New("文件正在使用或无法删除，请退出播放后重试")
+		}
+		selected = append(selected, removal{job, job.State})
+	}
+	if expected <= 0 || len(selected) != expected || nativeSourceAvailable(source) {
+		return errors.New("站源或下载任务已变化，请刷新后重试")
+	}
+	for _, item := range selected {
+		item.job.State = "removing"
+	}
+	if err := manager.saveLocked(); err != nil {
+		for _, item := range selected {
+			item.job.State = item.state
+		}
+		return err
+	}
+	var failure error
+	for _, item := range selected {
+		job := item.job
+		if err := manager.removeFiles(*job); err != nil {
+			failure = errors.New("文件正在使用或无法删除，请退出播放后重试")
+			job.State, job.Error = "failed", failure.Error()
+			continue
+		}
+		delete(manager.jobs, job.ID)
+	}
+	if err := manager.saveLocked(); err != nil {
+		for _, item := range selected {
+			manager.jobs[item.job.ID] = item.job
+		}
+		return err
+	}
+	return failure
 }
 
 func (manager *nativeDownloads) controlBatch(ctx context.Context, ids []string, command string) (nativeDownloadControlResult, error) {

@@ -37,6 +37,7 @@ class DownloadOverview extends ChangeNotifier {
   bool _wifiChecking = false;
   bool _disposed = false;
   List<DownloadJob> _jobs = const [];
+  Map<String, int> _missing = const {};
   bool get networkBlocked => _wifi.blocked;
 
   bool get available => store.canDownload && repository.supportsDownloads;
@@ -187,9 +188,14 @@ class DownloadOverview extends ChangeNotifier {
   ].join('\n');
 
   void _replace(List<DownloadJob> jobs) {
-    if (identical(jobs, _jobs) || _signature(jobs) == _signature(_jobs)) {
+    final missing = available
+        ? repository.missingSourceDownloads()
+        : const <String, int>{};
+    if (mapEquals(_missing, missing) &&
+        (identical(jobs, _jobs) || _signature(jobs) == _signature(_jobs))) {
       return;
     }
+    _missing = missing;
     _jobs = jobs;
     if (!_disposed) notifyListeners();
   }

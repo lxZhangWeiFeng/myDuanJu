@@ -779,7 +779,17 @@ const englishTexts = <String, String>{
   '处理中': 'Processing',
   '等待': 'Waiting',
   '失败': 'Failed',
-  '集下载': 'episode downloads',
+  '管理失效站源的下载（{0} 集）':
+      'Manage downloads from unavailable sources ({0} episodes)',
+  '选择要清理的站源': 'Choose a source to clean up',
+  '{0} · {1} 集': '{0} · {1} episodes',
+  '删除站源 {0} 的 {1} 集下载？': 'Delete {1} episode downloads from {0}?',
+  '站源恢复后可重新查看这些下载。删除会同时清除已下载的视频、缓存弹幕和未完成的任务，无法撤销。':
+      'Restoring the source makes these downloads visible again. Deleting them permanently removes downloaded videos, cached comments and unfinished tasks.',
+  '站源或下载任务已变化，请刷新后重试':
+      'The source or downloads changed. Refresh and try again.',
+  '文件正在使用或无法删除，请退出播放后重试':
+      'Unable to delete files. Stop playback and try again.',
   '没有合并任务': 'No merge tasks',
   '在已下载的剧集里选择多集，或在「已下载」点「编辑」合并整部剧':
       'Select several episodes in a downloaded drama, or tap "Edit" in "Downloaded" to merge whole dramas',
