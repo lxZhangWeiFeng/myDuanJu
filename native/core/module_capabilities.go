@@ -43,8 +43,20 @@ func (p *jsProvider) quickCall(function string, result any, arguments ...any) er
 }
 
 func (p *jsProvider) Suggestions(ctx context.Context, query string) ([]string, error) {
-	var names []string
-	return names, p.call(ctx, "suggestions", &names, query)
+	var entries []any
+	if err := p.call(ctx, "suggestions", &entries, query); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if item, ok := entry.(map[string]any); ok {
+			entry = item["text"]
+		}
+		if name, ok := entry.(string); ok && strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func (p *jsProvider) ValidRecommendation(genre string, cursor json.RawMessage) error {

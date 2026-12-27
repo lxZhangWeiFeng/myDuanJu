@@ -91,6 +91,31 @@ func TestExampleModuleServesCatalog(t *testing.T) {
 	}
 }
 
+func TestModuleSuggestionsAcceptStringsAndTextEntries(t *testing.T) {
+	directory := writeTestModule(t, `{"id":"suggesttest","name":"联想测试","runtime":"js","api":2,"adult":false,"hosts":["api.example.invalid"],"capabilities":["suggestions"]}`, `
+module.exports = {
+  suggestions(query) {
+    if (query === "失败") throw new Error("联想请求失败");
+    return [query, {text: "第二条"}, null, {text: 3}, {}, " ", "第三条"];
+  },
+};`)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suggester, ok := providerAs[Suggester](module.provider(&moduleTestHost{}))
+	if !ok {
+		t.Fatal("未启用联想词能力")
+	}
+	items, err := suggester.Suggestions(t.Context(), "第一条")
+	if err != nil || strings.Join(items, ",") != "第一条,第二条,第三条" {
+		t.Fatalf("联想词 = %v, %v", items, err)
+	}
+	if _, err := suggester.Suggestions(t.Context(), "失败"); err == nil || err.Error() != "联想请求失败" {
+		t.Fatalf("联想错误 = %v", err)
+	}
+}
+
 func TestModuleHostFetchKeepsBinaryBodies(t *testing.T) {
 	directory := writeTestModule(t, `{"id":"binarytest","name":"二进制测试","runtime":"js","api":1,"adult":false,"hosts":["api.example.invalid"]}`, `
 module.exports = {
