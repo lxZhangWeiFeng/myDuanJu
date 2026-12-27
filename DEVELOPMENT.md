@@ -123,6 +123,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
   | `rankings` | `rankingPage(boardId, page)`，返回 `{ items: [{ rank, drama, metric }], hasMore, totalPages, updatedText }` |
   | `seasons` | `seasons(sourceId)`，返回 `[{ number, drama }]` |
   | `cover` | `coverAddress(drama, sourceId)`，返回封面地址 |
+  | `coverDecrypt`（需 `api: 2`） | `coverDecrypt(address)`，返回单条规则、最多 4 条规则的数组或 `null`；规则的 `type` 支持 `aes-cbc`（十六进制 `key`/`iv`，`padding` 默认 `pkcs7`）、`aes-ecb`（十六进制 `key`，`padding` 默认 `none`）、`xor`（十六进制 `key`，可选 `limit`，0 表示整图）和 `text-xor`（1 字节十六进制 `key`，可选 `limit`，默认 `4096`） |
   | `metadata` | `needsExtraMetadata(drama)`、`extraMetadata(drama, sourceId)`，返回要合并的剧集字段（`id` 须与原剧相同）或 `null` |
   | `catalogState` | `catalogState()`、`restoreCatalogState(state)`，状态由应用随目录缓存保存 |
   | `mediaAuth` | `mediaAuthorization(address, referer)`，返回 `{ header, value }`，附加到清单域名下、路径以 `mediaAuthPaths` 某项开头的媒体请求上；`rejectMediaAuthorization(address, value)` 在该凭证被站点拒绝时调用，随后重取一次 |

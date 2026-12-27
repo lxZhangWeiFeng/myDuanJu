@@ -148,6 +148,10 @@ type CoverResolver interface {
 	CoverAddress(ctx context.Context, drama LibraryDrama, sourceID string) (string, error)
 }
 
+type CoverDecryptProvider interface {
+	CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error)
+}
+
 type CoverRefererProvider interface {
 	CoverReferer(address string) string
 }

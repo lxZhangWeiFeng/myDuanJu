@@ -43,6 +43,7 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"rankings":        {reflect.TypeFor[Ranker]()},
 	"seasons":         {reflect.TypeFor[SeasonProvider]()},
 	"cover":           {reflect.TypeFor[CoverResolver]()},
+	"coverDecrypt":    {reflect.TypeFor[CoverDecryptProvider]()},
 	"metadata":        {reflect.TypeFor[MetadataEnricher]()},
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
@@ -246,6 +247,9 @@ func parseModuleManifest(raw []byte, installed bool) (ModuleManifest, map[reflec
 		for _, capability := range types {
 			capabilities[capability] = true
 		}
+	}
+	if capabilities[reflect.TypeFor[CoverDecryptProvider]()] && manifest.API < 2 {
+		return manifest, nil, errors.New("coverDecrypt 能力需要 api 为 2")
 	}
 	if capabilities[reflect.TypeFor[MediaAuthorizer]()] != (len(manifest.MediaAuthPaths) > 0) {
 		return manifest, nil, errors.New("媒体鉴权能力与 mediaAuthPaths 须同时声明")

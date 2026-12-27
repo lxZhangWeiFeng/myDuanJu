@@ -210,7 +210,11 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, drama.Cover, referer)
+		source := canonicalProviderSource(drama.Source)
+		if source == "" {
+			source = SourceFromDramaID(drama.ID)
+		}
+		data, err = cache.download(ctx, source, drama.Cover, referer)
 		<-cache.slots
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -278,7 +282,7 @@ func (cache *nativeCoverCache) recordDiskEntryLocked(key string, size int64) {
 	cache.entries[key] = nativeCoverEntry{size: size, updatedAt: now, usedAt: now}
 }
 
-func (cache *nativeCoverCache) download(ctx context.Context, address, referer string) ([]byte, error) {
+func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -316,11 +320,33 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 	if len(data) > nativeCoverMaxBytes {
 		return nil, errors.New("海报文件过大")
 	}
-	data = nativeDecodeCover(data)
+	if nativeIsCoverImage(data) {
+		return data, nil
+	}
+	decrypts, decryptErr := cache.coverDecryptRules(ctx, source, address)
+	data = nativeDecodeCoverWith(data, decrypts)
 	if !nativeIsCoverImage(data) {
+		if decryptErr != nil {
+			return nil, decryptErr
+		}
 		return nil, errors.New("站源未返回有效海报")
 	}
 	return data, nil
+}
+
+func (cache *nativeCoverCache) coverDecryptRules(ctx context.Context, source, address string) ([]CoverDecrypt, error) {
+	if cache.downloader == nil || source == "" {
+		return nil, nil
+	}
+	provider, ok := cache.downloader.provider(source)
+	if !ok {
+		return nil, nil
+	}
+	decryptor, ok := providerAs[CoverDecryptProvider](provider)
+	if !ok {
+		return nil, nil
+	}
+	return decryptor.CoverDecrypt(ctx, address)
 }
 
 func nativeDecodeCover(data []byte) []byte {
@@ -598,7 +624,11 @@ func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, refer
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, drama.Cover, referer)
+		source := canonicalProviderSource(drama.Source)
+		if source == "" {
+			source = SourceFromDramaID(drama.ID)
+		}
+		data, err = cache.download(ctx, source, drama.Cover, referer)
 		<-cache.slots
 	case <-ctx.Done():
 		err = ctx.Err()
