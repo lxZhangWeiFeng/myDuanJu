@@ -62,13 +62,13 @@ extension _AndroidModulePresentation on _ModulesPageState {
         _AndroidModuleAction(
           icon: Icons.folder_open_rounded,
           title: tr('选择本地文件'),
-          subtitle: '.zip',
+          subtitle: tr('可多选单站源 ZIP，确认后批量安装'),
           onTap: enabled ? _installFile : null,
         ),
         _AndroidModuleAction(
           icon: Icons.archive_outlined,
           title: tr('导入多源 ZIP'),
-          subtitle: tr('选择要安装的站源'),
+          subtitle: tr('可多选多源 ZIP，勾选要安装的站源'),
           onTap: enabled ? _installBundle : null,
         ),
         _AndroidModuleAction(

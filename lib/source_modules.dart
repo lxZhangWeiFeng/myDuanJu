@@ -99,17 +99,44 @@ typedef BackupPackages = ({
 typedef BackupArchive = ({String content, BackupPackages? packages});
 
 class ModuleBundleItem {
-  const ModuleBundleItem(this.path, this.module, this.error);
+  const ModuleBundleItem(this.path, this.module, this.error, {this.id});
 
   factory ModuleBundleItem.fromJson(Map<String, dynamic> json) =>
-      ModuleBundleItem(json['path'] as String? ?? '', switch (json['module']) {
-        final Map<String, dynamic> module => SourceModule.fromJson(module),
-        _ => null,
-      }, json['error'] as String? ?? '');
+      ModuleBundleItem(
+        json['path'] as String? ?? '',
+        switch (json['module']) {
+          final Map<String, dynamic> module => SourceModule.fromJson(module),
+          _ => null,
+        },
+        json['error'] as String? ?? '',
+        id: json['id'] as String?,
+      );
 
   final String path;
+  final String? id;
   final SourceModule? module;
   final String error;
+}
+
+List<ModuleBundleItem> moduleImportPreview(List<ModuleBundleItem> items) {
+  final ids = <String>{};
+  final duplicates = <String>{};
+  for (final item in items) {
+    final id = item.module?.id ?? item.id;
+    if (id != null && id.isNotEmpty && !ids.add(id)) duplicates.add(id);
+  }
+  return [
+    for (final item in items)
+      if (item.module case final module? when duplicates.contains(module.id))
+        ModuleBundleItem(
+          item.path,
+          null,
+          tr('站源标识 {0} 重复，请分开导入', [module.id]),
+          id: module.id,
+        )
+      else
+        item,
+  ];
 }
 
 String describeDynamicHostPolicy(SourceModule module) {

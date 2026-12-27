@@ -1646,14 +1646,15 @@ class NativeRepository extends AppRepository {
       }
       final data = response['data'];
       if (!unrestricted && epoch != access?.profileEpoch) {
-        if (preparing && data is Map && data['token'] is String) {
+        if (data is Map && (preparing || action == 'prepareModuleBundle')) {
+          final tokens = <String>[
+            if (data['token'] case final String token) token,
+            if (data['items'] case final List items)
+              for (final row in items)
+                if (row case {'module': {'token': final String token}}) token,
+          ];
           try {
-            await _request(
-              jsonEncode({
-                'action': 'discardModulePackages',
-                'tokens': [data['token']],
-              }),
-            ).timeout(const Duration(seconds: 10));
+            await discardModulePackages(tokens);
           } catch (_) {}
         }
         if (data is Map && data['session'] is String) {
@@ -1933,9 +1934,11 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> discardModulePackages(List<String> tokens) async {
-    _adminPermission();
     if (tokens.isEmpty) return;
-    await _call({'action': 'discardModulePackages', 'tokens': tokens});
+    final response = await _request(
+      jsonEncode({'action': 'discardModulePackages', 'tokens': tokens}),
+    ).timeout(const Duration(seconds: 10));
+    if (response['ok'] != true) throw AppFailure.fromNative(response);
   }
 
   @override

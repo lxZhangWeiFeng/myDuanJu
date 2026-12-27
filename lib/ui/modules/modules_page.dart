@@ -1,10 +1,7 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -349,40 +346,17 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  Future<void> _installFile() => _run(() async {
-    final PlatformFile? file;
-    try {
-      file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['zip'],
-      );
-    } on PlatformException catch (error) {
-      if (error.code == 'explorer_not_found') {
-        throw AppFailure(tr('当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」'));
-      }
-      rethrow;
-    }
-    if (file == null) return;
-    var location = file.path;
-    if (location == null) {
-      final size = await file.length();
-      if (size == null || size > 8 * 1024 * 1024) {
-        throw AppFailure(tr('安装包过大或无法读取'));
-      }
-      location = path.join(
-        (await getApplicationCacheDirectory()).path,
-        'module-picked.zip',
-      );
-      await File(location).writeAsBytes(await file.readAsBytes());
-    }
-    await _install(await _repository.prepareModule(file: location));
-  });
+  Future<void> _installFile() => _installLocal(multiSource: false);
 
-  Future<void> _installBundle() => _run(
-    () => installLocalModuleBundle(
+  Future<void> _installBundle() => _installLocal(multiSource: true);
+
+  Future<void> _installLocal({required bool multiSource}) => _run(
+    () => installLocalModuleZips(
       context,
       _repository,
       _store,
+      multiSource: multiSource,
+      onSingle: _install,
       onDetails: _details,
     ),
   );
@@ -1231,6 +1205,7 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('选择本地文件'),
+            subtitle: tr('可多选单站源 ZIP，确认后批量安装'),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
           ),
@@ -1240,6 +1215,7 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('导入多源 ZIP'),
+            subtitle: tr('可多选多源 ZIP，勾选要安装的站源'),
             enabled: enabled,
             onTap: enabled ? _installBundle : null,
           ),

@@ -19,36 +19,85 @@ import '../theme/android_design.dart';
 import '../widgets/focus_ring.dart';
 import 'module_install.dart';
 
-Future<void> installLocalModuleBundle(
+Future<void> installLocalModuleZips(
   BuildContext context,
   AppRepository repository,
   LocalStore store, {
+  required bool multiSource,
+  required Future<void> Function(SourceModule) onSingle,
   required ValueChanged<SourceModule> onDetails,
 }) async {
   final epoch = store.profileEpoch;
   bool authorized() =>
       !store.locked && store.profile.admin && store.profileEpoch == epoch;
-
-  final PlatformFile? file;
+  if (!authorized()) return;
+  final List<PlatformFile> files;
   try {
-    file = await FilePicker.pickFile(
+    files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['zip'],
     );
   } on PlatformException catch (error) {
     if (error.code == 'explorer_not_found') {
-      throw AppFailure(tr('当前设备没有系统文件管理器'));
+      throw AppFailure(tr('当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」'));
     }
     rethrow;
   }
-  if (file == null || !context.mounted || !authorized()) return;
-  final items = await withPickedZip(file, repository.prepareModuleBundle);
+  if (files.isEmpty || !context.mounted || !authorized()) return;
+  const limit = 400;
+  if (files.length > limit) {
+    throw AppFailure(tr('一次最多选择 {0} 个 ZIP 文件', [limit]));
+  }
+  final items = <ModuleBundleItem>[];
   try {
+    for (final file in files) {
+      if (!context.mounted || !authorized()) return;
+      try {
+        await withPickedZip(file, (location) async {
+          if (!context.mounted || !authorized()) return;
+          if (multiSource) {
+            final candidates = await repository.prepareModuleBundle(location);
+            for (final candidate in candidates) {
+              final name = files.length == 1
+                  ? candidate.path
+                  : '${file.name} / ${candidate.path}';
+              items.add(
+                ModuleBundleItem(
+                  name,
+                  candidate.module,
+                  candidate.error,
+                  id: candidate.id,
+                ),
+              );
+            }
+          } else {
+            final module = await repository.prepareModule(file: location);
+            items.add(ModuleBundleItem(file.name, module, ''));
+          }
+        }, limit: (multiSource ? 64 : 8) * 1024 * 1024);
+      } catch (error) {
+        if (!context.mounted || !authorized()) return;
+        if (files.length == 1) rethrow;
+        items.add(ModuleBundleItem(file.name, null, error.toString()));
+      }
+      if (items.length > limit) {
+        throw AppFailure(tr('一次最多预览 {0} 个站源，请分批导入', [limit]));
+      }
+    }
     if (!context.mounted || !authorized()) return;
+    if (!multiSource && files.length == 1) {
+      await onSingle(items.single.module!);
+      return;
+    }
+    final preview = moduleImportPreview(items);
     final selected = await showDialog<List<SourceModule>>(
       context: context,
       animationStyle: cineDialogAnimation(context),
-      builder: (_) => _BundleSelection(items: items, onDetails: onDetails),
+      builder: (_) => _BundleSelection(
+        items: preview,
+        onDetails: onDetails,
+        selectAll: !multiSource,
+      ),
     );
     if (selected == null || !context.mounted || !authorized()) return;
 
@@ -117,25 +166,23 @@ Future<void> installLocalModuleBundle(
       );
     }
   } finally {
-    if (authorized()) {
-      try {
-        await repository.discardModulePackages([
-          for (final item in items)
-            if (item.module case final module?) module.token,
-        ]);
-      } catch (_) {}
-    }
+    try {
+      await repository.discardModulePackages([
+        for (final item in items)
+          if (item.module case final module?) module.token,
+      ]);
+    } catch (_) {}
   }
 }
 
 Future<T> withPickedZip<T>(
   PlatformFile file,
-  Future<T> Function(String) read,
-) async {
+  Future<T> Function(String) read, {
+  int limit = 64 * 1024 * 1024,
+}) async {
   if (file.path case final location?) {
     return read(location);
   }
-  const limit = 64 * 1024 * 1024;
   if ((file.lengthSync() ?? 0) > limit) {
     throw AppFailure(tr('安装包过大或无法读取'));
   }
@@ -163,7 +210,12 @@ Future<T> withPickedZip<T>(
 }
 
 class _BundleSelection extends StatefulWidget {
-  const _BundleSelection({required this.items, required this.onDetails});
+  const _BundleSelection({
+    required this.items,
+    required this.onDetails,
+    required this.selectAll,
+  });
+  final bool selectAll;
   final List<ModuleBundleItem> items;
   final ValueChanged<SourceModule> onDetails;
 
@@ -172,13 +224,18 @@ class _BundleSelection extends StatefulWidget {
 }
 
 class _BundleSelectionState extends State<_BundleSelection> {
-  final _selected = <String>{};
+  late final _selected = <String>{
+    if (widget.selectAll)
+      for (final item in widget.items)
+        if (item.module case final module?) module.id,
+  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final modules = [for (final item in widget.items) ?item.module];
-    final allSelected = _selected.length == modules.length;
+    final allSelected =
+        modules.isNotEmpty && _selected.length == modules.length;
     if (isAndroidUi(context)) {
       return _androidBundle(context, modules, allSelected);
     }
@@ -393,6 +450,12 @@ class _BundleSelectionState extends State<_BundleSelection> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        Text(
+                          item.path,
+                          style: design.meta,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         Wrap(
                           spacing: 4,
                           runSpacing: 4,
@@ -459,6 +522,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
                   else
                     version,
                   if (module.adult) tr('限制级'),
+                  item.path,
                 ].join(' · '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

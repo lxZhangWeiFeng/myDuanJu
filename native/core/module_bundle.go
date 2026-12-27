@@ -24,6 +24,7 @@ const (
 
 type nativeModuleBundleItem struct {
 	Path   string            `json:"path"`
+	ID     string            `json:"id,omitempty"`
 	Module *nativeModuleInfo `json:"module,omitempty"`
 	Error  string            `json:"error,omitempty"`
 }
@@ -190,6 +191,7 @@ func (engine *nativeEngine) prepareModuleBundle(ctx context.Context, file string
 			continue
 		}
 		id := module.manifest.ID
+		item.ID = id
 		if previous, duplicate := seen[id]; duplicate {
 			item.Error = fmt.Sprintf("压缩包内站源标识 %q 重复", id)
 			if other := &items[previous]; other.Module != nil {

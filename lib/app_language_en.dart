@@ -1024,10 +1024,19 @@ const englishTexts = <String, String>{
   '仓库里还没有模块。': 'The repository has no modules yet.',
   '内置模块都已安装。': 'All built-in modules are installed.',
   '仓库里的模块都已安装。': 'All repository modules are installed.',
-  '选择本地文件': 'Choose local file',
+  '一次最多预览 {0} 个站源，请分批导入':
+      'Preview up to {0} sources at a time. Import smaller batches.',
+  '选择本地文件': 'Choose local files',
   '将替换本机订阅源。恢复后可从备份中的订阅源安装站源，请仅恢复可信备份。':
       'This replaces your repositories. You can install sources from the restored repositories. Only restore backups you trust.',
   '正在等待站源响应，请稍候。': 'Waiting for the source to respond. Please wait.',
+  '可多选单站源 ZIP，确认后批量安装':
+      'Select one or more single-source ZIPs and review before installing.',
+  '可多选多源 ZIP，勾选要安装的站源':
+      'Select one or more bundles and choose the sources to install.',
+  '站源标识 {0} 重复，请分开导入':
+      'Duplicate source ID {0}. Import these files separately.',
+  '一次最多选择 {0} 个 ZIP 文件': 'Select up to {0} ZIP files at a time.',
   '导入多源 ZIP': 'Import multi-source ZIP',
   '选择要安装的站源': 'Select sources to install',
   '请仅安装信任来源的模块': 'Install modules only from sources you trust',

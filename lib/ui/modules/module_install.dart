@@ -20,13 +20,19 @@ Future<String?> applyModuleInstall(
   bool enable = true,
   bool restoring = false,
 }) async {
+  final epoch = store.profileEpoch;
+  bool authorized() =>
+      store.profileEpoch == epoch && !store.locked && store.profile.admin;
+  if (!authorized()) throw AppFailure(tr('当前用户没有此操作权限'));
   final id = await repository.installModule(
     module.token,
     restoreId: restoring ? module.id : null,
   );
+  if (!authorized()) return null;
   if (!restoring && enable && !module.installed) {
     await store.setSourceEnabled(id, true);
   }
+  if (!authorized()) return null;
   return initializeEnabledModule(repository, store, id);
 }
 
