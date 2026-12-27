@@ -2,6 +2,7 @@ package core
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -120,11 +121,60 @@ func TestBackupArchiveKeepsConcurrentInstall(t *testing.T) {
 	}
 }
 
+func TestBackupArchiveSkipsLegacyScripts(t *testing.T) {
+	manifest, code := moduleBundleFixture(t)
+	const legacy = `{"id":"legacy","name":"旧站源","runtime":"python"}`
+	engine := backupEngine(t)
+	if err := engine.downloader.writeModuleEntryLocked("legacy", "main.py", []byte(legacy), []byte("pass")); err != nil {
+		t.Fatal(err)
+	}
+	modules, err := engine.modules()
+	if err != nil || len(modules) != 1 || modules[0].Runtime != "python" || modules[0].Error == "" {
+		t.Fatalf("未识别本机遗留站源：%+v %v", modules, err)
+	}
+	for _, mixed := range []bool{false, true} {
+		files := map[string]string{
+			backupConfigFile:               `{"schema":1,"app":"zhenguojian","modules":["legacy"],"profiles":[{"name":"用户"}]}`,
+			"modules/legacy/manifest.json": legacy,
+			"modules/legacy/main.py":       "pass",
+		}
+		want := 0
+		if mixed {
+			files[backupConfigFile] = strings.Replace(files[backupConfigFile], `["legacy"]`, `["legacy","jsexample"]`, 1)
+			files["modules/jsexample/manifest.json"] = manifest
+			files["modules/jsexample/main.js"] = code
+			want = 1
+		}
+		body, items, err := backupEngine(t).prepareBackupArchive(t.Context(), testModulePackage(t, "", files))
+		var config struct {
+			Modules  []string
+			Profiles []struct{ Name string }
+		}
+		if err != nil || json.Unmarshal([]byte(body), &config) != nil || len(config.Profiles) != 1 || config.Profiles[0].Name != "用户" ||
+			len(config.Modules) != want || len(items) != want || mixed && (config.Modules[0] != "jsexample" || items[0].ID != "jsexample") {
+			t.Fatalf("恢复结果异常：%s %+v %v", body, items, err)
+		}
+	}
+}
+
+func TestBackupArchiveRejectsBrokenLegacyScripts(t *testing.T) {
+	for _, code := range []string{"", "a\x00b", strings.Repeat("x", 512<<10+1)} {
+		file := testModulePackage(t, "", map[string]string{
+			backupConfigFile:               `{"schema":1,"app":"zhenguojian","modules":["legacy"]}`,
+			"modules/legacy/manifest.json": `{"id":"legacy","runtime":"python"}`,
+			"modules/legacy/main.py":       code,
+		})
+		if _, _, err := backupEngine(t).prepareBackupArchive(t.Context(), file); err == nil {
+			t.Fatal("接受了无效的旧站源脚本")
+		}
+	}
+}
+
 func TestBackupArchiveInvalidFiles(t *testing.T) {
 	engine := backupEngine(t)
 	manifest, code := moduleBundleFixture(t)
 	const config = `{"schema":1,"app":"zhenguojian","modules":["jsexample","second"]}`
-	for _, name := range []string{"../main.js", "modules/second/main.js", "modules/second/main.py"} {
+	for _, name := range []string{"../main.js", "modules/second/main.js", "modules/second/main.py", "modules/second/main.txt"} {
 		file := testModulePackage(t, "", map[string]string{
 			backupConfigFile:                  config,
 			"modules/jsexample/manifest.json": manifest,

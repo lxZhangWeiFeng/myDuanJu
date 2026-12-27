@@ -127,7 +127,7 @@ func TestModuleBundleRejectsDuplicateIDs(t *testing.T) {
 		t.Fatalf("preview = %+v, %v", items, err)
 	}
 	for _, item := range items {
-		if item.Module != nil || !strings.Contains(item.Error, "重复") {
+		if item.ID != "jsexample" || item.Module != nil || !strings.Contains(item.Error, "重复") {
 			t.Fatalf("duplicate item = %+v", item)
 		}
 	}

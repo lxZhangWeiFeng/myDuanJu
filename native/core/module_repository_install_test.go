@@ -103,6 +103,31 @@ func TestVerifiedMirrorCancellationAndPreference(t *testing.T) {
 	})
 }
 
+func TestLowPowerMirrorFallbackIsSerial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const address = "https://raw.githubusercontent.com/owner/example/main/main.js"
+		const code = "verified"
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(code)))
+		var calls, active atomic.Int32
+		e := &nativeEngine{downloader: &Downloader{client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if active.Add(1) != 1 {
+				t.Error("低功耗模式并发请求了多个镜像")
+			}
+			defer active.Add(-1)
+			if calls.Add(1) == 1 {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			return testHTTPResponse(req, 200, nil, code), nil
+		})}}}
+		ctx := context.WithValue(t.Context(), moduleLowPowerKey{}, true)
+		data, err := e.fetchRepositoryAsset(ctx, address, digest, moduleEntryBytes)
+		if err != nil || string(data) != code || calls.Load() != 2 {
+			t.Fatalf("低功耗镜像回退失败：%q %v，请求 %d 次", data, err, calls.Load())
+		}
+	})
+}
+
 func TestPrepareRepositoryAssetMirrorBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := time.Now()

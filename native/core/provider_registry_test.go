@@ -79,9 +79,24 @@ func TestReregisteredSourceKeepsItsPlace(t *testing.T) {
 		Register(descriptor, func(Host) Provider { return &registryTestProvider{descriptor: descriptor} })
 		t.Cleanup(func() { Unregister(id) })
 	}
+	before := networkDescriptors()
 	Unregister(ids[0])
-	descriptor := SourceDescriptor{ID: ids[0]}
+	descriptor := SourceDescriptor{ID: ids[0], Name: "重新安装"}
 	Register(descriptor, func(Host) Provider { return &registryTestProvider{descriptor: descriptor} })
+	var network []string
+	for _, registered := range networkDescriptors() {
+		if registered.ID == ids[0] || registered.ID == ids[1] {
+			network = append(network, registered.ID)
+		}
+	}
+	if !reflect.DeepEqual(network, ids) {
+		t.Fatalf("重装后网络匹配顺序变化：%v", network)
+	}
+	for _, registered := range before {
+		if registered.ID == ids[0] && registered.Name != "" {
+			t.Fatal("重装时修改了读取中的旧快照")
+		}
+	}
 
 	order := []string{}
 	for _, registered := range registeredDescriptors() {

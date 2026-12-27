@@ -55,7 +55,51 @@ class _ProgressiveCatalogRepository extends _LoadingCatalogRepository {
   }
 }
 
+class _CategoryRepository extends FakeRepository {
+  final requests = <Completer<List<CatalogCategory>>>[];
+  final forced = <bool>[];
+
+  @override
+  Future<List<CatalogCategory>> categories(
+    String source, {
+    bool force = false,
+  }) {
+    final request = Completer<List<CatalogCategory>>();
+    requests.add(request);
+    forced.add(force);
+    return request.future;
+  }
+}
+
 void main() {
+  test('分类加载中复用请求，失败允许重试，成功后不重复恢复', () async {
+    final repository = _CategoryRepository();
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    final first = catalog.loadCategories();
+    expect(catalog.loadCategories(), same(first));
+    final failed = expectLater(first, throwsStateError);
+    repository.requests.single.completeError(StateError('分类加载失败'));
+    await failed;
+    final retry = catalog.loadCategories();
+    repository.requests.last.complete(const [CatalogCategory.all]);
+    await retry;
+    await catalog.loadCategories();
+    expect(repository.forced, [false, false]);
+  });
+
+  test('强制刷新后忽略迟到的旧分类', () async {
+    final repository = _CategoryRepository();
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    final first = catalog.loadCategories();
+    final refresh = catalog.loadCategories(force: true);
+    expect(repository.forced, [false, true]);
+    repository.requests.last.complete(const [CatalogCategory('new', '新分类')]);
+    await refresh;
+    repository.requests.first.complete(const [CatalogCategory('old', '旧分类')]);
+    await first;
+    expect(catalog.categories.map((item) => item.id), ['', 'new']);
+  });
+
   test(
     'local categories and boards notify before remote categories finish',
     () async {

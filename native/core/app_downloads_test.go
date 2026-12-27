@@ -92,6 +92,107 @@ func testDownloadChapter(source, id string, ep int) Chapter {
 	}
 }
 
+func TestMissingSourceDownloadsCanBeRemovedSeparately(t *testing.T) {
+	const source = "dl-missing-source-test"
+	manager := newTestDownloadManager(t, source)
+	drama := testDownloadDrama(source, "missing")
+	first, second := nativeDownloadID(drama.ID, 1), nativeDownloadID(drama.ID, 2)
+	manager.jobs[first] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
+		ID: first, Drama: drama, Index: 1, State: "queued", Folder: source + "/" + first,
+	}}
+	manager.jobs[second] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
+		ID: second, Drama: drama, Index: 2, State: "completed",
+	}, Output: source + "/示例/" + nativeDownloadEpisodeFile(2)}
+	files := []string{
+		filepath.Join(manager.jobDirectory(manager.jobs[first].nativeDownloadJob), "partial"),
+		manager.outputFile(manager.jobs[second].Output),
+		manager.danmakuFile(second),
+	}
+	for _, name := range files {
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	Unregister(source)
+	manager.jobs = make(map[string]*nativeDownloadRecord)
+	if err := manager.load(); err != nil {
+		t.Fatal(err)
+	}
+	if manager.pendingCountLocked() != 0 || manager.jobs[first].State != "paused" {
+		t.Fatal("失效任务仍占用队列或自动恢复下载")
+	}
+	snapshot, err := manager.snapshotSince("")
+	if err != nil || string(snapshot["jobs"].(json.RawMessage)) != "[]" || snapshot["missing"].(map[string]int)[source] != 2 {
+		t.Fatalf("失效站源应仅显示数量：%v %v", snapshot, err)
+	}
+	if _, _, err := manager.localPlan(drama.ID, 2); err != errNativeBuildSource {
+		t.Fatal("失效站源不应允许播放", err)
+	}
+	if err := manager.control(first, "resume"); err != errNativeBuildSource {
+		t.Fatal("失效站源不应允许恢复下载", err)
+	}
+	if err := manager.removeMissingDownloads(source, 1); err == nil {
+		t.Fatal("任务数量变化后仍然执行删除")
+	}
+	descriptor := SourceDescriptor{ID: source, Name: "恢复的站源"}
+	Register(descriptor, func(Host) Provider { return &registryTestProvider{descriptor: descriptor} })
+	if manager.pendingCountLocked() != 1 || manager.removeMissingDownloads(source, 2) == nil {
+		t.Fatal("站源重新安装后仍允许清理")
+	}
+	for _, name := range files {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal("未经确认删除了文件", err)
+		}
+	}
+	Unregister(source)
+	if err := manager.removeMissingDownloads(source, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.load(); err != nil || len(manager.jobs) != 0 {
+		t.Fatal("清理后仍有下载记录", err)
+	}
+	for _, name := range files {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatal("文件未清理", name, err)
+		}
+	}
+	updated, err := manager.snapshotSince(snapshot["fingerprint"].(string))
+	if err != nil || len(updated["missing"].(map[string]int)) != 0 {
+		t.Fatalf("清理后数量未更新：%v %v", updated, err)
+	}
+}
+
+func TestMissingSourceInterruptedRemovalPersistsRecovery(t *testing.T) {
+	const source = "dl-removed-source-test"
+	manager := newTestDownloadManager(t, source)
+	drama := testDownloadDrama(source, "interrupted")
+	id := nativeDownloadID(drama.ID, 1)
+	manager.jobs[id] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
+		ID: id, Drama: drama, Index: 1, State: "removing",
+	}}
+	if err := manager.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	Unregister(source)
+	manager.jobs = make(map[string]*nativeDownloadRecord)
+	if err := manager.load(); err != nil || len(manager.jobs) != 0 {
+		t.Fatal("未能继续已确认的删除", err)
+	}
+	data, err := os.ReadFile(filepath.Join(manager.root, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records, err := decodeNativeDownloadIndex(data); err != nil || len(records) != 0 {
+		t.Fatal("未保存恢复后的索引", err)
+	}
+}
+
 func TestDownloadCompletedRecordsDoNotBlockEnqueue(t *testing.T) {
 	source := "dl-completed-limit-test"
 	manager := newTestDownloadManager(t, source)

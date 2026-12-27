@@ -40,6 +40,83 @@ void main() {
     for (final id in ['first', 'second', 'third'])
       ModuleIndexEntry(id: id, name: id, version: '1.0.0'),
   ];
+  test('本地多选保留顺序和异常，冲突项均不可安装，原始令牌仍可回收', () {
+    const first = SourceModule(id: 'same', name: 'A', token: 'a');
+    const second = SourceModule(id: 'second', name: 'B', token: 'b');
+    const duplicate = SourceModule(id: 'same', name: 'C', token: 'c');
+    const items = [
+      ModuleBundleItem('a.zip', first, ''),
+      ModuleBundleItem('b.zip', second, ''),
+      ModuleBundleItem('broken.zip', null, 'invalid'),
+      ModuleBundleItem('c.zip', duplicate, ''),
+    ];
+    final preview = moduleImportPreview(items);
+    expect(preview.map((item) => item.path), items.map((item) => item.path));
+    expect(preview.map((item) => item.module), [null, second, null, null]);
+    expect(preview.first.error, contains('same'));
+    expect(preview.last.error, preview.first.error);
+    expect(preview[2].error, 'invalid');
+    expect(items.map((item) => item.module?.token), ['a', 'b', null, 'c']);
+  });
+
+  test('包内重复的标识仍参与跨 ZIP 判重', () {
+    final items = [
+      for (final path in ['a.zip/first', 'a.zip/second'])
+        ModuleBundleItem.fromJson({'path': path, 'id': 'abc', 'error': '包内重复'}),
+      const ModuleBundleItem(
+        'b.zip',
+        SourceModule(id: 'abc', name: 'B', token: 'token-b'),
+        '',
+      ),
+    ];
+    final preview = moduleImportPreview(items);
+    expect(preview.every((item) => item.module == null), isTrue);
+    expect(preview.first.error, '包内重复');
+    expect(preview.last.error, contains('abc'));
+    expect(items.last.module?.token, 'token-b');
+  });
+
+  test('用户切换后丢弃迟到的多源 ZIP 中每个有效暂存包', () async {
+    final store = await openStore();
+    await store.saveProfile(name: 'Visitor', sources: [], download: false);
+    final visitor = store.profiles.firstWhere((profile) => !profile.admin);
+    final response = Completer<Map<String, dynamic>>();
+    final calls = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        final input = jsonDecode(body) as Map<String, dynamic>;
+        calls.add(input);
+        if (input['action'] == 'discardModulePackages') return {'ok': true};
+        return response.future;
+      },
+    )..access = store;
+    final pending = expectLater(
+      repository.prepareModuleBundle('bundle.zip'),
+      throwsA(isA<AppFailure>()),
+    );
+    await store.switchProfile(visitor.id);
+    response.complete({
+      'ok': true,
+      'data': {
+        'items': [
+          {
+            'module': {'token': 'a'},
+          },
+          {'error': 'invalid'},
+          {
+            'module': {'token': 'b'},
+          },
+        ],
+      },
+    });
+    await pending;
+    expect(calls.last, {
+      'action': 'discardModulePackages',
+      'tokens': ['a', 'b'],
+    });
+    expect(calls, hasLength(2));
+  });
+
   test('从备份安装站源时只使用已校验的本地包，缺失时不会联网替换', () async {
     final repository = _QueueRepository();
     final tokens = <String>[];

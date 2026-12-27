@@ -654,6 +654,25 @@ void main() {
     expect(calls.last['tokens'], ['prepared']);
   });
 
+  test('准备模块时使用当前低功耗状态', () async {
+    var lowPower = true;
+    final requests = <bool>[];
+    final core = NativeRepository(
+      lowPower: () => lowPower,
+      request: (body) async {
+        requests.add(jsonDecode(body)['lowPower'] == true);
+        return {
+          'ok': true,
+          'data': {'id': 'sample'},
+        };
+      },
+    );
+    await core.prepareModule(indexed: 'sample');
+    lowPower = false;
+    await core.prepareModule(indexed: 'sample');
+    expect(requests, [true, false]);
+  });
+
   test(
     'bridge passes the repository id and refresh options through to Go',
     () async {

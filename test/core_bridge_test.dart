@@ -90,6 +90,48 @@ void main() {
     },
   );
 
+  test('只有管理员可查看和清理失效站源下载，普通用户不请求统计', () async {
+    final store = await openStore();
+    await store.saveProfile(name: '访客', sources: ['hongguo'], download: true);
+    final visitor = store.profiles.firstWhere((profile) => !profile.admin);
+    final requests = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        final request = jsonDecode(body) as Map<String, dynamic>;
+        requests.add(request);
+        return {
+          'ok': true,
+          'data': {
+            'fingerprint': 'same',
+            if (request['since'] == '') 'jobs': [],
+            'missing': {'legacy': 2},
+          },
+        };
+      },
+    )..access = store;
+    expect(await repository.downloads(), isEmpty);
+    expect(requests.last['includeMissing'], isTrue);
+    expect(repository.missingSourceDownloads(), {'legacy': 2});
+    await expectLater(
+      repository.removeMissingDownloads('legacy', 1),
+      throwsA(isA<AppFailure>()),
+    );
+    await repository.removeMissingDownloads('legacy', 2);
+    expect(requests.last['action'], 'removeMissingDownloads');
+    expect(requests.last['source'], 'legacy');
+    expect(requests.last['expectedCount'], 2);
+    await store.switchProfile(visitor.id);
+    expect(repository.missingSourceDownloads(), isEmpty);
+    await repository.downloads();
+    expect(requests.last.containsKey('includeMissing'), isFalse);
+    expect(repository.missingSourceDownloads(), isEmpty);
+    await expectLater(
+      repository.removeMissingDownloads('legacy', 2),
+      throwsA(isA<AppFailure>()),
+    );
+    expect(requests, hasLength(3));
+  });
+
   test('Wi-Fi-only blocks enqueue, resume, retry, and batch resume', () async {
     const channel = MethodChannel('duanju/device');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
