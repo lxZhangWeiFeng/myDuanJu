@@ -47,10 +47,21 @@ func joinNativeWarnings(warnings ...string) string {
 
 func (engine *nativeEngine) retryCatalogSave(ctx context.Context, source string) (bool, error) {
 	engine.mu.Lock()
-	shouldRetry := engine.catalogSaveAllowedLocked(ctx) && engine.catalogSaveError != nil && engine.downloader.cacheScope(ctx, source) == nativeCacheDisk
-	engine.mu.Unlock()
-	if !shouldRetry {
+	source = nativeBaseSource(source)
+	failure := engine.catalogSaveErrors[source]
+	if failure == nil || !engine.catalogSaveAllowedLocked(ctx) || engine.downloader.cacheScope(ctx, source) != nativeCacheDisk {
+		engine.mu.Unlock()
 		return false, nil
 	}
-	return true, engine.writeCatalogDisk(ctx)
+	if errors.Is(failure, errNativeCatalogLimit) && engine.catalogDirty[source] == 0 {
+		engine.mu.Unlock()
+		return true, failure
+	}
+	engine.markCatalogDirtyLocked(source)
+	snapshot := engine.takeCatalogSnapshotLocked()
+	engine.mu.Unlock()
+	_ = engine.saveCatalogSnapshot(snapshot)
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	return true, engine.catalogSaveErrors[source]
 }

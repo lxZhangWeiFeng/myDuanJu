@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +113,124 @@ func TestCatalogFlushCoalescesAndRespectsModeAndClear(t *testing.T) {
 	})
 }
 
+func TestCatalogAdultSwitchKeepsPublicTimerAndPreviousShard(t *testing.T) {
+	cache := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		newEngine := func() *nativeEngine {
+			return &nativeEngine{cacheDirectory: cache, downloader: &Downloader{providers: map[string]Provider{
+				"adult1": &incognitoTestProvider{descriptor: SourceDescriptor{ID: "adult1", Adult: true}},
+			}}}
+		}
+		engine := newEngine()
+		remember := func(source, name string) {
+			engine.rememberCategories(t.Context(), source, "1", []Category{{Name: name}})
+		}
+		advance := func() {
+			time.Sleep(nativeCatalogFlushDelay)
+			synctest.Wait()
+		}
+		remember("adult1", "previous")
+		advance()
+		remember("adult1", "pending")
+		remember("public", "latest")
+		engine.syncIncognito("adult", false)
+		remember("adult1", "private")
+		advance()
+		if _, err := os.Stat(nativeCatalogShardPath(cache, "public")); err != nil {
+			t.Fatal("adult mode cancelled the public flush", err)
+		}
+		engine.syncIncognito("off", true)
+		remember("adult1", "pending again")
+		engine.syncIncognito("adult", false)
+		remember("adult1", "secret")
+		engine.syncIncognito("off", true)
+		remember("public", "next")
+		advance()
+		if err := engine.writeCatalogDisk(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		reopened := newEngine()
+		reopened.loadCatalogShards()
+		for source, want := range map[string]string{"public": "next", "adult1": "previous"} {
+			if got := reopened.categoryOptions[source]; len(got) != 1 || got[0].Name != want {
+				t.Fatalf("%s reopened as %v, want %s", source, got, want)
+			}
+		}
+	})
+}
+
+func TestCatalogShardErrorsAreIsolatedAndDoNotLoop(t *testing.T) {
+	for _, mode := range []string{"limit", "disk"} {
+		t.Run(mode, func(t *testing.T) {
+			cache := t.TempDir()
+			engine := &nativeEngine{cacheDirectory: cache, downloader: &Downloader{}, catalogs: map[string][]LibraryDrama{}, catalogStates: map[string]nativeCatalogState{}}
+			badPath := nativeCatalogShardPath(cache, "bad")
+			if mode == "disk" {
+				if err := os.MkdirAll(badPath, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, source := range []string{"good", "bad|genre"} {
+				engine.catalogs[source] = []LibraryDrama{{ID: source, Title: "title"}}
+				engine.catalogStates[source] = nativeCatalogState{UpdatedAt: time.Now()}
+				engine.markCatalogDirtyLocked(source)
+			}
+			if mode == "limit" {
+				engine.catalogs["bad|genre"][0].Description = strings.Repeat("x", nativeCatalogMaxBytes)
+			}
+			if err := engine.writeCatalogDisk(t.Context()); err == nil || (mode == "limit" && !errors.Is(err, errNativeCatalogLimit)) {
+				t.Fatalf("expected %s failure: %v", mode, err)
+			}
+			if got := engine.nativeCached("good"); !got.Fresh || got.Warning != "" || got.saveError != nil {
+				t.Fatalf("good polluted: %+v", got)
+			}
+			if got := engine.nativeCached("bad|genre"); got.Fresh || got.Warning == "" || got.saveError == nil {
+				t.Fatal("bad shard warning missing")
+			}
+			if retried, _ := engine.retryCatalogSave(t.Context(), "good"); retried {
+				t.Fatal("healthy source retried failed shard")
+			}
+			if len(engine.catalogDirty) != 0 || engine.catalogFlush != nil || len(engine.takeCatalogSnapshotLocked().shards) != 0 {
+				t.Fatal("unchanged shards scheduled for automatic rewrite")
+			}
+			before, err := os.Stat(nativeCatalogShardPath(cache, "good"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "disk" {
+				if err := os.Remove(badPath); err != nil {
+					t.Fatal(err)
+				}
+				if retried, err := engine.retryCatalogSave(t.Context(), "bad"); !retried || err != nil {
+					t.Fatalf("retry: %v, %v", retried, err)
+				}
+			} else {
+				attempt := engine.catalogWriteAttempt
+				if _, err := engine.retryCatalogSave(t.Context(), "bad"); !errors.Is(err, errNativeCatalogLimit) || attempt != engine.catalogWriteAttempt {
+					t.Fatal("retried unchanged oversized shard")
+				}
+				engine.catalogs["bad|genre"][0].Description = "fixed"
+				engine.markCatalogDirtyLocked("bad")
+				if err := engine.writeCatalogDisk(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := os.Stat(nativeCatalogShardPath(cache, "good"))
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatal("healthy shard rewritten")
+			}
+			if !engine.nativeCached("bad|genre").Fresh {
+				t.Fatal("failure not cleared after successful save")
+			}
+			reopened := &nativeEngine{cacheDirectory: cache, downloader: &Downloader{}}
+			reopened.loadCatalogShards()
+			if !reopened.nativeCached("good").Fresh || !reopened.nativeCached("bad|genre").Fresh {
+				t.Fatal("failed to reload both shards")
+			}
+		})
+	}
+}
+
 type delayedCatalogTestProvider struct {
 	registryTestProvider
 	started chan struct{}
@@ -202,8 +321,8 @@ func TestSkippedCatalogSnapshotRetainsLatestWriteFailure(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.writeCatalogDisk(t.Context()); err != nil || engine.catalogSaveError != nil {
-		t.Fatalf("后续写入未清除失败状态：%v / %v", err, engine.catalogSaveError)
+	if err := engine.writeCatalogDisk(t.Context()); err != nil || len(engine.catalogSaveErrors) != 0 {
+		t.Fatalf("后续写入未清除失败状态：%v / %v", err, engine.catalogSaveErrors)
 	}
 }
 

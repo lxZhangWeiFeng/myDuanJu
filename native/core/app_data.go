@@ -83,7 +83,7 @@ func (engine *nativeEngine) clearCache() error {
 	clear(engine.catalogDirty)
 	engine.cancelCatalogFlushLocked()
 	engine.catalogWriteError = nil
-	engine.catalogSaveError = nil
+	clear(engine.catalogSaveErrors)
 	if engine.downloader != nil {
 		unlockRankings := engine.downloader.rankings.beginDiskClear()
 		defer unlockRankings()

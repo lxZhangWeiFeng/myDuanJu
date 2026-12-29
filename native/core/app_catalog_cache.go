@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -246,7 +247,7 @@ func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 	engine.mu.Lock()
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
 	state, found := engine.catalogStates[source]
-	saveErr := engine.catalogSaveError
+	saveErr := engine.catalogSaveErrors[nativeBaseSource(source)]
 	engine.mu.Unlock()
 	for index := range items {
 		items[index].Cover = engine.downloader.repairCover(items[index])
@@ -472,6 +473,11 @@ func (engine *nativeEngine) writeCatalogDisk(ctx context.Context) error {
 		engine.mu.Unlock()
 		return nil
 	}
+	for source, err := range engine.catalogSaveErrors {
+		if !errors.Is(err, errNativeCatalogLimit) && !engine.skipDiskSourceLocked(source) {
+			engine.markCatalogDirtyLocked(source)
+		}
+	}
 	snapshot := engine.takeCatalogSnapshotLocked()
 	engine.mu.Unlock()
 	return engine.saveCatalogSnapshot(snapshot)
@@ -484,7 +490,7 @@ func (engine *nativeEngine) takeCatalogSnapshotLocked() nativeCatalogWriteSnapsh
 }
 
 func (engine *nativeEngine) saveCatalogSnapshot(snapshot nativeCatalogWriteSnapshot) error {
-	err, providerStatesBody, providerStatesSaved, written := engine.writeCatalogSnapshot(snapshot)
+	err, providerStatesBody, providerStatesSaved, failures := engine.writeCatalogSnapshot(snapshot)
 	err = nativeSaveError("剧库", err)
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
@@ -495,14 +501,20 @@ func (engine *nativeEngine) saveCatalogSnapshot(snapshot nativeCatalogWriteSnaps
 		engine.providerStatesSaved = providerStatesBody
 		engine.providerSaveVersion = snapshot.version
 	}
-	if written && snapshot.version >= engine.catalogSaveVersion {
+	if failures != nil && snapshot.version >= engine.catalogSaveVersion {
 		engine.catalogSaveVersion = snapshot.version
-		engine.catalogSaveError = err
-		if err == nil {
-			for source, revision := range snapshot.dirty {
-				if engine.catalogDirty[source] == revision {
-					delete(engine.catalogDirty, source)
+		for source, revision := range snapshot.dirty {
+			if engine.catalogDirty[source] != revision {
+				continue
+			}
+			delete(engine.catalogDirty, source)
+			if failure := failures[source]; failure != nil {
+				if engine.catalogSaveErrors == nil {
+					engine.catalogSaveErrors = make(map[string]error)
 				}
+				engine.catalogSaveErrors[source] = nativeSaveError("剧库", failure)
+			} else {
+				delete(engine.catalogSaveErrors, source)
 			}
 		}
 	}
@@ -575,16 +587,17 @@ func (engine *nativeEngine) providerStatesSnapshotLocked() (map[string]json.RawM
 	return states, append([]byte(nil), engine.providerStatesSaved...)
 }
 
-func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogWriteSnapshot) (error, []byte, bool, bool) {
+func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogWriteSnapshot) (error, []byte, bool, map[string]error) {
 	engine.catalogWriteMu.Lock()
 	defer engine.catalogWriteMu.Unlock()
 	if engine.catalogDiskClosed || snapshot.epoch != engine.catalogClearEpoch {
-		return nil, nil, false, false
+		return nil, nil, false, nil
 	}
 	if snapshot.version <= engine.catalogWriteAttempt {
-		return engine.catalogWriteError, nil, false, false
+		return engine.catalogWriteError, nil, false, nil
 	}
 	engine.catalogWriteAttempt = snapshot.version
+	failures := make(map[string]error)
 	var err error
 	for source, shard := range snapshot.shards {
 		body, writeErr := json.Marshal(shard)
@@ -595,7 +608,8 @@ func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogWriteSnap
 			writeErr = writeNativeCacheFileWithoutSync(nativeCatalogShardPath(engine.cacheDirectory, source), body)
 		}
 		if writeErr != nil {
-			err = writeErr
+			failures[source] = writeErr
+			err = errors.Join(err, writeErr)
 		}
 	}
 	states, saved := snapshot.providerStates, snapshot.providerSaved
@@ -613,7 +627,7 @@ func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogWriteSnap
 		}
 	}
 	engine.catalogWriteError = err
-	return err, providerStatesBody, providerStatesSaved, true
+	return err, providerStatesBody, providerStatesSaved, failures
 }
 
 func moveLegacyNativeCache(directory, cache string) {

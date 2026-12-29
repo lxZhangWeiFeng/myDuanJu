@@ -108,12 +108,18 @@ func (engine *nativeEngine) syncIncognito(mode string, clear bool) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 	if changed {
-		engine.cancelCatalogFlushLocked()
 		engine.downloader.incognito.Store(mode)
 	}
 	if clear || (changed && previous != "off") {
 		engine.clearIncognitoMemoryLocked()
 	}
+	for source := range engine.catalogDirty {
+		if !engine.skipDiskSourceLocked(source) {
+			engine.scheduleCatalogFlushLocked()
+			return
+		}
+	}
+	engine.cancelCatalogFlushLocked()
 }
 
 func (engine *nativeEngine) clearIncognitoMemoryLocked() {
@@ -134,6 +140,8 @@ func (engine *nativeEngine) clearIncognitoMemoryLocked() {
 			}
 		}
 		for source := range engine.incognitoSources {
+			delete(engine.catalogDirty, source)
+			delete(engine.catalogSaveErrors, source)
 			delete(engine.categoryOptions, source)
 			delete(engine.categoryVersions, source)
 			delete(engine.providerStates, source)

@@ -215,7 +215,7 @@ type nativeEngine struct {
 	providerStatesSaved []byte
 	recommendations     map[string]nativeRecommendationState
 	incognitoSources    map[string]bool
-	catalogSaveError    error
+	catalogSaveErrors   map[string]error
 	catalogFlush        *time.Timer
 	catalogClosed       bool
 	covers              *nativeCoverCache
