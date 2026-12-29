@@ -14,6 +14,36 @@ abstract final class Motion {
   static const exit = Easing.emphasizedAccelerate;
   static const standard = Easing.standard;
 
+  static Future<void> scrollToOffset(
+    BuildContext context,
+    ScrollPosition position,
+    double offset,
+  ) async {
+    final duration = of(context, long);
+    if (duration == Duration.zero) {
+      position.jumpTo(offset);
+      return;
+    }
+    await position.animateTo(offset, duration: duration, curve: enter);
+  }
+
+  static Future<void> pageToIndex(
+    BuildContext context,
+    PageController pager,
+    int index,
+  ) async {
+    final duration = of(context, long);
+    if (duration == Duration.zero) {
+      pager.jumpToPage(index);
+      return;
+    }
+    final from = (pager.page ?? pager.initialPage.toDouble()).round();
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    await pager.animateToPage(index, duration: duration, curve: standard);
+  }
+
   static bool reduced(BuildContext context) =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 

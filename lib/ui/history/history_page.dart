@@ -16,6 +16,7 @@ import '../android/components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
+import '../android/shell/android_shell_metrics.dart';
 import '../shell/app_shell.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
@@ -654,7 +655,8 @@ class _HistoryPageState extends State<HistoryPage> {
               padding: EdgeInsets.only(
                 bottom: television
                     ? 27
-                    : 32 + MediaQuery.paddingOf(context).bottom,
+                    : AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+                          32 + MediaQuery.paddingOf(context).bottom,
               ),
             ),
           ],

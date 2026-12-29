@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
+import '../theme/motion.dart';
 
 bool focusVisible(bool focused) =>
     focused &&
@@ -198,15 +199,11 @@ class FocusOutlineMotion extends StatefulWidget {
 
 class _FocusOutlineMotionState extends State<FocusOutlineMotion>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final _motion =
-      AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: 150),
-        )
-        ..addStatusListener((status) {
-          if (status == AnimationStatus.completed) _outlineMoving.value = false;
-        })
-        ..addListener(_track);
+  late final _motion = AnimationController(vsync: this)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) _outlineMoving.value = false;
+    })
+    ..addListener(_track);
   _FocusOutlineState? _target;
   _Ring? _from;
   _Ring? _drawn;
@@ -261,6 +258,7 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
     if (next == null ||
         from == null ||
         !_television ||
+        _motion.duration == Duration.zero ||
         previous?._route != next._route) {
       _motion.stop();
       _outlineMoving.value = false;
@@ -291,6 +289,7 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
   @override
   Widget build(BuildContext context) {
     _television = AppScope.of(context).television;
+    _motion.duration = Motion.of(context, Motion.short);
     return NotificationListener<ScrollNotification>(
       onNotification: (_) {
         _track();
@@ -509,7 +508,7 @@ class _FocusRingState extends State<FocusRing> {
       onFocusChange: (focused) => setState(() => _focused = focused),
       child: AnimatedScale(
         scale: visible && AppScope.of(context).television ? widget.scale : 1,
-        duration: const Duration(milliseconds: 120),
+        duration: Motion.of(context, const Duration(milliseconds: 120)),
         child: FocusOutline(
           visible: visible,
           radius: widget.radius,
@@ -536,7 +535,7 @@ class FocusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const duration = Duration(milliseconds: 120);
+    final duration = Motion.of(context, const Duration(milliseconds: 120));
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     return ListenableBuilder(

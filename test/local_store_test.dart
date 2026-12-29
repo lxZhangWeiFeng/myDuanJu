@@ -370,11 +370,12 @@ void main() {
       await expectOnly(() => store.toggleFavorite(first), 'follow');
       await expectOnly(() => store.saveWatch(watching(second)), 'history');
       await expectOnly(() => store.setSideBarExpanded(false), 'layout');
+      await expectOnly(() => store.setHistoryTab(false), 'layout');
       expect(counts['appearance'], 0);
       await expectOnly(() => store.setLargeTextMode(true), 'appearance');
       expect(store.largeTextMode, isTrue);
       expect(counts['session'], 0);
-      expect(parentNotifications, 5);
+      expect(parentNotifications, 6);
     });
 
     test(

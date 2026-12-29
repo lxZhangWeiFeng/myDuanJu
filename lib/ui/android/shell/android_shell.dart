@@ -132,22 +132,15 @@ class _AndroidShellState extends State<AndroidShell> {
                           ),
                         ),
                       if (_hasDockedBar)
-                        AnimatedPositioned(
-                          left: 0,
-                          right: 0,
+                        _MovingPlaybackBar(
+                          store: widget.store,
                           bottom:
                               bottom +
                               (navShown
                                   ? CineDockSizes.navHeight +
                                         CineDockSizes.betweenGap
                                   : 0),
-                          duration: Motion.of(context, Motion.medium),
-                          curve: Motion.standard,
-                          child: DockedPlaybackBar(
-                            store: widget.store,
-                            inAndroidShell: true,
-                            androidTierOverride: tier,
-                          ),
+                          foreground: widget.foreground,
                         ),
                     ],
                   );
@@ -190,6 +183,52 @@ class _AndroidShellState extends State<AndroidShell> {
                 ],
               ),
             ),
+    );
+  }
+}
+
+class _MovingPlaybackBar extends StatefulWidget {
+  const _MovingPlaybackBar({
+    required this.store,
+    required this.bottom,
+    required this.foreground,
+  });
+
+  final LocalStore store;
+  final double bottom;
+  final bool foreground;
+
+  @override
+  State<_MovingPlaybackBar> createState() => _MovingPlaybackBarState();
+}
+
+class _MovingPlaybackBarState extends State<_MovingPlaybackBar> {
+  bool _settled = true;
+
+  @override
+  void didUpdateWidget(_MovingPlaybackBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bottom != widget.bottom) _settled = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = Motion.of(context, Motion.medium);
+    final frost = widget.foreground && (_settled || duration == Duration.zero);
+    return AnimatedPositioned(
+      left: 0,
+      right: 0,
+      bottom: widget.bottom,
+      duration: duration,
+      curve: Motion.standard,
+      onEnd: () {
+        if (!_settled) setState(() => _settled = true);
+      },
+      child: DockedPlaybackBar(
+        store: widget.store,
+        inAndroidShell: true,
+        androidTierOverride: frost ? null : GlassTier.tintedGlass,
+      ),
     );
   }
 }

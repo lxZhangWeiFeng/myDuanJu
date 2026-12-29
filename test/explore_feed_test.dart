@@ -300,6 +300,25 @@ void main() {
     expect(_titles(explore), ['分类']);
   });
 
+  test(
+    'watch progress does not invalidate the feed or unchanged badges',
+    () async {
+      final explore = await _open(FakeRepository());
+      var feeds = 0, badges = 0;
+      explore.addListener(() => feeds++);
+      explore.watchedChanges.addListener(() => badges++);
+      await explore.store.saveWatch(watching(drama('w'), episode: 1));
+      await explore.store.saveWatch(watching(drama('w'), episode: 2));
+      expect(explore.resume?.episode, 2);
+      expect(explore.items, hasLength(3));
+      expect(feeds, 0);
+      expect(badges, 1);
+      await explore.store.clearHistory();
+      expect(explore.items, hasLength(2));
+      expect(badges, 2);
+    },
+  );
+
   test('recent watching takes the lead on the first tab only', () async {
     final explore = await _open(
       FakeRepository(),
@@ -377,6 +396,7 @@ void main() {
       final repository = FakeRepository();
       final explore = await _open(repository);
       expect(repository.catalogRequests, ['hongguo|||1']);
+      expect(repository.catalogLanes, ['ahead']);
 
       explore.select('');
       expect(explore.feed!.loading, isFalse);
@@ -386,9 +406,9 @@ void main() {
         'hongguo|||1',
         'hongguo|short_play||1',
       ]);
-      expect(repository.catalogLanes, ['', 'ahead']);
+      expect(repository.catalogLanes, ['ahead', 'ahead']);
       await explore.refresh();
-      expect(repository.catalogLanes.last, repository.catalogLanes.first);
+      expect(repository.catalogLanes.last, isEmpty);
     },
   );
 

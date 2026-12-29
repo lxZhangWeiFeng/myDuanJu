@@ -116,6 +116,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   var _scrollAccumulated = 0.0;
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   var _headerFocused = false;
+  bool _covered = false;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
   Timer? _startupTasks;
@@ -283,11 +284,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     for (final position in _tabScrolls[tab.index].positions) {
       if (position.pixels <= position.minScrollExtent) continue;
       unawaited(
-        position.animateTo(
-          position.minScrollExtent,
-          duration: Motion.of(context, Motion.long),
-          curve: Motion.enter,
-        ),
+        Motion.scrollToOffset(context, position, position.minScrollExtent),
       );
     }
   }
@@ -368,7 +365,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       widget.store.sessionListenable,
-      widget.store.historyListenable,
       widget.store.sourceListenable,
       widget.store.layoutListenable,
     ]),
@@ -382,9 +378,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!tabs.contains(_tab)) _tab = home;
     final foreground = ModalRoute.of(context)?.isCurrent ?? true;
     final android = isAndroidUi(context);
+    final covered = _covered = canPopCurrentTab;
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
-        setState(() {});
+        final next = canPopCurrentTab;
+        if (_covered != next) setState(() => _covered = next);
         return false;
       },
       child: IndexedStack(
@@ -416,7 +414,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ),
     );
     final pages = ShellForeground(foreground: foreground, child: stack);
-    final covered = _navigator?.canPop() ?? false;
     return PopScope(
       canPop:
           _exitWindow != null &&

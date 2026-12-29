@@ -17,6 +17,8 @@ CatalogCategory rankingTab(RankingBoard board) =>
 class ExploreFeed extends ChangeNotifier {
   ExploreFeed(this.repository, this.store) {
     _storeChanges.addListener(_storeChanged);
+    store.historyListenable.addListener(_historyChanged);
+    _historyChanged();
     repository.catalogUpdates.addListener(_metadataChanged);
     _open();
   }
@@ -24,10 +26,11 @@ class ExploreFeed extends ChangeNotifier {
   final LocalStore store;
   late final _storeChanges = Listenable.merge([
     store.sessionListenable,
-    store.historyListenable,
     store.sourceListenable,
     store.layoutListenable,
   ]);
+  final _watchedIds = ValueNotifier<Set<(String, String)>>({});
+  Listenable get watchedChanges => _watchedIds;
   SourceCatalog? _catalog;
   CatalogCategory _tab = CatalogCategory.all;
   DramaFeed? _feed;
@@ -323,6 +326,13 @@ class ExploreFeed extends ChangeNotifier {
     return page;
   }
 
+  void _historyChanged() {
+    final ids = {
+      for (final entry in store.history) (entry.drama.source, entry.drama.id),
+    };
+    if (!setEquals(ids, _watchedIds.value)) _watchedIds.value = ids;
+  }
+
   void _storeChanged() {
     _open();
     _notify();
@@ -356,6 +366,8 @@ class ExploreFeed extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _storeChanges.removeListener(_storeChanged);
+    store.historyListenable.removeListener(_historyChanged);
+    _watchedIds.dispose();
     repository.catalogUpdates.removeListener(_metadataChanged);
     _dropFeeds();
     unawaited(repository.cancelCatalog());

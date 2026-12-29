@@ -15,6 +15,7 @@ import '../android/components/cine_library_poster.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
+import '../android/shell/android_shell_metrics.dart';
 import '../shell/app_shell.dart';
 import '../theme/android_design.dart';
 import '../widgets/drama_grid.dart';
@@ -719,7 +720,8 @@ class _FollowPageState extends State<FollowPage> {
               padding: EdgeInsets.only(
                 bottom: AppScope.of(context).television
                     ? 27
-                    : 32 + MediaQuery.paddingOf(context).bottom,
+                    : AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+                          32 + MediaQuery.paddingOf(context).bottom,
               ),
             ),
           ],

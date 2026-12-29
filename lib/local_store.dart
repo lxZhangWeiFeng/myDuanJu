@@ -1421,7 +1421,7 @@ class LocalStore extends ChangeNotifier {
     channels: {_StoreChannel.preferences},
   );
   Future<void> setHistoryTab(bool value) =>
-      _setting('historyTab', value, channels: {_StoreChannel.history});
+      _setting('historyTab', value, channels: {_StoreChannel.layout});
   Future<void> setExploreBanner(bool value) =>
       _setting('exploreBanner', value, channels: {_StoreChannel.layout});
   Future<void> setPhoneListLayout(PhoneListLayout value) =>

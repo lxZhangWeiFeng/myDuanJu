@@ -25,6 +25,7 @@ class AndroidExploreFeed extends StatelessWidget {
     required this.store,
     required this.feed,
     required this.items,
+    required this.watchedChanges,
     required this.source,
     required this.top,
     required this.controller,
@@ -37,8 +38,8 @@ class AndroidExploreFeed extends StatelessWidget {
     required this.selected,
     this.slow = false,
     this.rankOf,
-    this.resume,
-    this.featured,
+    required this.resume,
+    required this.featured,
     this.onSwitchSource,
     this.onUninstall,
   });
@@ -46,7 +47,8 @@ class AndroidExploreFeed extends StatelessWidget {
   final PageStorageKey<Object> scrollKey;
   final LocalStore store;
   final DramaFeed feed;
-  final List<Drama> items;
+  final List<Drama> Function() items;
+  final Listenable watchedChanges;
   final SourceSite source;
   final double top;
   final ScrollController controller;
@@ -59,8 +61,8 @@ class AndroidExploreFeed extends StatelessWidget {
   final bool selected;
   final bool slow;
   final int? Function(Drama)? rankOf;
-  final WatchEntry? resume;
-  final Drama? featured;
+  final WatchEntry? Function() resume;
+  final Drama? Function() featured;
   final VoidCallback? onSwitchSource;
   final VoidCallback? onUninstall;
 
@@ -68,7 +70,6 @@ class AndroidExploreFeed extends StatelessWidget {
   Widget build(BuildContext context) {
     final inset = cinePageInset(context);
     final bottom = AndroidShellMetrics.bottomClearanceOf(context);
-    final hasHero = resume != null || featured != null;
     final inactive = !selected;
     final skeleton = feed.items.isEmpty && (inactive || feed.loading && !slow);
     return NotificationListener<ScrollUpdateNotification>(
@@ -95,16 +96,27 @@ class AndroidExploreFeed extends StatelessWidget {
                 SliverToBoxAdapter(
                   child: SizedBox(height: top + CineSpace.spaceXS),
                 ),
-                if (hasHero)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      inset,
-                      0,
-                      inset,
-                      CineSpace.spaceSM,
-                    ),
-                    sliver: SliverToBoxAdapter(child: _hero()),
+                SliverToBoxAdapter(
+                  child: ListenableBuilder(
+                    listenable: store.historyListenable,
+                    builder: (context, _) {
+                      final watch = resume();
+                      final drama = featured();
+                      if (watch == null && drama == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          inset,
+                          0,
+                          inset,
+                          CineSpace.spaceSM,
+                        ),
+                        child: _hero(watch, drama),
+                      );
+                    },
                   ),
+                ),
                 if (feed.warning.isNotEmpty && feed.items.isNotEmpty)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
@@ -132,15 +144,18 @@ class AndroidExploreFeed extends StatelessWidget {
                 else ...[
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: inset),
-                    sliver: CineDramaSliver(
-                      store: store,
-                      sourceId: source.id,
-                      items: items,
-                      loading: skeleton,
-                      rankOf: rankOf,
-                      animateSkeleton: selected,
-                      onOpen: onOpen,
-                      onMore: onMore,
+                    sliver: ListenableBuilder(
+                      listenable: watchedChanges,
+                      builder: (context, _) => CineDramaSliver(
+                        store: store,
+                        sourceId: source.id,
+                        items: items(),
+                        loading: skeleton,
+                        rankOf: rankOf,
+                        animateSkeleton: selected,
+                        onOpen: onOpen,
+                        onMore: onMore,
+                      ),
                     ),
                   ),
                   if (feed.items.isNotEmpty)
@@ -160,9 +175,7 @@ class AndroidExploreFeed extends StatelessWidget {
     );
   }
 
-  Widget _hero() {
-    final watch = resume;
-    final drama = featured;
+  Widget _hero(WatchEntry? watch, Drama? drama) {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: ConstrainedBox(
