@@ -58,7 +58,6 @@ class ExplorePageState extends State<ExplorePage> {
   bool _paged = false;
   bool _dragging = false;
   bool _uninstallingSource = false;
-  String _shown = '';
 
   @override
   void didChangeDependencies() {
@@ -196,16 +195,6 @@ class ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  void _resetScroll(ExploreFeed explore, {required bool deferred}) {
-    final source = '${explore.source?.id}|';
-    final shown = '$source${explore.tab.id}';
-    if (shown == _shown) return;
-    final switched = _shown.startsWith(source);
-    _shown = shown;
-    if (deferred && switched) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _toTop());
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _explore!,
@@ -220,7 +209,6 @@ class ExplorePageState extends State<ExplorePage> {
         return _androidPage(explore);
       }
       _paged = _swipes(form);
-      if (!_paged) _resetScroll(explore, deferred: false);
       if (source == null) {
         final installed = SourceSite.allValues.isNotEmpty;
         final store = widget.store;
@@ -288,76 +276,82 @@ class ExplorePageState extends State<ExplorePage> {
           bottom: false,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final margin = desktopContentMargin(context, constraints.maxWidth);
+              final margin = desktopContentMargin(
+                context,
+                constraints.maxWidth,
+              );
               final headerPadding = EdgeInsets.symmetric(horizontal: margin);
               return Column(
-              children: [
-                if (!television)
-                  Padding(padding: headerPadding, child: HideOnScroll(
-                    alignment: Alignment.bottomCenter,
-                    child: ListenableBuilder(
-                      listenable: Listenable.merge([
-                        widget.store.searchListenable,
-                        widget.store.appearanceListenable,
-                      ]),
-                      builder: (context, _) => SourceBar(
-                        source: source.name,
-                        searchController: _search,
-                        recentSearches: widget.store.recentSearches,
-                        onForgetSearch: (query) => widget.store
-                            .forgetSearch(query)
-                            .catchError((Object _) {}),
-                        onSwitchSource: (anchor) =>
-                            pickSource(anchor, widget.store),
-                        onOpenSearch: () =>
-                            openSearch(context, widget.store, source),
-                        onSearchSubmitted: (query) =>
-                            _searchSubmitted(source, query),
-                        leading: [
-                          if (widget.store.blurCoversButton)
-                            if (CoverBlurScope.of(context) case final blur?)
-                              BarButton(
-                                icon: blur.mode != CoverBlur.off
-                                    ? Icons.visibility_off_rounded
-                                    : Icons.visibility_rounded,
-                                tooltip: blur.mode != CoverBlur.off
-                                    ? tr('显示封面')
-                                    : tr('模糊封面'),
-                                onPressed: blur.onToggle,
-                              ),
-                        ],
-                        actions: [
-                          if (AppScope.isMobilePhone(context))
-                            _phoneLayoutButton(source.id),
-                          if (desktop)
-                            BarButton(
-                              icon: Icons.refresh_rounded,
-                              tooltip: tr('刷新'),
-                              onPressed: explore.refresh,
-                            ),
-                        ],
+                children: [
+                  if (!television)
+                    Padding(
+                      padding: headerPadding,
+                      child: HideOnScroll(
+                        alignment: Alignment.bottomCenter,
+                        child: ListenableBuilder(
+                          listenable: Listenable.merge([
+                            widget.store.searchListenable,
+                            widget.store.appearanceListenable,
+                          ]),
+                          builder: (context, _) => SourceBar(
+                            source: source.name,
+                            searchController: _search,
+                            recentSearches: widget.store.recentSearches,
+                            onForgetSearch: (query) => widget.store
+                                .forgetSearch(query)
+                                .catchError((Object _) {}),
+                            onSwitchSource: (anchor) =>
+                                pickSource(anchor, widget.store),
+                            onOpenSearch: () =>
+                                openSearch(context, widget.store, source),
+                            onSearchSubmitted: (query) =>
+                                _searchSubmitted(source, query),
+                            leading: [
+                              if (widget.store.blurCoversButton)
+                                if (CoverBlurScope.of(context) case final blur?)
+                                  BarButton(
+                                    icon: blur.mode != CoverBlur.off
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded,
+                                    tooltip: blur.mode != CoverBlur.off
+                                        ? tr('显示封面')
+                                        : tr('模糊封面'),
+                                    onPressed: blur.onToggle,
+                                  ),
+                            ],
+                            actions: [
+                              if (AppScope.isMobilePhone(context))
+                                _phoneLayoutButton(source.id),
+                              if (desktop)
+                                BarButton(
+                                  icon: Icons.refresh_rounded,
+                                  tooltip: tr('刷新'),
+                                  onPressed: explore.refresh,
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),),
-                if (!television || explore.feed!.items.isEmpty)
-                  Padding(padding: headerPadding, child: tabs),
-                Expanded(
-                  child: _paged
-                      ? _pagerView(explore, inset, tabs)
-                      : _content(
-                          explore,
-                          explore.tab,
-                          explore.feed!,
-                          inset + margin,
-                          television,
-                          tabs,
-                          _scroll,
-                          _refreshKey,
-                        ),
-                ),
-              ],
-            );
-          },
+                  if (!television || explore.feed!.items.isEmpty)
+                    Padding(padding: headerPadding, child: tabs),
+                  Expanded(
+                    child: _paged
+                        ? _pagerView(explore, inset, tabs)
+                        : _content(
+                            explore,
+                            explore.tab,
+                            explore.feed!,
+                            inset + margin,
+                            television,
+                            tabs,
+                            _scroll,
+                            _refreshKey,
+                          ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       );
@@ -542,10 +536,6 @@ class ExplorePageState extends State<ExplorePage> {
         if (_pagerTarget == index) _pagerTarget = null;
       }),
     );
-  }
-
-  void _toTop() {
-    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   Widget _content(
