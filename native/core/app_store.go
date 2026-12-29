@@ -38,6 +38,7 @@ type nativeStoreBackend interface {
 	readWithStatus(string) (any, bool, error)
 	write(string, json.RawMessage, bool) error
 	patch(string, json.RawMessage, bool) error
+	patchLibrary(string, map[string]json.RawMessage) error
 	flush() error
 	compact(string) error
 	quarantine(string) error
@@ -54,6 +55,7 @@ type nativeWALStore struct {
 	pending            map[string]bool
 	root               string
 	walPath            string
+	replaceLibraryFile func(string, []byte, bool, bool) error
 	closed             bool
 	lastCorruptWALHash string
 }
@@ -65,6 +67,7 @@ type nativeStoreTransaction struct {
 	Name      string                     `json:"name,omitempty"`
 	Value     json.RawMessage            `json:"value,omitempty"`
 	Files     map[string]json.RawMessage `json:"files,omitempty"`
+	Undo      *nativeLibraryUndo         `json:"undo,omitempty"`
 	Flush     bool                       `json:"flush,omitempty"`
 }
 
@@ -83,7 +86,7 @@ func newNativeWALStore(directory string) (*nativeWALStore, error) {
 		return nil, err
 	}
 	root = filepath.Clean(root)
-	store := &nativeWALStore{root: root, walPath: filepath.Join(root, "store.wal"), closed: true}
+	store := &nativeWALStore{root: root, walPath: filepath.Join(root, "store.wal"), closed: true, replaceLibraryFile: replaceNativeStoreFile}
 	if err := store.reopen(); err != nil {
 		return nil, err
 	}
@@ -499,7 +502,7 @@ func (store *nativeWALStore) appendWALLocked(transaction nativeStoreTransaction,
 	if closeErr != nil {
 		return closeErr
 	}
-	if transaction.Operation == "checkpoint" {
+	if transaction.Operation == "checkpoint" || transaction.Operation == "libraryUndo" {
 		return syncNativeStoreDirectory(store.root)
 	}
 	return nil
@@ -588,6 +591,8 @@ func decodeNativeStoreWALRecord(data []byte) (nativeStoreTransaction, error) {
 
 func (store *nativeWALStore) applyTransactionLocked(transaction nativeStoreTransaction) error {
 	switch transaction.Operation {
+	case "libraryUndo":
+		return store.rollbackLibraryLocked(transaction)
 	case "write", "checkpoint":
 		if len(transaction.Value) == 0 || !utf8.Valid(transaction.Value) || !json.Valid(transaction.Value) {
 			return errors.New("本地存储事务内容无效")

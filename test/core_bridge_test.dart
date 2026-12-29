@@ -99,6 +99,16 @@ void main() {
       );
       await files.patchHistory(history, clear: true);
       await files.patchFavorites(favorites, clear: true, flush: false);
+      await files.patchLibrary(
+        'users/test',
+        history: (
+          upsert: [entry],
+          deleteIds: <String>{},
+          clear: false,
+          maxEntries: 300,
+        ),
+        syncMeta: {'historyClearedAt': 77},
+      );
       await repository.storeAction('flush');
       expect(calls, [
         {
@@ -138,6 +148,18 @@ void main() {
           'file': favorites,
           'patch': {'clear': true},
           'flush': false,
+        },
+        {
+          'action': 'store',
+          'command': 'patchLibrary',
+          'directory': 'users/test',
+          'files': {
+            'history.json': {
+              'upsert': [entry],
+              'maxEntries': 300,
+            },
+            'syncMeta.json': {'historyClearedAt': 77},
+          },
         },
         {'action': 'store', 'command': 'flush'},
       ]);

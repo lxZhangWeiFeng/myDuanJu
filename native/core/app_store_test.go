@@ -797,6 +797,10 @@ func TestNativeWALStoreDeltaDispatch(t *testing.T) {
 	if len(deltaFileBytes(t, filepath.Join(store.root, "users/one/history.delta.wal"))) != 0 {
 		t.Fatal("compact command did not truncate WAL")
 	}
+	request(`{"action":"store","command":"patchLibrary","directory":"users/one","files":{"history.json":{"clear":true},"syncMeta.json":{"historyClearedAt":77}}}`)
+	reopened := deltaStore(t, store.root)
+	checkStoreValue(t, reopened, testHistory, "[]", false)
+	checkStoreValue(t, reopened, testMeta, `{"historyClearedAt":77}`, false)
 }
 
 func TestNativeWALStoreCloseDuringAppends(t *testing.T) {

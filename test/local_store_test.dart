@@ -40,7 +40,9 @@ class _PatchFiles extends MemoryFiles implements IncrementalStorePersistence {
         })
       >[];
   final fullWrites = <String>[];
+  final libraryWrites = <({bool history, bool favorites, bool syncMeta})>[];
   String? fail;
+  int historyAttempts = 0;
 
   @override
   Future<void> write(String name, Object? value, {bool flush = true}) {
@@ -52,6 +54,46 @@ class _PatchFiles extends MemoryFiles implements IncrementalStorePersistence {
   }
 
   @override
+  Future<void> patchLibrary(
+    String directory, {
+    HistoryDelta? history,
+    FavoritesDelta? favorites,
+    Map<String, dynamic>? syncMeta,
+  }) async {
+    final before = Map.of(contents);
+    libraryWrites.add((
+      history: history != null,
+      favorites: favorites != null,
+      syncMeta: syncMeta != null,
+    ));
+    try {
+      if (history != null) {
+        await patchHistory(
+          '$directory/history.json',
+          upsert: history.upsert,
+          deleteIds: history.deleteIds,
+          clear: history.clear,
+          maxEntries: history.maxEntries,
+        );
+      }
+      if (favorites != null) {
+        await patchFavorites(
+          '$directory/favorites.json',
+          upsertDramas: favorites.upsertDramas,
+          upsertStates: favorites.upsertStates,
+          deleteIds: favorites.deleteIds,
+        );
+      }
+      if (syncMeta != null) await write('$directory/syncMeta.json', syncMeta);
+    } catch (_) {
+      contents
+        ..clear()
+        ..addAll(before);
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> patchHistory(
     String name, {
     List<Map<String, dynamic>> upsert = const [],
@@ -60,6 +102,7 @@ class _PatchFiles extends MemoryFiles implements IncrementalStorePersistence {
     int maxEntries = 300,
     bool flush = true,
   }) async {
+    historyAttempts++;
     if (fail == 'history') throw const FileSystemException();
     final rows = upsert.map(WatchEntry.fromJson).toList();
     history.add((
@@ -120,6 +163,7 @@ class _PatchFiles extends MemoryFiles implements IncrementalStorePersistence {
 class _FailingFiles extends LocalFiles {
   _FailingFiles(super.root);
   String failure = '';
+  String? failureFile;
   int writes = 0;
   final flushes = <bool>[];
   bool unreadable = false;
@@ -134,7 +178,9 @@ class _FailingFiles extends LocalFiles {
   Future<void> persist(File file, String content, {bool flush = true}) async {
     writes++;
     flushes.add(flush);
-    switch (failure) {
+    switch (failureFile == null || file.path.contains('/$failureFile.json.')
+        ? failure
+        : '') {
       case 'throw':
         throw const FileSystemException('写入失败');
       case 'after':
@@ -822,6 +868,44 @@ void main() {
         expect((await restartStore(store)).following(first.id)?.newEpisodes, 0);
         await store.removeFavorites({first.id});
         expect((await restartStore(store)).favorites, isEmpty);
+      },
+    );
+
+    test(
+      'failure in a later staged library file preserves disk and tombstones',
+      () async {
+        final files = _FailingFiles(temporaryFiles().root);
+        final store = await launch(files);
+        await store.toggleFavorite(first);
+        await store.saveWatch(watching(first));
+        final before = await store.exportSyncSnapshot();
+        files.failure = 'after';
+        files.failureFile = 'syncMeta';
+        await expectLater(store.toggleFavorite(second), throwsStateError);
+        await expectLater(store.clearHistory(), throwsStateError);
+        files.failureFile = 'favorites';
+        await expectLater(
+          store.refreshDramas([drama('1', title: '更新', episodes: 92)]),
+          throwsStateError,
+        );
+        files.failure = '';
+        await store.reload();
+        final reopened = await restartStore(store);
+        for (final current in [store, reopened]) {
+          expect(current.history.single.drama.episodes, 80);
+          expect(current.favorites.single.id, first.id);
+          expect(current.favorites.single.episodes, 80);
+          expect(
+            (await current.exportSyncSnapshot()).meta.toJson(),
+            before.meta.toJson(),
+          );
+        }
+        await store.toggleFavorite(first);
+        await store.clearHistory();
+        await store.reload();
+        final meta = (await store.exportSyncSnapshot()).meta;
+        expect(meta.favoriteDeletedAt, contains(first.id));
+        expect(meta.historyClearedAt, greaterThan(0));
       },
     );
 
@@ -1540,6 +1624,10 @@ void main() {
         await store.reload();
         expect(store.history, isEmpty);
         expect(store.favorites.single.id, other.id);
+        expect(
+          files.libraryWrites,
+          contains((history: true, favorites: true, syncMeta: false)),
+        );
       },
     );
 
@@ -1581,6 +1669,155 @@ void main() {
           before.meta.toJson(),
         );
         expect(files.fullWrites, isEmpty);
+        await store.reload();
+        expect(store.history.map((row) => row.drama.id), [first.id]);
+        expect(store.favorites.map((item) => item.id), [first.id]);
+        expect(
+          (await store.exportSyncSnapshot()).meta.toJson(),
+          before.meta.toJson(),
+        );
+      },
+    );
+
+    test(
+      'quiet resurrection commits history favorites and metadata together',
+      () async {
+        await store.toggleFavorite(first);
+        await store.saveWatch(watching(first));
+        await store.removeHistory({first.id});
+        final before = await store.exportSyncSnapshot();
+        final updated = drama('1', title: '更新', episodes: 92);
+        files.fail = 'syncMeta';
+        await expectLater(
+          store.saveWatch(watching(updated), quiet: true),
+          throwsStateError,
+        );
+        await store.reload();
+        expect(store.history, isEmpty);
+        expect(store.favorites.single.episodes, 80);
+        expect(
+          (await store.exportSyncSnapshot()).meta.toJson(),
+          before.meta.toJson(),
+        );
+        files.fail = null;
+        await store.saveWatch(watching(updated), quiet: true);
+        expect(files.libraryWrites.last, (
+          history: true,
+          favorites: true,
+          syncMeta: true,
+        ));
+        await store.reload();
+        expect(store.watched(first.id)?.drama.episodes, 92);
+        expect(store.favorites.single.episodes, 92);
+        expect(
+          (await store.exportSyncSnapshot()).meta.historyDeletedAt,
+          isNot(contains(first.id)),
+        );
+      },
+    );
+
+    test('reload preserves committed deletion tombstones', () async {
+      await store.toggleFavorite(first);
+      await store.toggleFavorite(first);
+      await store.saveWatch(watching(second));
+      await store.clearHistory();
+      await store.reload();
+      final meta = (await store.exportSyncSnapshot()).meta;
+      expect(store.isFavorite(first.id), isFalse);
+      expect(meta.favoriteDeletedAt, contains(first.id));
+      expect(store.history, isEmpty);
+      expect(meta.historyClearedAt, greaterThan(0));
+    });
+
+    test(
+      'failed quiet flush retries with backoff and reloads from disk',
+      () async {
+        await store.saveWatch(watching(first), quiet: true);
+        files.fail = 'history';
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        expect(files.history, isEmpty);
+        expect(files.historyAttempts, 1);
+        files.fail = null;
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        expect(files.historyAttempts, 1);
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        expect(files.historyAttempts, 2);
+        expect(files.history.single.rows.single.drama.id, first.id);
+        await store.reload();
+        expect(store.watched(first.id)?.position, 10);
+      },
+    );
+
+    test(
+      'retry is cancelled by clear or a successful profile switch',
+      () async {
+        await store.saveProfile(
+          name: '访客',
+          sources: ['hongguo'],
+          download: false,
+        );
+        final target = store.profiles.last.id;
+        await store.saveWatch(watching(first), quiet: true);
+        files.fail = 'history';
+        await expectLater(store.flushPendingWrites(), throwsStateError);
+        await expectLater(store.switchProfile(target), throwsStateError);
+        expect(store.profile.id, 'default');
+        files.fail = null;
+        await store.switchProfile(target);
+        final saved = files.historyAttempts;
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+        expect(files.historyAttempts, saved);
+        expect(files.history.single.name, 'users/default/history.json');
+        await store.switchProfile('default');
+        await store.reload();
+        expect(store.watched(first.id)?.position, 10);
+        await store.saveWatch(watching(second), quiet: true);
+        files.fail = 'history';
+        await expectLater(store.flushPendingWrites(), throwsStateError);
+        files.fail = null;
+        await store.clearHistory();
+        final cleared = files.historyAttempts;
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+        expect(files.historyAttempts, cleared);
+        await store.reload();
+        expect(store.history, isEmpty);
+      },
+    );
+
+    test('dispose flushes once and never schedules a failed retry', () async {
+      final disposedFiles = _PatchFiles();
+      final disposedStore = await LocalStore.open(
+        store.preferences,
+        disposedFiles,
+      );
+      await disposedStore.saveWatch(watching(first), quiet: true);
+      disposedFiles.fail = 'history';
+      disposedStore.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 2100));
+      expect(disposedFiles.historyAttempts, 1);
+      disposedFiles.fail = null;
+      final reopened = await LocalStore.open(store.preferences, disposedFiles);
+      expect(reopened.history, isEmpty);
+      reopened.dispose();
+    });
+
+    test(
+      'blocked reload cancels retry and preserves the persisted history',
+      () async {
+        await store.saveWatch(watching(first), quiet: true);
+        files.fail = 'history';
+        await expectLater(store.flushPendingWrites(), throwsStateError);
+        files.fail = null;
+        final users = files.contents['users.json']!;
+        files.contents['users.json'] = '[]';
+        await store.reload();
+        expect(store.configurationError, isNotNull);
+        final saved = files.historyAttempts;
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+        expect(files.historyAttempts, saved);
+        files.contents['users.json'] = users;
+        await store.reload();
+        expect(store.watched(first.id)?.position, 10);
       },
     );
 

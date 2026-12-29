@@ -728,7 +728,8 @@ class NativeRepository extends AppRepository {
     if (file.isNotEmpty) 'file': file,
     if (directory.isNotEmpty) 'directory': directory,
     if (operation == 'write') 'value': value,
-    if (operation == 'replaceAll') 'files': files,
+    if (operation == 'replaceAll' || operation == 'patchLibrary')
+      'files': files,
     if (operation == 'patch') 'patch': patch,
     if (operation == 'write' || operation == 'patch') 'flush': flush,
   });
@@ -2668,6 +2669,39 @@ class NativeStorePersistence
   }
 
   @override
+  Future<void> patchLibrary(
+    String directory, {
+    HistoryDelta? history,
+    FavoritesDelta? favorites,
+    Map<String, dynamic>? syncMeta,
+  }) async {
+    await _run(
+      repository.storeAction(
+        'patchLibrary',
+        directory: directory,
+        files: {
+          if (history != null) 'history.json': _historyPatch(history),
+          if (favorites != null) 'favorites.json': _favoritesPatch(favorites),
+          'syncMeta.json': ?syncMeta,
+        },
+      ),
+    );
+  }
+
+  Map<String, Object?> _historyPatch(HistoryDelta delta) => {
+    if (delta.upsert.isNotEmpty) 'upsert': delta.upsert,
+    if (delta.deleteIds.isNotEmpty) 'deleteIds': delta.deleteIds.toList(),
+    if (delta.clear) 'clear': true,
+    'maxEntries': delta.maxEntries,
+  };
+
+  Map<String, Object?> _favoritesPatch(FavoritesDelta delta) => {
+    if (delta.upsertDramas.isNotEmpty) 'upsertDramas': delta.upsertDramas,
+    if (delta.upsertStates.isNotEmpty) 'upsertStates': delta.upsertStates,
+    if (delta.deleteIds.isNotEmpty) 'deleteIds': delta.deleteIds.toList(),
+  };
+
+  @override
   Future<void> patchHistory(
     String name, {
     List<Map<String, dynamic>> upsert = const [],
@@ -2675,12 +2709,16 @@ class NativeStorePersistence
     bool clear = false,
     int maxEntries = 300,
     bool flush = true,
-  }) => _patch(name, {
-    if (upsert.isNotEmpty) 'upsert': upsert,
-    if (deleteIds.isNotEmpty) 'deleteIds': deleteIds.toList(),
-    if (clear) 'clear': true,
-    'maxEntries': maxEntries,
-  }, flush);
+  }) => _patch(
+    name,
+    _historyPatch((
+      upsert: upsert,
+      deleteIds: deleteIds,
+      clear: clear,
+      maxEntries: maxEntries,
+    )),
+    flush,
+  );
 
   @override
   Future<void> patchFavorites(
@@ -2691,9 +2729,11 @@ class NativeStorePersistence
     bool clear = false,
     bool flush = true,
   }) => _patch(name, {
-    if (upsertDramas.isNotEmpty) 'upsertDramas': upsertDramas,
-    if (upsertStates.isNotEmpty) 'upsertStates': upsertStates,
-    if (deleteIds.isNotEmpty) 'deleteIds': deleteIds.toList(),
+    ..._favoritesPatch((
+      upsertDramas: upsertDramas,
+      upsertStates: upsertStates,
+      deleteIds: deleteIds,
+    )),
     if (clear) 'clear': true,
   }, flush);
 

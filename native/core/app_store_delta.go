@@ -129,7 +129,7 @@ func (store *nativeWALStore) readDeltasLocked(wal string, size int64) ([]nativeD
 	return patches, nil
 }
 
-func (store *nativeWALStore) mergedLocked(file string) (json.RawMessage, bool, error) {
+func (store *nativeWALStore) mergedLocked(file string, extra ...nativeDeltaPatch) (json.RawMessage, bool, error) {
 	base, fallback, baseErr := store.snapshotLocked(file)
 	wal := store.deltaPath(file)
 	if wal == "" || (baseErr != nil && !errors.Is(baseErr, errNativeStoreCorrupt)) {
@@ -144,6 +144,7 @@ func (store *nativeWALStore) mergedLocked(file string) (json.RawMessage, bool, e
 		return nil, false, err
 	}
 	fallback = fallback || store.deltas[wal].fallback || baseErr != nil
+	patches = append(patches, extra...)
 	if len(patches) == 0 {
 		return base, fallback, baseErr
 	}
@@ -163,32 +164,85 @@ func (store *nativeWALStore) patch(name string, data json.RawMessage, flush bool
 	if err := store.ensureOpenLocked(); err != nil {
 		return err
 	}
-	clean, err := validateNativeStoreName(name)
+	delta, err := store.prepareDeltaLocked(name, data)
 	if err != nil {
 		return err
 	}
-	wal := store.deltaPath(filepath.Join(store.root, clean))
+	if err := store.appendDeltaLocked(delta, flush); err != nil {
+		return err
+	}
+	_ = store.autoCheckpointLocked(delta)
+	return nil
+}
+
+type nativePreparedDelta struct {
+	file, wal string
+	line      []byte
+	stats     nativeDeltaStats
+}
+
+func (store *nativeWALStore) prepareDeltaLocked(name string, data json.RawMessage) (nativePreparedDelta, error) {
+	var delta nativePreparedDelta
+	file, err := store.target(name, true)
+	if err != nil {
+		return delta, err
+	}
+	wal := store.deltaPath(file)
 	if wal == "" {
-		return errors.New("该文件不支持增量写入")
+		return delta, errors.New("该文件不支持增量写入")
 	}
-	line, err := encodeNativeDelta(data, filepath.Base(clean) == "history.json")
+	history := filepath.Base(file) == "history.json"
+	line, err := encodeNativeDelta(data, history)
 	if err != nil {
-		return err
-	}
-	file, err := store.target(clean, true)
-	if err != nil {
-		return err
+		return delta, err
 	}
 	size, err := nativeDeltaSize(wal)
 	if err != nil {
-		return err
+		return delta, err
 	}
 	if size != store.deltas[wal].size {
 		if _, err := store.readDeltasLocked(wal, size); err != nil {
-			return err
+			return delta, err
 		}
 	}
-	stats := store.deltas[wal]
+	size = store.deltas[wal].size + int64(len(line))
+	if size > nativeStoreMaxWALSize {
+		return delta, errors.New("本地存储增量日志超过大小限制")
+	}
+	candidates := []string{file, file + ".bak"}
+	if !history {
+		legacy := filepath.Join(filepath.Dir(file), "followStates.json")
+		candidates = append(candidates, legacy, legacy+".bak")
+	}
+	for _, path := range candidates {
+		if info, err := os.Lstat(path); err == nil {
+			if !info.Mode().IsRegular() {
+				return delta, errors.New("本地存储文件类型无效")
+			}
+			size += min(info.Size(), nativeStoreMaxFileSize)
+		} else if !os.IsNotExist(err) {
+			return delta, err
+		}
+	}
+	const maxJSONEscapeExpansion, collectionOverhead = 6, 64
+	if size*maxJSONEscapeExpansion+collectionOverhead > nativeStoreMaxFileSize {
+		patch, err := decodeNativeDeltaPatch(data, history)
+		if err != nil {
+			return delta, err
+		}
+		merged, _, err := store.mergedLocked(file, patch)
+		if err != nil {
+			return delta, err
+		}
+		if len(merged) > nativeStoreMaxFileSize {
+			return delta, errors.New("本地存储内容超过大小限制")
+		}
+	}
+	return nativePreparedDelta{file, wal, line, store.deltas[wal]}, nil
+}
+
+func (store *nativeWALStore) appendDeltaLocked(delta nativePreparedDelta, flush bool) error {
+	wal, line, stats := delta.wal, delta.line, delta.stats
 	if flush {
 		if err := store.flushPendingLocked(wal); err != nil {
 			return err
@@ -211,7 +265,11 @@ func (store *nativeWALStore) patch(name string, data json.RawMessage, flush bool
 		err = syncNativeStoreDirectory(filepath.Dir(wal))
 	}
 	if err != nil {
-		return errors.Join(err, os.Truncate(wal, stats.size))
+		rollback, openErr := os.OpenFile(wal, os.O_WRONLY, 0600)
+		if openErr != nil {
+			return errors.Join(err, openErr)
+		}
+		return errors.Join(err, rollback.Truncate(stats.size), rollback.Sync(), rollback.Close())
 	}
 	if flush {
 		delete(store.pending, wal)
@@ -221,8 +279,13 @@ func (store *nativeWALStore) patch(name string, data json.RawMessage, flush bool
 	stats.size += int64(n)
 	stats.records++
 	store.deltas[wal] = stats
+	return nil
+}
+
+func (store *nativeWALStore) autoCheckpointLocked(delta nativePreparedDelta) error {
+	stats := store.deltas[delta.wal]
 	if stats.records >= nativeDeltaMaxRecords || stats.size >= nativeDeltaMaxBytes {
-		return store.checkpointLocked(file)
+		return store.checkpointLocked(delta.file)
 	}
 	return nil
 }
@@ -312,11 +375,10 @@ func (store *nativeWALStore) checkpointLocked(file string) error {
 	if len(data) > nativeStoreMaxFileSize {
 		return errors.New("本地存储内容超过大小限制")
 	}
-	if err := store.transactLocked(nativeStoreTransaction{
-		Version: nativeStoreWALVersion, Operation: "checkpoint", Name: name, Value: data, Flush: true,
-	}, true); err != nil {
+	if err := store.commitLibraryLocked(filepath.Dir(name), nil, filepath.Base(name), data); err != nil {
 		return err
 	}
+	delete(store.pending, wal)
 	store.deltas[wal] = nativeDeltaStats{fallback: fallback}
 	return nil
 }

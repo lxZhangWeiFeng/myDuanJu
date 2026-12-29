@@ -609,6 +609,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 			return map[string]any{"value": value, "fallback": fallback}, err
 		case "write":
 			return true, engine.store.write(input.File, input.StoreValue, input.Flush)
+		case "patchLibrary":
+			return true, engine.store.patchLibrary(input.Directory, input.StoreFiles)
 		case "patch":
 			return true, engine.store.patch(input.File, input.StorePatch, input.Flush)
 		case "flush":

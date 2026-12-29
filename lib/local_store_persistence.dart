@@ -14,7 +14,27 @@ abstract interface class LocalStorePersistence {
   Future<Map<String, String>> dump();
 }
 
+typedef HistoryDelta = ({
+  List<Map<String, dynamic>> upsert,
+  Set<String> deleteIds,
+  bool clear,
+  int maxEntries,
+});
+
+typedef FavoritesDelta = ({
+  List<Map<String, dynamic>> upsertDramas,
+  Map<String, Map<String, dynamic>> upsertStates,
+  Set<String> deleteIds,
+});
+
 abstract interface class IncrementalStorePersistence {
+  Future<void> patchLibrary(
+    String directory, {
+    HistoryDelta? history,
+    FavoritesDelta? favorites,
+    Map<String, dynamic>? syncMeta,
+  });
+
   Future<void> patchHistory(
     String name, {
     List<Map<String, dynamic>> upsert = const [],

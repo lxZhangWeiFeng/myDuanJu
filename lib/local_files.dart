@@ -148,26 +148,59 @@ class LocalFiles implements LocalStorePersistence {
   Future<void> write(String name, Object? value, {bool flush = true}) =>
       _enqueueWrite(() => _write(root, name, value, flush: flush));
 
+  Future<void> writeBatch(Map<String, Object?> files) {
+    if (files.isEmpty) return Future<void>.value();
+    return _replace(files, preserveExisting: true);
+  }
+
   @override
-  Future<void> replaceAll(Map<String, Object?> files) => _enqueueWrite(
-    () async {
+  Future<void> replaceAll(Map<String, Object?> files) =>
+      _replace(files, preserveExisting: false);
+
+  Future<void> _replace(
+    Map<String, Object?> files, {
+    required bool preserveExisting,
+  }) => _enqueueWrite(() async {
+    try {
       if (await _staging.exists()) await _staging.delete(recursive: true);
+      if (preserveExisting && await root.exists()) {
+        await for (final entity in root.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is Directory) continue;
+          if (entity is! File) {
+            throw FileSystemException('Invalid store file', entity.path);
+          }
+          final target = _file(
+            _staging,
+            path.relative(entity.path, from: root.path),
+          );
+          await target.parent.create(recursive: true);
+          await entity.copy(target.path);
+        }
+      }
       for (final entry in files.entries) {
         if (entry.key != marker) await _write(_staging, entry.key, entry.value);
       }
-      await _write(_staging, marker, files[marker]);
-      if (await _retired.exists()) await _retired.delete(recursive: true);
-      if (await root.exists()) await root.rename(_retired.path);
-      try {
-        await _staging.rename(root.path);
-      } catch (_) {
-        if (await _retired.exists()) await _retired.rename(root.path);
-        if (await _staging.exists()) await _staging.delete(recursive: true);
-        rethrow;
+      if (!preserveExisting || files.containsKey(marker)) {
+        await _write(_staging, marker, files[marker]);
       }
-      await _retired.delete(recursive: true).catchError((Object _) => _retired);
-    },
-  );
+    } catch (_) {
+      await _staging.delete(recursive: true).catchError((Object _) => _staging);
+      rethrow;
+    }
+    if (await _retired.exists()) await _retired.delete(recursive: true);
+    if (await root.exists()) await root.rename(_retired.path);
+    try {
+      await _staging.rename(root.path);
+    } catch (_) {
+      if (await _retired.exists()) await _retired.rename(root.path);
+      if (await _staging.exists()) await _staging.delete(recursive: true);
+      rethrow;
+    }
+    await _retired.delete(recursive: true).catchError((Object _) => _retired);
+  });
 
   @override
   Future<void> remove(String directory) async {

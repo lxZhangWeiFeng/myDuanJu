@@ -78,6 +78,11 @@ class MemoryFiles extends LocalFiles {
       contents[name] = jsonEncode(value);
 
   @override
+  Future<void> writeBatch(Map<String, Object?> files) async => contents.addAll({
+    for (final entry in files.entries) entry.key: jsonEncode(entry.value),
+  });
+
+  @override
   Future<void> replaceAll(Map<String, Object?> files) async => contents
     ..clear()
     ..addAll({
