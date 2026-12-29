@@ -345,7 +345,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             onWheel: (event) => _inputs.wheel(event, context),
             onPointerDown: (event) => _inputs.pointerDown(event, context),
             onMiniWindow: widget.onMiniWindow,
-            onEpisodes: cine && (_filled || !panel)
+            onEpisodes: (_filled || !panel) && (cine || !_touch)
                 ? _openTabletEpisodes
                 : null,
             onSurface: _focus.requestFocus,
@@ -500,6 +500,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           children: [
             IconButton(
               onPressed: _back,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               icon: const Icon(Icons.arrow_back_rounded),
               style: IconButton.styleFrom(fixedSize: const Size.square(44)),
             ),
@@ -544,15 +545,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 radius: 10,
                 onToggled: _focus.requestFocus,
               ),
-              Semantics(
-                label: tr('下载选集'),
-                button: true,
-                excludeSemantics: true,
-                child: IconButton(
-                  onPressed: _canDownload && _roomy ? _startSelection : null,
-                  icon: const Icon(Icons.download_rounded),
-                  style: IconButton.styleFrom(fixedSize: const Size.square(44)),
-                ),
+              IconButton(
+                tooltip: tr('下载选集'),
+                onPressed: _canDownload && _roomy ? _startSelection : null,
+                icon: const Icon(Icons.download_rounded),
+                style: IconButton.styleFrom(fixedSize: const Size.square(44)),
               ),
             ],
           ],

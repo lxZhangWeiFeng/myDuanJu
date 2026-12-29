@@ -81,7 +81,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final _links = {for (final popup in _Popup.values) popup: LayerLink()};
   Timer? _hideTimer;
-  Timer? _pointerTimer;
   Timer? _closeTimer;
   Timer? _tapTimer;
   Timer? _streakTimer;
@@ -95,7 +94,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _holding = false;
   bool _visible = true;
   bool _overBar = false;
-  bool _pointer = false;
+  bool _accessibleNavigation = false;
   bool _tabletSheet = false;
   _Popup? _popup;
   double? _seekValue;
@@ -161,7 +160,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     _session.removeListener(_bind);
     _hoverPosition.dispose();
     _hideTimer?.cancel();
-    _pointerTimer?.cancel();
     _closeTimer?.cancel();
     _seekTimer?.cancel();
     _tapTimer?.cancel();
@@ -208,7 +206,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _scheduleHide() {
     _hideTimer?.cancel();
-    _hideTimer = Timer(Duration(milliseconds: widget.touch ? 3000 : 500), () {
+    if (_accessibleNavigation) return;
+    _hideTimer = Timer(Duration(milliseconds: widget.touch ? 3000 : 2500), () {
       final state = _session.player.state;
       if (!mounted ||
           _overBar ||
@@ -224,12 +223,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     });
   }
 
-  void _movePointer() {
-    if (!_pointer) setState(() => _pointer = true);
-    _pointerTimer?.cancel();
-    _pointerTimer = Timer(const Duration(seconds: 1), () {
-      if (mounted) setState(() => _pointer = false);
-    });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
+    if (_accessibleNavigation) _visible = true;
+    _scheduleHide();
   }
 
   void _show() {
@@ -458,10 +457,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       final popup = visible ? _popup : null;
       final cine = isAndroidPadUi(context);
       return MouseRegion(
-        onHover: (_) => _movePointer(),
-        cursor: visible || _pointer
-            ? MouseCursor.defer
-            : SystemMouseCursors.none,
+        onHover: (_) => _show(),
+        cursor: visible ? MouseCursor.defer : SystemMouseCursors.none,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -589,7 +586,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               child: MouseRegion(
                 hitTestBehavior: HitTestBehavior.translucent,
                 onEnter: (_) => _overBar = true,
-                onHover: (_) => _show(),
                 onExit: (_) {
                   _overBar = false;
                   _scheduleHide();
@@ -1398,6 +1394,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             widget.onWide,
             color: widget.wide ? colors.primary : null,
           ),
+        if (episodes != null)
+          _icon(Icons.playlist_play_rounded, tr('选集'), () {
+            _close();
+            unawaited(_withTabletSheet(episodes));
+          }),
         _icon(Icons.swap_horiz_rounded, tr('线路与换源'), () {
           _close();
           unawaited(
@@ -1437,18 +1438,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }) => Semantics(
     label: label,
     button: true,
+    enabled: onPressed != null,
+    onTap: onPressed,
     excludeSemantics: true,
-    child: _HoverScale(
-      enabled: onPressed != null,
-      child: IconButton(
-        onPressed: onPressed,
-        icon: ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon))),
-        iconSize: iconSize,
-        color: color ?? Colors.white,
-        disabledColor: Colors.white.withValues(alpha: .36),
-        style: IconButton.styleFrom(
-          fixedSize: Size.square(size),
-          overlayColor: Colors.transparent,
+    child: Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: _HoverScale(
+        enabled: onPressed != null,
+        child: IconButton(
+          onPressed: onPressed,
+          icon: ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon))),
+          iconSize: iconSize,
+          color: color ?? Colors.white,
+          disabledColor: Colors.white.withValues(alpha: .36),
+          style: IconButton.styleFrom(
+            fixedSize: Size.square(size),
+            overlayColor: Colors.transparent,
+          ),
         ),
       ),
     ),

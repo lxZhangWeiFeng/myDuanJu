@@ -77,6 +77,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   Duration? _seekTarget;
   Duration _seekFrom = Duration.zero;
   int _seekOffset = 0;
+  LogicalKeyboardKey? _seekKey;
+  Duration _seekKeyStart = Duration.zero;
   bool _seekShown = false;
 
   PlaybackSession get _session => widget.handle.session;
@@ -391,14 +393,18 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   tr('片头片尾'),
                   tr('音轨与字幕'),
                   tr('撤销跳过片头'),
+                  tr('倍速'),
+                  tr('清晰度'),
+                  tr('画面比例'),
+                  _session.danmakuEnabled ? tr('关闭弹幕') : tr('开启弹幕'),
                 ].indexed)
-                  if (index != 4 || _session.notice.value?.undo != null)
-                    SimpleDialogOption(
-                      onPressed: () => Navigator.pop(context, index),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(label),
-                      ),
+                  if ((index != 4 || _session.notice.value?.undo != null) &&
+                      (index != 7 || !_session.audio) &&
+                      (index != 8 || _session.danmakuSupported))
+                    ListTile(
+                      autofocus: index == 0,
+                      title: Text(label),
+                      onTap: () => Navigator.pop(context, index),
                     ),
               ],
             ),
@@ -464,8 +470,40 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             );
           case 4:
             _session.undoSkipIntro();
+          case 5 || 6 || 7:
+            await _chooseToolOption(context, _Menu.values[action - 5]);
+          case 8:
+            await _change(_session.toggleDanmaku);
         }
       });
+
+  Future<void> _chooseToolOption(BuildContext context, _Menu menu) async {
+    final selected = _selected(menu);
+    final result = await showDialog<Object>(
+      context: context,
+      builder: (context) => PlayerRemoteShortcuts(
+        child: SimpleDialog(
+          title: Text(switch (menu) {
+            _Menu.speed => tr('倍速'),
+            _Menu.quality => tr('清晰度'),
+            _Menu.fit => tr('画面比例'),
+          }),
+          children: [
+            for (final value in _values(menu))
+              ListTile(
+                title: Text(_optionLabel(menu, value)),
+                selected: value == selected,
+                autofocus: value == selected,
+                onTap: () => Navigator.pop(context, value),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && result != null && result != selected) {
+      await _applyOption(menu, result);
+    }
+  }
 
   void _saveFailure() {
     if (!mounted) return;
@@ -473,6 +511,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       context,
     ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
+
+  String _optionLabel(_Menu menu, Object value) => switch (menu) {
+    _Menu.speed => '${value}x',
+    _Menu.quality => value == 0 ? tr('自动') : '${value}P',
+    _Menu.fit => (value as VideoFit).label,
+  };
 
   List<Object> _values(_Menu menu) => switch (menu) {
     _Menu.speed => playbackSpeeds.reversed.toList(),
@@ -517,21 +561,37 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   void _pick(_Menu menu, Object value) {
     _closeMenu();
-    unawaited(
-      _change(
-        () => switch (menu) {
-          _Menu.speed => _session.setSpeed(value as double),
-          _Menu.quality => _session.setQuality(value as int),
-          _Menu.fit => _session.setVideoFit(value as VideoFit),
-        },
-      ),
-    );
+    unawaited(_applyOption(menu, value));
+  }
+
+  Future<void> _applyOption(_Menu menu, Object value) => _change(
+    () => switch (menu) {
+      _Menu.speed => _session.setSpeed(value as double),
+      _Menu.quality => _session.setQuality(value as int),
+      _Menu.fit => _session.setVideoFit(value as VideoFit),
+    },
+  );
+
+  void _stepForKey(KeyEvent event, int direction) {
+    if (event is KeyDownEvent || event.logicalKey != _seekKey) {
+      _seekKey = event.logicalKey;
+      _seekKeyStart = event.timeStamp;
+    }
+    final held = event.timeStamp - _seekKeyStart;
+    final step = held >= const Duration(seconds: 2)
+        ? 60
+        : held >= const Duration(seconds: 1)
+        ? 30
+        : 10;
+    _step(direction * step);
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent event) {
-    if (event is KeyUpEvent || _session.error != null) {
+    if (event is KeyUpEvent) {
+      if (event.logicalKey == _seekKey) _seekKey = null;
       return KeyEventResult.ignored;
     }
+    if (_session.error != null) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
     switch (key) {
@@ -566,7 +626,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         : 0;
     if (!_visible) {
       if (horizontal != 0) {
-        _step(horizontal * 10);
+        _stepForKey(event, horizontal);
         return KeyEventResult.handled;
       }
       if (_arrows.contains(key) || _confirms.contains(key)) {
@@ -579,7 +639,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final node = FocusManager.instance.primaryFocus;
     if (node == _bar) {
       if (horizontal != 0) {
-        _step(horizontal * 10);
+        _stepForKey(event, horizontal);
       } else if (key == LogicalKeyboardKey.arrowDown) {
         _play.requestFocus();
       } else if (_confirms.contains(key)) {
@@ -1254,11 +1314,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final colors = Theme.of(context).colorScheme;
     final values = _values(menu);
     final selected = _selected(menu);
-    String label(Object value) => switch (menu) {
-      _Menu.speed => '${value}x',
-      _Menu.quality => value == 0 ? tr('自动') : '${value}P',
-      _Menu.fit => (value as VideoFit).label,
-    };
+    String label(Object value) => _optionLabel(menu, value);
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -1382,6 +1438,27 @@ class _TelevisionEpisodes extends StatefulWidget {
 class _TelevisionEpisodesState extends State<_TelevisionEpisodes> {
   static const _groupSize = 20;
   late int _group = widget.current ~/ _groupSize;
+  final _previousGroup = FocusNode();
+  final _nextGroup = FocusNode();
+
+  @override
+  void dispose() {
+    _previousGroup.dispose();
+    _nextGroup.dispose();
+    super.dispose();
+  }
+
+  void _changeGroup(int step) {
+    setState(() => _group += step);
+    final atStart = _group == 0;
+    final atEnd = (_group + 1) * _groupSize >= widget.episodes.length;
+    final nextFocus = atStart || step > 0 && !atEnd
+        ? _nextGroup
+        : _previousGroup;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) nextFocus.requestFocus();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1402,19 +1479,19 @@ class _TelevisionEpisodesState extends State<_TelevisionEpisodes> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   IconButton(
+                    focusNode: _previousGroup,
                     tooltip: tr('上一组选集'),
                     icon: const Icon(Icons.chevron_left_rounded),
-                    onPressed: first == 0
-                        ? null
-                        : () => setState(() => _group--),
+                    onPressed: first == 0 ? null : () => _changeGroup(-1),
                   ),
                   Text('${first + 1}–$last'),
                   IconButton(
+                    focusNode: _nextGroup,
                     tooltip: tr('下一组选集'),
                     icon: const Icon(Icons.chevron_right_rounded),
                     onPressed: last == widget.episodes.length
                         ? null
-                        : () => setState(() => _group++),
+                        : () => _changeGroup(1),
                   ),
                 ],
               ),

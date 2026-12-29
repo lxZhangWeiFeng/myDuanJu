@@ -1202,87 +1202,106 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           left: left,
           right: right,
           top: top,
-          height: 56,
-          child: Row(
-            children: [
-              _icon(Icons.arrow_back_rounded, tr('退出全屏'), () => _rotate(true)),
-              if (PlayerHomeButton.available(context))
-                const PlayerHomeButton(size: 44),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final compact =
+                    constraints.maxWidth < 700 ||
+                    MediaQuery.textScalerOf(context).scale(16) > 22;
+                return Row(
                   children: [
-                    Text(
-                      session.detail.drama.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        shadows: shadow,
+                    _icon(
+                      Icons.arrow_back_rounded,
+                      tr('退出全屏'),
+                      () => _rotate(true),
+                    ),
+                    if (!compact && PlayerHomeButton.available(context))
+                      const PlayerHomeButton(size: 44),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            session.detail.drama.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              shadows: shadow,
+                            ),
+                          ),
+                          Text(
+                            session.episode.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: .78),
+                              fontSize: 12,
+                              shadows: shadow,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      session.episode.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: .78),
-                        fontSize: 12,
-                        shadows: shadow,
+                    FollowIcon(
+                      store: widget.store,
+                      drama: session.detail.drama,
+                      color: Colors.white,
+                      activeColor: Theme.of(
+                        context,
+                      ).colorScheme.primaryFixedDim,
+                      size: 22,
+                      extent: 44,
+                    ),
+                    const SizedBox(width: 8),
+                    if (!compact && preferences.showNetworkSpeed) ...[
+                      NetworkSpeedText(
+                        session: session,
+                        active: visible,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .78),
+                          fontSize: 12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
+                      const SizedBox(width: 12),
+                    ],
+                    if (!compact)
+                      _FullSystemStatus(
+                        active: visible,
+                        showClock: preferences.showClock,
+                      ),
+                    const SizedBox(width: 4),
+                    if (constraints.maxWidth >= 330 && session.danmakuSupported)
+                      _danmakuButton(context),
+                    if (!compact && widget.onMiniWindow != null)
+                      _icon(
+                        Icons.picture_in_picture_alt_rounded,
+                        tr('小窗'),
+                        widget.onMiniWindow,
+                      ),
+                    _icon(
+                      Icons.settings_rounded,
+                      tr('播放设置'),
+                      () => _openPanel(_Panel.settings),
                     ),
                   ],
-                ),
-              ),
-              FollowIcon(
-                store: widget.store,
-                drama: session.detail.drama,
-                color: Colors.white,
-                activeColor: Theme.of(context).colorScheme.primaryFixedDim,
-                size: 22,
-                extent: 44,
-              ),
-              const SizedBox(width: 8),
-              if (preferences.showNetworkSpeed) ...[
-                NetworkSpeedText(
-                  session: session,
-                  active: visible,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .78),
-                    fontSize: 12,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ],
-              _FullSystemStatus(
-                active: visible,
-                showClock: preferences.showClock,
-              ),
-              const SizedBox(width: 4),
-              if (session.danmakuSupported) _danmakuButton(context),
-              if (widget.onMiniWindow case final onMiniWindow?)
-                _icon(
-                  Icons.picture_in_picture_alt_rounded,
-                  tr('小窗'),
-                  onMiniWindow,
-                ),
-              _icon(
-                Icons.settings_rounded,
-                tr('播放设置'),
-                () => _openPanel(_Panel.settings),
-              ),
-            ],
+                );
+              },
+            ),
           ),
         ),
         Positioned(
           left: left + 8,
           right: right + 8,
-          bottom: bottom + 50,
+          bottom:
+              bottom +
+              math.max(50, MediaQuery.textScalerOf(context).scale(14) + 27),
           height: 36,
           child: _progress(context, thumb: 8, active: visible),
         ),
@@ -1290,70 +1309,90 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           left: left,
           right: right,
           bottom: bottom,
-          height: 48,
-          child: Row(
-            children: [
-              _playButton(size: 44, iconSize: 30),
-              const SizedBox(width: 4),
-              _clock(13, active: visible),
-              const SizedBox(width: 8),
-              _icon(
-                Icons.skip_previous_rounded,
-                tr('上一集'),
-                session.hasPrevious
-                    ? () => unawaited(session.previous())
-                    : null,
-                iconSize: 28,
-              ),
-              _icon(
-                Icons.skip_next_rounded,
-                tr('下一集'),
-                session.hasNext ? () => unawaited(session.next()) : null,
-                iconSize: 28,
-              ),
-              const Spacer(),
-              _icon(
-                Icons.playlist_play_rounded,
-                tr('选集'),
-                () => _openPanel(_Panel.episodes),
-                iconSize: 28,
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.quality]!,
-                child: _textButton(
-                  session.qualityLabel,
-                  tr('清晰度'),
-                  ready && !session.local
-                      ? () => _openPanel(_Panel.quality)
-                      : null,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          _playButton(size: 44, iconSize: 30),
+                          const SizedBox(width: 4),
+                          _clock(13, active: visible),
+                          const SizedBox(width: 8),
+                          _icon(
+                            Icons.skip_previous_rounded,
+                            tr('上一集'),
+                            session.hasPrevious
+                                ? () => unawaited(session.previous())
+                                : null,
+                            iconSize: 28,
+                          ),
+                          _icon(
+                            Icons.skip_next_rounded,
+                            tr('下一集'),
+                            session.hasNext
+                                ? () => unawaited(session.next())
+                                : null,
+                            iconSize: 28,
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          _icon(
+                            Icons.playlist_play_rounded,
+                            tr('选集'),
+                            () => _openPanel(_Panel.episodes),
+                            iconSize: 28,
+                          ),
+                          CompositedTransformTarget(
+                            link: _links[_Panel.quality]!,
+                            child: _textButton(
+                              session.qualityLabel,
+                              tr('清晰度'),
+                              ready && !session.local
+                                  ? () => _openPanel(_Panel.quality)
+                                  : null,
+                            ),
+                          ),
+                          CompositedTransformTarget(
+                            link: _links[_Panel.speed]!,
+                            child: _textButton(
+                              '${session.speed}x',
+                              tr('倍速'),
+                              ready ? () => _openPanel(_Panel.speed) : null,
+                              bold: true,
+                            ),
+                          ),
+                          CompositedTransformTarget(
+                            link: _links[_Panel.fit]!,
+                            child: _icon(
+                              Icons.aspect_ratio_rounded,
+                              tr('画面比例 · {0}', [session.videoFit.label]),
+                              () => _openPanel(_Panel.fit),
+                              color: session.videoFit == VideoFit.auto
+                                  ? null
+                                  : Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          _icon(
+                            Icons.fullscreen_exit_rounded,
+                            tr('退出全屏'),
+                            () => _rotate(true),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              CompositedTransformTarget(
-                link: _links[_Panel.speed]!,
-                child: _textButton(
-                  '${session.speed}x',
-                  tr('倍速'),
-                  ready ? () => _openPanel(_Panel.speed) : null,
-                  bold: true,
-                ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.fit]!,
-                child: _icon(
-                  Icons.aspect_ratio_rounded,
-                  tr('画面比例 · {0}', [session.videoFit.label]),
-                  () => _openPanel(_Panel.fit),
-                  color: session.videoFit == VideoFit.auto
-                      ? null
-                      : Theme.of(context).colorScheme.primary,
-                ),
-              ),
-              _icon(
-                Icons.fullscreen_exit_rounded,
-                tr('退出全屏'),
-                () => _rotate(true),
-              ),
-            ],
+            ),
           ),
         ),
       ],
