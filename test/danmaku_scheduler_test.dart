@@ -94,6 +94,103 @@ void main() {
     }
   });
 
+  test('data sync retains flights, lanes and measured layouts', () {
+    var measured = 0;
+    const first = DanmakuItem(id: 'a', text: 'first', timeMs: 1000);
+    const future = DanmakuItem(id: 'b', text: 'future', timeMs: 6000);
+    final scheduler = DanmakuScheduler(
+      width: 800,
+      rows: 3,
+      measure: (_, _) {
+        measured++;
+        return 100;
+      },
+    )..setTimeline([first, future], now: 1000);
+    final existing = List.of(scheduler.flights);
+    const arrival = DanmakuItem(id: 'c', text: 'new', timeMs: 2100);
+    scheduler.syncTimeline([first, arrival, future], now: 2000);
+    expect(measured, 3);
+    for (final flight in existing) {
+      expect(scheduler.flights, contains(same(flight)));
+      expect(
+        scheduler.flights
+            .singleWhere((item) => item.item.id == flight.item.id)
+            .lane,
+        flight.lane,
+      );
+    }
+    expect(scheduler.flights.map((flight) => flight.item.id), ['a', 'c', 'b']);
+    expect(
+      scheduler.flights.singleWhere((flight) => flight.item.id == 'c').lane,
+      1,
+    );
+    scheduler.syncTimeline([
+      first.copyWith(id: 'a#3', count: 3),
+      arrival,
+      future,
+    ], now: 2050);
+    expect(measured, 3);
+    expect(scheduler.flights, hasLength(3));
+    expect(scheduler.flights.first, same(existing.first));
+    scheduler.setTimeline([first, arrival, future], now: 1000);
+    expect(scheduler.flights.first, isNot(same(existing.first)));
+  });
+
+  test('late pages respect future lane reservations and density', () {
+    final reserved = List.generate(
+      8,
+      (index) => DanmakuItem(
+        id: 'f$index',
+        text: 'future',
+        timeMs: 8000,
+        mode: DanmakuMode.top,
+      ),
+    );
+    final scheduler = DanmakuScheduler(
+      width: 800,
+      rows: 16,
+      maxDensity: 8,
+      measure: (_, _) => 100,
+    )..setTimeline(reserved, now: 0);
+    final original = List.of(scheduler.flights);
+    final overlapping = List.generate(
+      8,
+      (index) => DanmakuItem(
+        id: 'o$index',
+        text: 'overlap',
+        timeMs: 5000,
+        mode: DanmakuMode.top,
+      ),
+    );
+    scheduler.syncTimeline([...overlapping, ...reserved], now: 0);
+    expect(scheduler.flights, orderedEquals(original));
+    final early = List.generate(
+      8,
+      (index) => DanmakuItem(
+        id: 'e$index',
+        text: 'early',
+        timeMs: 1000,
+        mode: DanmakuMode.top,
+      ),
+    );
+    scheduler.syncTimeline([...early, ...overlapping, ...reserved], now: 0);
+    expect(scheduler.flights, hasLength(16));
+    for (var time = 0.0; time < 13000; time += 100) {
+      final active = scheduler.flights
+          .where((flight) => flight.item.timeMs <= time && flight.endMs > time)
+          .toList();
+      expect(active.length, lessThanOrEqualTo(8));
+      expect(
+        active.map((flight) => flight.lane).toSet(),
+        hasLength(active.length),
+      );
+    }
+    scheduler.advance(1000);
+    expect(scheduler.hasActive(1000), isTrue);
+    scheduler.syncTimeline([...early, ...overlapping, ...reserved], now: 20000);
+    expect(scheduler.flights, isEmpty);
+  });
+
   test('simultaneous bursts stop measuring when all lanes are occupied', () {
     var measured = 0;
     final scheduler = DanmakuScheduler(

@@ -55,6 +55,7 @@ class DanmakuScheduler {
   late final _lanes = List<DanmakuFlight?>.filled(rows, null);
   final _scrollEnds = Queue<int>();
   final _fixedEnds = Queue<int>();
+  final _handled = <(int, String)>{};
   List<DanmakuItem> _items = const [];
   int _cursor = 0;
   double? _lastAdvance;
@@ -68,7 +69,46 @@ class DanmakuScheduler {
   void append(Iterable<DanmakuItem> items, {double now = 0}) {
     final sorted = [..._items, ...items]
       ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
-    setTimeline(sorted, now: now);
+    syncTimeline(sorted, now: now);
+  }
+
+  void syncTimeline(List<DanmakuItem> sorted, {required double now}) {
+    final previous = _lastAdvance;
+    if (previous == null || now < previous || now > previous + _lookAheadMs) {
+      setTimeline(sorted, now: now);
+      return;
+    }
+    _items = sorted;
+    prune(now);
+    _handled.removeWhere((key) => key.$1 <= now - maxLifetime);
+    _cursor = _lowerItem(now - maxLifetime);
+    _schedule(now, now + _lookAheadMs, incremental: true);
+    flights.sort((a, b) => a.item.timeMs.compareTo(b.item.timeMs));
+    final scrollEnds = <int>[];
+    final fixedEnds = <int>[];
+    for (final flight in flights) {
+      (flight.scrolling ? scrollEnds : fixedEnds).add(flight.endMs);
+    }
+    _scrollEnds
+      ..clear()
+      ..addAll(scrollEnds..sort());
+    _fixedEnds
+      ..clear()
+      ..addAll(fixedEnds..sort());
+    _lastAdvance = now;
+  }
+
+  int _lowerItem(double time) {
+    var lo = 0, hi = _items.length;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (_items[mid].timeMs <= time) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
   }
 
   void setTimeline(List<DanmakuItem> sorted, {required double now}) {
@@ -85,26 +125,19 @@ class DanmakuScheduler {
       _lanes.fillRange(0, rows, null);
       _scrollEnds.clear();
       _fixedEnds.clear();
-      var lo = 0, hi = _items.length;
-      while (lo < hi) {
-        final mid = (lo + hi) ~/ 2;
-        if (_items[mid].timeMs <= now - maxLifetime) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      _cursor = lo;
+      _handled.clear();
+      _cursor = _lowerItem(now - maxLifetime);
     } else if (now - previous < 250) {
       return;
     } else {
       prune(now);
+      _handled.removeWhere((key) => key.$1 <= now - maxLifetime);
     }
     _lastAdvance = now;
     _schedule(now, now + _lookAheadMs);
   }
 
-  void _schedule(double now, double until) {
+  void _schedule(double now, double until, {bool incremental = false}) {
     int? time;
     final seen = <String>{};
     while (_cursor < _items.length && _items[_cursor].timeMs <= until) {
@@ -123,6 +156,7 @@ class DanmakuScheduler {
       final id = item.count > 1 && item.id.endsWith(suffix)
           ? item.id.substring(0, item.id.length - suffix.length)
           : item.id;
+      if (!_handled.add((item.timeMs, id))) continue;
       final first = math.max(now, item.timeMs.toDouble());
       if (time != item.timeMs) {
         time = item.timeMs;
@@ -134,11 +168,14 @@ class DanmakuScheduler {
           _fixedEnds.removeFirst();
         }
       }
-      if (_scrollEnds.length + _fixedEnds.length >= maxDensity ||
+      if ((!incremental &&
+              _scrollEnds.length + _fixedEnds.length >= maxDensity) ||
+          (incremental && !_densityAvailable(first, end)) ||
           seen.contains(id)) {
         continue;
       }
       bool available(int lane) {
+        if (incremental) return true;
         final last = _lanes[lane];
         return last == null ||
             last.endMs <= first ||
@@ -173,18 +210,55 @@ class DanmakuScheduler {
           size,
           lifetimeMs: duration,
         );
-        if (last != null &&
-            last.endMs > first &&
-            _collides(last, flight, first)) {
+        if (incremental
+            ? flights.any(
+                (other) => other.lane == lane && _overlaps(other, flight, now),
+              )
+            : last != null &&
+                  last.endMs > first &&
+                  _collides(last, flight, first)) {
           continue;
         }
         seen.add(id);
-        _lanes[lane] = flight;
+        if (last == null || last.item.timeMs <= item.timeMs) {
+          _lanes[lane] = flight;
+        }
         (scrolling ? _scrollEnds : _fixedEnds).addLast(end);
         flights.add(flight);
         break;
       }
     }
+  }
+
+  bool _densityAvailable(double start, int end) {
+    var count = 0;
+    final events = <(int, int)>[];
+    for (final flight in flights) {
+      if (flight.endMs <= start || flight.item.timeMs >= end) continue;
+      if (flight.item.timeMs <= start) {
+        count++;
+      } else {
+        events.add((flight.item.timeMs, 1));
+      }
+      events.add((flight.endMs, -1));
+    }
+    if (count >= maxDensity) return false;
+    events.sort((a, b) {
+      final time = a.$1.compareTo(b.$1);
+      return time != 0 ? time : a.$2.compareTo(b.$2);
+    });
+    for (final event in events) {
+      count += event.$2;
+      if (count >= maxDensity) return false;
+    }
+    return true;
+  }
+
+  bool _overlaps(DanmakuFlight a, DanmakuFlight b, double now) {
+    final (earlier, later) = a.item.timeMs <= b.item.timeMs ? (a, b) : (b, a);
+    final start = math.max(now, later.item.timeMs.toDouble());
+    if (earlier.endMs <= start || later.endMs <= start) return false;
+    return _collides(earlier, later, start);
   }
 
   bool _collides(DanmakuFlight last, DanmakuFlight next, double start) {
