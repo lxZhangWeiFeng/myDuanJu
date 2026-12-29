@@ -103,6 +103,43 @@ void main() {
   );
 
   test(
+    'mixed first-page and pagination retries count only unfinished sources',
+    () async {
+      var initialFailed = true;
+      var pageFailed = true;
+      final snapshots = <AggregateSearchProgress>[];
+      final search = AggregateSearch(
+        load: (site, _, _) async {
+          if (site.id == current.id && initialFailed) {
+            throw StateError('initial');
+          }
+          return CatalogPage([item(site.id)], hasMore: site.id == other.id);
+        },
+        loadPage: (site, _, page, _) async {
+          if (pageFailed) throw StateError('page');
+          return CatalogPage([item(site.id, 'page$page')], page: page);
+        },
+      );
+      await search.start('query', [current, other], onProgress: snapshots.add);
+      await search.loadMore();
+      expect(snapshots.last.failedSources, 2);
+      expect(snapshots.last.searchedSources, 2);
+      initialFailed = pageFailed = false;
+      final before = snapshots.length;
+      await search.retryFailed();
+      expect(snapshots[before].searchedSources, 1);
+      expect(snapshots[before].loadingMore, isTrue);
+      expect(snapshots.last.failedSources, 0);
+      expect(snapshots.last.searchedSources, 2);
+      expect(snapshots.last.totalResults, 3);
+      expect(
+        snapshots.every((progress) => progress.searchedSources <= 2),
+        isTrue,
+      );
+    },
+  );
+
+  test(
     'protects regular scopes and intersects pins with authorized sources',
     () {
       final allowed = [other, adult, current, unavailable];

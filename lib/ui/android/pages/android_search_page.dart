@@ -214,7 +214,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
               ]),
               builder: (context, _) {
                 final query = _query;
-                final editing = query.isNotEmpty && query != widget.submitted;
+                final editing = query != widget.submitted;
                 final feed = editing ? null : widget.results;
                 final aggregate = editing ? null : widget.aggregate;
                 final clipboard = widget.available
@@ -447,7 +447,9 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         _emptyResult(
           failed: feed.error.isNotEmpty,
           message: feed.error.isNotEmpty ? feed.error : null,
-          onRetry: feed.error.isNotEmpty ? feed.reload : null,
+          onRetry: feed.error.isNotEmpty
+              ? () => feed.reload(force: true)
+              : null,
         ),
       )
     else ...[
@@ -538,7 +540,10 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
       else
         _empty(
           inset,
-          _emptyResult(failed: progress.failedSources == progress.totalSources),
+          _emptyResult(
+            failed: progress.failedSources > 0,
+            onRetry: progress.failedSources > 0 ? widget.onRetryFailed : null,
+          ),
         ),
       _block(
         inset,
@@ -784,7 +789,7 @@ class _AggregateProgress extends StatelessWidget {
                   tr('{0} 个站源未能完成搜索', [failed]),
                   style: tabular(design.meta),
                 ),
-                if (progress.complete)
+                if (progress.complete && !progress.loadingMore)
                   CineFilterPill(
                     label: tr('重试失败'),
                     icon: Icons.refresh_rounded,

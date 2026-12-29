@@ -183,7 +183,8 @@ class AggregateSearch {
           ..paging = paging
           ..searched = paging
               ? previous.sources.length
-              : previous.sources.length - pending.length
+              : previous.sources.length -
+                    pending.where((entry) => entry.value == 1).length
           ..pending = pending
           ..matches.addAll(previous.matches)
           ..failed.addAll(previous.failed)
@@ -234,7 +235,7 @@ class AggregateSearch {
     try {
       if (identical(_active, run)) {
         run.processed++;
-        if (!run.paging) run.searched++;
+        if (!run.paging && number == 1) run.searched++;
         if (page == null || page.warning.isNotEmpty) {
           run.failed[source.id] = number;
         } else if (page.hasMore && loadPage != null) {
@@ -266,7 +267,7 @@ class AggregateSearch {
       searchedSources: run.searched,
       failedSources: run.failed.length,
       hasMore: run.nextPages.isNotEmpty,
-      loadingMore: run.paging && !done,
+      loadingMore: run.pending.any((entry) => entry.value > 1) && !done,
       matches: Map.unmodifiable({
         for (final source in run.sources) source.id: ?run.matches[source.id],
       }),

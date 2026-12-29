@@ -223,6 +223,17 @@ void main() {
     expect(page.hasMore, isTrue);
   });
 
+  test('explicit search retries propagate force to the repository', () async {
+    final repository = _TopicRepository();
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.search('retry', scope: 'query');
+    await catalog.search('retry', scope: 'query', force: true);
+    expect(repository.catalogRequests, [
+      'hongguo||retry|1',
+      'hongguo||retry|1!',
+    ]);
+  });
+
   test('search pages only where the source searches by page', () async {
     final repository = _TopicRepository();
     final huangdou = await SourceCatalog(

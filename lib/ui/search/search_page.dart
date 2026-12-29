@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import '../android/pages/android_search_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
+import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
 import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
@@ -95,11 +97,15 @@ class _SearchPageState extends State<SearchPage> {
     load: (site, query, timeout) => SourceCatalog(
       _repository,
       site,
-    ).search(query, scope: _searchScope, timeout: timeout),
-    loadPage: (site, query, page, timeout) => SourceCatalog(
-      _repository,
-      site,
-    ).search(query, page: page, scope: _searchScope, timeout: timeout),
+    ).search(query, scope: _searchScope, timeout: timeout, force: true),
+    loadPage: (site, query, page, timeout) =>
+        SourceCatalog(_repository, site).search(
+          query,
+          page: page,
+          scope: _searchScope,
+          timeout: timeout,
+          force: true,
+        ),
   );
   AggregateSearchProgress? _aggregateProgress;
   String _resultSource = '';
@@ -389,8 +395,12 @@ class _SearchPageState extends State<SearchPage> {
     } else {
       final catalog = SourceCatalog(_repository, targets.single);
       final results = _results = DramaFeed(
-        load: (page, _) =>
-            catalog.search(query, page: page, scope: _searchScope),
+        load: (page, force) => catalog.search(
+          query,
+          page: page,
+          scope: _searchScope,
+          force: force,
+        ),
       );
       results.addListener(() {
         if (mounted && identical(_results, results)) setState(() {});
@@ -627,9 +637,10 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    final bottomPad = television
-        ? 27.0
-        : 16.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomPad = math.max(
+      television ? 27.0 : 16.0 + MediaQuery.paddingOf(context).bottom,
+      ShellMetrics.bottomClearanceOf(context),
+    );
     final editing = _controller.text.trim() != _submitted;
     if (_suggestions.isNotEmpty && editing) {
       final keyword = _controller.text.trim();
@@ -637,7 +648,12 @@ class _SearchPageState extends State<SearchPage> {
         key: const ValueKey('suggest'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: television
-            ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
+            ? EdgeInsets.fromLTRB(
+                televisionInset,
+                8,
+                televisionInset,
+                bottomPad,
+              )
             : EdgeInsets.fromLTRB(margin, 8, margin, bottomPad),
         children: [
           for (final (index, item) in _suggestions.indexed)
@@ -679,6 +695,8 @@ class _SearchPageState extends State<SearchPage> {
         key: const ValueKey('editing'),
         title: tr('提交关键词开始搜索'),
         icon: Icons.search_rounded,
+        action: tr('搜索'),
+        onAction: () => _submit(_controller.text),
       );
     }
     if (_aggregateProgress case final progress?) {
@@ -708,7 +726,7 @@ class _SearchPageState extends State<SearchPage> {
           message: results.error,
           icon: Icons.cloud_off_rounded,
           action: tr('重试'),
-          onAction: () => results.reload(),
+          onAction: () => results.reload(force: true),
         );
       }
       return StatusView(
@@ -780,9 +798,10 @@ class _SearchPageState extends State<SearchPage> {
           ]);
     final failed = progress.failedSources;
     final theme = Theme.of(context);
-    final bottomPad = television
-        ? 27.0
-        : 24.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomPad = math.max(
+      television ? 27.0 : 24.0 + MediaQuery.paddingOf(context).bottom,
+      ShellMetrics.bottomClearanceOf(context),
+    );
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
       listenable: Listenable.merge([
@@ -855,17 +874,20 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
               if (!_grouped && sources.length > 1)
-                SliverPadding(padding: EdgeInsets.symmetric(horizontal: margin), sliver: SliverToBoxAdapter(
-                  child: FilterPills<String>(
-                    groupLabel: tr('按结果站源筛选'),
-                    padding: EdgeInsets.fromLTRB(baseInset, 0, baseInset, 8),
-                    values: ['', ...sources],
-                    selected: _resultSource,
-                    labelOf: (id) =>
-                        id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
-                    onSelect: (id) => setState(() => _resultSource = id),
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: margin),
+                  sliver: SliverToBoxAdapter(
+                    child: FilterPills<String>(
+                      groupLabel: tr('按结果站源筛选'),
+                      padding: EdgeInsets.fromLTRB(baseInset, 0, baseInset, 8),
+                      values: ['', ...sources],
+                      selected: _resultSource,
+                      labelOf: (id) =>
+                          id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
+                      onSelect: (id) => setState(() => _resultSource = id),
+                    ),
                   ),
-                ),),
+                ),
               if (items.isNotEmpty && _grouped)
                 SliverPadding(
                   padding: EdgeInsets.symmetric(horizontal: inset),
@@ -902,17 +924,23 @@ class _SearchPageState extends State<SearchPage> {
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: StatusView(
-                    title: failed == progress.totalSources
+                    title: failed > 0
                         ? tr('搜索失败')
                         : tr('没有找到「{0}」', [_submitted]),
                     message: failed == 0 ? tr('换个关键词试试') : null,
-                    icon: failed == progress.totalSources
+                    action: failed > 0 ? tr('重试') : null,
+                    onAction: failed > 0 ? _aggregate.retryFailed : null,
+                    icon: failed > 0
                         ? Icons.cloud_off_rounded
                         : Icons.search_off_rounded,
                   ),
                 ),
               SliverPadding(
-                padding: EdgeInsets.only(left: margin, right: margin, bottom: bottomPad),
+                padding: EdgeInsets.only(
+                  left: margin,
+                  right: margin,
+                  bottom: bottomPad,
+                ),
                 sliver: SliverToBoxAdapter(
                   child: AggregateMoreButton(
                     progress: progress,
@@ -941,7 +969,11 @@ class _SearchPageState extends State<SearchPage> {
     },
   );
 
-  Widget _recentContent(BuildContext context, List<String> recent, double margin) {
+  Widget _recentContent(
+    BuildContext context,
+    List<String> recent,
+    double margin,
+  ) {
     final clipboard = clipboardSearchQuery(
       _clipboardQuery,
       current: _controller.text,
@@ -961,12 +993,20 @@ class _SearchPageState extends State<SearchPage> {
       key: const ValueKey('recent'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: television
-          ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
+          ? EdgeInsets.fromLTRB(
+              televisionInset,
+              8,
+              televisionInset,
+              math.max(27, ShellMetrics.bottomClearanceOf(context)),
+            )
           : EdgeInsets.fromLTRB(
               margin + 16,
               8,
               margin + 16,
-              24 + MediaQuery.paddingOf(context).bottom,
+              math.max(
+                24 + MediaQuery.paddingOf(context).bottom,
+                ShellMetrics.bottomClearanceOf(context),
+              ),
             ),
       children: [
         if (clipboard != null) ...[

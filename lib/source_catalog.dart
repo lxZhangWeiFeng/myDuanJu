@@ -193,11 +193,13 @@ class SourceCatalog {
     int page = 1,
     String scope = '',
     Duration? timeout,
+    bool force = false,
   }) async {
     final result = await repository.catalog(
       source.id,
       query: query,
       searchScope: scope,
+      force: force,
       page: page,
       timeout: timeout,
     );
