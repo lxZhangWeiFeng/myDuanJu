@@ -47,6 +47,7 @@ void main() {
       Duration? position,
       double? rate,
       int seekRevision = 0,
+      bool playing = true,
     }) => (
       player: player,
       generation: generation,
@@ -54,7 +55,7 @@ void main() {
       acceptingFrames: opened,
       opened: opened,
       failed: false,
-      playing: true,
+      playing: playing,
       autoEnter: opened,
       continues: continues,
       position:
@@ -129,6 +130,87 @@ void main() {
     );
     await pumpEventQueue();
     expect(updates.last['position'], 10050000);
+
+    var before = updates.length;
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 10030),
+        rate: 0,
+        seekRevision: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 10040),
+        rate: 0,
+        seekRevision: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 10040),
+        rate: 0,
+        seekRevision: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(seconds: 25),
+        rate: 1.5,
+        seekRevision: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 24990),
+        rate: 1.5,
+        seekRevision: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 24990),
+        rate: 1.5,
+        seekRevision: 1,
+        playing: false,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
+    pip.updateIOS(
+      playback(
+        2,
+        continues: false,
+        position: const Duration(milliseconds: 24995),
+        rate: 1.5,
+        seekRevision: 1,
+        playing: false,
+      ),
+    );
+    await pumpEventQueue();
+    expect(updates, hasLength(++before));
 
     pip.onSeek = (generation, offset) async {
       expect(generation, 2);

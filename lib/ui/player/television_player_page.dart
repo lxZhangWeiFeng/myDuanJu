@@ -152,6 +152,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         setState(() {});
       });
     }
+    if (_menu case final menu? when !_menuEnabled(menu)) {
+      _closeMenu(refocus: false);
+    }
     final failed = _session.error != null;
     if (failed == _failed) return;
     _failed = failed;
@@ -400,6 +403,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   _session.danmakuEnabled ? tr('关闭弹幕') : tr('开启弹幕'),
                 ].indexed)
                   if ((index != 4 || _session.notice.value?.undo != null) &&
+                      (index != 5 || _session.ready) &&
+                      (index != 6 || _session.ready && !_session.local) &&
                       (index != 7 || !_session.audio) &&
                       (index != 8 || _session.danmakuSupported))
                     ListTile(
@@ -479,7 +484,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       });
 
   Future<void> _chooseToolOption(BuildContext context, _Menu menu) async {
+    if (!_menuEnabled(menu)) return;
     final selected = _selected(menu);
+    final values = _values(menu);
+    if (values.isEmpty) return;
+    final initial = values.contains(selected) ? selected : values.first;
     final result = await showDialog<Object>(
       context: context,
       builder: (context) => PlayerRemoteShortcuts(
@@ -490,11 +499,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             _Menu.fit => tr('画面比例'),
           }),
           children: [
-            for (final value in _values(menu))
+            for (final value in values)
               ListTile(
                 title: Text(_optionLabel(menu, value)),
                 selected: value == selected,
-                autofocus: value == selected,
+                autofocus: value == initial,
                 onTap: () => Navigator.pop(context, value),
               ),
           ],
@@ -521,7 +530,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   List<Object> _values(_Menu menu) => switch (menu) {
     _Menu.speed => playbackSpeeds.reversed.toList(),
-    _Menu.quality => [..._session.qualities, 0],
+    _Menu.quality => {..._session.qualities, 0}.toList(),
     _Menu.fit => VideoFit.values,
   };
 
@@ -537,8 +546,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.fit => _fit,
   };
 
+  bool _menuEnabled(_Menu menu) => switch (menu) {
+    _Menu.speed => _session.ready,
+    _Menu.quality => _session.ready && !_session.local,
+    _Menu.fit => !_session.audio,
+  };
+
   void _openMenu(_Menu menu) {
+    if (!_menuEnabled(menu)) return;
     final values = _values(menu);
+    if (values.isEmpty) return;
     while (_options.length < values.length) {
       _options.add(FocusNode());
     }
@@ -546,7 +563,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     setState(() => _menu = menu);
     final index = values.indexOf(_selected(menu));
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _menu == menu) {
+      if (mounted && _menu == menu && _menuEnabled(menu)) {
         _options[index < 0 ? 0 : index].requestFocus();
       }
     });
@@ -562,6 +579,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   void _pick(_Menu menu, Object value) {
     _closeMenu();
+    if (!_menuEnabled(menu)) return;
     unawaited(_applyOption(menu, value));
   }
 
@@ -880,7 +898,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       () => unawaited(_change(_session.toggleDanmaku)),
                       color: _session.danmakuEnabled ? colors.primary : null,
                     ),
-                  if (room >= 115)
+                  if (_menuEnabled(_Menu.speed) && room >= 115)
                     CompositedTransformTarget(
                       link: _links[_Menu.speed]!,
                       child: _pill(
@@ -890,7 +908,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         () => _openMenu(_Menu.speed),
                       ),
                     ),
-                  if (room >= 230)
+                  if (_menuEnabled(_Menu.quality) && room >= 230)
                     CompositedTransformTarget(
                       link: _links[_Menu.quality]!,
                       child: _pill(

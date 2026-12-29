@@ -1287,10 +1287,14 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               final elapsed = _seekValue == null
                   ? _session.player.state.position
                   : Duration(milliseconds: _seekValue!.round());
-              return Text(
-                '${formatClock(elapsed)} / $total',
-                maxLines: 1,
-                style: clockStyle,
+              return FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${formatClock(elapsed)} / $total',
+                  maxLines: 1,
+                  style: clockStyle,
+                ),
               );
             },
           ),

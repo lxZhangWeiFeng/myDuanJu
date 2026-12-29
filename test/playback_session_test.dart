@@ -118,6 +118,16 @@ class _SeekPlayer extends FakePlayer {
   }
 }
 
+class _LaggingSeekPlayer extends FakePlayer {
+  bool failSeek = false;
+
+  @override
+  Future<void> seek(Duration duration) async {
+    if (failSeek) throw StateError('seek failed');
+    seeks.add(duration);
+  }
+}
+
 class _PropertyPlatform implements NativePlayer {
   final properties = <String, String>{};
   final commands = <List<String>>[];
@@ -266,6 +276,58 @@ Future<void> _settle(FakePlayer player) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'completed seek revision waits for the settled target, including small seeks',
+    () async {
+      final store = await openStore();
+      final player = _LaggingSeekPlayer();
+      final (session, _) = await _open(
+        _PlaybackRepository(),
+        store,
+        activePlayer: player,
+      );
+      player.progress(_seconds(10), duration: _seconds(90));
+      final initial = session.completedSeekRevision;
+      expect(await session.seekTo(_seconds(10.05)), isTrue);
+      expect(session.completedSeekRevision, initial);
+      player.progress(_seconds(10));
+      player.buffer(true);
+      expect(session.completedSeekRevision, initial);
+      player.progress(_seconds(10.05));
+      expect(session.completedSeekRevision, initial + 1);
+      player.progress(_seconds(10.1));
+      expect(session.completedSeekRevision, initial + 1);
+      expect(await session.seekTo(_seconds(40)), isTrue);
+      player.progress(_seconds(10.15));
+      expect(session.completedSeekRevision, initial + 1);
+      player.progress(_seconds(40));
+      expect(session.completedSeekRevision, initial + 2);
+    },
+  );
+
+  test('failed and superseded seeks cannot complete an old revision', () async {
+    final store = await openStore();
+    final player = _LaggingSeekPlayer();
+    final (session, _) = await _open(
+      _PlaybackRepository(),
+      store,
+      activePlayer: player,
+    );
+    player.progress(_seconds(10), duration: _seconds(90));
+    player.failSeek = true;
+    expect(await session.seekTo(_seconds(20)), isFalse);
+    player.progress(_seconds(20));
+    expect(session.completedSeekRevision, 0);
+    player.failSeek = false;
+    await session.seekTo(_seconds(30));
+    await session.seekTo(_seconds(40));
+    player.progress(_seconds(30));
+    expect(session.completedSeekRevision, 0);
+    await session.next();
+    player.progress(_seconds(40), duration: _seconds(90));
+    expect(session.completedSeekRevision, 0);
+  });
 
   test('两集手动拖过相似片头才建议，接受后下一集生效且可撤销', () async {
     final store = await openStore();

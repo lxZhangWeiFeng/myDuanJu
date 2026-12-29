@@ -235,6 +235,9 @@ class PictureInPicture extends ChangeNotifier {
         previous.rate != next.rate) {
       return false;
     }
+    if (next.position < previous.position || !next.playing || next.rate <= 0) {
+      return false;
+    }
     final sentAt = _iosSentAt;
     if (sentAt == null) return false;
     final elapsed = now.difference(sentAt);

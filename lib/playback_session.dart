@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
@@ -582,6 +583,8 @@ class PlaybackSession extends ChangeNotifier {
   int get videoGeneration => _generation;
   int get completedSeekRevision => _completedSeekRevision;
   int _completedSeekRevision = 0;
+  ({int generation, int ticket, Duration target, Duration tolerance})?
+  _pendingCompletedSeek;
   bool get openingVideo => _openingVideoGeneration == _generation;
   bool get videoOpened {
     final platform = player.platform;
@@ -803,6 +806,7 @@ class PlaybackSession extends ChangeNotifier {
   void _notify() {
     if (_closed) return;
     _syncHealthTimer();
+    _settleCompletedSeek();
     notifyListeners();
     _syncMedia();
   }
@@ -882,6 +886,7 @@ class PlaybackSession extends ChangeNotifier {
 
   void _syncMedia() {
     if (_closed) return;
+    _settleCompletedSeek();
     final controls = MediaControls.instance;
     if (!_engaged || !_usable || store.locked) {
       controls.release(this);
@@ -2349,6 +2354,8 @@ class PlaybackSession extends ChangeNotifier {
   Future<bool> seekTo(Duration target, {bool manual = false}) async {
     if (!_usable || !ready) return false;
     _seekPreview?.cancel();
+    final seekStart = player.state.position;
+    _pendingCompletedSeek = null;
     final from = manual && autoSkip && !incognito
         ? player.state.position
         : null;
@@ -2385,10 +2392,34 @@ class PlaybackSession extends ChangeNotifier {
         _outroConsumed = false;
       }
       _watchSeek(target);
-      _completedSeekRevision++;
+      _pendingCompletedSeek = (
+        generation: generation,
+        ticket: ticket,
+        target: target,
+        tolerance: Duration(
+          microseconds: math.min(
+            250000,
+            (target - seekStart).inMicroseconds.abs() ~/ 2,
+          ),
+        ),
+      );
       _notify();
     }
     return succeeded;
+  }
+
+  void _settleCompletedSeek() {
+    final pending = _pendingCompletedSeek;
+    if (pending == null) return;
+    if (pending.generation != _generation || pending.ticket != _seekSequence) {
+      _pendingCompletedSeek = null;
+      return;
+    }
+    if ((player.state.position - pending.target).abs() > pending.tolerance) {
+      return;
+    }
+    _pendingCompletedSeek = null;
+    _completedSeekRevision++;
   }
 
   void _watchSeek(Duration target) {
