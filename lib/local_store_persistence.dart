@@ -13,3 +13,23 @@ abstract interface class LocalStorePersistence {
 
   Future<Map<String, String>> dump();
 }
+
+abstract interface class IncrementalStorePersistence {
+  Future<void> patchHistory(
+    String name, {
+    List<Map<String, dynamic>> upsert = const [],
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    int maxEntries = 300,
+    bool flush = true,
+  });
+
+  Future<void> patchFavorites(
+    String name, {
+    List<Map<String, dynamic>> upsertDramas = const [],
+    Map<String, Map<String, dynamic>> upsertStates = const {},
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    bool flush = true,
+  });
+}

@@ -215,6 +215,47 @@ class _LoadedUser {
   late final SyncMeta meta;
 }
 
+class _FavoriteChanges {
+  final dramas = <String, Drama>{};
+  final states = <String, FollowState>{};
+  final deleted = <String>{};
+
+  bool get isEmpty => dramas.isEmpty && states.isEmpty && deleted.isEmpty;
+
+  void follow(Drama drama, Map<String, FollowState> current) {
+    dramas[drama.id] = drama;
+    if (!current.containsKey(drama.id)) {
+      states[drama.id] = FollowState.initial(drama);
+    }
+    for (final entry in current.entries) {
+      if (entry.key == drama.id) continue;
+      final next = entry.value.removeSeriesSeason(drama.id);
+      if (!identical(next, entry.value)) states[entry.key] = next;
+    }
+  }
+
+  void applyTo(
+    Map<String, Drama> entries,
+    Map<String, FollowState> followStates,
+  ) {
+    for (final id in deleted) {
+      entries.remove(id);
+      followStates.remove(id);
+    }
+    entries.addAll(dramas);
+    followStates.addAll(states);
+  }
+}
+
+List<WatchEntry> _orderedHistory(Iterable<WatchEntry> entries) {
+  final rows = entries.indexed.toList()
+    ..sort((a, b) {
+      final order = b.$2.updatedAt.compareTo(a.$2.updatedAt);
+      return order != 0 ? order : a.$1.compareTo(b.$1);
+    });
+  return [for (final row in rows) row.$2];
+}
+
 class LocalStore extends ChangeNotifier {
   LocalStore._(
     this.preferences,
@@ -260,7 +301,7 @@ class LocalStore extends ChangeNotifier {
   Map<String, Object?> _userSettings = {};
   Future<void> _writes = Future<void>.value();
   Timer? _quietHistoryTimer;
-  List<WatchEntry>? _quietHistoryRows;
+  final _pendingQuietHistoryIds = <String>{};
   List<LocalProfile> _profiles = [];
   String _current = 'default';
   bool? _forceLogin;
@@ -619,7 +660,10 @@ class LocalStore extends ChangeNotifier {
       ..clear()
       ..addAll(user.corruptFiles);
     _recoveredCorruptRecordCount = user.invalidRecords;
-    _history = user.history;
+    _history = {
+      for (final entry in _orderedHistory(user.history.values))
+        entry.drama.id: entry,
+    };
     _favorites = user.favorites;
     _followStates = user.states;
     _followChecks = user.checks;
@@ -756,9 +800,12 @@ class LocalStore extends ChangeNotifier {
     );
   }
 
-  Future<void> _write(String name, Object? value, {bool flush = true}) async {
+  Future<void> _write(String name, Object? value, {bool flush = true}) =>
+      _persist(() => _persistence.write(name, value, flush: flush));
+
+  Future<void> _persist(Future<void> Function() write) async {
     try {
-      await _persistence.write(name, value, flush: flush);
+      await write();
     } catch (_) {
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
@@ -987,12 +1034,9 @@ class LocalStore extends ChangeNotifier {
         cached.epoch == _epoch) {
       return cached.entries;
     }
-    final entries =
-        _history.values
-            .where((entry) => allowsSource(entry.drama.source))
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final sorted = List<WatchEntry>.unmodifiable(entries);
+    final sorted = List<WatchEntry>.unmodifiable(
+      _history.values.where((entry) => allowsSource(entry.drama.source)),
+    );
     _historyCache = (sourceRevision: revision, epoch: _epoch, entries: sorted);
     return sorted;
   }
@@ -1514,57 +1558,125 @@ class LocalStore extends ChangeNotifier {
     );
   }
 
-  Future<void> _saveFavorites(
-    Map<String, Drama> favorites,
+  Future<void> _writeFavorites(
+    String profileId,
+    _FavoriteChanges changes,
+    Map<String, Drama> entries,
     Map<String, FollowState> states,
   ) async {
-    await _write(_userFile(_current, 'favorites'), {
-      'favorites': [for (final drama in favorites.values) drama.toJson()],
+    final name = _userFile(profileId, 'favorites');
+    if (_persistence case IncrementalStorePersistence incremental) {
+      await _persist(
+        () => incremental.patchFavorites(
+          name,
+          upsertDramas: [
+            for (final drama in changes.dramas.values) drama.toJson(),
+          ],
+          upsertStates: {
+            for (final entry in changes.states.entries)
+              entry.key: entry.value.toJson(),
+          },
+          deleteIds: changes.deleted,
+        ),
+      );
+      return;
+    }
+    final nextEntries = Map.of(entries);
+    final nextStates = Map.of(states);
+    changes.applyTo(nextEntries, nextStates);
+    await _write(name, {
+      'favorites': [for (final drama in nextEntries.values) drama.toJson()],
       'followStates': {
-        for (final entry in states.entries) entry.key: entry.value.toJson(),
+        for (final entry in nextStates.entries) entry.key: entry.value.toJson(),
       },
     });
-    _favorites = favorites;
-    _favoritesCache = null;
-    _followStates = states;
   }
 
-  void _setHistoryRows(List<WatchEntry> rows) {
-    _historyCache = null;
-    _history
-      ..clear()
-      ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));
-  }
+  List<WatchEntry> _updatedHistory(Map<String, WatchEntry> changes) =>
+      _orderedHistory([
+        ...changes.values,
+        for (final entry in _history.entries)
+          if (!changes.containsKey(entry.key)) entry.value,
+      ]).take(webDavMaxHistory).toList(growable: false);
 
-  Future<void> _writeHistoryRows(
+  Future<void> _writeHistory(
     List<WatchEntry> rows, {
-    required bool flush,
+    bool clear = false,
   }) async {
-    await _write(_userFile(_current, 'history'), [
-      for (final entry in rows) entry.toJson(),
-    ], flush: flush);
-    _setHistoryRows(rows);
+    final name = _userFile(_current, 'history');
+    if (_persistence case IncrementalStorePersistence incremental) {
+      final deleted =
+          clear ? <String>{} : {..._pendingQuietHistoryIds, ..._history.keys}
+            ..removeAll(rows.map((row) => row.drama.id));
+      await _persist(
+        () => incremental.patchHistory(
+          name,
+          upsert: [
+            for (final row in rows.reversed)
+              if (_pendingQuietHistoryIds.contains(row.drama.id) ||
+                  !identical(_history[row.drama.id], row))
+                row.toJson(),
+          ],
+          deleteIds: deleted,
+          clear: clear,
+          maxEntries: webDavMaxHistory,
+        ),
+      );
+      return;
+    }
+    await _write(name, [for (final row in rows) row.toJson()]);
   }
 
   void _cancelQuietHistory() {
     _quietHistoryTimer?.cancel();
     _quietHistoryTimer = null;
-    _quietHistoryRows = null;
+    _pendingQuietHistoryIds.clear();
   }
 
-  void _scheduleQuietHistory(List<WatchEntry> rows) {
-    _quietHistoryRows = List.unmodifiable(rows);
+  void _scheduleQuietHistory(Map<String, WatchEntry> next) {
+    for (final entry in next.entries) {
+      if (!identical(entry.value, _history[entry.key])) {
+        _pendingQuietHistoryIds.add(entry.key);
+      }
+    }
+    _pendingQuietHistoryIds.addAll(
+      _history.keys.where((id) => !next.containsKey(id)),
+    );
     _quietHistoryTimer ??= Timer(const Duration(seconds: 1), () {
       unawaited(flushPendingWrites().catchError((Object _) {}));
     });
   }
 
-  Future<void> _saveHistory(
-    Iterable<WatchEntry> entries, {
-    bool flush = true,
+  Future<void> _saveLibrary({
+    _FavoriteChanges? favorites,
+    List<WatchEntry>? history,
+    bool clearHistory = false,
+    bool quiet = false,
+    SyncMeta? meta,
   }) async {
-    await _writeHistoryRows(entries.toList(), flush: flush);
-    _cancelQuietHistory();
+    if (history != null && !quiet) {
+      await _writeHistory(history, clear: clearHistory);
+    }
+    if (favorites != null && !favorites.isEmpty) {
+      await _writeFavorites(_current, favorites, _favorites, _followStates);
+    }
+    if (meta != null) {
+      await _saveSyncMeta(meta, changes: favorites);
+    }
+    if (favorites != null && !favorites.isEmpty) {
+      favorites.applyTo(_favorites, _followStates);
+      _favoritesCache = null;
+    }
+    if (history != null) {
+      final next = {for (final row in history) row.drama.id: row};
+      if (quiet) {
+        _scheduleQuietHistory(next);
+      } else {
+        _cancelQuietHistory();
+      }
+      _history = next;
+      _historyCache = null;
+    }
   }
 
   Set<String> get _activeSearchKeys => {
@@ -1572,9 +1684,15 @@ class LocalStore extends ChangeNotifier {
       if (entry.trim().isNotEmpty) recentSearchKey(entry),
   };
 
-  Future<void> _saveSyncMeta(SyncMeta meta) async {
+  Future<void> _saveSyncMeta(SyncMeta meta, {_FavoriteChanges? changes}) async {
+    final active = _favorites.keys.toSet();
+    if (changes != null) {
+      active
+        ..removeAll(changes.deleted)
+        ..addAll(changes.dramas.keys);
+    }
     final pruned = meta.prune(
-      activeFavoriteIds: _favorites.keys.toSet(),
+      activeFavoriteIds: active,
       activeSearchKeys: _activeSearchKeys,
     );
     await _write(_userFile(_current, 'syncMeta'), pruned.toJson());
@@ -1585,31 +1703,23 @@ class LocalStore extends ChangeNotifier {
     final epoch = _epoch;
     return _queue(() async {
       if (!allowsSource(drama.source) || epoch != _epoch) return;
-      final entries = Map.of(_favorites);
-      final states = Map.of(_followStates);
+      final changes = _FavoriteChanges();
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final favUpdated = Map<String, int>.of(_syncMeta.favoriteUpdatedAt);
       final favDeleted = Map<String, int>.of(_syncMeta.favoriteDeletedAt);
-      if (entries.containsKey(drama.id)) {
-        entries.remove(drama.id);
-        states.remove(drama.id);
+      if (_favorites.containsKey(drama.id)) {
+        changes.deleted.add(drama.id);
         favUpdated.remove(drama.id);
         favDeleted[drama.id] = nowMs;
       } else {
-        if (entries.length >= 20000) throw StateError(tr('追剧数量已达上限，请先整理追剧'));
-        entries[drama.id] = drama;
-        states[drama.id] = FollowState.initial(drama);
+        if (_favorites.length >= 20000) throw StateError(tr('追剧数量已达上限，请先整理追剧'));
+        changes.follow(drama, _followStates);
         favUpdated[drama.id] = nowMs;
         favDeleted.remove(drama.id);
-        for (final entry in states.entries.toList()) {
-          if (entry.key == drama.id) continue;
-          final pruned = entry.value.removeSeriesSeason(drama.id);
-          if (!identical(pruned, entry.value)) states[entry.key] = pruned;
-        }
       }
-      await _saveFavorites(entries, states);
-      await _saveSyncMeta(
-        _syncMeta.copyWith(
+      await _saveLibrary(
+        favorites: changes,
+        meta: _syncMeta.copyWith(
           favoriteUpdatedAt: favUpdated,
           favoriteDeletedAt: favDeleted,
         ),
@@ -1683,34 +1793,26 @@ class LocalStore extends ChangeNotifier {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final favUpdated = Map<String, int>.of(meta.favoriteUpdatedAt);
     final favDeleted = Map<String, int>.of(meta.favoriteDeletedAt);
+    final changes = _FavoriteChanges();
+    final active = entries.keys.toSet();
     if (following) {
       if (!entries.containsKey(drama.id) && entries.length >= 20000) {
         throw StateError(tr('追剧数量已达上限，请先整理追剧'));
       }
-      entries[drama.id] = drama;
-      states.putIfAbsent(drama.id, () => FollowState.initial(drama));
+      changes.follow(drama, states);
+      active.add(drama.id);
       favUpdated[drama.id] = nowMs;
       favDeleted.remove(drama.id);
-      for (final entry in states.entries.toList()) {
-        if (entry.key == drama.id) continue;
-        final pruned = entry.value.removeSeriesSeason(drama.id);
-        if (!identical(pruned, entry.value)) states[entry.key] = pruned;
-      }
     } else {
-      entries.remove(drama.id);
-      states.remove(drama.id);
+      changes.deleted.add(drama.id);
+      active.remove(drama.id);
       favUpdated.remove(drama.id);
       favDeleted[drama.id] = nowMs;
     }
     final pruned = meta
         .copyWith(favoriteUpdatedAt: favUpdated, favoriteDeletedAt: favDeleted)
-        .prune(activeFavoriteIds: entries.keys.toSet());
-    await _write(_userFile(target.id, 'favorites'), {
-      'favorites': [for (final item in entries.values) item.toJson()],
-      'followStates': {
-        for (final entry in states.entries) entry.key: entry.value.toJson(),
-      },
-    });
+        .prune(activeFavoriteIds: active);
+    await _writeFavorites(target.id, changes, entries, states);
     await _write(_userFile(target.id, 'syncMeta'), pruned.toJson());
   });
 
@@ -1731,12 +1833,9 @@ class LocalStore extends ChangeNotifier {
       for (final id in removed) {
         favDeleted[id] = nowMs;
       }
-      await _saveFavorites(
-        Map.of(_favorites)..removeWhere((id, _) => removed.contains(id)),
-        Map.of(_followStates)..removeWhere((id, _) => removed.contains(id)),
-      );
-      await _saveSyncMeta(
-        _syncMeta.copyWith(
+      await _saveLibrary(
+        favorites: _FavoriteChanges()..deleted.addAll(removed),
+        meta: _syncMeta.copyWith(
           favoriteUpdatedAt: favUpdated,
           favoriteDeletedAt: favDeleted,
         ),
@@ -1753,12 +1852,11 @@ class LocalStore extends ChangeNotifier {
     final targets = ids.toSet();
     return _queue(() async {
       if (locked || epoch != _epoch || targets.isEmpty) return;
-      final states = Map.of(_followStates);
-      var changed = false;
+      final changes = _FavoriteChanges();
       for (final id in targets) {
         if (!isFavorite(id)) continue;
         final favorite = _favorites[id];
-        final current = states[id];
+        final current = _followStates[id];
         if (favorite == null ||
             current == null ||
             isIncognito(favorite.source)) {
@@ -1766,12 +1864,11 @@ class LocalStore extends ChangeNotifier {
         }
         final marked = current.markRead();
         if (!_sameFollowState(marked, current)) {
-          states[id] = marked;
-          changed = true;
+          changes.states[id] = marked;
         }
       }
-      if (!changed) return;
-      await _saveFavorites(_favorites, states);
+      if (changes.isEmpty) return;
+      await _saveLibrary(favorites: changes);
       _notify({_StoreChannel.follow});
       _notifySync(immediate: true);
     });
@@ -1801,13 +1898,12 @@ class LocalStore extends ChangeNotifier {
           }
         }
       }
-      final states = Map.of(_followStates);
+      final changes = _FavoriteChanges();
       final favoriteIds = _favorites.keys.toSet();
       final watchedIds = _history.keys.toSet();
-      var changed = false;
       for (final entry in expanded.entries) {
         final favorite = _favorites[entry.key];
-        final current = states[entry.key];
+        final current = _followStates[entry.key];
         if (favorite == null ||
             current == null ||
             !allowsSource(favorite.source) ||
@@ -1822,12 +1918,11 @@ class LocalStore extends ChangeNotifier {
           baseline: baseline,
         );
         if (!identical(updated, current)) {
-          states[entry.key] = updated;
-          changed = true;
+          changes.states[entry.key] = updated;
         }
       }
-      if (!changed) return;
-      await _saveFavorites(_favorites, states);
+      if (changes.isEmpty) return;
+      await _saveLibrary(favorites: changes);
       _notify({_StoreChannel.follow});
       _notifySync(immediate: false);
     });
@@ -1853,60 +1948,38 @@ class LocalStore extends ChangeNotifier {
               duration: entry.duration,
               updatedAt: entry.updatedAt,
             );
-      final sorted = [
-        for (final other in _history.values)
-          if (other.drama.id != id) other,
-        current,
-      ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      final rows = sorted.take(300).toList(growable: false);
-      if (quiet) {
-        _setHistoryRows(rows);
-        _scheduleQuietHistory(rows);
-      } else {
-        await _saveHistory(rows);
-      }
+      SyncMeta? meta;
       if (_syncMeta.historyDeletedAt.containsKey(id)) {
         final historyDeleted = Map<String, int>.of(_syncMeta.historyDeletedAt)
           ..remove(id);
-        await _saveSyncMeta(
-          _syncMeta.copyWith(historyDeletedAt: historyDeleted),
-        );
+        meta = _syncMeta.copyWith(historyDeletedAt: historyDeleted);
       }
-      var changed =
-          !quiet ||
+      final changes = _FavoriteChanges();
+      if (_followStates[id] case final following?) {
+        final state = following.observe(current.drama);
+        if (!_sameFollowState(state, following)) changes.states[id] = state;
+        final favorite = _favorites[id]!;
+        final merged = favorite.merge(current.drama);
+        if (!_sameDrama(merged, favorite)) changes.dramas[id] = merged;
+      }
+      for (final item in _followStates.entries) {
+        if (item.key == id) continue;
+        final marked = item.value.markSeriesSeasonRead(id);
+        if (!identical(marked, item.value)) changes.states[item.key] = marked;
+      }
+      final followChanged = !changes.isEmpty;
+      await _saveLibrary(
+        history: _updatedHistory({id: current}),
+        quiet: quiet,
+        favorites: changes,
+        meta: meta,
+      );
+      if (!quiet ||
+          followChanged ||
           latest == null ||
           latest.drama.id != id ||
           latest.episode != current.episode ||
-          !_sameDrama(latest.drama, current.drama);
-      var favorites = _favorites;
-      var states = _followStates;
-      if (states[id] case final following?) {
-        final state = following.observe(current.drama);
-        if (!_sameFollowState(state, following)) {
-          states = Map.of(states)..[id] = state;
-        }
-        final favorite = _favorites[id]!;
-        final merged = favorite.merge(current.drama);
-        if (!_sameDrama(merged, favorite)) {
-          favorites = Map.of(_favorites)..[id] = merged;
-        }
-      }
-      for (final item in states.entries.toList()) {
-        if (item.key == id) continue;
-        final marked = item.value.markSeriesSeasonRead(id);
-        if (!identical(marked, item.value)) {
-          if (identical(states, _followStates)) states = Map.of(states);
-          states[item.key] = marked;
-        }
-      }
-      final followChanged =
-          !identical(states, _followStates) ||
-          !identical(favorites, _favorites);
-      if (followChanged) {
-        await _saveFavorites(favorites, states);
-        changed = true;
-      }
-      if (changed) {
+          !_sameDrama(latest.drama, current.drama)) {
         final channels = <_StoreChannel>{_StoreChannel.history};
         if (followChanged) channels.add(_StoreChannel.follow);
         _notify(channels);
@@ -1918,13 +1991,12 @@ class LocalStore extends ChangeNotifier {
   Future<void> flushPendingWrites() => _queue(_flushQuietHistory);
 
   Future<void> _flushQuietHistory() async {
-    final pending = _quietHistoryRows;
     _quietHistoryTimer?.cancel();
     _quietHistoryTimer = null;
-    if (pending != null && !_erased) {
-      await _writeHistoryRows(pending, flush: true);
+    if (_pendingQuietHistoryIds.isNotEmpty && !_erased) {
+      await _writeHistory(_history.values.toList(growable: false));
     }
-    _quietHistoryRows = null;
+    _pendingQuietHistoryIds.clear();
   }
 
   Future<void> clearHistory() {
@@ -1941,9 +2013,10 @@ class LocalStore extends ChangeNotifier {
         if (ms > maxExisting) maxExisting = ms;
       }
       final clearedAt = nowMs > maxExisting ? nowMs : maxExisting + 1;
-      await _saveHistory(const []);
-      await _saveSyncMeta(
-        _syncMeta.copyWith(
+      await _saveLibrary(
+        history: const [],
+        clearHistory: true,
+        meta: _syncMeta.copyWith(
           historyClearedAt: clearedAt,
           historyDeletedAt: const {},
         ),
@@ -1969,10 +2042,13 @@ class LocalStore extends ChangeNotifier {
       for (final id in removed) {
         historyDeleted[id] = nowMs;
       }
-      await _saveHistory(
-        _history.values.where((entry) => !removed.contains(entry.drama.id)),
+      await _saveLibrary(
+        history: [
+          for (final entry in _history.values)
+            if (!removed.contains(entry.drama.id)) entry,
+        ],
+        meta: _syncMeta.copyWith(historyDeletedAt: historyDeleted),
       );
-      await _saveSyncMeta(_syncMeta.copyWith(historyDeletedAt: historyDeleted));
       _notify({_StoreChannel.history});
       _notifySync(immediate: true);
     });
@@ -1985,49 +2061,43 @@ class LocalStore extends ChangeNotifier {
     final updates = dramas.toList();
     return _queue(() async {
       if (locked || epoch != _epoch) return;
-      final favorites = Map.of(_favorites);
-      final history = Map.of(_history);
-      final states = Map.of(_followStates);
-      var favoritesChanged = false,
-          historyChanged = false,
-          statesChanged = false;
+      final changes = _FavoriteChanges();
+      final history = <String, WatchEntry>{};
       for (final drama in updates) {
         if (!allowsSource(drama.source) || isIncognito(drama.source)) continue;
-        if (favorites[drama.id] case final favorite?) {
+        final id = drama.id;
+        final favorite = changes.dramas[id] ?? _favorites[id];
+        if (favorite != null) {
           final merged = favorite.merge(drama);
-          if (!_sameDrama(merged, favorite)) {
-            favorites[drama.id] = merged;
-            favoritesChanged = true;
-          }
-          final previousState = states[drama.id]!;
+          if (!_sameDrama(merged, favorite)) changes.dramas[id] = merged;
+          final previousState = changes.states[id] ?? _followStates[id]!;
           final nextState = previousState.observe(merged);
           if (!_sameFollowState(nextState, previousState)) {
-            states[drama.id] = nextState;
-            statesChanged = true;
+            changes.states[id] = nextState;
           }
         }
-        if (history[drama.id] case final watched?) {
+        final watched = history[id] ?? _history[id];
+        if (watched != null) {
           final merged = watched.drama.merge(drama);
           if (!_sameDrama(merged, watched.drama)) {
-            history[drama.id] = WatchEntry(
+            history[id] = WatchEntry(
               drama: merged,
               episode: watched.episode,
               position: watched.position,
               duration: watched.duration,
               updatedAt: watched.updatedAt,
             );
-            historyChanged = true;
           }
         }
       }
-      if (!favoritesChanged && !historyChanged && !statesChanged) return;
-      if (statesChanged || favoritesChanged) {
-        await _saveFavorites(favorites, states);
-      }
-      if (historyChanged) await _saveHistory(history.values);
+      if (changes.isEmpty && history.isEmpty) return;
+      await _saveLibrary(
+        favorites: changes,
+        history: history.isEmpty ? null : _updatedHistory(history),
+      );
       final channels = <_StoreChannel>{
-        if (historyChanged) _StoreChannel.history,
-        if (favoritesChanged || statesChanged) _StoreChannel.follow,
+        if (history.isNotEmpty) _StoreChannel.history,
+        if (!changes.isEmpty) _StoreChannel.follow,
       };
       _notify(channels);
       _notifySync(immediate: false);
@@ -2037,10 +2107,8 @@ class LocalStore extends ChangeNotifier {
   Future<SyncSnapshot> exportSyncSnapshot() async {
     await _writes.catchError((Object _) {});
     if (locked) throw StateError(tr('当前用户已锁定，无法同步'));
-    final history = _history.values.toList()
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return SyncSnapshot(
-      history: history,
+      history: _history.values.toList(),
       favorites: _favorites.values.toList(),
       followStates: Map<String, FollowState>.of(_followStates),
       recentSearches: recentSearches,
@@ -2064,8 +2132,7 @@ class LocalStore extends ChangeNotifier {
           drama.id:
               snapshot.followStates[drama.id] ?? FollowState.initial(drama),
       };
-      final history = snapshot.history.toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      final history = _orderedHistory(snapshot.history);
       final searches = snapshot.recentSearches
           .take(webDavMaxRecentSearches)
           .toList();
@@ -2089,6 +2156,7 @@ class LocalStore extends ChangeNotifier {
       ]);
       await _write(_userFile(_current, 'settings'), nextUserSettings);
       await _write(_userFile(_current, 'syncMeta'), prunedMeta.toJson());
+      _cancelQuietHistory();
       _followStates
         ..clear()
         ..addAll(states);
@@ -2261,7 +2329,7 @@ class LocalStore extends ChangeNotifier {
   });
 
   Future<String> exportBackup({Iterable<String> modules = const []}) async {
-    await _writes.catchError((Object _) {});
+    await flushPendingWrites();
     _requireAdmin();
     final libraries = <String, Object?>{};
     for (final profile in _profiles) {

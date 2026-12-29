@@ -719,6 +719,7 @@ class NativeRepository extends AppRepository {
     String file = '',
     String directory = '',
     Object? value,
+    Map<String, Object?>? patch,
     Map<String, Object?> files = const {},
     bool flush = true,
   }) => _call({
@@ -728,7 +729,8 @@ class NativeRepository extends AppRepository {
     if (directory.isNotEmpty) 'directory': directory,
     if (operation == 'write') 'value': value,
     if (operation == 'replaceAll') 'files': files,
-    if (operation == 'write') 'flush': flush,
+    if (operation == 'patch') 'patch': patch,
+    if (operation == 'write' || operation == 'patch') 'flush': flush,
   });
 
   @override
@@ -2620,7 +2622,8 @@ class NativeRepository extends AppRepository {
   }
 }
 
-class NativeStorePersistence implements LocalStorePersistence {
+class NativeStorePersistence
+    implements LocalStorePersistence, IncrementalStorePersistence {
   const NativeStorePersistence(this.repository);
 
   final NativeRepository repository;
@@ -2653,6 +2656,46 @@ class NativeStorePersistence implements LocalStorePersistence {
       repository.storeAction('write', file: name, value: value, flush: flush),
     );
   }
+
+  Future<void> _patch(
+    String name,
+    Map<String, Object?> patch,
+    bool flush,
+  ) async {
+    await _run(
+      repository.storeAction('patch', file: name, patch: patch, flush: flush),
+    );
+  }
+
+  @override
+  Future<void> patchHistory(
+    String name, {
+    List<Map<String, dynamic>> upsert = const [],
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    int maxEntries = 300,
+    bool flush = true,
+  }) => _patch(name, {
+    if (upsert.isNotEmpty) 'upsert': upsert,
+    if (deleteIds.isNotEmpty) 'deleteIds': deleteIds.toList(),
+    if (clear) 'clear': true,
+    'maxEntries': maxEntries,
+  }, flush);
+
+  @override
+  Future<void> patchFavorites(
+    String name, {
+    List<Map<String, dynamic>> upsertDramas = const [],
+    Map<String, Map<String, dynamic>> upsertStates = const {},
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    bool flush = true,
+  }) => _patch(name, {
+    if (upsertDramas.isNotEmpty) 'upsertDramas': upsertDramas,
+    if (upsertStates.isNotEmpty) 'upsertStates': upsertStates,
+    if (deleteIds.isNotEmpty) 'deleteIds': deleteIds.toList(),
+    if (clear) 'clear': true,
+  }, flush);
 
   @override
   Future<void> quarantine(String name) async {

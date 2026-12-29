@@ -130,6 +130,11 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	manager.mu.Unlock()
 	manager.workers.Wait()
 	var leftover []string
+	if engine.store != nil {
+		if err := engine.store.close(); err != nil {
+			leftover = append(leftover, err.Error())
+		}
+	}
 	if filepath.IsAbs(root) && filepath.Dir(root) != root {
 		if err := os.RemoveAll(root); err != nil {
 			leftover = append(leftover, root+"："+err.Error())
@@ -137,5 +142,8 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	}
 	leftover = append(leftover, nativeClearDirectory(engine.cacheDirectory)...)
 	leftover = append(leftover, nativeClearDirectory(engine.directory)...)
+	if engine.store != nil {
+		return leftover, engine.store.reopen()
+	}
 	return leftover, nil
 }

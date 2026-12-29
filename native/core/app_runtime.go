@@ -136,6 +136,7 @@ type nativeInput struct {
 	Muted           bool                    `json:"muted"`
 
 	StoreValue json.RawMessage            `json:"value"`
+	StorePatch json.RawMessage            `json:"patch"`
 	StoreFiles map[string]json.RawMessage `json:"files"`
 	Flush      bool                       `json:"flush"`
 
@@ -608,6 +609,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 			return map[string]any{"value": value, "fallback": fallback}, err
 		case "write":
 			return true, engine.store.write(input.File, input.StoreValue, input.Flush)
+		case "patch":
+			return true, engine.store.patch(input.File, input.StorePatch, input.Flush)
+		case "flush":
+			return true, engine.store.flush()
+		case "compact":
+			return true, engine.store.compact(input.File)
 		case "quarantine":
 			return true, engine.store.quarantine(input.File)
 		case "replaceAll":

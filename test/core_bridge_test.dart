@@ -68,6 +68,113 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'store patches transmit only the requested delta and flush policy',
+    () async {
+      final calls = <Map<String, dynamic>>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          calls.add(jsonDecode(body) as Map<String, dynamic>);
+          return {'ok': true, 'data': true};
+        },
+      );
+      final files = NativeStorePersistence(repository);
+      final item = drama('patch');
+      final entry = watching(item).toJson();
+      const history = 'users/test/history.json';
+      const favorites = 'users/test/favorites.json';
+      await files.patchHistory(
+        history,
+        upsert: [entry],
+        deleteIds: {'old'},
+        maxEntries: 17,
+        flush: false,
+      );
+      await files.patchFavorites(
+        favorites,
+        upsertDramas: [item.toJson()],
+        upsertStates: {
+          item.id: {'knownEpisodes': 80},
+        },
+        deleteIds: {'old'},
+      );
+      await files.patchHistory(history, clear: true);
+      await files.patchFavorites(favorites, clear: true, flush: false);
+      await repository.storeAction('flush');
+      expect(calls, [
+        {
+          'action': 'store',
+          'command': 'patch',
+          'file': history,
+          'patch': {
+            'upsert': [entry],
+            'deleteIds': ['old'],
+            'maxEntries': 17,
+          },
+          'flush': false,
+        },
+        {
+          'action': 'store',
+          'command': 'patch',
+          'file': favorites,
+          'patch': {
+            'upsertDramas': [item.toJson()],
+            'upsertStates': {
+              item.id: {'knownEpisodes': 80},
+            },
+            'deleteIds': ['old'],
+          },
+          'flush': true,
+        },
+        {
+          'action': 'store',
+          'command': 'patch',
+          'file': history,
+          'patch': {'clear': true, 'maxEntries': 300},
+          'flush': true,
+        },
+        {
+          'action': 'store',
+          'command': 'patch',
+          'file': favorites,
+          'patch': {'clear': true},
+          'flush': false,
+        },
+        {'action': 'store', 'command': 'flush'},
+      ]);
+    },
+  );
+
+  test(
+    'native store fallback and corrupt patch failures reach callers',
+    () async {
+      final files = NativeStorePersistence(
+        NativeRepository(
+          request: (body) async {
+            if (jsonDecode(body)['command'] == 'read') {
+              return {
+                'ok': true,
+                'data': {'fallback': true, 'value': []},
+              };
+            }
+            return {'ok': false, 'code': 'store_corrupt', 'error': '损坏'};
+          },
+        ),
+      );
+      var incomplete = false;
+      const file = 'users/test/history.json';
+      expect(
+        await files.read(file, onFallback: () => incomplete = true),
+        isEmpty,
+      );
+      expect(incomplete, isTrue);
+      await expectLater(
+        files.patchHistory(file, clear: true),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
     'download policy and playback activity remain preference-only calls',
     () async {
       final requests = <Map<String, dynamic>>[];

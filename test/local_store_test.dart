@@ -7,6 +7,7 @@ import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/local_snapshot.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/local_store_persistence.dart';
 import 'package:duanju_app/download_preferences.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
@@ -17,6 +18,104 @@ import 'package:path/path.dart' as path;
 
 import 'support/fakes.dart';
 import 'support/source_fixture.dart';
+
+class _PatchFiles extends MemoryFiles implements IncrementalStorePersistence {
+  final history =
+      <
+        ({
+          String name,
+          List<WatchEntry> rows,
+          Set<String> deleted,
+          bool clear,
+          bool flush,
+        })
+      >[];
+  final follows =
+      <
+        ({
+          String name,
+          List<String> dramas,
+          Set<String> states,
+          Set<String> deleted,
+        })
+      >[];
+  final fullWrites = <String>[];
+  String? fail;
+
+  @override
+  Future<void> write(String name, Object? value, {bool flush = true}) {
+    if (name.endsWith('/history.json') || name.endsWith('/favorites.json')) {
+      fullWrites.add(name);
+    }
+    if (name.endsWith('/$fail.json')) throw const FileSystemException();
+    return super.write(name, value, flush: flush);
+  }
+
+  @override
+  Future<void> patchHistory(
+    String name, {
+    List<Map<String, dynamic>> upsert = const [],
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    int maxEntries = 300,
+    bool flush = true,
+  }) async {
+    if (fail == 'history') throw const FileSystemException();
+    final rows = upsert.map(WatchEntry.fromJson).toList();
+    history.add((
+      name: name,
+      rows: rows,
+      deleted: deleteIds,
+      clear: clear,
+      flush: flush,
+    ));
+    final existing = clear ? [] : await read(name) as List? ?? [];
+    final changed = {...deleteIds, for (final row in rows) row.drama.id};
+    contents[name] = jsonEncode(
+      [
+        ...upsert.reversed,
+        for (final row in existing)
+          if (!changed.contains(row['drama']['id'])) row,
+      ].take(maxEntries).toList(),
+    );
+  }
+
+  @override
+  Future<void> patchFavorites(
+    String name, {
+    List<Map<String, dynamic>> upsertDramas = const [],
+    Map<String, Map<String, dynamic>> upsertStates = const {},
+    Set<String> deleteIds = const {},
+    bool clear = false,
+    bool flush = true,
+  }) async {
+    if (fail == 'favorites') throw const FileSystemException();
+    follows.add((
+      name: name,
+      dramas: [for (final item in upsertDramas) item['id'] as String],
+      states: upsertStates.keys.toSet(),
+      deleted: deleteIds,
+    ));
+    final previous = clear ? null : await read(name) as Map?;
+    final dramas = {
+      for (final entry in previous?['favorites'] as List? ?? [])
+        entry['id']: entry,
+    };
+    final states = Map.of(previous?['followStates'] as Map? ?? {});
+    for (final id in deleteIds) {
+      dramas.remove(id);
+      states.remove(id);
+    }
+    for (final entry in upsertDramas) {
+      dramas[entry['id']] = entry;
+    }
+    states.addAll(upsertStates);
+    contents[name] = jsonEncode({
+      'favorites': dramas.values.toList(),
+      'followStates': states,
+    });
+  }
+}
 
 class _FailingFiles extends LocalFiles {
   _FailingFiles(super.root);
@@ -1370,6 +1469,257 @@ void main() {
     expect(
       restored.followStates[first.id]?.toJson(),
       snapshot.followStates[first.id]?.toJson(),
+    );
+  });
+
+  group('incremental persistence', () {
+    late _PatchFiles files;
+    late LocalStore store;
+    final other = drama('other');
+    final seasons = [
+      DramaSeason(number: 1, drama: first),
+      DramaSeason(number: 2, drama: second),
+    ];
+    setUp(() async {
+      files = _PatchFiles();
+      store = await openStore(const {}, null, files);
+    });
+
+    test(
+      'eight mutation paths send only changed rows and linked states',
+      () async {
+        await store.toggleFavorite(other);
+        await store.saveWatch(watching(other));
+        await store.toggleFavorite(first);
+        expect(files.follows.last.dramas, [first.id]);
+        expect(files.follows.last.states, {first.id});
+        await store.observeFollowSeasonsBatch({
+          first.id: seasons,
+        }, baseline: false);
+        expect(files.follows.last.dramas, isEmpty);
+        expect(files.follows.last.states, {first.id});
+        expect(store.following(first.id)?.unreadSeasons, hasLength(1));
+
+        await store.saveWatch(watching(second));
+        expect(files.history.last.rows.single.drama.id, second.id);
+        expect(files.follows.last.dramas, isEmpty);
+        expect(files.follows.last.states, {first.id});
+        expect(store.following(first.id)?.unreadSeasons, isEmpty);
+        await store.toggleFavorite(second);
+        expect(files.follows.last.dramas, [second.id]);
+        expect(files.follows.last.states, {first.id, second.id});
+        expect(store.following(first.id)?.seriesSeasons, isEmpty);
+
+        await store.refreshDramas([
+          drama('2', title: '更新', episodes: 88),
+          other,
+        ]);
+        expect(files.history.last.rows.single.drama.title, '更新');
+        expect(files.follows.last.dramas, [second.id]);
+        expect(files.follows.last.states, {second.id});
+        await store.markUpdatesReadBatch([second.id, other.id]);
+        expect(files.follows.last.dramas, isEmpty);
+        expect(files.follows.last.states, {second.id});
+        expect(store.following(second.id)?.newEpisodes, 0);
+        await store.saveWatch(watching(drama('2', title: '又更新', episodes: 92)));
+        expect(files.history.last.rows.single.drama.episodes, 92);
+        expect(files.follows.last.dramas, [second.id]);
+        expect(files.follows.last.states, {second.id});
+        await store.removeFavorites({first.id, second.id, 'missing'});
+        expect(files.follows.last.deleted, {first.id, second.id});
+        expect(files.follows.last.dramas, isEmpty);
+        expect(files.follows.last.states, isEmpty);
+        await store.removeHistory({second.id, 'missing'});
+        expect(files.history.last.deleted, {second.id});
+        expect(files.history.last.rows, isEmpty);
+        await store.clearHistory();
+        expect(files.history.last.clear, isTrue);
+        expect(files.history.last.rows, isEmpty);
+        expect(files.history.last.deleted, isEmpty);
+        expect(files.fullWrites, isEmpty);
+        await store.reload();
+        expect(store.history, isEmpty);
+        expect(store.favorites.single.id, other.id);
+      },
+    );
+
+    test(
+      'failed patches and metadata writes never commit the in-memory change',
+      () async {
+        await store.saveWatch(watching(first));
+        await store.toggleFavorite(first);
+        final before = await store.exportSyncSnapshot();
+        final history = store.history;
+        final favorites = store.favorites;
+        files.fail = 'history';
+        await expectLater(store.saveWatch(watching(second)), throwsStateError);
+        await expectLater(store.removeHistory({first.id}), throwsStateError);
+        await expectLater(store.clearHistory(), throwsStateError);
+        files.fail = 'favorites';
+        await expectLater(store.toggleFavorite(second), throwsStateError);
+        await expectLater(store.removeFavorites({first.id}), throwsStateError);
+        await expectLater(
+          store.observeFollowSeasonsBatch({first.id: seasons}),
+          throwsStateError,
+        );
+        final updated = drama('1', title: '更新', episodes: 92);
+        await expectLater(
+          store.saveWatch(watching(updated, position: 50)),
+          throwsStateError,
+        );
+        await expectLater(store.refreshDramas([updated]), throwsStateError);
+        files.fail = 'syncMeta';
+        await expectLater(store.toggleFavorite(second), throwsStateError);
+        await expectLater(store.clearHistory(), throwsStateError);
+        expect(store.history, same(history));
+        expect(store.favorites, same(favorites));
+        expect(store.watched(first.id)?.position, 10);
+        expect(store.following(first.id)?.knownEpisodes, 80);
+        expect(store.following(first.id)?.seasonsSeeded, isFalse);
+        expect(
+          (await store.exportSyncSnapshot()).meta.toJson(),
+          before.meta.toJson(),
+        );
+        expect(files.fullWrites, isEmpty);
+      },
+    );
+
+    test(
+      'debounce sends each changed id once and keeps the newest equal timestamp first',
+      () async {
+        await store.saveWatch(watching(other));
+        files.history.clear();
+        await store.saveWatch(watching(first), quiet: true);
+        await store.saveWatch(watching(second), quiet: true);
+        await store.saveWatch(watching(first, position: 42), quiet: true);
+        expect(files.history, isEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        expect(files.history.single.rows.map((row) => row.drama.id), [
+          second.id,
+          first.id,
+        ]);
+        expect(files.history.single.rows.last.position, 42);
+        await store.flushPendingWrites();
+        expect(files.history, hasLength(1));
+        await store.reload();
+        expect(store.history.map((row) => row.drama.id), [
+          first.id,
+          second.id,
+          other.id,
+        ]);
+        expect(files.fullWrites, isEmpty);
+      },
+    );
+
+    test(
+      'evicted rows do not return after a quiet insert is removed',
+      () async {
+        files.contents['users/default/history.json'] = jsonEncode([
+          for (var i = 0; i < 300; i++) watching(drama('base$i')).toJson(),
+        ]);
+        await store.reload();
+        await store.saveWatch(watching(first), quiet: true);
+        expect(store.history.length, 300);
+        expect(store.history.first.drama.id, first.id);
+        await store.removeHistory({first.id});
+        await store.flushPendingWrites();
+        expect(files.history.single.rows, isEmpty);
+        expect(files.history.single.deleted, {first.id, drama('base299').id});
+        await store.reload();
+        expect(store.history, hasLength(299));
+        expect(store.watched(drama('base299').id), isNull);
+        expect(files.fullWrites, isEmpty);
+      },
+    );
+
+    test(
+      'failed quiet flush is retryable and a critical save merges pending ids',
+      () async {
+        await store.saveWatch(watching(other));
+        files.history.clear();
+        await store.saveWatch(watching(first), quiet: true);
+        files.fail = 'history';
+        await expectLater(store.flushPendingWrites(), throwsStateError);
+        files.fail = null;
+        await store.saveWatch(watching(second));
+        await store.flushPendingWrites();
+        expect(files.history.single.rows.map((row) => row.drama.id), [
+          first.id,
+          second.id,
+        ]);
+        expect(files.history.single.flush, isTrue);
+        expect(files.fullWrites, isEmpty);
+      },
+    );
+
+    test(
+      'deletes, clear and remote replacement supersede pending quiet saves',
+      () async {
+        final snapshot = await store.exportSyncSnapshot();
+        await store.saveWatch(watching(first), quiet: true);
+        await store.saveWatch(watching(second), quiet: true);
+        await store.removeHistory({first.id});
+        await store.flushPendingWrites();
+        expect(files.history.single.rows.single.drama.id, second.id);
+        expect(files.history.single.deleted, {first.id});
+        await store.saveWatch(watching(second, position: 22), quiet: true);
+        await store.clearHistory();
+        await store.flushPendingWrites();
+        expect(files.history, hasLength(2));
+        expect(files.history.last.clear, isTrue);
+        expect(files.history.last.rows, isEmpty);
+        expect(files.fullWrites, isEmpty);
+        await store.reload();
+        expect(store.history, isEmpty);
+        await store.saveWatch(watching(other), quiet: true);
+        await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch);
+        await store.flushPendingWrites();
+        await store.reload();
+        expect(files.history, hasLength(2));
+        expect(store.history, isEmpty);
+      },
+    );
+
+    test(
+      'profile switching and backup flush only the owning profile',
+      () async {
+        await store.saveProfile(
+          name: '访客',
+          sources: ['hongguo'],
+          download: false,
+        );
+        final id = store.profiles.last.id;
+        await store.setFavoriteForProfile(id, first, following: true);
+        expect(files.follows.single.name, 'users/$id/favorites.json');
+        expect(files.follows.single.states, {first.id});
+        await store.saveWatch(watching(first), quiet: true);
+        await store.switchProfile(id);
+        expect(files.history.single.name, 'users/default/history.json');
+        expect(files.history.single.flush, isTrue);
+        expect(store.history, isEmpty);
+        expect(store.favorites.single.id, first.id);
+        expect(
+          (await store.exportSyncSnapshot()).meta.favoriteUpdatedAt,
+          contains(first.id),
+        );
+        await store.saveWatch(watching(second), quiet: true);
+        await store.switchProfile('default');
+        expect(files.history.last.name, 'users/$id/history.json');
+        await store.setFavoriteForProfile(id, first, following: false);
+        expect(files.follows.last.deleted, {first.id});
+        await store.saveWatch(watching(first, position: 32), quiet: true);
+        final backup = jsonDecode(await store.exportBackup()) as Map;
+        expect(
+          backup['libraries']['default']['history'].single['position'],
+          32,
+        );
+        expect(
+          backup['libraries'][id]['history'].single['drama']['id'],
+          second.id,
+        );
+        expect(backup['libraries'][id]['favorites'], isEmpty);
+        expect(files.fullWrites, isEmpty);
+      },
     );
   });
 
