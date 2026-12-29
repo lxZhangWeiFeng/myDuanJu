@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import 'cover_image.dart';
 import 'focus_ring.dart';
@@ -178,18 +179,19 @@ class DramaTile extends StatelessWidget {
   final bool autofocus;
 
   static TextStyle titleStyle(BuildContext context, {bool watched = false}) =>
-      TextStyle(
-        fontSize: AppScope.of(context).television ? 15 : 14,
+      AppDesign.of(context).cardTitle.copyWith(
+        fontSize: AppScope.of(context).television ? 15 : null,
         fontWeight: watched ? FontWeight.w400 : FontWeight.w600,
         height: 1.3,
         color: watched ? Theme.of(context).colorScheme.onSurfaceVariant : null,
       );
 
-  static TextStyle subtitleStyle(BuildContext context) => TextStyle(
-    fontSize: AppScope.of(context).television ? 13 : 12,
-    height: 1.3,
-    color: Theme.of(context).colorScheme.onSurfaceVariant,
-  );
+  static TextStyle subtitleStyle(BuildContext context) =>
+      AppDesign.of(context).meta.copyWith(
+        fontSize: AppScope.of(context).television ? 13 : null,
+        height: 1.3,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
 
   static double extentFor(
     BuildContext context,
@@ -430,7 +432,7 @@ class DramaTile extends StatelessWidget {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: colors.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -614,16 +616,13 @@ class ProgressPoster extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(CineRadius.radiusXS),
                   ),
                   child: Text(
                     tag,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      height: 1.3,
-                    ),
+                    style: AppDesign.of(
+                      context,
+                    ).micro.copyWith(color: Colors.white, height: 1.3),
                   ),
                 ),
               ),
@@ -638,13 +637,12 @@ class ProgressPoster extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: colors.primary,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(CineRadius.radiusXS),
                   ),
                   child: Text(
                     badge,
-                    style: TextStyle(
+                    style: AppDesign.of(context).micro.copyWith(
                       color: colors.onPrimary,
-                      fontSize: 11,
                       fontWeight: FontWeight.w700,
                       height: 1.3,
                     ),
@@ -684,7 +682,9 @@ class ProgressPoster extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.68),
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(
+                          CineRadius.radiusXS,
+                        ),
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -771,7 +771,7 @@ class ProgressPoster extends StatelessWidget {
                         ? Icon(
                             Icons.check_rounded,
                             key: const ValueKey(true),
-                            size: 18,
+                            size: CineIconSize.md,
                             color: colors.onPrimary,
                           )
                         : const SizedBox.shrink(key: ValueKey(false)),
@@ -794,27 +794,9 @@ class ProgressPoster extends StatelessWidget {
         focusNode: focusNode,
         caption: [
           const SizedBox(height: 8),
-          _line(
-            context,
-            drama.title,
-            TextStyle(
-              fontSize: television ? 15 : 14,
-              fontWeight: FontWeight.w600,
-              height: 1.3,
-            ),
-            1,
-          ),
+          _line(context, drama.title, DramaTile.titleStyle(context), 1),
           const SizedBox(height: 2),
-          _line(
-            context,
-            caption,
-            TextStyle(
-              fontSize: television ? 13 : 12,
-              height: 1.3,
-              color: colors.onSurfaceVariant,
-            ),
-            1,
-          ),
+          _line(context, caption, DramaTile.subtitleStyle(context), 1),
         ],
       ),
     );

@@ -17,14 +17,14 @@ import '../../playback_preferences.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_settings.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_settings.dart';
 import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
 import '../terms_page.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -942,7 +942,7 @@ class _AppIdentityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return CineGroupedCard(
       borderRadius: BorderRadius.circular(CineRadius.radiusLG),
       child: Row(
@@ -1109,7 +1109,7 @@ class _Note extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
+  Widget build(BuildContext context) => useCineUi(context)
       ? CineNotice(message: text)
       : Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1173,7 +1173,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
           spacing: 8,
           children: [
             field,
-            Text(support, style: AndroidDesign.of(context).meta),
+            Text(support, style: AppDesign.of(context).meta),
           ],
         ),
         actions: [

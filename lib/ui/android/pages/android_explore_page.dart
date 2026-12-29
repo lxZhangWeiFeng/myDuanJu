@@ -6,15 +6,15 @@ import '../../../app_language.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
 import '../../cover_blur.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/drama_grid.dart';
 import '../../widgets/translated_text.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
-import '../shell/android_shell_metrics.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
+import '../../shell/shell_metrics.dart';
 
 class AndroidExplorePage extends StatelessWidget {
   const AndroidExplorePage({
@@ -50,7 +50,7 @@ class AndroidExplorePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final source = this.source;
     final inset = cinePageInset(context);
     final tier = cinePageGlassTier(context);
@@ -172,7 +172,7 @@ class AndroidExplorePage extends StatelessWidget {
         SliverPadding(
           padding: EdgeInsets.only(
             top: top,
-            bottom: AndroidShellMetrics.bottomClearanceOf(context),
+            bottom: ShellMetrics.bottomClearanceOf(context),
           ),
           sliver: SliverFillRemaining(
             hasScrollBody: false,
@@ -210,7 +210,7 @@ class _SourceCapsule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final title = Text(
       name,
       maxLines: 1,
@@ -241,7 +241,7 @@ class _SourceCapsule extends StatelessWidget {
               Flexible(child: title),
               Icon(
                 Icons.expand_more_rounded,
-                size: 16,
+                size: CineIconSize.sm,
                 color: design.textSecondary,
               ),
             ],

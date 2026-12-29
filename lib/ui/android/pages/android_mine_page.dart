@@ -8,12 +8,12 @@ import '../../../merge_queue.dart';
 import '../../../models.dart';
 import '../../downloads/download_actions.dart';
 import '../../settings/appearance_settings.dart';
-import '../../theme/android_design.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_collection.dart';
-import '../components/cine_library_poster.dart';
-import '../components/cine_pressable.dart';
+import '../../theme/app_design.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_collection.dart';
+import '../../components/cine_library_poster.dart';
+import '../../components/cine_pressable.dart';
 
 class AndroidMinePage extends StatelessWidget {
   const AndroidMinePage({
@@ -81,7 +81,7 @@ class AndroidMinePage extends StatelessWidget {
     final profile = store.profile;
     final name = profile.name.trim();
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return CineGroupedCard(
       padding: EdgeInsets.zero,
       borderRadius: BorderRadius.circular(CineRadius.radiusLG),
@@ -210,7 +210,8 @@ class AndroidMinePage extends StatelessWidget {
     ];
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = isAndroidPadUi(context) && box.maxWidth >= 780
+        final columns =
+            isCinePadLayout(context, width: box.maxWidth) && box.maxWidth >= 780
             ? cards.length
             : 2;
         final width = (box.maxWidth - 8 * (columns - 1)) / columns;
@@ -233,7 +234,7 @@ class AndroidMinePage extends StatelessWidget {
         child: CineNotice(message: tr('还没有观看记录'), icon: Icons.history_rounded),
       );
     }
-    final width = isAndroidPadUi(context) ? 128.0 : 108.0;
+    final width = isCinePadLayout(context) ? 128.0 : 108.0;
     return SizedBox(
       height: CineLibraryPoster.extentFor(context, width),
       child: ListView.separated(
@@ -259,7 +260,7 @@ class AndroidMinePage extends StatelessWidget {
                         Text(
                           tr('查看全部'),
                           textAlign: TextAlign.center,
-                          style: AndroidDesign.of(context).cardTitle,
+                          style: AppDesign.of(context).cardTitle,
                         ),
                       ],
                     ),
@@ -302,7 +303,7 @@ class _MineEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     return CinePressable(
       expand: true,
@@ -336,7 +337,7 @@ class _MineEntry extends StatelessWidget {
                     ),
                     child: Icon(
                       icon,
-                      size: 18,
+                      size: CineIconSize.md,
                       color: colors.onSecondaryContainer,
                     ),
                   ),

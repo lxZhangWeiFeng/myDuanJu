@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../../app_build.dart';
 import '../../../app_language.dart';
-import '../../theme/android_design.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
-import '../components/glass_surface.dart';
+import '../../theme/app_design.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
+import '../../components/glass_surface.dart';
 import 'android_entry.dart';
 
 const _clauseRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
@@ -28,7 +28,7 @@ class AndroidTermsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final selectedCount = checked.where((value) => value).length;
     return Scaffold(
       backgroundColor: design.canvas,
@@ -37,7 +37,9 @@ class AndroidTermsPage extends StatelessWidget {
         bottom: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
+            constraints: const BoxConstraints(
+              maxWidth: AppLayoutWidth.readable,
+            ),
             child: Builder(
               builder: (context) => ListView.separated(
                 padding: EdgeInsets.fromLTRB(
@@ -97,7 +99,9 @@ class AndroidTermsPage extends StatelessWidget {
           child: Center(
             heightFactor: 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.dialog,
+              ),
               child: GlassSurface(
                 borderRadius: const BorderRadius.all(
                   Radius.circular(CineRadius.radiusXL),
@@ -141,7 +145,7 @@ class _ClauseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final emphasis = TextStyle(
       color: design.danger,

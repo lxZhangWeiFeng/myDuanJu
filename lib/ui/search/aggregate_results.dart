@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../aggregate_search.dart';
 import '../../app_language.dart';
 import '../../models.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/source_health_badge.dart';
 
 class AggregatePresentationToggle extends StatelessWidget {

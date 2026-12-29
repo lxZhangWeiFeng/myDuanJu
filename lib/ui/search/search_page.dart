@@ -12,13 +12,14 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../search_clipboard.dart';
 import '../../source_catalog.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../android/pages/android_search_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_quick_sheet.dart';
@@ -209,32 +210,14 @@ class _SearchPageState extends State<SearchPage> {
     final store = widget.store;
     final epoch = store.profileEpoch;
     try {
-      final confirmed = isAndroidUi(context)
-          ? await showCineConfirm(
-              context,
-              title: tr('清空最近搜索'),
-              message: tr('确定要清空所有最近搜索记录吗？'),
-              action: tr('清空'),
-              danger: true,
-            )
-          : await showDialog<bool>(
-              context: context,
-              builder: (context) => AlertDialog(
-                title: Text(tr('清空最近搜索')),
-                content: Text(tr('确定要清空所有最近搜索记录吗？')),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(tr('清空')),
-                  ),
-                ],
-              ),
-            );
-      if (confirmed != true ||
+      final confirmed = await showCineConfirm(
+        context,
+        title: tr('清空最近搜索'),
+        message: tr('确定要清空所有最近搜索记录吗？'),
+        action: tr('清空'),
+        danger: true,
+      );
+      if (!confirmed ||
           !mounted ||
           widget.store != store ||
           store.profileEpoch != epoch) {
@@ -601,35 +584,41 @@ class _SearchPageState extends State<SearchPage> {
         top: false,
         bottom: false,
         child: LayoutBuilder(
-          builder: (context, constraints) => Column(
-            children: [
-              if (television)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    televisionInset,
-                    24,
-                    televisionInset,
-                    0,
+          builder: (context, constraints) {
+            final margin = desktopContentMargin(context, constraints.maxWidth);
+            return Column(
+              children: [
+                if (television)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      televisionInset,
+                      24,
+                      televisionInset,
+                      0,
+                    ),
+                    child: field,
                   ),
-                  child: field,
+                if (_scopeOptions.length > 1 &&
+                    (television || constraints.maxHeight >= 52))
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: margin),
+                    child: _scopeBar(context),
+                  ),
+                Expanded(
+                  child: FadeSwitcher(
+                    key: ValueKey((_accessRevision, _results, _submitted)),
+                    child: _body(context, margin),
+                  ),
                 ),
-              if (_scopeOptions.length > 1 &&
-                  (television || constraints.maxHeight >= 52))
-                _scopeBar(context),
-              Expanded(
-                child: FadeSwitcher(
-                  key: ValueKey((_accessRevision, _results, _submitted)),
-                  child: _body(context),
-                ),
-              ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _body(BuildContext context) {
+  Widget _body(BuildContext context, double margin) {
     final television = AppScope.of(context).television;
     if (_targets.isEmpty) {
       return StatusView(
@@ -649,7 +638,7 @@ class _SearchPageState extends State<SearchPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: television
             ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
-            : EdgeInsets.fromLTRB(0, 8, 0, bottomPad),
+            : EdgeInsets.fromLTRB(margin, 8, margin, bottomPad),
         children: [
           for (final (index, item) in _suggestions.indexed)
             EnterOnce(
@@ -666,7 +655,10 @@ class _SearchPageState extends State<SearchPage> {
                       ? null
                       : IconButton(
                           tooltip: tr('填入搜索框'),
-                          icon: const Icon(Icons.north_west_rounded, size: 18),
+                          icon: const Icon(
+                            Icons.north_west_rounded,
+                            size: CineIconSize.md,
+                          ),
                           onPressed: () {
                             unawaited(HapticFeedback.selectionClick());
                             _fill(item);
@@ -690,18 +682,18 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     if (_aggregateProgress case final progress?) {
-      return _aggregateBody(context, progress);
+      return _aggregateBody(context, progress, margin);
     }
     final results = _results;
     if (results == null) {
       return KeyedSubtree(
         key: const ValueKey('recent'),
-        child: _recent(context),
+        child: _recent(margin),
       );
     }
+    final inset = _resultInset(context) + margin;
     if (results.items.isEmpty) {
       if (results.loading) {
-        final inset = _resultInset(context);
         return DramaGridSkeleton(
           key: const ValueKey('loading'),
           padding: EdgeInsets.fromLTRB(inset, television ? 16 : 8, inset, 0),
@@ -726,7 +718,6 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    final inset = _resultInset(context);
     return ListenableBuilder(
       key: ValueKey(('results', _submitted)),
       listenable: Listenable.merge([
@@ -774,8 +765,10 @@ class _SearchPageState extends State<SearchPage> {
   Widget _aggregateBody(
     BuildContext context,
     AggregateSearchProgress progress,
+    double margin,
   ) {
-    final inset = _resultInset(context);
+    final baseInset = _resultInset(context);
+    final inset = baseInset + margin;
     final television = AppScope.of(context).television;
     final items = progress.resultsFor(_grouped ? '' : _resultSource);
     final sources = progress.matches.keys.toList();
@@ -862,17 +855,17 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
               if (!_grouped && sources.length > 1)
-                SliverToBoxAdapter(
+                SliverPadding(padding: EdgeInsets.symmetric(horizontal: margin), sliver: SliverToBoxAdapter(
                   child: FilterPills<String>(
                     groupLabel: tr('按结果站源筛选'),
-                    padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                    padding: EdgeInsets.fromLTRB(baseInset, 0, baseInset, 8),
                     values: ['', ...sources],
                     selected: _resultSource,
                     labelOf: (id) =>
                         id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
                     onSelect: (id) => setState(() => _resultSource = id),
                   ),
-                ),
+                ),),
               if (items.isNotEmpty && _grouped)
                 SliverPadding(
                   padding: EdgeInsets.symmetric(horizontal: inset),
@@ -919,7 +912,7 @@ class _SearchPageState extends State<SearchPage> {
                   ),
                 ),
               SliverPadding(
-                padding: EdgeInsets.only(bottom: bottomPad),
+                padding: EdgeInsets.only(left: margin, right: margin, bottom: bottomPad),
                 sliver: SliverToBoxAdapter(
                   child: AggregateMoreButton(
                     progress: progress,
@@ -935,7 +928,7 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _recent(BuildContext context) => ListenableBuilder(
+  Widget _recent(double margin) => ListenableBuilder(
     listenable: Listenable.merge([
       widget.store.sessionListenable,
       widget.store.searchListenable,
@@ -944,11 +937,11 @@ class _SearchPageState extends State<SearchPage> {
     ]),
     builder: (context, _) {
       final recent = widget.store.recentSearches;
-      return FadeSwitcher(child: _recentContent(context, recent));
+      return FadeSwitcher(child: _recentContent(context, recent, margin));
     },
   );
 
-  Widget _recentContent(BuildContext context, List<String> recent) {
+  Widget _recentContent(BuildContext context, List<String> recent, double margin) {
     final clipboard = clipboardSearchQuery(
       _clipboardQuery,
       current: _controller.text,
@@ -970,9 +963,9 @@ class _SearchPageState extends State<SearchPage> {
       padding: television
           ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
           : EdgeInsets.fromLTRB(
-              16,
+              margin + 16,
               8,
-              16,
+              margin + 16,
               24 + MediaQuery.paddingOf(context).bottom,
             ),
       children: [
@@ -1016,12 +1009,18 @@ class _SearchPageState extends State<SearchPage> {
                       onLongPress: () => _forget(query),
                       onSecondaryTap: () => _forget(query),
                       child: InputChip(
-                        avatar: const Icon(Icons.history_rounded, size: 16),
+                        avatar: const Icon(
+                          Icons.history_rounded,
+                          size: CineIconSize.sm,
+                        ),
                         label: Text(query),
                         onPressed: () => _submit(query),
                         onDeleted: television ? null : () => _forget(query),
                         deleteButtonTooltipMessage: tr('删除记录'),
-                        deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                        deleteIcon: const Icon(
+                          Icons.close_rounded,
+                          size: CineIconSize.sm,
+                        ),
                       ),
                     ),
                   ),
@@ -1044,7 +1043,7 @@ class _SearchPageState extends State<SearchPage> {
           tooltip: label,
           avatar: Icon(
             Icons.content_paste_go_rounded,
-            size: 16,
+            size: CineIconSize.sm,
             color: colors.onSecondaryContainer,
           ),
           label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),

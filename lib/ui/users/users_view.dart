@@ -4,13 +4,13 @@ import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_pressable.dart';
 import '../settings/settings_rows.dart';
 import '../settings/settings_sections.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -250,7 +250,7 @@ class ProfileTile extends StatelessWidget {
               visible: profile.protected,
               child: Icon(
                 Icons.lock_outline_rounded,
-                size: 16,
+                size: CineIconSize.sm,
                 color: colors.onSurfaceVariant,
                 semanticLabel: tr('有密码'),
               ),

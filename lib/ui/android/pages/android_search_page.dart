@@ -10,14 +10,14 @@ import '../../../models.dart';
 import '../../../search_clipboard.dart';
 import '../../../source_health.dart';
 import '../../search/aggregate_results.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../widgets/drama_grid.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_drama_sliver.dart';
-import '../components/cine_pressable.dart';
-import '../components/cine_poster_card.dart';
-import '../shell/android_shell_metrics.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_drama_sliver.dart';
+import '../../components/cine_pressable.dart';
+import '../../components/cine_poster_card.dart';
+import '../../shell/shell_metrics.dart';
 
 class AndroidSearchPage<T> extends StatefulWidget {
   const AndroidSearchPage({
@@ -169,9 +169,9 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final inset = cinePageInset(context);
-    final bottom = AndroidShellMetrics.bottomClearanceOf(context);
+    final bottom = ShellMetrics.bottomClearanceOf(context);
     final toolbar = math.max(
       kMinInteractiveDimension,
       MediaQuery.textScalerOf(context).scale(design.cardTitle.fontSize!) *
@@ -361,7 +361,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
             ),
           ),
           Flexible(
-            child: Text(message, style: AndroidDesign.of(context).cardTitle),
+            child: Text(message, style: AppDesign.of(context).cardTitle),
           ),
         ],
       ),
@@ -603,7 +603,7 @@ class _ClipboardSuggestion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final label = tr('粘贴并搜索：「{0}」', [query]);
     return CineGroupedCard(
       color: colors.primaryContainer,
@@ -623,7 +623,7 @@ class _ClipboardSuggestion extends StatelessWidget {
                     Icon(
                       Icons.content_paste_go_rounded,
                       color: colors.onPrimaryContainer,
-                      size: 20,
+                      size: CineIconSize.regular,
                     ),
                     Expanded(
                       child: Text(
@@ -666,7 +666,7 @@ class _SearchSuggestion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final match = RegExp(
       RegExp.escape(query),
@@ -739,7 +739,7 @@ class _AggregateProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final failed = progress.failedSources;
     final status = progress.complete
         ? tr('在 {0} 个站源中找到 {1} 个结果', [

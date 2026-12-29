@@ -7,9 +7,9 @@ import 'package:flutter/services.dart';
 import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../diary_service.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../theme/android_design.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../theme/app_design.dart';
 import '../widgets/copy_feedback.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
@@ -122,7 +122,9 @@ class _DiaryViewState extends State<DiaryView> {
                   child: Material(
                     color: colors.surfaceContainer,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(
+                        CineRadius.radiusPanel,
+                      ),
                       side: focusVisible(_focused)
                           ? BorderSide(color: colors.onSurface, width: 2)
                           : BorderSide.none,

@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../app_language.dart';
 import '../../../models.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/source_health_badge.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
 
 enum _SourceSection { pinned, custom, builtIn, regular, restricted }
 
@@ -85,7 +85,7 @@ class AndroidSourcePicker extends StatelessWidget {
   );
 
   Widget _header(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -187,7 +187,7 @@ class AndroidSourcePicker extends StatelessWidget {
     final columns = (width / (scaler.scale(13.5) > 22 ? 180 : 120))
         .floor()
         .clamp(1, 5);
-    final title = AndroidDesign.of(context).cardTitle;
+    final title = AppDesign.of(context).cardTitle;
     final titleHeight = scaler.scale(title.fontSize!) * title.height!;
     final badgeHeight = organizing
         ? 0.0
@@ -264,7 +264,7 @@ class _SourceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final active = checked ?? current;
     final ink = active ? colors.onPrimaryContainer : design.textPrimary;
@@ -309,7 +309,7 @@ class _SourceChip extends StatelessWidget {
                     checked!
                         ? Icons.check_circle_rounded
                         : Icons.radio_button_unchecked_rounded,
-                    size: 16,
+                    size: CineIconSize.sm,
                     color: ink,
                   )
                 else if (current)

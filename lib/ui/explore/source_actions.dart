@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/glass_surface.dart';
+import '../components/glass_surface.dart';
 import '../app_scope.dart';
 import '../modules/module_uninstall.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../modules/modules_page.dart';
 import '../search/search_page.dart';
 import '../shell/app_shell.dart';
@@ -25,12 +25,12 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     messenger: messenger,
     onManage: () => openSourceManager(anchor, store),
   );
-  final value = isAndroidUi(anchor)
+  final value = isCineMobileUi(anchor)
       ? await showGlassBottomSheet<String>(
           context: anchor,
           useRootNavigator: true,
           enableDrag: false,
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: const BoxConstraints(maxWidth: AppLayoutWidth.readable),
           builder: panel,
         )
       : await showChoiceModal<String>(

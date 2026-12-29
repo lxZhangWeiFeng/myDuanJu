@@ -6,8 +6,8 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
-import '../android/components/cine_collection.dart';
-import '../theme/android_design.dart';
+import '../components/cine_collection.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import 'settings_rows.dart';
 
@@ -59,13 +59,13 @@ class _TranslationTileState extends State<TranslationTile> {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: contentTranslation.downloadStarted,
     builder: (context, started, _) {
-      final android = isAndroidUi(context);
-      final design = android ? AndroidDesign.of(context) : null;
+      final cine = useCineUi(context);
+      final design = cine ? AppDesign.of(context) : null;
       Widget tile([FocusNode? focus]) => SwitchListTile(
         focusNode: focus,
         contentPadding: EdgeInsets.symmetric(
-          horizontal: android ? 12 : 16,
-          vertical: android ? 3 : 0,
+          horizontal: cine ? 12 : 16,
+          vertical: cine ? 3 : 0,
         ),
         title: Text(tr('翻译站源内容'), style: design?.cardTitle),
         subtitle: started == null
@@ -89,7 +89,7 @@ class _TranslationTileState extends State<TranslationTile> {
           );
         },
       );
-      return android
+      return cine
           ? ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 56),
               child: tile(),
@@ -132,7 +132,7 @@ class _DownloadDialogState extends State<_DownloadDialog> {
         if (started != null) _Elapsed(started: started, template: '已用时 {0}'),
       ],
     );
-    if (isAndroidUi(context)) {
+    if (useCineUi(context)) {
       return CineDialogPanel(
         title: title,
         body: body,
@@ -188,7 +188,7 @@ class _ElapsedState extends State<_Elapsed> {
     final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
     return Text(
       tr(widget.template, ['${elapsed.inMinutes}:$seconds']),
-      style: isAndroidUi(context) ? AndroidDesign.of(context).meta : null,
+      style: useCineUi(context) ? AppDesign.of(context).meta : null,
     );
   }
 }

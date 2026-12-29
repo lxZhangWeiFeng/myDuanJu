@@ -9,9 +9,9 @@ import '../../core_bridge.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import 'playback_sheets.dart';
 import 'player_surface.dart' show formatClock;
 
@@ -191,7 +191,12 @@ class _CastDevicesState extends State<_CastDevices> {
         else
           SheetHeader(
             children: [
-              Expanded(child: Text(tr('选择投屏设备'), style: sheetTitle)),
+              Expanded(
+                child: Text(
+                  tr('选择投屏设备'),
+                  style: AppDesign.of(context).pageTitle,
+                ),
+              ),
               IconButton(
                 onPressed: _searching ? null : _search,
                 icon: const Icon(Icons.refresh_rounded),
@@ -670,7 +675,9 @@ class _CastPageState extends State<CastPage> {
         final seekable = active && _duration > 0;
         final max = _duration > 0 ? _duration : 1.0;
         final shown = (_drag ?? _position).clamp(0.0, max);
-        final muted = TextStyle(fontSize: 13, color: colors.onSurfaceVariant);
+        final muted = AppDesign.of(
+          context,
+        ).meta.copyWith(color: colors.onSurfaceVariant);
         final cine = isAndroidUi(context);
         final clock =
             '${formatClock(Duration(milliseconds: (shown * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}';
@@ -726,7 +733,9 @@ class _CastPageState extends State<CastPage> {
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.all(24),
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
+                          constraints: const BoxConstraints(
+                            maxWidth: AppLayoutWidth.compactDialog,
+                          ),
                           child: Column(
                             spacing: 12,
                             children: [
@@ -738,10 +747,7 @@ class _CastPageState extends State<CastPage> {
                               Text(
                                 widget.device.name,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                style: AppDesign.of(context).pageTitle,
                               ),
                               Text(title, textAlign: TextAlign.center),
                               SizedBox(
@@ -854,7 +860,7 @@ class _CastPageState extends State<CastPage> {
     required String guidance,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final playing = _state == 'playing';
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -874,7 +880,9 @@ class _CastPageState extends State<CastPage> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.compactDialog,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,

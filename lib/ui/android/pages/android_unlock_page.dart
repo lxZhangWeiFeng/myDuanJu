@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../app_language.dart';
 import '../../../local_profiles.dart';
-import '../../theme/android_design.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
+import '../../theme/app_design.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
 import 'android_entry.dart';
 
 class AndroidUnlockPage extends StatelessWidget {
@@ -27,7 +27,7 @@ class AndroidUnlockPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final failure = error;
     return Scaffold(
@@ -53,7 +53,9 @@ class AndroidUnlockPage extends StatelessWidget {
                 vertical: CineSpace.spaceXXL,
               ),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
+                constraints: const BoxConstraints(
+                  maxWidth: AppLayoutWidth.compactDialog,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -116,7 +118,7 @@ class _ProfileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final role = profile.admin ? tr('管理员') : tr('普通用户');
     const radius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
@@ -174,7 +176,7 @@ class _ProfileCard extends StatelessWidget {
                   ? Icons.lock_outline_rounded
                   : Icons.chevron_right_rounded,
               color: design.textSecondary,
-              size: 20,
+              size: CineIconSize.regular,
             ),
           ],
         ),
@@ -198,7 +200,7 @@ class _RecoveryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return CineGroupedCard(
       borderColor: Color.lerp(design.surfaceCard, design.danger, 0.48),
       child: Column(
@@ -224,7 +226,10 @@ class _RecoveryCard extends StatelessWidget {
             autofocus: true,
             style: androidEntryButtonStyle,
             onPressed: onRecover,
-            icon: const Icon(Icons.settings_backup_restore_rounded, size: 20),
+            icon: const Icon(
+              Icons.settings_backup_restore_rounded,
+              size: CineIconSize.regular,
+            ),
             label: Text(tr('从备份恢复'), textAlign: TextAlign.center),
           ),
           OutlinedButton(

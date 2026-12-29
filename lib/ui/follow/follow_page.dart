@@ -8,16 +8,17 @@ import '../../follow_list.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_library_poster.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_library_poster.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
-import '../android/shell/android_shell_metrics.dart';
+import '../shell/shell_metrics.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/filter_pills.dart';
@@ -125,44 +126,15 @@ class _FollowPageState extends State<FollowPage> {
         ? tr('取消追剧该系列（共 {0} 季）？', [ids.length])
         : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
     final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
-    final colors = Theme.of(context).colorScheme;
-    final confirmed = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: content,
-            action: tr('取消追剧'),
-            danger: true,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(title),
-              content: Text(content),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colors.error,
-                      foregroundColor: colors.onError,
-                    ),
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(tr('取消追剧')),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (confirmed != true || !mounted) return;
+
+    final confirmed = await showCineConfirm(
+      context,
+      title: title,
+      message: content,
+      action: tr('取消追剧'),
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
     await saveSetting(context, () => widget.store.removeFavorites(ids));
     if (!mounted) return;
     setState(() => _selection = null);
@@ -258,7 +230,7 @@ class _FollowPageState extends State<FollowPage> {
         : TextButton.icon(
             focusNode: focusNode,
             onPressed: onPressed,
-            icon: Icon(icon, size: 18),
+            icon: Icon(icon, size: CineIconSize.md),
             label: Text(label),
           ),
   );
@@ -296,7 +268,7 @@ class _FollowPageState extends State<FollowPage> {
           foregroundColor: colors.onError,
         ),
         onPressed: selected.isEmpty ? null : () => _unfollow(selected),
-        icon: const Icon(Icons.bookmark_remove_outlined, size: 18),
+        icon: const Icon(Icons.bookmark_remove_outlined, size: CineIconSize.md),
         label: Text(tr('取消追剧')),
       ),
     );
@@ -441,59 +413,59 @@ class _FollowPageState extends State<FollowPage> {
     body: SafeArea(
       bottom: false,
       child: _content(
-        context,
-        view,
-        inset: 24,
-        header: [
-          LayoutBuilder(
-            builder: (context, constraints) => Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-              child: SizedBox(
-                height: 48,
-                child: FadeSwitcher(
-                  child: view.selection == null
-                      ? Padding(
-                          key: const ValueKey(false),
-                          padding: const EdgeInsets.only(left: 12),
-                          child: Row(
+          context,
+          view,
+          inset: 24,
+          header: [
+            LayoutBuilder(
+              builder: (context, constraints) => Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
+                child: SizedBox(
+                  height: 48,
+                  child: FadeSwitcher(
+                    child: view.selection == null
+                        ? Padding(
+                            key: const ValueKey(false),
+                            padding: const EdgeInsets.only(left: 12),
+                            child: Row(
+                              spacing: 8,
+                              children: [
+                                Expanded(child: _title(tr('追剧'), 28)),
+                                SizedBox(
+                                  width: (constraints.maxWidth - 400).clamp(
+                                    160.0,
+                                    280.0,
+                                  ),
+                                  child: _search(),
+                                ),
+                                _editButtonFor(view),
+                              ],
+                            ),
+                          )
+                        : Row(
+                            key: const ValueKey(true),
                             spacing: 8,
                             children: [
-                              Expanded(child: _title(tr('追剧'), 28)),
-                              SizedBox(
-                                width: (constraints.maxWidth - 400).clamp(
-                                  160.0,
-                                  280.0,
-                                ),
-                                child: _search(),
+                              IconButton(
+                                tooltip: tr('退出编辑'),
+                                onPressed: _finishEditing,
+                                icon: const Icon(Icons.close_rounded),
                               ),
-                              _editButtonFor(view),
+                              Expanded(
+                                child: _title(
+                                  tr('已选择 {0} 部', [view.selection!.length]),
+                                  28,
+                                ),
+                              ),
+                              ..._editActions(view),
                             ],
                           ),
-                        )
-                      : Row(
-                          key: const ValueKey(true),
-                          spacing: 8,
-                          children: [
-                            IconButton(
-                              tooltip: tr('退出编辑'),
-                              onPressed: _finishEditing,
-                              icon: const Icon(Icons.close_rounded),
-                            ),
-                            Expanded(
-                              child: _title(
-                                tr('已选择 {0} 部', [view.selection!.length]),
-                                28,
-                              ),
-                            ),
-                            ..._editActions(view),
-                          ],
-                        ),
+                  ),
                 ),
               ),
             ),
-          ),
-          ?_sources(view, inset: 24),
-        ],
+            ?_sources(view, inset: 24),
+          ],
       ),
     ),
   );
@@ -591,7 +563,9 @@ class _FollowPageState extends State<FollowPage> {
     required List<Widget> header,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      final width = constraints.maxWidth - inset * 2;
+      final margin = desktopContentMargin(context, constraints.maxWidth);
+      final gridInset = inset + margin;
+      final width = constraints.maxWidth - gridInset * 2;
       final (columns, gap, runGap) = _grid(context, width);
       final tile = (width - gap * (columns - 1)) / columns;
       final updated = [
@@ -613,7 +587,7 @@ class _FollowPageState extends State<FollowPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.only(top: top),
+            padding: EdgeInsets.only(left: margin, top: top, right: margin),
             sliver: SliverList.list(
               children: [
                 ...header,
@@ -648,7 +622,7 @@ class _FollowPageState extends State<FollowPage> {
             for (final (label, dramas) in sections) ...[
               if (label != null)
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 10),
+                  padding: EdgeInsets.fromLTRB(gridInset + 4, 12, gridInset, 10),
                   sliver: SliverToBoxAdapter(
                     child: Semantics(
                       header: true,
@@ -678,9 +652,9 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
-                  inset,
+                  gridInset,
                   label == null ? 12 : 0,
-                  inset,
+                  gridInset,
                   0,
                 ),
                 sliver: SliverGrid.builder(
@@ -720,7 +694,7 @@ class _FollowPageState extends State<FollowPage> {
               padding: EdgeInsets.only(
                 bottom: AppScope.of(context).television
                     ? 27
-                    : AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+                    : ShellMetrics.maybeOf(context)?.bottomClearance ??
                           32 + MediaQuery.paddingOf(context).bottom,
               ),
             ),

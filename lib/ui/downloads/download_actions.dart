@@ -4,10 +4,9 @@ import '../../app_language.dart';
 import '../../download_collections.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
-import '../widgets/focus_ring.dart';
+import '../theme/app_design.dart';
 
 String formatBytes(int bytes) => bytes >= 1 << 30
     ? '${(bytes / (1 << 30)).toStringAsFixed(1)} GB'
@@ -53,46 +52,14 @@ Future<bool> confirmRemoval(
   required String message,
   required String action,
 }) async {
-  if (isAndroidUi(context)) {
-    return showCineConfirm(
-      context,
-      title: title,
-      message: message,
-      action: action,
-      danger: true,
-      cancelLabel: tr('保留'),
-    );
-  }
-  final colors = Theme.of(context).colorScheme;
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      content: Text(message),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('保留')),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
-          ),
-        ),
-      ],
-    ),
+  return showCineConfirm(
+    context,
+    title: title,
+    message: message,
+    action: action,
+    danger: true,
+    cancelLabel: tr('保留'),
   );
-  return confirmed == true;
 }
 
 Future<bool> removeDownloads(
@@ -132,7 +99,7 @@ class SourceTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
         color: colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(CineRadius.radiusXS),
       ),
       child: Text(
         SourceSite.byId(source).name,

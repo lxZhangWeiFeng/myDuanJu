@@ -9,13 +9,11 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
 import '../modules/module_bundle_install.dart';
 import '../modules/module_install.dart';
-import '../theme/android_design.dart';
 import '../users/password_dialog.dart';
-import '../widgets/focus_ring.dart';
 import 'backup_progress.dart';
 
 Future<T> _runFilePicker<T>(Future<T> Function() work) async {
@@ -259,29 +257,4 @@ Future<bool?> _confirm(
   required String title,
   required String message,
   required String action,
-}) => isAndroidUi(context)
-    ? showCineConfirm(context, title: title, message: message, action: action)
-    : showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(child: Text(message)),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(tr('取消')),
-              ),
-            ),
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(action),
-              ),
-            ),
-          ],
-        ),
-      );
+}) => showCineConfirm(context, title: title, message: message, action: action);

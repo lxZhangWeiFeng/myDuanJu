@@ -9,11 +9,11 @@ import '../../core_bridge.dart';
 import '../../models.dart';
 import '../../slider_captcha_solver.dart';
 import '../../source_account.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 
@@ -782,7 +782,7 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
       final limit = width - template.width;
       final colors = Theme.of(context).colorScheme;
       final android = isAndroidUi(context);
-      final design = android ? AndroidDesign.of(context) : null;
+      final design = android ? AppDesign.of(context) : null;
       final trackHeight = android ? 48.0 : 44.0;
       final knobWidth = android
           ? math.min(width, math.max(48.0, template.width))

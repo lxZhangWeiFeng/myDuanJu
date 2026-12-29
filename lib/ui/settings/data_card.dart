@@ -4,12 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../users/password_dialog.dart';
-import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 import 'storage_view.dart';
@@ -62,43 +61,14 @@ class _DataCardState extends State<DataCard> {
       '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。',
     );
     final action = tr('删除');
-    final confirmed = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: message,
-            action: action,
-            danger: true,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(title),
-              content: Text(message),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.error,
-                      foregroundColor: Theme.of(context).colorScheme.onError,
-                    ),
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(action),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (confirmed != true || !mounted) return;
+    final confirmed = await showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: action,
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
     final store = widget.store;
     if (store.adminProtected &&
         !await showPasswordDialog(
@@ -145,7 +115,7 @@ class _DataCardState extends State<DataCard> {
                 title: resultTitle,
                 body: SelectableText(
                   details,
-                  style: AndroidDesign.of(context).body,
+                  style: AppDesign.of(context).body,
                 ),
                 actions: [
                   CineActionPill(label: tr('退出应用'), onPressed: () => exit(0)),
@@ -211,7 +181,7 @@ class _DataCardState extends State<DataCard> {
                   header: true,
                   child: Text(
                     tr('危险操作'),
-                    style: AndroidDesign.of(
+                    style: AppDesign.of(
                       context,
                     ).sectionTitle.copyWith(color: colors.error),
                   ),

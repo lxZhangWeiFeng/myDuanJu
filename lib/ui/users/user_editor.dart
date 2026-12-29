@@ -6,13 +6,13 @@ import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_settings.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_settings.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
@@ -201,7 +201,7 @@ class _UserEditorState extends State<UserEditor> {
   );
 
   Widget _androidFields(BuildContext context, int selected) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final (pinLabel, pinHint) = _pinText;
     final editablePin = !_busy && !_clearPin;
     return Column(
@@ -601,7 +601,9 @@ class _Field extends StatelessWidget {
               horizontal: 16,
               vertical: 14,
             ),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(CineRadius.radiusControl),
+            ),
           ),
         ),
       ],

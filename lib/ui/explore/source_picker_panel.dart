@@ -10,7 +10,7 @@ import '../../models.dart';
 import '../../source_organization.dart';
 import '../android/pages/android_source_picker.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../modules/module_uninstall.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
@@ -374,8 +374,8 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
 
   Widget _footer({bool includeManage = true}) {
     final colors = Theme.of(context).colorScheme;
-    final android = isAndroidUi(context);
-    final buttonSize = android ? const Size(44, 36) : const Size(48, 48);
+    final cineMobile = isCineMobileUi(context);
+    final buttonSize = cineMobile ? const Size(44, 36) : const Size(48, 48);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -402,7 +402,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
             overflowSpacing: 4,
             children: [
               FocusRing(
-                radius: android ? 11 : 999,
+                radius: cineMobile ? 11 : 999,
                 child: TextButton(
                   style: TextButton.styleFrom(minimumSize: buttonSize),
                   onPressed: _busy || _selected.isEmpty
@@ -412,7 +412,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
                 ),
               ),
               FocusRing(
-                radius: android ? 11 : 999,
+                radius: cineMobile ? 11 : 999,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     minimumSize: buttonSize,
@@ -477,7 +477,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
               ))
                 source,
           ];
-    if (isAndroidUi(context)) {
+    if (isCineMobileUi(context)) {
       return AndroidSourcePicker(
         sources: filtered,
         healthIds: sources.map((site) => site.id).toList(),
@@ -750,7 +750,7 @@ class _SourceCellState extends State<_SourceCell> {
                             color: widget.checked
                                 ? colors.error
                                 : colors.onSurfaceVariant,
-                            size: 18,
+                            size: CineIconSize.md,
                           ),
                         ),
                       Flexible(

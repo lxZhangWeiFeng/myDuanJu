@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../app_scope.dart';
+import '../theme/app_design.dart';
 import 'bar_button.dart';
 import 'page_header.dart';
 import 'search_field.dart';
@@ -64,7 +65,9 @@ class SourceBar extends StatelessWidget {
           switcher,
           const SizedBox(width: 4),
           _RecentSearchField(
-            width: MediaQuery.sizeOf(context).width >= 900 ? 320 : 240,
+            width: AppBreakpoints.isExpanded(AppBreakpoints.of(context))
+                ? 320
+                : 240,
             hint: hint,
             controller: searchController,
             recent: recentSearches,
@@ -124,7 +127,7 @@ class _PhoneSourceHeader extends StatelessWidget {
                     message: tr('切换站源'),
                     child: Material(
                       color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(CineRadius.radiusMD),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => onSwitchSource(anchor),
@@ -158,7 +161,7 @@ class _PhoneSourceHeader extends StatelessWidget {
                                   ),
                                   child: Icon(
                                     Icons.keyboard_arrow_down_rounded,
-                                    size: 16,
+                                    size: CineIconSize.sm,
                                     color: colors.onSurfaceVariant,
                                   ),
                                 ),
@@ -239,7 +242,7 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
               width: widget.width,
               child: Material(
                 elevation: 3,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(CineRadius.radiusControl),
                 clipBehavior: Clip.antiAlias,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 360),
@@ -254,7 +257,7 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
                             dense: true,
                             leading: const Icon(
                               Icons.history_rounded,
-                              size: 18,
+                              size: CineIconSize.md,
                             ),
                             title: Text(
                               query,

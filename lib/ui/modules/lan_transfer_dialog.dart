@@ -6,10 +6,10 @@ import 'package:qr/qr.dart';
 
 import '../../app_language.dart';
 import '../../lan_module_server.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 
 Future<LanModulePayload?> showLanTransferDialog(BuildContext context) =>
@@ -95,7 +95,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
         ),
         child: _QrCodeView(data: currentUrl, size: television ? 200 : 180),
       );
@@ -142,7 +142,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
     }
 
     final title = tr('局域网传输安装');
-    if (isAndroidUi(context)) {
+    if (useCineUi(context)) {
       return CineDialogPanel(
         title: title,
         body: body,
@@ -155,6 +155,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
               onPressed: _nextAddress,
             ),
           CineActionPill(
+            autofocus: true,
             label: tr('取消'),
             onPressed: () => Navigator.pop(context),
           ),

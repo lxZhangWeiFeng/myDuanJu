@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../models.dart';
+import '../theme/app_design.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 
@@ -35,12 +36,16 @@ class AudioArtwork extends StatelessWidget {
                 height: height,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x66000000), blurRadius: 24),
+                    borderRadius: BorderRadius.circular(CineRadius.radiusCard),
+                    boxShadow: [
+                      CineShadow.poster(Theme.of(context).brightness),
                     ],
                   ),
-                  child: DramaCover(drama: drama, radius: 16, details: false),
+                  child: DramaCover(
+                    drama: drama,
+                    radius: CineRadius.radiusCard,
+                    details: false,
+                  ),
                 ),
               ),
             );

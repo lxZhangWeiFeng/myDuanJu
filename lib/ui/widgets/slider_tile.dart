@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../android/components/cine_cards.dart';
-import '../theme/android_design.dart';
+import '../components/cine_cards.dart';
+import '../theme/app_design.dart';
 import 'contained_slider.dart';
 
 class SliderTile extends StatefulWidget {
@@ -50,7 +50,7 @@ class _SliderTileState extends State<SliderTile> {
     final colors = theme.colorScheme;
     final value = _draft ?? widget.value;
     final cine = widget.cineSettings && isAndroidUi(context);
-    final design = cine ? AndroidDesign.of(context) : null;
+    final design = cine ? AppDesign.of(context) : null;
     final labelText = widget.label?.call(value) ?? '${(value * 100).round()}%';
     final label = Text(
       labelText,

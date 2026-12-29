@@ -9,7 +9,7 @@ import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../playback_session.dart';
 import '../android/player/android_player_chrome.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import 'fade_presence.dart';
 import 'seek_preview.dart';
 import 'player_surface.dart';
@@ -342,11 +342,9 @@ class _SwipeControlsState extends State<SwipeControls> {
               ? _badge(
                   Text(
                     episodeLabel,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: AppDesign.of(
+                      context,
+                    ).sectionTitle.copyWith(color: Colors.white),
                   ),
                 )
               : null,
@@ -364,7 +362,7 @@ class _SwipeControlsState extends State<SwipeControls> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: .5),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(CineRadius.radiusControl),
               ),
               child: child,
             ),
@@ -377,14 +375,16 @@ class _SwipeControlsState extends State<SwipeControls> {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          const Icon(Icons.close_rounded, size: 20, color: Color(0xFFFF8A80)),
+          const Icon(
+            Icons.close_rounded,
+            size: CineIconSize.regular,
+            color: Color(0xFFFF8A80),
+          ),
           Text(
             tr('松手取消快进'),
-            style: const TextStyle(
-              color: Color(0xFFFF8A80),
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
+            style: AppDesign.of(
+              context,
+            ).sectionTitle.copyWith(color: const Color(0xFFFF8A80)),
           ),
         ],
       );
@@ -412,11 +412,9 @@ class _SwipeControlsState extends State<SwipeControls> {
               ),
             ],
           ),
-          style: const TextStyle(
+          style: AppDesign.of(context).pageTitle.copyWith(
             color: Colors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            fontFeatures: [FontFeature.tabularFigures()],
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
         Row(
@@ -427,16 +425,14 @@ class _SwipeControlsState extends State<SwipeControls> {
               deltaSeconds >= 0
                   ? Icons.fast_forward_rounded
                   : Icons.fast_rewind_rounded,
-              size: 16,
+              size: CineIconSize.sm,
               color: Colors.white.withValues(alpha: .82),
             ),
             Text(
               deltaText,
-              style: TextStyle(
+              style: AppDesign.of(context).meta.copyWith(
                 color: Colors.white.withValues(alpha: .82),
-                fontSize: 13,
                 fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ],
@@ -487,12 +483,9 @@ class _SwipeControlsState extends State<SwipeControls> {
           child: Text(
             '${(value * 100).round()}%',
             textAlign: TextAlign.right,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppDesign.of(
+              context,
+            ).meta.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
           ),
         ),
       ],

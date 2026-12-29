@@ -6,7 +6,7 @@ import '../app_language.dart';
 import '../boss_key.dart';
 import '../desktop_player_bindings.dart';
 import '../local_store.dart';
-import 'theme/android_design.dart';
+import 'theme/app_design.dart';
 
 Future<void> showDesktopShortcutGuide(BuildContext context, LocalStore store) =>
     showDialog<void>(
@@ -15,7 +15,7 @@ Future<void> showDesktopShortcutGuide(BuildContext context, LocalStore store) =>
         final design = AppDesign.of(context);
         final bindings = store.playbackPreferences.desktopBindings;
         return AlertDialog(
-          constraints: const BoxConstraints(maxWidth: 560),
+          constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
           scrollable: true,
           title: Text(tr('快捷键速查')),
           content: Column(

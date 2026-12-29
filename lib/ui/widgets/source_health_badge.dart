@@ -6,7 +6,7 @@ import '../../app_language.dart';
 import '../../source_health.dart';
 import '../../models.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 
 class SourceHealthBadge extends StatelessWidget {
   const SourceHealthBadge({

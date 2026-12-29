@@ -6,11 +6,11 @@ import '../../models.dart';
 import '../../module_install_queue.dart';
 import '../../module_updates.dart';
 import '../../source_modules.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
 import '../settings/backup_progress.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 
 Future<String?> applyModuleInstall(
@@ -392,13 +392,14 @@ class BatchInstallDialog extends StatelessWidget {
         ),
       ),
     );
-    if (isAndroidUi(context)) {
+    if (useCineUi(context)) {
       return CineDialogPanel(
         title: title,
         body: body,
         scrollable: false,
         actions: [
           CineFilterPill(
+            autofocus: true,
             label: tr('取消'),
             onPressed: () => Navigator.pop(context, false),
           ),

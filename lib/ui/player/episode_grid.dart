@@ -8,9 +8,8 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../models.dart';
 import '../android/player/android_player_episode_cell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
-import '../widgets/cover_image.dart';
 
 const _baseCellHeight = 48.0;
 const _cellGap = 8.0;
@@ -396,14 +395,14 @@ class _EpisodeCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final design = AppDesign.of(context);
     final foreground = current
         ? colors.onPrimaryContainer
         : watched || marker != null
         ? colors.onSurfaceVariant
         : colors.onSurface;
-    final radius = BorderRadius.circular(12);
-    final style = TextStyle(
-      fontSize: 15,
+    final radius = BorderRadius.circular(CineRadius.radiusControl);
+    final style = design.cardTitle.copyWith(
       fontWeight: current ? FontWeight.w700 : FontWeight.w500,
       color: foreground,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -469,7 +468,7 @@ class _EpisodeCell extends StatelessWidget {
                       if (current)
                         Icon(
                           Icons.equalizer_rounded,
-                          size: 14,
+                          size: CineIconSize.xs,
                           color: foreground,
                         ),
                       if (named)
@@ -493,19 +492,19 @@ class _EpisodeCell extends StatelessWidget {
                     child: Icon(marker, size: 13, color: foreground),
                   ),
                 if (episode.vip)
-                  const Positioned(
+                  Positioned(
                     right: 0,
                     top: 0,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: vipGold,
-                        borderRadius: BorderRadius.only(
-                          topRight: Radius.circular(12),
-                          bottomLeft: Radius.circular(6),
+                        color: design.vipGold,
+                        borderRadius: const BorderRadius.only(
+                          topRight: Radius.circular(CineRadius.radiusControl),
+                          bottomLeft: Radius.circular(CineRadius.radiusXS),
                         ),
                       ),
                       child: Padding(
-                        padding: EdgeInsets.symmetric(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: 4,
                           vertical: 1,
                         ),
@@ -515,7 +514,7 @@ class _EpisodeCell extends StatelessWidget {
                             fontSize: 9,
                             height: 12 / 9,
                             fontWeight: FontWeight.w800,
-                            color: onVipGold,
+                            color: design.onVipGold,
                           ),
                         ),
                       ),

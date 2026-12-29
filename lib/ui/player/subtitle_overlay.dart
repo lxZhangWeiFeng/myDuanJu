@@ -4,7 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../app_language.dart';
 import '../../playback_session.dart';
 import '../android/player/android_player_chrome.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 
 class SubtitleOverlay extends StatelessWidget {
   const SubtitleOverlay({
@@ -60,7 +60,7 @@ class SubtitleOverlay extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: Colors.black87,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(CineRadius.radiusXS),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

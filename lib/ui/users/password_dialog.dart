@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_settings.dart';
-import '../theme/android_design.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_settings.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -26,7 +26,7 @@ Future<bool> showPasswordDialog(
       builder: (context) => _PasswordDialog(
         title: title,
         helper: helper,
-        retryAfter: isAndroidUi(context) ? retryAfter : null,
+        retryAfter: useCineUi(context) ? retryAfter : null,
         onSubmit: onSubmit,
       ),
     ) ??
@@ -120,8 +120,8 @@ class _PasswordDialogState extends State<_PasswordDialog>
     child: field,
   );
 
-  Widget _androidDialog(BuildContext context) {
-    final design = AndroidDesign.of(context);
+  Widget _cineDialog(BuildContext context) {
+    final design = AppDesign.of(context);
     final enabled = !_busy && _remaining == 0;
     final error = Theme.of(context).colorScheme.error;
     return CineDialogPanel(
@@ -173,8 +173,8 @@ class _PasswordDialogState extends State<_PasswordDialog>
   }
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? _androidDialog(context)
+  Widget build(BuildContext context) => useCineUi(context)
+      ? _cineDialog(context)
       : AlertDialog(
           title: Text(widget.title),
           content: SizedBox(

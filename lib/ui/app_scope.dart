@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../background_playback.dart';
 import '../core_bridge.dart';
 import '../webdav_sync.dart';
+import 'theme/app_breakpoints.dart';
 
 enum FormFactor { phone, pad, window, television }
 
@@ -56,9 +57,13 @@ class AppScope extends InheritedWidget {
     if (maybeOf(context)?.formFactor case final form?) return form;
     final size = MediaQuery.sizeOf(context);
     if (desktopPlatform) {
-      return size.width >= 600 ? FormFactor.window : FormFactor.phone;
+      return AppBreakpoints.isCompact(size.width)
+          ? FormFactor.phone
+          : FormFactor.window;
     }
-    return size.shortestSide >= 600 ? FormFactor.pad : FormFactor.phone;
+    return AppBreakpoints.isCompact(size.shortestSide)
+        ? FormFactor.phone
+        : FormFactor.pad;
   }
 
   @override

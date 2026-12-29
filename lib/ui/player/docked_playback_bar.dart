@@ -8,9 +8,9 @@ import '../../background_playback.dart';
 import '../../local_store.dart';
 import '../../playback_session.dart';
 import '../android/shell/android_docked_bar.dart';
-import '../android/shell/android_shell_metrics.dart';
+import '../shell/shell_metrics.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -48,10 +48,10 @@ class DockedPlaybackBar extends StatelessWidget {
     if (AppScope.formFactorOf(context) == FormFactor.television) {
       return const SizedBox.shrink();
     }
-    final android = isAndroidUi(context) || inAndroidShell;
-    if (android &&
+    final cineMobile = isCineMobileUi(context) || inAndroidShell;
+    if (cineMobile &&
         !inAndroidShell &&
-        AndroidShellMetrics.maybeOf(context) != null) {
+        ShellMetrics.maybeOf(context) != null) {
       return const SizedBox.shrink();
     }
     final background = AppScope.of(context).backgroundPlayback;
@@ -65,7 +65,7 @@ class DockedPlaybackBar extends StatelessWidget {
       listenable: background,
       builder: (context, _) {
         final session = background.session;
-        if (android) {
+        if (cineMobile) {
           final bar = session == null || !session.usable
               ? const SizedBox.shrink()
               : AndroidDockedBar(
@@ -133,7 +133,7 @@ class _BarContent extends StatelessWidget {
         Positioned.fill(
           child: CircularProgressIndicator(strokeWidth: 1.5, color: color),
         ),
-        const Icon(Icons.pause_rounded, size: 16),
+        const Icon(Icons.pause_rounded, size: CineIconSize.sm),
       ],
     ),
   );
@@ -226,7 +226,7 @@ class _BarContent extends StatelessWidget {
                               child: DramaCover(
                                 adaptiveDecode: true,
                                 drama: drama,
-                                radius: 6,
+                                radius: CineRadius.radiusXS,
                                 details: false,
                               ),
                             ),
@@ -315,7 +315,10 @@ class _BarContent extends StatelessWidget {
                               style: compactButton,
                               tooltip: tr('停止播放'),
                               onPressed: onClose,
-                              icon: const Icon(Icons.close_rounded, size: 20),
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: CineIconSize.regular,
+                              ),
                             ),
                           ],
                         ),

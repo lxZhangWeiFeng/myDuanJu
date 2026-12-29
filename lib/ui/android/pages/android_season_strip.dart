@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import '../../../app_language.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
 
 class AndroidSeasonStrip extends StatefulWidget {
   const AndroidSeasonStrip({
@@ -141,7 +141,7 @@ class _SeasonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final ink = active ? colors.onPrimaryContainer : design.textPrimary;
     final entry = watch;
@@ -204,7 +204,7 @@ class _SeasonCard extends StatelessWidget {
                   Icon(
                     Icons.radio_button_checked_rounded,
                     color: ink,
-                    size: 14,
+                    size: CineIconSize.xs,
                   ),
               ],
             ),

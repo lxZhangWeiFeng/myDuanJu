@@ -6,17 +6,17 @@ import '../../../app_language.dart';
 import '../../../drama_feed.dart';
 import '../../../local_store.dart';
 import '../../../models.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/drama_grid.dart';
 import '../../widgets/pull_refresh.dart';
 import '../../widgets/translated_text.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_drama_sliver.dart';
-import '../components/cine_poster_card.dart';
-import '../shell/android_shell_metrics.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_drama_sliver.dart';
+import '../../components/cine_poster_card.dart';
+import '../../shell/shell_metrics.dart';
 
 class AndroidExploreFeed extends StatelessWidget {
   const AndroidExploreFeed({
@@ -69,7 +69,7 @@ class AndroidExploreFeed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inset = cinePageInset(context);
-    final bottom = AndroidShellMetrics.bottomClearanceOf(context);
+    final bottom = ShellMetrics.bottomClearanceOf(context);
     final inactive = !selected;
     final skeleton = feed.items.isEmpty && (inactive || feed.loading && !slow);
     return NotificationListener<ScrollUpdateNotification>(
@@ -112,7 +112,7 @@ class AndroidExploreFeed extends StatelessWidget {
                           inset,
                           CineSpace.spaceSM,
                         ),
-                        child: _hero(watch, drama),
+                        child: _hero(context, watch, drama),
                       );
                     },
                   ),
@@ -175,11 +175,11 @@ class AndroidExploreFeed extends StatelessWidget {
     );
   }
 
-  Widget _hero(WatchEntry? watch, Drama? drama) {
+  Widget _hero(BuildContext context, WatchEntry? watch, Drama? drama) {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: const BoxConstraints(maxWidth: AppLayoutWidth.readable),
         child: watch != null
             ? _ResumeHero(
                 watch: watch,
@@ -199,11 +199,8 @@ class AndroidExploreFeed extends StatelessWidget {
                       horizontal: 12,
                       vertical: 6,
                     ),
-                    iconSize: 18,
-                    textStyle: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    iconSize: CineIconSize.md,
+                    textStyle: AppDesign.of(context).cardTitle,
                   ),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(tr('立即观看')),
@@ -277,7 +274,7 @@ class _ResumeHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final drama = watch.drama;
     final total = drama.episodes;
@@ -321,18 +318,18 @@ class _ResumeHero extends StatelessWidget {
                     adaptiveDecode: true,
                   ),
                 ),
-                const DecoratedBox(
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Color(0x66000000),
-                        Color(0x12000000),
-                        Color(0x73000000),
-                        Color(0xE8000000),
+                        const Color(0x66000000),
+                        const Color(0x12000000),
+                        design.scrimTop,
+                        const Color(0xE8000000),
                       ],
-                      stops: [0, .24, .52, 1],
+                      stops: const [0, .24, .52, 1],
                     ),
                   ),
                 ),
@@ -422,10 +419,8 @@ class _ResumeHero extends StatelessWidget {
                             child: FilledButton.icon(
                               style: FilledButton.styleFrom(
                                 minimumSize: const Size(44, 36),
-                                iconSize: 18,
-                                textStyle: design.cardTitle.copyWith(
-                                  fontSize: 13,
-                                ),
+                                iconSize: CineIconSize.md,
+                                textStyle: design.cardTitle,
                                 backgroundColor: colors.primaryContainer,
                                 foregroundColor: colors.onPrimaryContainer,
                                 padding: const EdgeInsets.symmetric(

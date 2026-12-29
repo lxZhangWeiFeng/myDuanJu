@@ -19,17 +19,18 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../media_pipeline.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
@@ -367,7 +368,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                       onPressed: stop,
                     )
                   : FocusRing(
-                      radius: 20,
+                      radius: CineRadius.radiusPanel,
                       child: TextButton(onPressed: stop, child: Text(label)),
                     );
             },
@@ -499,12 +500,12 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
 
   Widget _textButton(String label, VoidCallback? onPressed, {IconData? icon}) =>
       FocusRing(
-        radius: 20,
+        radius: CineRadius.radiusPanel,
         child: icon == null
             ? TextButton(onPressed: onPressed, child: Text(label))
             : TextButton.icon(
                 onPressed: onPressed,
-                icon: Icon(icon, size: 18),
+                icon: Icon(icon, size: CineIconSize.md),
                 label: Text(label),
               ),
       );
@@ -540,7 +541,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     Set<String> selection, {
     bool compact = false,
   }) => FocusRing(
-    radius: 20,
+    radius: CineRadius.radiusPanel,
     child: FilledButton.tonalIcon(
       style: compact
           ? FilledButton.styleFrom(
@@ -560,7 +561,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     Set<String> selection, {
     bool compact = false,
   }) => FocusRing(
-    radius: 20,
+    radius: CineRadius.radiusPanel,
     child: FilledButton.tonalIcon(
       style: compact
           ? FilledButton.styleFrom(
@@ -580,7 +581,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     Set<String> selection, {
     bool compact = false,
   }) => FocusRing(
-    radius: 20,
+    radius: CineRadius.radiusPanel,
     child: FilledButton.tonalIcon(
       style: compact
           ? FilledButton.styleFrom(
@@ -602,7 +603,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   }) {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: colors.error,
@@ -736,7 +737,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         : colors.onSurface;
     return Material(
       type: MaterialType.transparency,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: enabled
@@ -756,11 +757,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: foreground,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).meta.copyWith(fontWeight: FontWeight.w600, color: foreground),
               ),
             ],
           ),
@@ -779,101 +778,108 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-              child: SizedBox(
-                height: 48,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    ToggleIconSwitcher(
-                      child: editing
-                          ? IconButton(
-                              key: const ValueKey('close'),
-                              tooltip: tr('退出编辑'),
-                              onPressed: () =>
-                                  setState(() => _selection = null),
-                              icon: const Icon(Icons.close_rounded),
-                            )
-                          : const BackButton(key: ValueKey('back')),
-                    ),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: FadeSwitcher(
-                          duration: Motion.short,
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text(
-                            editing
-                                ? tr('已选择 {0} 集', [selection.length])
-                                : drama.title,
-                            key: ValueKey(editing),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final margin = desktopContentMargin(context, constraints.maxWidth);
+            return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(margin + 12, 8, margin + 24, 8),
+                child: SizedBox(
+                  height: 48,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      ToggleIconSwitcher(
+                        child: editing
+                            ? IconButton(
+                                key: const ValueKey('close'),
+                                tooltip: tr('退出编辑'),
+                                onPressed: () =>
+                                    setState(() => _selection = null),
+                                icon: const Icon(Icons.close_rounded),
+                              )
+                            : const BackButton(key: ValueKey('back')),
+                      ),
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: FadeSwitcher(
+                            duration: Motion.short,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text(
+                              editing
+                                  ? tr('已选择 {0} 集', [selection.length])
+                                  : drama.title,
+                              key: ValueKey(editing),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    FadeSwitcher(
-                      duration: Motion.short,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: editing
-                          ? Row(
-                              key: const ValueKey('editing'),
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 8,
-                              children: [
-                                _fillButton(drama),
-                                _selectAll(item, selection),
-                                _mergeButton(item, selection),
-                                IconButton(
-                                  tooltip: tr('生成进度条预览图'),
-                                  icon: const Icon(Icons.view_comfy_rounded),
-                                  onPressed: selection.isEmpty || _busy
-                                      ? null
-                                      : () =>
-                                            _generatePreviews(item, selection),
-                                ),
-                                if (SourceSite.byId(item.drama.source).danmaku)
-                                  _danmakuButton(item, selection),
-                                if (Platform.isAndroid)
-                                  _exportButton(item, selection),
-                                _deleteButton(item, selection),
-                                _textButton(
-                                  tr('完成'),
-                                  () => setState(() => _selection = null),
-                                ),
-                              ],
-                            )
-                          : Row(
-                              key: const ValueKey('normal'),
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 8,
-                              children: [
-                                _textButton(
-                                  tr('详情'),
-                                  () => _openDetail(drama),
-                                  icon: Icons.info_outline_rounded,
-                                ),
-                                _editButton(item),
-                              ],
-                            ),
-                    ),
-                  ],
+                      FadeSwitcher(
+                        duration: Motion.short,
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: editing
+                            ? Row(
+                                key: const ValueKey('editing'),
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 8,
+                                children: [
+                                  _fillButton(drama),
+                                  _selectAll(item, selection),
+                                  _mergeButton(item, selection),
+                                  IconButton(
+                                    tooltip: tr('生成进度条预览图'),
+                                    icon: const Icon(Icons.view_comfy_rounded),
+                                    onPressed: selection.isEmpty || _busy
+                                        ? null
+                                        : () => _generatePreviews(
+                                            item,
+                                            selection,
+                                          ),
+                                  ),
+                                  if (SourceSite.byId(
+                                    item.drama.source,
+                                  ).danmaku)
+                                    _danmakuButton(item, selection),
+                                  if (Platform.isAndroid)
+                                    _exportButton(item, selection),
+                                  _deleteButton(item, selection),
+                                  _textButton(
+                                    tr('完成'),
+                                    () => setState(() => _selection = null),
+                                  ),
+                                ],
+                              )
+                            : Row(
+                                key: const ValueKey('normal'),
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 8,
+                                children: [
+                                  _textButton(
+                                    tr('详情'),
+                                    () => _openDetail(drama),
+                                    icon: Icons.info_outline_rounded,
+                                  ),
+                                  _editButton(item),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: _content(context, item, selection, inset: 24, lead: 68),
-            ),
-          ],
+              Expanded(
+                child: _content(context, item, selection, inset: margin + 24, lead: margin + 68),
+              ),
+            ],
+          );
+        },
         ),
       ),
     );
@@ -911,7 +917,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                     tr('弹幕 {0}/{1}', [danmakuCached, item.episodes.length]),
                   if (item.pending > 0) tr('另有 {0} 集在下载中', [item.pending]),
                 ].join(' · '),
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                style: AppDesign.of(
+                  context,
+                ).meta.copyWith(color: colors.onSurfaceVariant),
               ),
             ],
           ),
@@ -921,7 +929,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
           padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
           child: Material(
             color: colors.secondaryContainer,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(CineRadius.radiusControl),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
               child: Row(
@@ -932,10 +940,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                       updater.status,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSecondaryContainer,
-                      ),
+                      style: AppDesign.of(
+                        context,
+                      ).meta.copyWith(color: colors.onSecondaryContainer),
                     ),
                   ),
                   _textButton(tr('停止'), updater.cancel),
@@ -1313,7 +1320,7 @@ class _FillDialog extends StatelessWidget {
           : CineFilterPill(label: label, onPressed: close);
     }
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: primary
           ? FilledButton(
               onPressed: () => Navigator.pop(context, result),
@@ -1429,11 +1436,11 @@ class _EpisodeCard extends StatelessWidget {
       ].join(tr('，')),
       excludeSemantics: true,
       child: FocusRing(
-        radius: 14,
+        radius: CineRadius.radiusMD,
         child: Material(
           color: colors.surfaceContainer,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(CineRadius.radiusMD),
             side: selected == true
                 ? BorderSide(color: colors.primary, width: 2)
                 : BorderSide.none,
@@ -1460,10 +1467,7 @@ class _EpisodeCard extends StatelessWidget {
                           children: [
                             Text(
                               tr('第 {0} 集', [episode.number]),
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: AppDesign.of(context).cardTitle,
                             ),
                             if (episode.vip) const VipBadge(),
                             if (watching)
@@ -1472,8 +1476,7 @@ class _EpisodeCard extends StatelessWidget {
                                   tr('看到这里'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
+                                  style: AppDesign.of(context).meta.copyWith(
                                     fontWeight: FontWeight.w600,
                                     color: colors.primary,
                                   ),
@@ -1485,10 +1488,9 @@ class _EpisodeCard extends StatelessWidget {
                           meta,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurfaceVariant,
-                          ),
+                          style: AppDesign.of(
+                            context,
+                          ).meta.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -1503,7 +1505,7 @@ class _EpisodeCard extends StatelessWidget {
                       ),
                       child: Icon(
                         Icons.play_arrow_rounded,
-                        size: 20,
+                        size: CineIconSize.regular,
                         color: colors.onSurface,
                       ),
                     ),

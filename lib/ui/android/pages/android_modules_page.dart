@@ -153,7 +153,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
           CineSectionHeader(title: tr('待恢复站源'), count: count),
           Text(
             tr('重新安装对应站源可恢复追剧、观看记录和下载。'),
-            style: AndroidDesign.of(
+            style: AppDesign.of(
               context,
             ).body.copyWith(color: colors.onSecondaryContainer),
           ),
@@ -174,7 +174,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
           Expanded(
             child: Text(
               module.name,
-              style: AndroidDesign.of(context).cardTitle,
+              style: AppDesign.of(context).cardTitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -203,7 +203,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     bool canDisable,
     VoidCallback toggle,
   ) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final icon = switch (section.kind) {
       SourceSectionKind.pinned => Icons.push_pin_outlined,
       SourceSectionKind.named => Icons.folder_outlined,
@@ -234,9 +234,12 @@ extension _AndroidModulePresentation on _ModulesPageState {
                     AnimatedRotation(
                       turns: collapsed ? -.25 : 0,
                       duration: Motion.of(context, Motion.short),
-                      child: const Icon(Icons.expand_more_rounded, size: 20),
+                      child: const Icon(
+                        Icons.expand_more_rounded,
+                        size: CineIconSize.regular,
+                      ),
                     ),
-                    Icon(icon, size: 18),
+                    Icon(icon, size: CineIconSize.md),
                     Expanded(
                       child: Text(
                         title,
@@ -273,7 +276,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     final selected = await showGlassBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
-      constraints: const BoxConstraints(maxWidth: 560),
+      constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
       builder: (context) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Column(
@@ -305,7 +308,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     ModuleIndexEntry? update,
     Set<String> pins,
   ) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final enabled = _store.sourceEnabled(module.id);
     final group = _store.sourceGroupOf(module.id);
@@ -408,7 +411,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     final run = await showGlassBottomSheet<VoidCallback>(
       context: context,
       useRootNavigator: true,
-      constraints: const BoxConstraints(maxWidth: 560),
+      constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
       builder: (context) => ListenableBuilder(
         listenable: Listenable.merge([
           _store.sessionListenable,
@@ -488,7 +491,7 @@ class _AndroidModuleAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final ink = onTap == null
         ? design.textSecondary
@@ -511,7 +514,11 @@ class _AndroidModuleAction extends StatelessWidget {
                 color: colors.secondaryContainer,
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: Icon(icon, size: 18, color: colors.onSecondaryContainer),
+              child: Icon(
+                icon,
+                size: CineIconSize.md,
+                color: colors.onSecondaryContainer,
+              ),
             ),
             Expanded(
               child: Column(
@@ -531,7 +538,11 @@ class _AndroidModuleAction extends StatelessWidget {
               ),
             ),
             if (onTap != null)
-              Icon(Icons.chevron_right_rounded, size: 18, color: ink),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: CineIconSize.md,
+                color: ink,
+              ),
           ],
         ),
       ),
@@ -551,7 +562,7 @@ class _AndroidModuleIndexCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     return CineGroupedCard(
       borderColor: records == null
@@ -613,7 +624,7 @@ Widget _androidModuleFacts(
   SourceModule module,
   List<(String, String, int, bool, bool)> facts,
 ) {
-  final design = AndroidDesign.of(context);
+  final design = AppDesign.of(context);
   final colors = Theme.of(context).colorScheme;
   return SingleChildScrollView(
     child: Column(

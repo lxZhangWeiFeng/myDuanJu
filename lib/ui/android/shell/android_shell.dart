@@ -8,17 +8,17 @@ import '../../../local_store.dart';
 import '../../app_scope.dart';
 import '../../player/docked_playback_bar.dart';
 import '../../shell/app_tab.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/motion/motion_widgets.dart';
-import '../components/cine_pressable.dart';
-import '../components/glass_surface.dart';
-import 'android_shell_metrics.dart';
+import '../../components/cine_pressable.dart';
+import '../../components/glass_surface.dart';
+import '../../shell/shell_metrics.dart';
 
-export 'android_shell_metrics.dart';
+export '../../shell/shell_metrics.dart';
 
 const _navDockRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
-const _selectionRadius = BorderRadius.all(Radius.circular(14));
+const _selectionRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
 
 class AndroidShell extends StatefulWidget {
   const AndroidShell({
@@ -90,7 +90,7 @@ class _AndroidShellState extends State<AndroidShell> {
     final tier = widget.foreground ? null : GlassTier.tintedGlass;
     final pane = Scaffold(
       extendBody: true,
-      body: AndroidShellMetrics(
+      body: ShellMetrics(
         bottomClearance: bottomDockClearance(
           context,
           hasNavDock: hasNavDock,
@@ -148,14 +148,14 @@ class _AndroidShellState extends State<AndroidShell> {
               ),
             ),
     );
-    final canExpand = MediaQuery.sizeOf(context).width >= 840;
+    final canExpand = AppBreakpoints.isWide(AppBreakpoints.of(context));
     final expanded = canExpand && widget.store.sideBarExpanded;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     return BackdropGroup(
       child: widget.phone
           ? pane
           : ColoredBox(
-              color: AndroidDesign.of(context).canvas,
+              color: AppDesign.of(context).canvas,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -318,7 +318,9 @@ class GlassNavDock extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: cinePageInset(context)),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(
+            maxWidth: AppLayoutWidth.compactDialog,
+          ),
           child: SizedBox(
             height: CineDockSizes.navHeight,
             width: double.infinity,
@@ -493,7 +495,7 @@ class _NavHighlight extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: _selectionRadius,
@@ -545,7 +547,7 @@ class _NavItem extends StatelessWidget {
 
   Widget _item(BuildContext context, int count) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final ink = selected ? colors.onPrimaryContainer : design.textSecondary;
     final icon = selected
         ? tab.selectedIcon
@@ -567,7 +569,12 @@ class _NavItem extends StatelessWidget {
           ),
         ),
         child: ToggleIconSwitcher(
-          child: Icon(icon, key: ValueKey(icon), size: 20, color: ink),
+          child: Icon(
+            icon,
+            key: ValueKey(icon),
+            size: CineIconSize.regular,
+            color: ink,
+          ),
         ),
       ),
     );

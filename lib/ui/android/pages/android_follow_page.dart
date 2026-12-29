@@ -59,9 +59,9 @@ extension _AndroidFollowPresentation on _FollowPageState {
       body: (context, top, bottom, inset) => LayoutBuilder(
         builder: (context, box) {
           final colors = Theme.of(context).colorScheme;
-          final design = AndroidDesign.of(context);
+          final design = AppDesign.of(context);
           final width = box.maxWidth - inset * 2;
-          final columns = isAndroidPadUi(context)
+          final columns = isCinePadLayout(context, width: box.maxWidth)
               ? (width / 138).floor().clamp(3, 8)
               : width < 285
               ? 2

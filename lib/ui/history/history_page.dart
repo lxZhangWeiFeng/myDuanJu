@@ -8,17 +8,18 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
 import '../../watch_history.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_library_poster.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_library_poster.dart';
+import '../components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
-import '../android/shell/android_shell_metrics.dart';
+import '../shell/shell_metrics.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
@@ -107,48 +108,19 @@ class _HistoryPageState extends State<HistoryPage> {
 
   Future<void> _remove(Set<String> ids, {required bool clear}) async {
     if (ids.isEmpty) return;
-    final colors = Theme.of(context).colorScheme;
+
     final title = clear ? tr('清空观看记录？') : tr('删除 {0} 条观看记录？', [ids.length]);
     final message = clear
         ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
         : tr('追剧不受影响。');
-    final confirmed = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: message,
-            action: clear ? tr('清空') : tr('删除'),
-            danger: true,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(title),
-              content: Text(message),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colors.error,
-                      foregroundColor: colors.onError,
-                    ),
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(clear ? tr('清空') : tr('删除')),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (confirmed != true || !mounted) return;
+    final confirmed = await showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: clear ? tr('清空') : tr('删除'),
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
     await saveSetting(context, () => widget.store.removeHistory(ids));
     if (!mounted) return;
     setState(() => _selection = null);
@@ -232,7 +204,7 @@ class _HistoryPageState extends State<HistoryPage> {
         : TextButton.icon(
             focusNode: focusNode,
             onPressed: onPressed,
-            icon: Icon(icon, size: 18),
+            icon: Icon(icon, size: CineIconSize.md),
             label: Text(label),
           ),
   );
@@ -273,7 +245,7 @@ class _HistoryPageState extends State<HistoryPage> {
         onPressed: selection.isEmpty
             ? null
             : () => _remove(selection, clear: false),
-        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+        icon: const Icon(Icons.delete_outline_rounded, size: CineIconSize.md),
         label: Text(tr('删除')),
       ),
     );
@@ -446,45 +418,51 @@ class _HistoryPageState extends State<HistoryPage> {
     body: SafeArea(
       bottom: false,
       child: _content(
-        context,
-        view,
-        inset: 24,
-        header: [
-          LayoutBuilder(
-            builder: (context, constraints) => Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-              child: SizedBox(
-                height: 48,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    ToggleIconSwitcher(
-                      child: view.selection == null
-                          ? widget.root
-                                ? const SizedBox(key: ValueKey(false), width: 8)
-                                : const BackButton(key: ValueKey(false))
-                          : IconButton(
-                              key: const ValueKey(true),
-                              tooltip: tr('退出编辑'),
-                              onPressed: _finishEditing,
-                              icon: const Icon(Icons.close_rounded),
-                            ),
-                    ),
-                    Expanded(child: _title(view, 28)),
-                    _trailing(
-                      view,
-                      SizedBox(
-                        width: (constraints.maxWidth - 400).clamp(160.0, 280.0),
-                        child: _search(),
+          context,
+          view,
+          inset: 24,
+          header: [
+            LayoutBuilder(
+              builder: (context, constraints) => Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
+                child: SizedBox(
+                  height: 48,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      ToggleIconSwitcher(
+                        child: view.selection == null
+                            ? widget.root
+                                  ? const SizedBox(
+                                      key: ValueKey(false),
+                                      width: 8,
+                                    )
+                                  : const BackButton(key: ValueKey(false))
+                            : IconButton(
+                                key: const ValueKey(true),
+                                tooltip: tr('退出编辑'),
+                                onPressed: _finishEditing,
+                                icon: const Icon(Icons.close_rounded),
+                              ),
                       ),
-                    ),
-                  ],
+                      Expanded(child: _title(view, 28)),
+                      _trailing(
+                        view,
+                        SizedBox(
+                          width: (constraints.maxWidth - 400).clamp(
+                            160.0,
+                            280.0,
+                          ),
+                          child: _search(),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          ?_sources(view, inset: 24),
-        ],
+            ?_sources(view, inset: 24),
+          ],
       ),
     ),
   );
@@ -551,7 +529,9 @@ class _HistoryPageState extends State<HistoryPage> {
     required List<Widget> header,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      final width = constraints.maxWidth - inset * 2;
+      final margin = desktopContentMargin(context, constraints.maxWidth);
+      final gridInset = inset + margin;
+      final width = constraints.maxWidth - gridInset * 2;
       final (columns, gap, runGap) = _grid(context, width);
       final tile = (width - gap * (columns - 1)) / columns;
       final television = AppScope.of(context).television;
@@ -570,7 +550,7 @@ class _HistoryPageState extends State<HistoryPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.only(top: top),
+            padding: EdgeInsets.only(left: margin, top: top, right: margin),
             sliver: SliverList.list(children: header),
           ),
           if (view.shown.isEmpty)
@@ -597,7 +577,7 @@ class _HistoryPageState extends State<HistoryPage> {
             for (final (period, entries) in sections) ...[
               if (period != null)
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 8),
+                  padding: EdgeInsets.fromLTRB(gridInset + 4, 12, gridInset, 8),
                   sliver: SliverToBoxAdapter(
                     child: Semantics(
                       header: true,
@@ -613,9 +593,9 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
-                  inset,
+                  gridInset,
                   period == null ? 12 : 0,
-                  inset,
+                  gridInset,
                   0,
                 ),
                 sliver: SliverGrid.builder(
@@ -655,7 +635,7 @@ class _HistoryPageState extends State<HistoryPage> {
               padding: EdgeInsets.only(
                 bottom: television
                     ? 27
-                    : AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+                    : ShellMetrics.maybeOf(context)?.bottomClearance ??
                           32 + MediaQuery.paddingOf(context).bottom,
               ),
             ),

@@ -277,7 +277,8 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
     return SliverLayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.crossAxisExtent - inset * 2;
-        final columns = isAndroidPadUi(context)
+        final columns =
+            isCinePadLayout(context, width: constraints.crossAxisExtent)
             ? (width / 138).floor().clamp(3, 8)
             : width < 285
             ? 2
@@ -422,7 +423,7 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
       animationStyle: cineDialogAnimation(context),
       builder: (context) => CineDialogPanel(
         title: tr('第 {0} 集下载失败', [job.episode.number]),
-        body: SelectableText(job.error, style: AndroidDesign.of(context).body),
+        body: SelectableText(job.error, style: AppDesign.of(context).body),
         actions: [
           CineFilterPill(
             label: tr('复制'),
@@ -595,7 +596,7 @@ class _CineTransferCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final source = SourceSite.byId(drama.source).name;
     final body = Row(
@@ -606,7 +607,7 @@ class _CineTransferCard extends StatelessWidget {
           height: 66,
           child: DramaCover(
             drama: drama,
-            radius: 8,
+            radius: CineRadius.radiusBadge,
             details: false,
             adaptiveDecode: true,
           ),
@@ -664,7 +665,7 @@ class _CineTransferCard extends StatelessWidget {
                 ? Icons.check_circle_rounded
                 : Icons.radio_button_unchecked_rounded,
             color: selected ? colors.primary : design.textSecondary,
-            size: 20,
+            size: CineIconSize.regular,
           ),
       ],
     );

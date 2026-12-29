@@ -4,9 +4,8 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 
@@ -25,46 +24,13 @@ Future<bool> confirmUninstallSource(
 }) async {
   final title = tr('卸载 {0}？', [name]);
   final message = tr('该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。');
-  if (isAndroidUi(context)) {
-    return showCineConfirm(
-      context,
-      title: title,
-      message: message,
-      action: tr('卸载'),
-      danger: true,
-    );
-  }
-  final colors = Theme.of(context).colorScheme;
-  final accepted = await showDialog<bool>(
-    context: context,
-    animationStyle: Motion.reduced(context) ? AnimationStyle.noAnimation : null,
-    builder: (dialog) => AlertDialog(
-      title: Text(title),
-      content: Text(message),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialog, false),
-            child: Text(tr('取消')),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-            ),
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(tr('卸载')),
-          ),
-        ),
-      ],
-    ),
+  return showCineConfirm(
+    context,
+    title: title,
+    message: message,
+    action: tr('卸载'),
+    danger: true,
   );
-  return accepted == true;
 }
 
 Future<bool> confirmBatchUninstallSources(

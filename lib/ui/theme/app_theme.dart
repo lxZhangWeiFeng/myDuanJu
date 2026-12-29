@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'android_design.dart';
+import 'app_design.dart';
 import 'motion.dart';
 
 abstract final class AppTheme {
@@ -132,7 +132,9 @@ abstract final class AppTheme {
         clipBehavior: Clip.antiAlias,
         dragHandleSize: const Size(36, 4),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(CineRadius.radiusXL),
+          ),
         ),
       ),
       snackBarTheme: television
@@ -141,7 +143,7 @@ abstract final class AppTheme {
               behavior: SnackBarBehavior.floating,
               elevation: 4,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(CineRadius.radiusControl),
               ),
               insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             ),

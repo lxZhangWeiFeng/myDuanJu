@@ -16,7 +16,7 @@ import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../downloads/download_picker_page.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/contained_slider.dart';
@@ -29,6 +29,7 @@ import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_home_button.dart';
+import 'player_save_warning.dart';
 import 'player_status.dart';
 import 'player_surface.dart';
 import 'portrait_player_page.dart';
@@ -233,7 +234,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               Expanded(
                 child: Text(
                   tr('切换分季'),
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  style: AppDesign.of(context).sectionTitle,
                 ),
               ),
             ],
@@ -342,8 +343,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: compact
-                    ? const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)
-                    : sheetTitle,
+                    ? AppDesign.of(context).sectionTitle
+                    : AppDesign.of(context).pageTitle,
               ),
             ),
             if (!compact)
@@ -445,7 +446,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                       if (box.maxWidth >= 820) {
                         return SafeArea(child: _desktopWide(box));
                       }
-                      if (box.maxWidth > box.maxHeight && box.maxWidth >= 600) {
+                      if (box.maxWidth > box.maxHeight &&
+                          !AppBreakpoints.isCompact(box.maxWidth)) {
                         return SafeArea(child: _compactWide(box));
                       }
                       return _narrow();
@@ -463,7 +465,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   Widget _androidLayout() => SafeArea(
     child: LayoutBuilder(
       builder: (context, box) {
-        final pad = isAndroidPadUi(context) && box.maxWidth >= 580;
+        final pad = isCinePadLayout(context, width: box.maxWidth);
         final inset = pad ? 20.0 : 12.0;
         final session = _session;
         final drama = session.detail.drama;
@@ -535,13 +537,13 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       final session = _session;
       final drama = session.detail.drama;
       final error = session.error;
-      final design = AndroidDesign.of(context);
+      final design = AppDesign.of(context);
       final artHeight = (box.maxHeight * (pad ? .49 : .52)).clamp(156.0, 320.0);
       return SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
+            constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
             child: Column(
               spacing: 16,
               children: [
@@ -845,7 +847,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               Expanded(
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
+                    constraints: const BoxConstraints(
+                      maxWidth: AppLayoutWidth.compactDialog,
+                    ),
                     child: SingleChildScrollView(child: _panel(wide: true)),
                   ),
                 ),
@@ -861,7 +865,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     final panelWidth = (box.maxWidth * .33).clamp(320.0, 420.0);
     final stage = Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
+        constraints: const BoxConstraints(
+          maxWidth: AppLayoutWidth.compactDialog,
+        ),
         child: LayoutBuilder(
           builder: (context, stageBox) {
             final artHeight = math.min(
@@ -920,12 +926,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         .where((season) => season.drama.id == session.detail.drama.id)
         .firstOrNull;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
       child: ColoredBox(
         color: Colors.black.withValues(alpha: .36),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
             border: Border.all(color: Colors.white.withValues(alpha: .1)),
           ),
           child: Column(
@@ -938,21 +944,17 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   children: [
                     Text(
                       tr('选集'),
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: AppDesign.of(
+                        context,
+                      ).sectionTitle.copyWith(color: Colors.white),
                     ),
                     Expanded(
                       child: Text(
                         '${session.index + 1} / ${episodes.length}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: AppDesign.of(context).meta.copyWith(
                           color: Colors.white.withValues(alpha: .62),
-                          fontSize: 13,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
@@ -965,7 +967,10 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             minimumSize: const Size(0, 34),
                           ),
-                          icon: const Icon(Icons.layers_rounded, size: 16),
+                          icon: const Icon(
+                            Icons.layers_rounded,
+                            size: CineIconSize.sm,
+                          ),
                           label: Text(currentSeason?.label ?? tr('分季')),
                         ),
                       ),
@@ -1026,9 +1031,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                         drama.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: AppDesign.of(context).sectionTitle.copyWith(
                           color: Colors.white,
-                          fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1038,9 +1042,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                         '· $source',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: AppDesign.of(context).meta.copyWith(
                           color: Colors.white.withValues(alpha: .65),
-                          fontSize: 13,
                         ),
                       ),
                   ],
@@ -1076,9 +1079,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: AppDesign.of(context).sectionTitle.copyWith(
                 color: Colors.white.withValues(alpha: .85),
-                fontSize: 16,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ),
@@ -1093,27 +1096,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     if (warning == null) return null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: Material(
-        color: const Color(0xE6322424),
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  warning,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                ),
-              ),
-              TextButton(
-                onPressed: _session.saveProgress,
-                child: Text(tr('重试保存')),
-              ),
-            ],
-          ),
-        ),
-      ),
+      child: PlayerSaveWarning(message: warning, retry: _session.saveProgress),
     );
   }
 
@@ -1150,16 +1133,14 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       aspectRatio: 3 / 4,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x73000000),
-              blurRadius: 32,
-              offset: Offset(0, 12),
-            ),
-          ],
+          borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+          boxShadow: [CineShadow.floating(Theme.of(context).brightness)],
         ),
-        child: DramaCover(drama: drama, radius: 18, details: false),
+        child: DramaCover(
+          drama: drama,
+          radius: CineRadius.radiusLG,
+          details: false,
+        ),
       ),
     );
     return Center(
@@ -1210,21 +1191,17 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 _session.episode.label,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  height: 1.3,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).pageTitle.copyWith(color: Colors.white, height: 1.3),
               ),
               Text(
                 drama.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: .7),
-                  fontSize: 15,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).body.copyWith(color: Colors.white.withValues(alpha: .7)),
               ),
             ],
           ),
@@ -1267,11 +1244,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         ? Theme.of(context).colorScheme.primary
         : Colors.white;
     final faint = cine ? playerMuted : Colors.white.withValues(alpha: .6);
-    final caption = TextStyle(
-      color: faint,
-      fontSize: 12,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final caption = AppDesign.of(context).meta.copyWith(color: faint);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 4,
@@ -1373,7 +1346,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       children: [
         IconButton(
           onPressed: _session.toggleMute,
-          icon: Icon(icon, size: 20),
+          icon: Icon(icon, size: CineIconSize.regular),
           color: Colors.white.withValues(alpha: .78),
           tooltip: volume == 0 ? tr('取消静音') : tr('静音'),
           visualDensity: VisualDensity.compact,
@@ -1406,11 +1379,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           child: Text(
             '${volume.round()}%',
             textAlign: TextAlign.right,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: .6),
-              fontSize: 12,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+            style: AppDesign.of(
+              context,
+            ).meta.copyWith(color: Colors.white.withValues(alpha: .6)),
           ),
         ),
       ],
@@ -1439,10 +1410,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 disabledForegroundColor: Colors.white38,
                 padding: EdgeInsets.zero,
                 shape: const CircleBorder(),
-                textStyle: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
+                textStyle: AppDesign.of(
+                  context,
+                ).cardTitle.copyWith(fontWeight: FontWeight.w700),
               ),
               child: Text('${session.speed}x'),
             ),

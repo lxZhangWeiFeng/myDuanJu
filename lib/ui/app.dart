@@ -24,7 +24,7 @@ import 'device_registration.dart';
 import 'player/player_input.dart';
 import 'shell/app_shell.dart';
 import 'terms_page.dart';
-import 'theme/android_design.dart';
+import 'theme/app_design.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';

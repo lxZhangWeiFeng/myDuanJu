@@ -52,7 +52,7 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
         }
       },
       child: ColoredBox(
-        color: AndroidDesign.of(context).canvas,
+        color: AppDesign.of(context).canvas,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -196,7 +196,7 @@ class _AndroidSettingsNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return SafeArea(
       top: false,
       bottom: false,
@@ -207,7 +207,7 @@ class _AndroidSettingsNavigation extends StatelessWidget {
             16,
             MediaQuery.paddingOf(context).top + 12,
             0,
-            AndroidShellMetrics.bottomClearanceOf(context),
+            ShellMetrics.bottomClearanceOf(context),
           ),
           child: CineGroupedCard(
             borderRadius: BorderRadius.circular(CineRadius.radiusLG),

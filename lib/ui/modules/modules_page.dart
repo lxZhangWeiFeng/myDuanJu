@@ -12,16 +12,16 @@ import '../../module_updates.dart';
 import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../../source_organization.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_pressable.dart';
-import '../android/components/glass_surface.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_pressable.dart';
+import '../components/glass_surface.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../settings/settings_rows.dart';
 import '../settings/source_account_view.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
@@ -489,7 +489,7 @@ class _ModulesPageState extends State<ModulesPage>
         builder: (context, _) => isAndroidUi(context)
             ? CineDialogPanel(
                 title: tr('账号管理'),
-                body: Text(module.name, style: AndroidDesign.of(context).body),
+                body: Text(module.name, style: AppDesign.of(context).body),
                 actions: [_accountButton(module), _cineModuleClose(dialog)],
               )
             : AlertDialog(
@@ -1016,7 +1016,7 @@ class _ModulesPageState extends State<ModulesPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: CineSpace.spaceSM,
       children: [
-        Text(message, style: android ? AndroidDesign.of(context).body : null),
+        Text(message, style: android ? AppDesign.of(context).body : null),
         if (android)
           CineActionPill(
             label: label,
@@ -1800,7 +1800,7 @@ class _FoldedText extends StatelessWidget {
         scale: 1,
         child: InkWell(
           focusColor: Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
           onTap: () => showDialog<void>(
             context: context,
             builder: (_) => _FullTextDialog(text),

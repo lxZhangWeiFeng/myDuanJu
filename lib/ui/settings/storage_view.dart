@@ -6,10 +6,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/copy_feedback.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -102,7 +102,7 @@ class _StorageViewState extends State<StorageView> {
       [destination],
     );
     final action = tr('迁移');
-    final confirmed = isAndroidUi(context)
+    final confirmed = useCineUi(context)
         ? await showCineConfirm(
             context,
             title: title,
@@ -151,15 +151,13 @@ class _StorageViewState extends State<StorageView> {
     await showDialog<void>(
       context: context,
       animationStyle: cineDialogAnimation(context),
-      builder: (context) => isAndroidUi(context)
+      builder: (context) => useCineUi(context)
           ? CineDialogPanel(
               title: warningTitle,
-              body: SelectableText(
-                details,
-                style: AndroidDesign.of(context).body,
-              ),
+              body: SelectableText(details, style: AppDesign.of(context).body),
               actions: [
                 CineActionPill(
+                  autofocus: true,
                   label: tr('知道了'),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -211,7 +209,7 @@ class _StorageViewState extends State<StorageView> {
     }
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
-    final design = isAndroidUi(context) ? AndroidDesign.of(context) : null;
+    final design = useCineUi(context) ? AppDesign.of(context) : null;
     final directory = info['directory'] as String? ?? '';
     final admin = widget.store.profile.admin;
     final isDefault = info['default'] == true;

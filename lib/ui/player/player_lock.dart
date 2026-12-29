@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 

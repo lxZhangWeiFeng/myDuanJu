@@ -106,7 +106,7 @@ extension _AndroidOfflinePresentation on _DownloadedDramaPageState {
                       Expanded(
                         child: Text(
                           updater.status,
-                          style: AndroidDesign.of(context).meta.copyWith(
+                          style: AppDesign.of(context).meta.copyWith(
                             color: Theme.of(
                               context,
                             ).colorScheme.onSecondaryContainer,
@@ -168,7 +168,7 @@ class _OfflineDramaSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final cached = item.episodes.where((job) => job.danmakuCached).length;
     return CineGroupedCard(
       borderRadius: BorderRadius.circular(CineRadius.radiusLG),
@@ -246,7 +246,7 @@ class _AndroidOfflineEpisodeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final episode = job.episode;
     final title = episode.label;
@@ -351,7 +351,7 @@ Widget _downloadProgressDialog(
       children: [
         Text(
           label(value),
-          style: android ? tabular(AndroidDesign.of(context).body) : null,
+          style: android ? tabular(AppDesign.of(context).body) : null,
         ),
         LinearProgressIndicator(value: value / total),
       ],

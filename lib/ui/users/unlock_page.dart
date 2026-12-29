@@ -6,7 +6,7 @@ import '../android/pages/android_unlock_page.dart';
 import '../app_scope.dart';
 import '../settings/backup_actions.dart';
 import '../settings/settings_rows.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'users_view.dart';
@@ -75,7 +75,9 @@ class _UnlockPageState extends State<UnlockPage> {
                   )
                 : const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.compactDialog,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 24,

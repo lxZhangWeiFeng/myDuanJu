@@ -5,11 +5,11 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../webdav_sync.dart';
 import '../../webdav_sync_data.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
@@ -131,39 +131,14 @@ class WebDavCard extends StatelessWidget {
         ? tr('将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。')
         : tr('将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。');
     final action = push ? tr('覆盖云端') : tr('覆盖本机');
-    final confirmed = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: message,
-            action: action,
-            danger: true,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(title),
-              content: Text(message),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(action),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (confirmed != true || !context.mounted) return;
+    final confirmed = await showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: action,
+      danger: true,
+    );
+    if (!confirmed || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       if (push) {

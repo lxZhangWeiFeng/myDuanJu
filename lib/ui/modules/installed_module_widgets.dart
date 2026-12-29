@@ -4,10 +4,10 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
 import '../../source_organization.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -58,7 +58,7 @@ class InstalledModuleCard extends StatelessWidget {
               child: FocusRing(
                 radius: 12,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusControl),
                   onTap: onDetails,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
@@ -74,7 +74,7 @@ class InstalledModuleCard extends StatelessWidget {
                                 message: tr('常用置顶'),
                                 child: Icon(
                                   Icons.push_pin_rounded,
-                                  size: 16,
+                                  size: CineIconSize.sm,
                                   color: colors.primary,
                                 ),
                               ),
@@ -160,7 +160,7 @@ class InstalledModuleCard extends StatelessWidget {
                         child: Row(
                           spacing: 12,
                           children: [
-                            Icon(action.icon, size: 20),
+                            Icon(action.icon, size: CineIconSize.regular),
                             Flexible(child: Text(action.label)),
                           ],
                         ),
@@ -194,7 +194,7 @@ class ModuleBadge extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background ?? theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(CineRadius.radiusXS),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -244,7 +244,7 @@ class InstalledModuleSectionHeader extends StatelessWidget {
     };
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       child: Row(
         children: [
           Expanded(
@@ -254,7 +254,7 @@ class InstalledModuleSectionHeader extends StatelessWidget {
                 header: true,
                 expanded: !collapsed,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusControl),
                   onTap: onToggle,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 48),
@@ -274,10 +274,10 @@ class InstalledModuleSectionHeader extends StatelessWidget {
                             ),
                             child: const Icon(
                               Icons.expand_more_rounded,
-                              size: 20,
+                              size: CineIconSize.regular,
                             ),
                           ),
-                          Icon(icon, size: 18),
+                          Icon(icon, size: CineIconSize.md),
                           Expanded(
                             child: Text(
                               sourceSectionTitle(section),

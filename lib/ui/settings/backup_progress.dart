@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../android/components/cine_collection.dart';
-import '../theme/android_design.dart';
+import '../components/cine_collection.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 
 Future<T> runBackupTask<T>(
@@ -24,7 +24,7 @@ Future<T> runBackupTask<T>(
         canPop: false,
         child: Semantics(
           liveRegion: true,
-          child: isAndroidUi(dialog)
+          child: useCineUi(dialog)
               ? CineDialogPanel(title: message, body: progress)
               : AlertDialog(title: Text(message), content: progress),
         ),

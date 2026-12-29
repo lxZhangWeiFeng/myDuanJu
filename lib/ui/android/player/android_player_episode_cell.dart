@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../app_language.dart';
 import '../../../models.dart';
-import '../../theme/android_design.dart';
-import '../components/cine_pressable.dart';
+import '../../theme/app_design.dart';
+import '../../components/cine_pressable.dart';
 
 class AndroidPlayerEpisodeCell extends StatelessWidget {
   const AndroidPlayerEpisodeCell({
@@ -27,7 +27,7 @@ class AndroidPlayerEpisodeCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final detail =
         marker ??
@@ -111,7 +111,7 @@ class AndroidPlayerEpisodeCell extends StatelessWidget {
                   spacing: 8,
                   children: [
                     if (detail != null)
-                      Icon(detail, size: 18, color: foreground),
+                      Icon(detail, size: CineIconSize.md, color: foreground),
                     Expanded(child: number),
                     if (episode.vip) vip,
                   ],

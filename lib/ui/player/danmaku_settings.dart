@@ -10,10 +10,10 @@ import '../../danmaku_filters.dart';
 import '../../danmaku_models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/slider_tile.dart';
@@ -310,11 +310,9 @@ class DanmakuSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final preferences = _preferences;
     final colors = Theme.of(context).colorScheme;
-    final label = TextStyle(
-      fontSize: 13,
-      height: 1.4,
-      color: colors.onSurfaceVariant,
-    );
+    final label = AppDesign.of(
+      context,
+    ).meta.copyWith(height: 1.4, color: colors.onSurfaceVariant);
     final cine = isAndroidUi(context);
     final groups = <(String, List<Widget>)>[
       (
@@ -559,10 +557,13 @@ class DanmakuSettings extends StatelessWidget {
                           onPressed: () => _editWords(context),
                         )
                 : FocusRing(
-                    radius: 20,
+                    radius: CineRadius.radiusPanel,
                     child: OutlinedButton.icon(
                       onPressed: () => _editWords(context),
-                      icon: const Icon(Icons.filter_alt_outlined, size: 18),
+                      icon: const Icon(
+                        Icons.filter_alt_outlined,
+                        size: CineIconSize.md,
+                      ),
                       label: Text(tr('管理屏蔽词')),
                     ),
                   ),
@@ -590,7 +591,7 @@ class DanmakuSettings extends StatelessWidget {
       children: [
         Semantics(
           header: true,
-          child: Text(title, style: AndroidDesign.of(context).sectionTitle),
+          child: Text(title, style: AppDesign.of(context).sectionTitle),
         ),
         const SizedBox(height: 8),
         ...items,
@@ -848,7 +849,7 @@ class _DanmakuChoice extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? colors.primaryContainer
-              : AndroidDesign.of(context).surfaceElevated,
+              : AppDesign.of(context).surfaceElevated,
           borderRadius: playerPillRadius,
           border: Border.all(
             color: selected ? colors.primary : colors.outlineVariant,
@@ -862,7 +863,7 @@ class _DanmakuChoice extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                style: AndroidDesign.of(context).meta.copyWith(
+                style: AppDesign.of(context).meta.copyWith(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   color: selected
@@ -935,7 +936,7 @@ class _WordsDialogState extends State<_WordsDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final cine = isAndroidUi(context);
     final player = cine && widget.playerStyle;
     return AlertDialog(
@@ -1006,7 +1007,9 @@ class _WordsDialogState extends State<_WordsDialog> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
                     error,
-                    style: TextStyle(fontSize: 13, color: colors.error),
+                    style: AppDesign.of(
+                      context,
+                    ).meta.copyWith(color: colors.error),
                   ),
                 ),
               if (_words.isEmpty)
@@ -1069,7 +1072,7 @@ class _WordsDialogState extends State<_WordsDialog> {
             ]
           : [
               FocusRing(
-                radius: 20,
+                radius: CineRadius.radiusPanel,
                 child: TextButton(
                   onPressed: () => Navigator.pop(context),
                   style: cine
@@ -1079,7 +1082,7 @@ class _WordsDialogState extends State<_WordsDialog> {
                 ),
               ),
               FocusRing(
-                radius: 20,
+                radius: CineRadius.radiusPanel,
                 child: FilledButton(
                   onPressed: () => Navigator.pop(context, _words),
                   style: cine

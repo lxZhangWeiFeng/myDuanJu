@@ -7,10 +7,10 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../local_store.dart';
 import '../../theme_color.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_pressable.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -419,7 +419,7 @@ class _CinePalette extends StatelessWidget {
         CineSectionHeader(title: tr('预设色板')),
         Text(
           following ? tr('关闭「跟随系统取色」后可选') : tr('选一个种子色生成整套配色'),
-          style: AndroidDesign.of(context).meta,
+          style: AppDesign.of(context).meta,
         ),
         Opacity(
           opacity: following ? .5 : 1,
@@ -472,7 +472,7 @@ class _CineSwatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final monochrome = preset == ThemeColor.white;
     final scheme = ColorScheme.fromSeed(
       seedColor: Color(preset.seed),

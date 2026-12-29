@@ -86,7 +86,7 @@ class _AndroidDiaryPageState extends State<_AndroidDiaryPage> {
       final filtered = _filter != _DiaryFilter.all || query.isNotEmpty;
       String transcript() =>
           filtered ? entries.reversed.join('\n') : DiaryService.fullText;
-      final design = AndroidDesign.of(context);
+      final design = AppDesign.of(context);
       final colors = Theme.of(context).colorScheme;
       return CinePageFrame(
         title: tr('播放调试日记'),

@@ -6,6 +6,7 @@ import '../../app_language.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
+import '../theme/app_design.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
@@ -71,10 +72,10 @@ class ExploreHero extends StatelessWidget {
         FormFactor.phone => (
           design: 358,
           height: 196,
-          radius: 20,
+          radius: CineRadius.radiusPanel,
           padding: const EdgeInsets.all(16),
           cover: const Size(109, 164),
-          coverRadius: 12,
+          coverRadius: CineRadius.radiusControl,
           gap: 16,
           width: null,
           title: 20,
@@ -85,10 +86,10 @@ class ExploreHero extends StatelessWidget {
         FormFactor.window => (
           design: 1312,
           height: 232,
-          radius: 24,
+          radius: CineRadius.radiusXL,
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
           cover: const Size(128, 192),
-          coverRadius: 14,
+          coverRadius: CineRadius.radiusMD,
           gap: 24,
           width: 520,
           title: 28,
@@ -99,10 +100,10 @@ class ExploreHero extends StatelessWidget {
         FormFactor.pad => (
           design: 914,
           height: 224,
-          radius: 24,
+          radius: CineRadius.radiusXL,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           cover: const Size(123, 184),
-          coverRadius: 14,
+          coverRadius: CineRadius.radiusMD,
           gap: 24,
           width: 440,
           title: 26,
@@ -113,10 +114,10 @@ class ExploreHero extends StatelessWidget {
         FormFactor.television => (
           design: 844,
           height: 196,
-          radius: 20,
+          radius: CineRadius.radiusPanel,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
           cover: const Size(107, 160),
-          coverRadius: 12,
+          coverRadius: CineRadius.radiusControl,
           gap: 22,
           width: 420,
           title: 26,
@@ -171,7 +172,7 @@ class ExploreHero extends StatelessWidget {
     final muted = Colors.white.withValues(alpha: 0.78);
     final buttonSize = Size(0, metrics.button);
     final play = FocusRing(
-      radius: 999,
+      radius: CineRadius.radiusPill,
       child: FilledButton.icon(
         autofocus: television && ShellForeground.of(context),
         onPressed: onPlay,
@@ -258,7 +259,7 @@ class ExploreHero extends StatelessWidget {
                   play,
                   if (metrics.detail)
                     FocusRing(
-                      radius: 999,
+                      radius: CineRadius.radiusPill,
                       child: FilledButton(
                         onPressed: onDetail,
                         style: FilledButton.styleFrom(
@@ -336,12 +337,8 @@ class ExploreHero extends StatelessWidget {
                             borderRadius: BorderRadius.circular(
                               metrics.coverRadius,
                             ),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x59000000),
-                                blurRadius: 20,
-                                offset: Offset(0, 8),
-                              ),
+                            boxShadow: [
+                              CineShadow.poster(Theme.of(context).brightness),
                             ],
                           ),
                           child: SizedBox.fromSize(

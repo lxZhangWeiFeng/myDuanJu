@@ -6,7 +6,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../android/pages/android_season_strip.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
@@ -145,7 +145,11 @@ class _SeasonStripState extends State<SeasonStrip> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              Icon(Icons.layers_rounded, size: 16, color: colors.primary),
+              Icon(
+                Icons.layers_rounded,
+                size: CineIconSize.sm,
+                color: colors.primary,
+              ),
               const SizedBox(width: 6),
               Text(
                 tr('系列多季'),
@@ -159,7 +163,7 @@ class _SeasonStripState extends State<SeasonStrip> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
                   color: colors.primary.withValues(alpha: .16),
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusPill),
                 ),
                 child: Text(
                   tr('共 {0} 季', [widget.seasons.length]),
@@ -181,7 +185,7 @@ class _SeasonStripState extends State<SeasonStrip> {
                   ),
                 Icon(
                   Icons.expand_more_rounded,
-                  size: 20,
+                  size: CineIconSize.regular,
                   color: colors.onSurfaceVariant,
                 ),
               ] else
@@ -213,7 +217,7 @@ class _SeasonStripState extends State<SeasonStrip> {
     if (widget.collapsed) {
       return Material(
         color: background,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(CineRadius.radiusCard),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: _openMenu,
@@ -228,7 +232,7 @@ class _SeasonStripState extends State<SeasonStrip> {
       padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(CineRadius.radiusCard),
       ),
       child: content,
     );
@@ -248,12 +252,12 @@ class _SeasonStripState extends State<SeasonStrip> {
     final status = _status(season, selected);
     final online = season.onlineLabel;
     return FocusRing(
-      radius: 12,
+      radius: CineRadius.radiusControl,
       child: Material(
         color: selected ? colors.primaryContainer : colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(CineRadius.radiusControl),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
           onTap: selected ? null : () => onSelected(season),
           child: Container(
             width: _cardWidth,
@@ -288,7 +292,9 @@ class _SeasonStripState extends State<SeasonStrip> {
                           color: colors.onPrimaryContainer.withValues(
                             alpha: .14,
                           ),
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(
+                            CineRadius.radiusPill,
+                          ),
                         ),
                         child: Text(
                           tr('当前'),

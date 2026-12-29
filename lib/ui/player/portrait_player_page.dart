@@ -11,12 +11,12 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
 import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -29,6 +29,7 @@ import 'mini_player.dart';
 import 'playback_sheets.dart';
 import 'playback_handle.dart';
 import 'player_home_button.dart';
+import 'player_save_warning.dart';
 import 'player_lock.dart';
 import 'player_surface.dart';
 import 'player_input.dart';
@@ -676,11 +677,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                                   tr('第 {0} 集', [
                                     session.detail.episodes[index].number,
                                   ]),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                                  style: AppDesign.of(context).pageTitle
+                                      .copyWith(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                 ),
                                 if (current) const CircularProgressIndicator(),
                               ],
@@ -940,7 +941,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 style: IconButton.styleFrom(
                   backgroundColor: Colors.white.withValues(alpha: .14),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(
+                      CineRadius.radiusControl,
+                    ),
                   ),
                 ),
               ),
@@ -1000,14 +1003,15 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                             ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: .72),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(
+                                CineRadius.radiusControl,
+                              ),
                             ),
                             child: Text(
                               _hint,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
+                              style: AppDesign.of(
+                                context,
+                              ).body.copyWith(color: Colors.white),
                             ),
                           ),
                   ),
@@ -1023,29 +1027,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     message: warning,
                     retry: session.saveProgress,
                   )
-                : Material(
-                    color: const Color(0xE6322424),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              warning,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: session.saveProgress,
-                            child: Text(tr('重试保存')),
-                          ),
-                        ],
-                      ),
-                    ),
+                : PlayerSaveWarning(
+                    message: warning,
+                    retry: session.saveProgress,
                   ),
           ),
       ],
@@ -1065,11 +1049,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       ),
       maxLines: cine ? 2 : null,
       overflow: cine ? TextOverflow.ellipsis : null,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-      ),
+      style: AppDesign.of(context).cardTitle.copyWith(color: Colors.white),
     );
     return Row(
       mainAxisSize: cine ? MainAxisSize.min : MainAxisSize.max,
@@ -1082,7 +1062,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               : locked
               ? Icons.lock_open_rounded
               : Icons.lock_rounded,
-          size: 20,
+          size: CineIconSize.regular,
           color: Colors.white,
         ),
         cine ? Flexible(child: message) : message,
@@ -1193,7 +1173,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             alignment: AlignmentDirectional.centerStart,
             child: AndroidPlayerAction(
               icon: Icons.view_list_rounded,
-              iconSize: 16,
+              iconSize: CineIconSize.sm,
               label: label,
               text: label,
               compactFace: true,
@@ -1205,7 +1185,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           AndroidPlayerAction(
             icon: Icons.layers_rounded,
             label: tr('选择季'),
-            iconSize: 18,
+            iconSize: CineIconSize.md,
             compactFace: true,
             onPressed: () => _openSeasons(reopenEpisodes: false),
           ),
@@ -1213,7 +1193,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           AndroidPlayerAction(
             icon: Icons.fullscreen_rounded,
             label: tr('全屏'),
-            iconSize: 18,
+            iconSize: CineIconSize.md,
             compactFace: true,
             onPressed: () {
               setState(_wake);
@@ -1247,20 +1227,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 session.detail.drama.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  shadows: shadow,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).sectionTitle.copyWith(color: Colors.white, shadows: shadow),
               ),
               Text(
                 session.episode.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+                style: AppDesign.of(context).meta.copyWith(
                   color: Colors.white.withValues(alpha: .78),
-                  fontSize: 12,
                   shadows: shadow,
                 ),
               ),
@@ -1305,11 +1281,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ),
         ],
       ),
-      style: const TextStyle(
+      style: AppDesign.of(context).pageTitle.copyWith(
         color: Colors.white,
-        fontSize: 22,
-        fontWeight: FontWeight.w700,
-        fontFeatures: [FontFeature.tabularFigures()],
+        fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
     final time = SeekPreview(
@@ -1323,7 +1297,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: .5),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(CineRadius.radiusControl),
             ),
             child: time,
           );
@@ -1406,11 +1380,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       );
     }
     final colors = Theme.of(context).colorScheme;
-    final timeStyle = TextStyle(
+    final timeStyle = AppDesign.of(context).micro.copyWith(
       color: Colors.white.withValues(alpha: .82),
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-      fontFeatures: const [FontFeature.tabularFigures()],
       shadows: const [Shadow(color: Color(0x80000000), blurRadius: 4)],
     );
     return Column(
@@ -1507,7 +1478,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final status = _status(drama);
     return Material(
       color: Colors.white.withValues(alpha: .14),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openEpisodes,
@@ -1518,31 +1489,28 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             children: [
               const Icon(
                 Icons.view_list_rounded,
-                size: 18,
+                size: CineIconSize.md,
                 color: Colors.white,
               ),
               Text(
                 tr('选集'),
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).cardTitle.copyWith(color: Colors.white),
               ),
               Expanded(
                 child: Text(
                   tr('· {0}共 {1} 集', [status, count]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .72),
-                    fontSize: 14,
-                  ),
+                  style: AppDesign.of(
+                    context,
+                  ).body.copyWith(color: Colors.white.withValues(alpha: .72)),
                 ),
               ),
               const Icon(
                 Icons.keyboard_arrow_up_rounded,
-                size: 20,
+                size: CineIconSize.regular,
                 color: Colors.white,
               ),
             ],
@@ -1560,16 +1528,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       children: [
         Icon(
           locked ? Icons.lock_rounded : Icons.fast_forward_rounded,
-          size: 16,
+          size: CineIconSize.sm,
           color: Colors.white,
         ),
         Text(
           locked ? tr('{0} 已锁定 · 点击取消', [boost]) : tr('{0}播放中', [boost]),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
+          style: AppDesign.of(
+            context,
+          ).meta.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
         ),
         if (locked)
           const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
@@ -1598,7 +1564,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: .52),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(CineRadius.radiusCard),
         ),
         child: content,
       );
@@ -1735,7 +1701,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                       Expanded(
                         child: Text(
                           tr('已选 {0} 集', [_selected.length]),
-                          style: sheetTitle,
+                          style: AppDesign.of(context).pageTitle,
                         ),
                       ),
                       TextButton(
@@ -1752,7 +1718,12 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                       ),
                     ]
                   : [
-                      Expanded(child: Text(tr('选集'), style: sheetTitle)),
+                      Expanded(
+                        child: Text(
+                          tr('选集'),
+                          style: AppDesign.of(context).pageTitle,
+                        ),
+                      ),
                       if (widget.canDownload)
                         IconButton(
                           onPressed: () => _select(true),
@@ -1833,7 +1804,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: Material(
         color: colors.surfaceContainerHighest.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(CineRadius.radiusControl),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: open,
@@ -1844,21 +1815,23 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
               child: Row(
                 spacing: 8,
                 children: [
-                  Icon(Icons.layers_rounded, size: 18, color: colors.primary),
+                  Icon(
+                    Icons.layers_rounded,
+                    size: CineIconSize.md,
+                    color: colors.primary,
+                  ),
                   Text(
                     current?.label ?? tr('系列多季'),
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: AppDesign.of(
+                      context,
+                    ).cardTitle.copyWith(fontWeight: FontWeight.w700),
                   ),
                   Expanded(
                     child: Text(
                       tr('共 {0} 季', [seasons.length]),
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
+                      style: AppDesign.of(
+                        context,
+                      ).meta.copyWith(color: colors.onSurfaceVariant),
                     ),
                   ),
                   Icon(
@@ -1899,7 +1872,9 @@ class SeasonSheet extends StatelessWidget {
         else
           SheetHeader(
             children: [
-              Expanded(child: Text(tr('选择季'), style: sheetTitle)),
+              Expanded(
+                child: Text(tr('选择季'), style: AppDesign.of(context).pageTitle),
+              ),
               IconButton(
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close_rounded),
@@ -1949,7 +1924,7 @@ class SeasonSheet extends StatelessWidget {
                   color: current
                       ? colors.primaryContainer
                       : colors.surfaceContainerHighest.withValues(alpha: .55),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusMD),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: current ? null : pick,
@@ -1958,8 +1933,7 @@ class SeasonSheet extends StatelessWidget {
                         season.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
+                        style: AppDesign.of(context).cardTitle.copyWith(
                           fontWeight: FontWeight.w700,
                           color: current
                               ? colors.onPrimaryContainer

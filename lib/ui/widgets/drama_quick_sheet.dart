@@ -3,12 +3,10 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/glass_surface.dart';
-import '../android/pages/android_quick_sheets.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_quick_sheets.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
-import '../theme/motion.dart';
+import '../theme/app_design.dart';
 import 'copy_feedback.dart';
 import 'cover_image.dart';
 import 'cover_viewer.dart';
@@ -35,8 +33,7 @@ Future<void> showDramaQuickActions(
   if (!allowed()) return;
 
   final form = AppScope.formFactorOf(context);
-  final animation = Motion.reduced(context) ? AnimationStyle.noAnimation : null;
-  Widget content(BuildContext panel) => ListenableBuilder(
+  Widget televisionContent(BuildContext panel) => ListenableBuilder(
     listenable: Listenable.merge([
       store.sessionListenable,
       store.sourceListenable,
@@ -47,89 +44,42 @@ Future<void> showDramaQuickActions(
             drama: drama,
             followed: store.isFavorite(drama.id),
             canSearch: canSearch(),
-            television: form == FormFactor.television,
             onSelect: (action) => Navigator.pop(panel, action),
           )
         : Text(tr('当前用户没有此操作权限')),
   );
 
-  final phone = form == FormFactor.phone && !desktopPlatform;
-  final action = isAndroidUi(context)
-      ? await showGlassBottomSheet<_QuickAction>(
-          context: context,
-          useRootNavigator: true,
-          constraints: const BoxConstraints(maxWidth: 560),
-          builder: (panel) => ListenableBuilder(
-            listenable: Listenable.merge([
-              store.sessionListenable,
-              store.sourceListenable,
-              store.followListenable,
-            ]),
-            builder: (context, _) => !allowed()
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: Text(tr('当前用户没有此操作权限')),
-                  )
-                : AndroidDramaSheet(
-                    title: tr('剧集快捷操作'),
-                    drama: drama,
-                    items: [
-                      for (final option in _QuickAction.values)
-                        if (option != _QuickAction.aggregate || canSearch())
-                          _androidAction(
-                            option,
-                            store.isFavorite(drama.id),
-                            () => Navigator.pop(panel, option),
-                          ),
-                    ],
-                  ),
-          ),
-        )
-      : phone
-      ? await showModalBottomSheet<_QuickAction>(
-          context: context,
-          useRootNavigator: true,
-          useSafeArea: true,
-          isScrollControlled: true,
-          showDragHandle: true,
-          sheetAnimationStyle: animation,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          builder: (panel) => Semantics(
-            label: tr('剧集快捷操作'),
-            container: true,
-            explicitChildNodes: true,
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: content(panel),
-              ),
+  final action = await showCineQuickActions<_QuickAction>(
+    context: context,
+    title: tr('剧集快捷操作'),
+    form: form,
+    televisionBuilder: televisionContent,
+    builder: (panel) => ListenableBuilder(
+      listenable: Listenable.merge([
+        store.sessionListenable,
+        store.sourceListenable,
+        store.followListenable,
+      ]),
+      builder: (context, _) => !allowed()
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Text(tr('当前用户没有此操作权限')),
+            )
+          : CineDramaSheet(
+              title: tr('剧集快捷操作'),
+              drama: drama,
+              items: [
+                for (final option in _QuickAction.values)
+                  if (option != _QuickAction.aggregate || canSearch())
+                    _cineAction(
+                      option,
+                      store.isFavorite(drama.id),
+                      () => Navigator.pop(panel, option),
+                    ),
+              ],
             ),
-          ),
-        )
-      : await showDialog<_QuickAction>(
-          context: context,
-          useRootNavigator: form == FormFactor.television,
-          animationStyle: animation,
-          builder: (panel) => AlertDialog(
-            semanticLabel: tr('剧集快捷操作'),
-            scrollable: true,
-            contentPadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            content: SizedBox(width: 360, child: content(panel)),
-            actions: [
-              FocusRing(
-                radius: 20,
-                child: TextButton(
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: () => Navigator.pop(panel),
-                  child: Text(tr('取消')),
-                ),
-              ),
-            ],
-          ),
-        );
+    ),
+  );
   if (action == null || !context.mounted || !allowed()) return;
   switch (action) {
     case _QuickAction.follow:
@@ -143,11 +93,7 @@ Future<void> showDramaQuickActions(
   }
 }
 
-Widget _androidAction(
-  _QuickAction action,
-  bool followed,
-  VoidCallback onPressed,
-) {
+Widget _cineAction(_QuickAction action, bool followed, VoidCallback onPressed) {
   final (icon, label) = _item(action, followed);
   return CineMenuItem(icon: icon, label: label, onPressed: onPressed);
 }
@@ -168,14 +114,12 @@ class _QuickMenu extends StatelessWidget {
     required this.drama,
     required this.followed,
     required this.canSearch,
-    required this.television,
     required this.onSelect,
   });
 
   final Drama drama;
   final bool followed;
   final bool canSearch;
-  final bool television;
   final ValueChanged<_QuickAction> onSelect;
 
   @override
@@ -245,9 +189,11 @@ class _QuickMenu extends StatelessWidget {
       radius: 12,
       child: ListTile(
         minTileHeight: 48,
-        autofocus: television && action == _QuickAction.follow,
+        autofocus: action == _QuickAction.follow,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
+        ),
         leading: Icon(icon),
         title: Text(label),
         onTap: () => onSelect(action),

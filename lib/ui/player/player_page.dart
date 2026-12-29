@@ -9,11 +9,11 @@ import '../../desktop_player_bindings.dart';
 import '../../models.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_cards.dart';
+import '../components/cine_cards.dart';
 import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
@@ -110,7 +110,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       AppScope.of(context).repository.supportsDownloads &&
       widget.store.canDownload;
 
-  bool get _roomy => MediaQuery.sizeOf(context).width - 32 >= 840;
+  bool get _roomy => AppBreakpoints.isWide(AppBreakpoints.of(context) - 32);
 
   Future<void> _setFullScreen(bool value) => setWindowFullScreen(value);
 
@@ -331,7 +331,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             ? BorderRadius.zero
             : cine
             ? playerPanelRadius
-            : BorderRadius.circular(16),
+            : BorderRadius.circular(CineRadius.radiusCard),
         child: ColoredBox(
           color: Colors.black,
           child: PlayerSurface(
@@ -423,7 +423,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                   '${_drama.title} · ${_playback.episode.label}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AndroidDesign.of(
+                  style: AppDesign.of(
                     context,
                   ).sectionTitle.copyWith(color: Colors.white),
                 ),
@@ -509,16 +509,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 '${_drama.title} · ${_playback.episode.label}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: AppDesign.of(context).sectionTitle,
               ),
             ),
             if (_selecting) ...[
               Text(
                 tr('已选 {0} 集', [_selected.length]),
-                style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+                style: AppDesign.of(
+                  context,
+                ).body.copyWith(color: colors.onSurfaceVariant),
               ),
               TextButton(onPressed: _endSelection, child: Text(tr('取消'))),
               TextButton(
@@ -535,14 +534,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
               FilledButton.icon(
                 onPressed: _selected.isEmpty ? null : _download,
-                icon: const Icon(Icons.download_rounded, size: 18),
+                icon: const Icon(Icons.download_rounded, size: CineIconSize.md),
                 label: Text(tr('下载')),
               ),
             ] else ...[
               FollowPill(
                 store: widget.store,
                 drama: _drama,
-                radius: 10,
+                radius: CineRadius.radiusSM,
                 onToggled: _focus.requestFocus,
               ),
               IconButton(
@@ -561,7 +560,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Widget _panel() {
     final colors = Theme.of(context).colorScheme;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
       child: ColoredBox(
         color: colors.surfaceContainerLow,
         child: _episodeList(),

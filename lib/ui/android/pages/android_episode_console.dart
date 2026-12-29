@@ -6,12 +6,12 @@ import '../../../app_language.dart';
 import '../../../drama_details.dart';
 import '../../../models.dart';
 import '../../detail/episode_group_strip.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_poster_card.dart';
-import '../components/cine_pressable.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_poster_card.dart';
+import '../../components/cine_pressable.dart';
 
 class AndroidEpisodeConsole extends StatefulWidget {
   const AndroidEpisodeConsole({
@@ -200,7 +200,7 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
         child: EpisodeGroupStrip(
           details: _details,
           reversed: _reversed,
-          labelStyle: AndroidDesign.of(
+          labelStyle: AppDesign.of(
             context,
           ).meta.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
           minimumHeight: 40,
@@ -236,7 +236,7 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final pad = isAndroidPadUi(context);
+        final pad = isCinePadLayout(context, width: width);
         final minWidth = math.max(48.0, scaler.scale(15) * 2.6);
         final availableCols = ((width + _gap) / (minWidth + _gap))
             .floor()
@@ -353,7 +353,7 @@ class _EpisodeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final active = current || resume;
     final fill = active
@@ -452,7 +452,8 @@ class _EpisodeTile extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         spacing: 2,
                         children: [
-                          if (icon != null) Icon(icon, size: 14, color: ink),
+                          if (icon != null)
+                            Icon(icon, size: CineIconSize.xs, color: ink),
                           Text(
                             '${episode.number}',
                             style: tabular(design.cardTitle).copyWith(
@@ -477,7 +478,7 @@ class AndroidEpisodePlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return CineGroupedCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

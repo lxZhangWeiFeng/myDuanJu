@@ -10,16 +10,17 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../merge_queue.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_library_poster.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_library_poster.dart';
+import '../components/cine_pressable.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/player_status.dart' show formatNetworkSpeed;
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/copy_feedback.dart';
 import '../widgets/cover_image.dart';
@@ -214,11 +215,34 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  Widget _page(BuildContext context, int index, _View view) => switch (index) {
-    0 => _pendingList(context, view),
-    1 => _downloadedGrid(context, view),
-    _ => _mergeList(context),
-  };
+  Widget _body(BuildContext context, _View view, double inset) {
+    if (!widget.downloads.available) {
+      return StatusView(
+        title: tr('当前用户没有下载权限'),
+        icon: Icons.lock_outline_rounded,
+      );
+    }
+    final index = _tabs.index;
+    Widget page(int tab) {
+      final current = tab == index ? view : _viewFor(tab);
+      return switch (tab) {
+        0 => _pendingList(context, current, inset),
+        1 => _downloadedGrid(context, current, inset),
+        _ => _mergeList(context, inset),
+      };
+    }
+
+    final touch = switch (AppScope.formFactorOf(context)) {
+      FormFactor.phone || FormFactor.pad => true,
+      FormFactor.window || FormFactor.television => false,
+    };
+    if (!touch) return page(index);
+    return TabBarView(
+      controller: _tabs,
+      physics: _selection == null ? null : const NeverScrollableScrollPhysics(),
+      children: [for (var tab = 0; tab < _tabs.length; tab++) page(tab)],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -234,32 +258,10 @@ class _DownloadsPageState extends State<DownloadsPage>
       if (isAndroidUi(context)) {
         return _guardEdit(_androidDownloads(context, index, view));
       }
-      final body = !widget.downloads.available
-          ? StatusView(
-              title: tr('当前用户没有下载权限'),
-              icon: Icons.lock_outline_rounded,
-            )
-          : _page(context, index, view);
-      final touch = switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone || FormFactor.pad => true,
-        FormFactor.window || FormFactor.television => false,
-      };
-      final swiped = touch && widget.downloads.available
-          ? TabBarView(
-              controller: _tabs,
-              physics: _selection == null
-                  ? null
-                  : const NeverScrollableScrollPhysics(),
-              children: [
-                for (var page = 0; page < _tabs.length; page++)
-                  _page(context, page, page == index ? view : _viewFor(page)),
-              ],
-            )
-          : body;
       return _guardEdit(
         AppScope.formFactorOf(context) == FormFactor.phone
-            ? _phone(context, view, swiped)
-            : _wide(context, view, swiped),
+            ? _phone(context, view)
+            : _wide(context, view),
       );
     },
   );
@@ -274,12 +276,12 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Widget _textButton(String label, VoidCallback? onPressed, {IconData? icon}) =>
       FocusRing(
-        radius: 20,
+        radius: CineRadius.radiusPanel,
         child: icon == null
             ? TextButton(onPressed: onPressed, child: Text(label))
             : TextButton.icon(
                 onPressed: onPressed,
-                icon: Icon(icon, size: 18),
+                icon: Icon(icon, size: CineIconSize.md),
                 label: Text(label),
               ),
       );
@@ -375,7 +377,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     final colors = Theme.of(context).colorScheme;
     final selection = view.selection!;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: colors.error,
@@ -384,7 +386,7 @@ class _DownloadsPageState extends State<DownloadsPage>
         onPressed: selection.isEmpty || _busy
             ? null
             : () => _removeSelected(view),
-        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+        icon: const Icon(Icons.delete_outline_rounded, size: CineIconSize.md),
         label: Text(tr('删除')),
       ),
     );
@@ -393,12 +395,12 @@ class _DownloadsPageState extends State<DownloadsPage>
   Widget _mergeSelectedButton(_View view) {
     final selection = view.selection!;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: FilledButton.icon(
         onPressed: selection.isEmpty || _busy
             ? null
             : () => _mergeSelected(view),
-        icon: const Icon(Icons.merge_rounded, size: 18),
+        icon: const Icon(Icons.merge_rounded, size: CineIconSize.md),
         label: Text(
           selection.isEmpty ? tr('合并') : tr('各自合并 {0} 部', [selection.length]),
         ),
@@ -421,14 +423,14 @@ class _DownloadsPageState extends State<DownloadsPage>
     final colors = Theme.of(context).colorScheme;
     final selection = view.selection!;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: colors.error,
           foregroundColor: colors.onError,
         ),
         onPressed: selection.isEmpty || _busy ? null : () => _cancel(selection),
-        icon: const Icon(Icons.close_rounded, size: 18),
+        icon: const Icon(Icons.close_rounded, size: CineIconSize.md),
         label: Text(tr('取消下载')),
       ),
     );
@@ -443,11 +445,12 @@ class _DownloadsPageState extends State<DownloadsPage>
         controller: _tabs,
         isScrollable: true,
         tabAlignment: TabAlignment.start,
-        labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: const TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w500,
-        ),
+        labelStyle: AppDesign.of(
+          context,
+        ).cardTitle.copyWith(fontWeight: FontWeight.w700),
+        unselectedLabelStyle: AppDesign.of(
+          context,
+        ).cardTitle.copyWith(fontWeight: FontWeight.w500),
         tabs: [
           Tab(text: pending == 0 ? tr('下载中') : tr('下载中 {0}', [pending])),
           Tab(text: downloaded == 0 ? tr('已下载') : tr('已下载 {0}', [downloaded])),
@@ -469,7 +472,7 @@ class _DownloadsPageState extends State<DownloadsPage>
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: color.errorContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       ),
       child: Row(
         children: [
@@ -552,7 +555,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     });
   }
 
-  Widget _phone(BuildContext context, _View view, Widget body) {
+  Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
     return Scaffold(
       appBar: selection == null
@@ -611,7 +614,7 @@ class _DownloadsPageState extends State<DownloadsPage>
             _wifiNotice(),
             if (!_mergeTab) ?_missingDownloads(context),
             _chipsSlot(context, _sourceChips(view, inset: 16, scroll: true)),
-            Expanded(child: body),
+            Expanded(child: _body(context, view, 16)),
           ],
         ),
       ),
@@ -650,104 +653,117 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  Widget _wide(BuildContext context, _View view, Widget body) => Scaffold(
+  Widget _wide(BuildContext context, _View view) => Scaffold(
     body: SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _wifiNotice(),
-          if (!_mergeTab) ?_missingDownloads(context),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-            child: SizedBox(
-              height: 48,
-              child: Row(
-                spacing: 8,
-                children: [
-                  ToggleIconSwitcher(
-                    child: view.selection == null
-                        ? const BackButton(key: ValueKey('back'))
-                        : IconButton(
-                            key: const ValueKey('close'),
-                            tooltip: tr('退出编辑'),
-                            onPressed: () => setState(() => _selection = null),
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                  ),
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: FadeSwitcher(
-                        duration: Motion.short,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          view.selection == null
-                              ? tr('下载')
-                              : _selectedTitle(view.selection!),
-                          key: ValueKey(view.selection == null),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (view.selection != null || _editable(view) || _mergeTab)
-                    FadeSwitcher(
-                      duration: Motion.short,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: view.selection != null
-                          ? Row(
-                              key: const ValueKey('editing'),
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 8,
-                              children: [
-                                _selectAll(view),
-                                ..._selectionActions(view),
-                                _textButton(
-                                  tr('完成'),
-                                  () => setState(() => _selection = null),
-                                ),
-                              ],
-                            )
-                          : _pendingTab && view.pending.isNotEmpty
-                          ? Row(
-                              key: const ValueKey('normal'),
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 8,
-                              children: [
-                                _pauseAll(view),
-                                _resumeAll(view),
-                                _editButton(view),
-                              ],
-                            )
-                          : _downloadedTab && view.downloaded.isNotEmpty
-                          ? KeyedSubtree(
-                              key: const ValueKey('downloaded'),
-                              child: _editButton(view),
-                            )
-                          : _mergeTab
-                          ? KeyedSubtree(
-                              key: const ValueKey('merges'),
-                              child: _clearMerges(),
-                            )
-                          : const SizedBox.shrink(key: ValueKey('none')),
-                    ),
-                ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final margin = desktopContentMargin(context, constraints.maxWidth);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: margin),
+                child: _wideHeader(context, view),
               ),
-            ),
-          ),
-          _tabBar(24),
-          const SizedBox(height: 8),
-          _chipsSlot(context, _sourceChips(view, inset: 24)),
-          Expanded(child: body),
-        ],
+              Expanded(child: _body(context, view, 24 + margin)),
+            ],
+          );
+        },
       ),
     ),
+  );
+
+  Widget _wideHeader(BuildContext context, _View view) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _wifiNotice(),
+      if (!_mergeTab) ?_missingDownloads(context),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            spacing: 8,
+            children: [
+              ToggleIconSwitcher(
+                child: view.selection == null
+                    ? const BackButton(key: ValueKey('back'))
+                    : IconButton(
+                        key: const ValueKey('close'),
+                        tooltip: tr('退出编辑'),
+                        onPressed: () => setState(() => _selection = null),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: FadeSwitcher(
+                    duration: Motion.short,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      view.selection == null
+                          ? tr('下载')
+                          : _selectedTitle(view.selection!),
+                      key: ValueKey(view.selection == null),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ),
+              if (view.selection != null || _editable(view) || _mergeTab)
+                FadeSwitcher(
+                  duration: Motion.short,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: view.selection != null
+                      ? Row(
+                          key: const ValueKey('editing'),
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 8,
+                          children: [
+                            _selectAll(view),
+                            ..._selectionActions(view),
+                            _textButton(
+                              tr('完成'),
+                              () => setState(() => _selection = null),
+                            ),
+                          ],
+                        )
+                      : _pendingTab && view.pending.isNotEmpty
+                      ? Row(
+                          key: const ValueKey('normal'),
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 8,
+                          children: [
+                            _pauseAll(view),
+                            _resumeAll(view),
+                            _editButton(view),
+                          ],
+                        )
+                      : _downloadedTab && view.downloaded.isNotEmpty
+                      ? KeyedSubtree(
+                          key: const ValueKey('downloaded'),
+                          child: _editButton(view),
+                        )
+                      : _mergeTab
+                      ? KeyedSubtree(
+                          key: const ValueKey('merges'),
+                          child: _clearMerges(),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('none')),
+                ),
+            ],
+          ),
+        ),
+      ),
+      _tabBar(24),
+      const SizedBox(height: 8),
+      _chipsSlot(context, _sourceChips(view, inset: 24)),
+    ],
   );
 
   Widget _chipsSlot(BuildContext context, Widget? chips) => AnimatedSize(
@@ -764,7 +780,7 @@ class _DownloadsPageState extends State<DownloadsPage>
   }) {
     if (view.sources.length < 2) return null;
     Widget chip(String id, String label) => FocusRing(
-      radius: 8,
+      radius: CineRadius.radiusBadge,
       child: ChoiceChip(
         key: ValueKey('download-source-$id'),
         label: Text(label),
@@ -793,20 +809,19 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  Widget _pendingList(BuildContext context, _View view) => FadeSwitcher(
-    scale: true,
-    child: KeyedSubtree(
-      key: ValueKey(view.pending.isEmpty),
-      child: _pendingBody(context, view),
-    ),
-  );
+  Widget _pendingList(BuildContext context, _View view, double inset) =>
+      FadeSwitcher(
+        scale: true,
+        child: KeyedSubtree(
+          key: ValueKey(view.pending.isEmpty),
+          child: _pendingBody(context, view, inset),
+        ),
+      );
 
-  Widget _pendingBody(BuildContext context, _View view) {
+  Widget _pendingBody(BuildContext context, _View view, double inset) {
     if (view.pending.isEmpty) {
       return StatusView(title: tr('没有正在下载的剧集'), icon: Icons.download_rounded);
     }
-    final phone = AppScope.formFactorOf(context) == FormFactor.phone;
-    final inset = phone ? 16.0 : 24.0;
     final counts = <String, int>{};
     for (final job in view.pending) {
       counts[job.state] = (counts[job.state] ?? 0) + 1;
@@ -836,8 +851,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                 children: [
                   Text(
                     summary,
-                    style: TextStyle(
-                      fontSize: 13,
+                    style: AppDesign.of(context).meta.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
@@ -923,7 +937,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  Widget _mergeList(BuildContext context) {
+  Widget _mergeList(BuildContext context, double inset) {
     final tasks = widget.merges.tasks.reversed.toList();
     if (tasks.isEmpty) {
       return StatusView(
@@ -932,9 +946,6 @@ class _DownloadsPageState extends State<DownloadsPage>
         icon: Icons.merge_rounded,
       );
     }
-    final inset = AppScope.formFactorOf(context) == FormFactor.phone
-        ? 16.0
-        : 24.0;
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(
         inset,
@@ -961,24 +972,22 @@ class _DownloadsPageState extends State<DownloadsPage>
     return (columns, gap, desktop ? 22 : 20);
   }
 
-  Widget _downloadedGrid(BuildContext context, _View view) => FadeSwitcher(
-    scale: true,
-    child: KeyedSubtree(
-      key: ValueKey(view.downloaded.isEmpty),
-      child: _downloadedBody(context, view),
-    ),
-  );
+  Widget _downloadedGrid(BuildContext context, _View view, double inset) =>
+      FadeSwitcher(
+        scale: true,
+        child: KeyedSubtree(
+          key: ValueKey(view.downloaded.isEmpty),
+          child: _downloadedBody(context, view, inset),
+        ),
+      );
 
-  Widget _downloadedBody(BuildContext context, _View view) {
+  Widget _downloadedBody(BuildContext context, _View view, double inset) {
     if (view.downloaded.isEmpty) {
       return StatusView(
         title: tr('没有下载完成的剧集'),
         icon: Icons.download_done_rounded,
       );
     }
-    final inset = AppScope.formFactorOf(context) == FormFactor.phone
-        ? 16.0
-        : 24.0;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth - inset * 2;
@@ -1086,17 +1095,19 @@ class _JobRow extends StatelessWidget {
       _ when job.bytes > 0 => formatBytes(job.bytes),
       _ => '',
     };
-    final secondary = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
+    final secondary = AppDesign.of(
+      context,
+    ).meta.copyWith(color: colors.onSurfaceVariant);
     final title = tr('{0} 第 {1} 集', [job.drama.title, job.episode.number]);
     return Semantics(
       label: [title, state, if (detail.isNotEmpty) detail].join(tr('，')),
       checked: selected,
       child: FocusRing(
-        radius: 16,
+        radius: CineRadius.radiusCard,
         child: Material(
           color: colors.surfaceContainer,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(CineRadius.radiusCard),
             side: selected == true
                 ? BorderSide(color: colors.primary, width: 2)
                 : BorderSide.none,
@@ -1118,7 +1129,7 @@ class _JobRow extends StatelessWidget {
                     child: DramaCover(
                       adaptiveDecode: true,
                       drama: job.drama,
-                      radius: 8,
+                      radius: CineRadius.radiusBadge,
                       details: false,
                     ),
                   ),
@@ -1136,18 +1147,14 @@ class _JobRow extends StatelessWidget {
                                   job.drama.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: AppDesign.of(context).cardTitle,
                                 ),
                               ),
                               Text(
                                 tr('第 {0} 集', [job.episode.number]),
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: colors.onSurfaceVariant,
-                                ),
+                                style: AppDesign.of(
+                                  context,
+                                ).body.copyWith(color: colors.onSurfaceVariant),
                               ),
                               SourceTag(job.drama.source),
                             ],
@@ -1190,7 +1197,7 @@ class _JobRow extends StatelessWidget {
                   ),
                   if (selected == null && !job.converting)
                     FocusRing(
-                      radius: 20,
+                      radius: CineRadius.radiusPanel,
                       child: IconButton.filledTonal(
                         tooltip: failed
                             ? tr('重试')
@@ -1256,7 +1263,9 @@ class _MergeRow extends StatelessWidget {
       MergeState.queued => tr('{0} 集', [task.jobs.length]),
       _ => task.message,
     };
-    final secondary = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
+    final secondary = AppDesign.of(
+      context,
+    ).meta.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
       label: [
         task.fileName,
@@ -1265,7 +1274,7 @@ class _MergeRow extends StatelessWidget {
       ].join(tr('，')),
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(CineRadius.radiusCard),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -1277,7 +1286,7 @@ class _MergeRow extends StatelessWidget {
                 height: 72,
                 child: DramaCover(
                   drama: task.drama,
-                  radius: 8,
+                  radius: CineRadius.radiusBadge,
                   details: false,
                   adaptiveDecode: true,
                 ),
@@ -1292,10 +1301,7 @@ class _MergeRow extends StatelessWidget {
                         task.fileName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: AppDesign.of(context).cardTitle,
                       ),
                       LinearProgressIndicator(
                         value: switch (task.state) {
@@ -1337,7 +1343,7 @@ class _MergeRow extends StatelessWidget {
               ),
               if (!task.finished)
                 FocusRing(
-                  radius: 20,
+                  radius: CineRadius.radiusPanel,
                   child: IconButton.filledTonal(
                     tooltip: tr('取消合并'),
                     onPressed: onCancel,

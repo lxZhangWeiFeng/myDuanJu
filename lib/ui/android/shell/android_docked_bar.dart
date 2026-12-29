@@ -6,12 +6,12 @@ import 'package:flutter/services.dart';
 import '../../../app_language.dart';
 import '../../../playback_session.dart';
 import '../../player/player_surface.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/motion/motion_widgets.dart';
-import '../components/cine_pressable.dart';
-import '../components/glass_surface.dart';
+import '../../components/cine_pressable.dart';
+import '../../components/glass_surface.dart';
 
 const _radius = BorderRadius.all(Radius.circular(15));
 const _actionRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
@@ -64,7 +64,7 @@ class _AndroidDockedBarState extends State<AndroidDockedBar> {
         : widget.bottomInset
         ? CineDockSizes.bottomGap + MediaQuery.paddingOf(context).bottom
         : CineDockSizes.betweenGap;
-    final pad = isAndroidPadUi(context);
+    final pad = isCinePadLayout(context);
     final inset = cinePageInset(context);
     final offstage = ModalRoute.isCurrentOf(context) == false;
     return SafeArea(
@@ -74,7 +74,9 @@ class _AndroidDockedBarState extends State<AndroidDockedBar> {
         padding: EdgeInsets.fromLTRB(inset, 0, inset, bottom),
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: pad ? 520 : double.infinity),
+            constraints: BoxConstraints(
+              maxWidth: pad ? AppLayoutWidth.dialog : double.infinity,
+            ),
             child: Dismissible(
               key: ValueKey('docked-dismiss-${session.detail.drama.id}'),
               direction: DismissDirection.horizontal,
@@ -135,7 +137,7 @@ class _AndroidDockedBarState extends State<AndroidDockedBar> {
                                 haptic: CineHaptic.none,
                                 child: const Icon(
                                   Icons.close_rounded,
-                                  size: 20,
+                                  size: CineIconSize.regular,
                                 ),
                               ),
                             ],
@@ -176,7 +178,7 @@ class _RestoreArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final drama = session.detail.drama;
     return CinePressable(
       onTap: onTap,
@@ -285,11 +287,11 @@ class _PlayPauseAction extends StatelessWidget {
                           color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
-                      const Icon(Icons.pause_rounded, size: 16),
+                      const Icon(Icons.pause_rounded, size: CineIconSize.sm),
                     ],
                   ),
                 )
-              : Icon(icon, key: ValueKey(icon), size: 24),
+              : Icon(icon, key: ValueKey(icon), size: CineIconSize.lg),
         ),
       );
     },

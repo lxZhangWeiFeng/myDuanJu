@@ -4,12 +4,12 @@ import '../../app_language.dart';
 import '../../download_collections.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../app_scope.dart';
 import '../player/episode_grid.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -105,7 +105,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
   }
 
   Widget _selectAllButton() => FocusRing(
-    radius: 20,
+    radius: CineRadius.radiusPanel,
     child: TextButton(
       onPressed: _submitting ? null : _toggleAll,
       child: FadeSwitcher(
@@ -116,7 +116,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
   );
 
   Widget _submitButton() => FocusRing(
-    radius: 20,
+    radius: CineRadius.radiusPanel,
     child: FilledButton.icon(
       onPressed: _selected.isEmpty || _submitting ? null : _submit,
       icon: ToggleIconSwitcher(
@@ -129,7 +129,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
             : const Icon(
                 Icons.download_rounded,
                 key: ValueKey(false),
-                size: 18,
+                size: CineIconSize.md,
               ),
       ),
       label: AnimatedSize(
@@ -149,7 +149,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        Icon(icon, size: 14, color: colors.onSurfaceVariant),
+        Icon(icon, size: CineIconSize.xs, color: colors.onSurfaceVariant),
         Text(label, style: style),
       ],
     );
@@ -221,7 +221,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         selected: _selected,
         downloaded: _downloaded,
         downloading: _downloading,
-        minCellWidth: isAndroidPadUi(context) ? 76 : 60,
+        minCellWidth: isCinePadLayout(context) ? 76 : 60,
         inset: inset,
         bottomPadding: bottom,
         touch: true,
@@ -236,7 +236,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
               children: [
                 Text(
                   widget.detail.drama.title,
-                  style: AndroidDesign.of(context).cardTitle,
+                  style: AppDesign.of(context).cardTitle,
                 ),
                 Wrap(
                   spacing: 6,
@@ -254,10 +254,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
                   ],
                 ),
                 if (hasVip)
-                  Text(
-                    tr('VIP 集可能只包含试看内容'),
-                    style: AndroidDesign.of(context).meta,
-                  ),
+                  Text(tr('VIP 集可能只包含试看内容'), style: AppDesign.of(context).meta),
               ],
             ),
           ),

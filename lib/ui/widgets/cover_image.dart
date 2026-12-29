@@ -11,10 +11,8 @@ import '../../cover_loader.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
+import '../theme/app_design.dart';
 import 'motion/motion_widgets.dart';
-
-const vipGold = Color(0xFFF6C86B);
-const onVipGold = Color(0xFF40300D);
 
 enum CoverOrientation { portrait, square, landscape }
 
@@ -161,29 +159,30 @@ class VipBadge extends StatelessWidget {
   const VipBadge({super.key});
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-    decoration: BoxDecoration(
-      color: vipGold,
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: const Text(
-      'VIP',
-      style: TextStyle(
-        color: onVipGold,
-        fontSize: 11,
-        fontWeight: FontWeight.w800,
-        height: 1.2,
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: design.vipGold,
+        borderRadius: BorderRadius.circular(CineRadius.radiusXS),
       ),
-    ),
-  );
+      child: Text(
+        'VIP',
+        style: design.micro.copyWith(
+          color: design.onVipGold,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
 }
 
 class DramaCover extends StatelessWidget {
   const DramaCover({
     super.key,
     required this.drama,
-    this.radius = 12,
+    this.radius = CineRadius.radiusControl,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
     this.measureAspect = false,
@@ -214,6 +213,7 @@ class DramaCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final design = AppDesign.of(context);
     final placeholder = ColoredBox(
       color: colors.surfaceContainerHighest,
       child: Center(
@@ -259,14 +259,14 @@ class DramaCover extends StatelessWidget {
         children: [
           if (blurred) _blurredCover(image) else image,
           if (details && (hasBadge || hasScore))
-            const IgnorePointer(
+            IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    stops: [0.48, 1.0],
-                    colors: [Colors.transparent, Color(0xD6000000)],
+                    stops: const [0.48, 1.0],
+                    colors: [Colors.transparent, design.scrimBottom],
                   ),
                 ),
               ),
@@ -306,11 +306,10 @@ class DramaCover extends StatelessWidget {
                           drama.score,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFFFFCA4D),
-                            fontSize: 12,
+                          style: design.meta.copyWith(
+                            color: design.rankGold,
                             fontWeight: FontWeight.w800,
-                            shadows: [
+                            shadows: const [
                               Shadow(color: Color(0x99000000), blurRadius: 4),
                             ],
                           ),
@@ -339,7 +338,9 @@ class DramaCover extends StatelessWidget {
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               color: colors.secondaryContainer,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(
+                                CineRadius.radiusBadge,
+                              ),
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -403,7 +404,9 @@ class RankBadge extends StatelessWidget {
             : theme.brightness == Brightness.dark
             ? theme.colorScheme.inversePrimary
             : theme.colorScheme.primary,
-        borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10)),
+        borderRadius: const BorderRadius.only(
+          bottomRight: Radius.circular(CineRadius.radiusSM),
+        ),
       ),
       child: Text(
         '$rank',

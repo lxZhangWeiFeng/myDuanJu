@@ -10,18 +10,18 @@ import '../../detail/detail_copy_dialog.dart';
 import '../../detail/detail_landscape_hero.dart';
 import '../../detail/season_strip.dart';
 import '../../player/docked_playback_bar.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/follow_button.dart';
 import '../../widgets/pull_refresh.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/glass_surface.dart';
-import '../shell/android_shell_metrics.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/glass_surface.dart';
+import '../../shell/shell_metrics.dart';
 import 'android_detail_stage.dart';
 import 'android_episode_console.dart';
-import 'android_quick_sheets.dart';
+import '../../components/cine_quick_sheets.dart';
 
 enum _DetailAction { manageFollows, copyDetails, aggregate }
 
@@ -103,7 +103,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     final action = await showGlassBottomSheet<_DetailAction>(
       context: context,
       useRootNavigator: true,
-      constraints: const BoxConstraints(maxWidth: 560),
+      constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
       builder: (panel) => ListenableBuilder(
         listenable: Listenable.merge([
           store.sessionListenable,
@@ -119,7 +119,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               child: Text(tr('当前用户没有此操作权限')),
             );
           }
-          return AndroidDramaSheet(
+          return CineDramaSheet(
             drama: drama,
             title: tr('更多操作'),
             items: [
@@ -179,7 +179,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
 
   Widget _page(BuildContext context, double width, double ratio) {
     final details = widget.details;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final inset = cinePageInset(context);
     final toolbar = math.max(
       _toolbarHeight,
@@ -212,7 +212,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
           )
         : null;
     final top = immersive == null ? padding.top + toolbar : 0.0;
-    final inShell = AndroidShellMetrics.maybeOf(context) != null;
+    final inShell = ShellMetrics.maybeOf(context) != null;
     final good = details.allowed;
     final back = CineRoundAction(
       icon: Icons.arrow_back_rounded,
@@ -271,9 +271,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                         SliverPadding(
                           padding: EdgeInsets.only(
                             top: top,
-                            bottom: AndroidShellMetrics.bottomClearanceOf(
-                              context,
-                            ),
+                            bottom: ShellMetrics.bottomClearanceOf(context),
                           ),
                           sliver: SliverFillRemaining(
                             hasScrollBody: false,
@@ -345,7 +343,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
   ) {
     final details = widget.details;
     final drama = details.drama;
-    final bottom = AndroidShellMetrics.bottomClearanceOf(context);
+    final bottom = ShellMetrics.bottomClearanceOf(context);
     final watch = details.watch;
     final reduce = Motion.reduced(context);
     final safe = immersive == null
@@ -379,7 +377,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                   drama: drama,
                   layout: immersive,
                   scroll: _scroll,
-                  canvas: AndroidDesign.of(context).canvas,
+                  canvas: AppDesign.of(context).canvas,
                   heroTag: coverTag,
                   title: Padding(
                     padding: EdgeInsets.only(
@@ -524,7 +522,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     padding: EdgeInsets.fromLTRB(inset + safe.left, top, inset + safe.right, 0),
     child: Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
+        constraints: const BoxConstraints(maxWidth: AppLayoutWidth.wideContent),
         child: child,
       ),
     ),

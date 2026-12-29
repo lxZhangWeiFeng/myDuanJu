@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/cover_viewer.dart';
@@ -188,7 +188,7 @@ class DetailLandscapeToolbar extends StatelessWidget
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final design = android ? AndroidDesign.of(context) : null;
+    final design = android ? AppDesign.of(context) : null;
     return AppBar(
       toolbarHeight: layout.toolbarHeight,
       backgroundColor: colors.surface,

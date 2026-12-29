@@ -8,13 +8,13 @@ import '../../app_build.dart';
 import '../../local_store.dart';
 import '../../playback_preferences.dart';
 import '../../resource_settings_editor.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_settings.dart';
-import '../android/shell/android_shell_metrics.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_settings.dart';
+import '../shell/shell_metrics.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../users/users_view.dart';
 import '../widgets/bar_button.dart';
@@ -500,7 +500,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
+          constraints: const BoxConstraints(maxWidth: AppLayoutWidth.settings),
           child: _section(_group),
         ),
       ),
@@ -543,7 +543,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 776),
+                      constraints: const BoxConstraints(
+                        maxWidth: AppLayoutWidth.settings,
+                      ),
                       child: subpage.body(context),
                     ),
                   ),

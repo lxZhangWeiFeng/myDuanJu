@@ -9,6 +9,7 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -961,7 +962,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         padding: const EdgeInsets.symmetric(horizontal: 20),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: .55),
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(CineRadius.radiusXL),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -969,7 +970,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           children: [
             Icon(
               forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
-              size: 24,
+              size: CineIconSize.lg,
               color: Colors.white,
             ),
             Text(
@@ -1106,13 +1107,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     ),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x59000000),
-                          blurRadius: 14,
-                          offset: Offset(0, 4),
-                        ),
+                      borderRadius: BorderRadius.circular(
+                        CineRadius.radiusBadge,
+                      ),
+                      boxShadow: [
+                        CineShadow.card(Theme.of(context).brightness),
                       ],
                     ),
                     child: Text(
@@ -1319,14 +1318,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: const Color(0xF018181A),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x80000000),
-            blurRadius: 32,
-            offset: Offset(0, 12),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(CineRadius.radiusCard),
+        boxShadow: [CineShadow.floating(Theme.of(context).brightness)],
       ),
       child: IntrinsicWidth(
         child: Column(
@@ -1353,7 +1346,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     child: InkWell(
                       focusNode: _options[index],
                       onTap: () => _pick(menu, value),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(CineRadius.radiusSM),
                       focusColor: Colors.transparent,
                       hoverColor: Colors.transparent,
                       highlightColor: Colors.transparent,
@@ -1363,7 +1356,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         padding: const EdgeInsets.fromLTRB(12, 0, 18, 0),
                         decoration: BoxDecoration(
                           color: focused ? colors.primary : null,
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(
+                            CineRadius.radiusSM,
+                          ),
                         ),
                         child: Row(
                           spacing: 8,
@@ -1373,7 +1368,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                               child: current
                                   ? Icon(
                                       Icons.check_rounded,
-                                      size: 18,
+                                      size: CineIconSize.md,
                                       color: color,
                                     )
                                   : null,
@@ -1413,8 +1408,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xE6322424),
-          borderRadius: BorderRadius.circular(12),
+          color: AppDesign.of(context).playerErrorSurface,
+          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
         ),
         child: Text(
           warning,

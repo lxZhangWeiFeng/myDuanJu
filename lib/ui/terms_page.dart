@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import '../app_build.dart';
 import '../app_language.dart';
 import '../local_store.dart';
-import 'android/components/cine_cards.dart';
-import 'android/components/cine_settings.dart';
+import 'components/cine_cards.dart';
+import 'components/cine_settings.dart';
 import 'android/pages/android_terms_page.dart';
 import 'app_scope.dart';
-import 'theme/android_design.dart';
+import 'theme/app_design.dart';
 import 'widgets/focus_ring.dart';
 
 const termsVersion = 2;
@@ -41,7 +41,7 @@ class AndroidTermsDocument extends StatelessWidget {
   Widget build(BuildContext context) => CineSettingsPane(
     title: tr('使用条款'),
     content: (context) {
-      final design = AndroidDesign.of(context);
+      final design = AppDesign.of(context);
       final emphasis = TextStyle(
         color: Theme.of(context).colorScheme.error,
         fontWeight: FontWeight.w700,
@@ -147,7 +147,9 @@ class _TermsPageState extends State<TermsPage> {
                   )
                 : const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.dialog,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 8,
@@ -177,7 +179,9 @@ class _TermsPageState extends State<TermsPage> {
                         scale: 1,
                         child: Material(
                           type: MaterialType.transparency,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            CineRadius.radiusBadge,
+                          ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             autofocus: television && index == 0,

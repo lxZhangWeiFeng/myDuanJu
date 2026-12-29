@@ -11,12 +11,12 @@ import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../../source_account.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
 import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../settings/source_account_view.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -27,6 +27,7 @@ import 'fade_presence.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_lock.dart';
+import 'player_save_warning.dart';
 import 'player_status.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
@@ -635,17 +636,21 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                         ),
                         decoration: BoxDecoration(
                           color: Colors.black87,
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(
+                            CineRadius.radiusControl,
+                          ),
                         ),
                         child: SeekPreview(
                           session: _session,
                           positionMs: position,
                           child: Text(
                             formatClock(Duration(milliseconds: position)),
-                            style: const TextStyle(
+                            style: AppDesign.of(context).sectionTitle.copyWith(
                               color: Colors.white,
-                              fontSize: 16,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              fontWeight: FontWeight.w400,
                             ),
                           ),
                         ),
@@ -710,16 +715,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       children: [
         Icon(
           forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
-          size: 20,
+          size: CineIconSize.regular,
           color: Colors.white,
         ),
         Text(
           tr('{0} {1} 秒', [forward ? tr('快进') : tr('快退'), _streak.abs() * 10]),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+          style: AppDesign.of(context).cardTitle.copyWith(color: Colors.white),
         ),
       ],
     );
@@ -733,7 +734,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: .5),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
                 ),
                 child: content,
               ),
@@ -1187,20 +1188,17 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     }),
   );
 
-  static const _statusStyle = TextStyle(
+  TextStyle get _statusStyle => AppDesign.of(context).meta.copyWith(
     color: Colors.white,
-    fontSize: 13,
     fontWeight: FontWeight.w600,
-    fontFeatures: [FontFeature.tabularFigures()],
-    shadows: [Shadow(color: Color(0x99000000), blurRadius: 3)],
+    shadows: const [Shadow(color: Color(0x99000000), blurRadius: 3)],
   );
 
   static const _iconSlot = 48.0;
 
-  static TextStyle _textButtonStyle(bool bold) => TextStyle(
-    fontSize: 14,
-    fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-  );
+  TextStyle _textButtonStyle(bool bold) => AppDesign.of(
+    context,
+  ).cardTitle.copyWith(fontWeight: bold ? FontWeight.w700 : FontWeight.w500);
 
   double _textWidth(String text, TextStyle style) {
     final painter = TextPainter(
@@ -1230,11 +1228,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final sleeping = _session.sleepAt != null || _session.sleepAtEpisodeEnd;
     final total = formatClock(state.duration);
     final episodes = widget.onEpisodes;
-    final clockStyle = TextStyle(
-      fontSize: 13,
-      color: Colors.white.withValues(alpha: .86),
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final clockStyle = AppDesign.of(
+      context,
+    ).meta.copyWith(color: Colors.white.withValues(alpha: .86));
     final speed = '${_session.speed}x';
     final slots = episodes == null ? 5 : 6;
     final clockWidth = _textWidth('$total / $total', clockStyle);
@@ -1517,8 +1513,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       ),
     };
     return Material(
-      color: const Color(0xE0141414),
-      borderRadius: BorderRadius.circular(12),
+      color: AppDesign.of(context).playerPanelSurface,
+      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       child: Padding(padding: const EdgeInsets.all(6), child: body),
     );
   }
@@ -1537,7 +1533,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         children: [
           for (final value in values)
             InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
               hoverColor: Colors.white.withValues(alpha: .14),
               onTap: () => onSelected(value),
               child: Container(
@@ -1547,8 +1543,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 alignment: Alignment.center,
                 child: Text(
                   label(value),
-                  style: TextStyle(
-                    fontSize: 14,
+                  style: AppDesign.of(context).cardTitle.copyWith(
                     fontWeight: value == selected
                         ? FontWeight.w700
                         : FontWeight.w500,
@@ -1574,11 +1569,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         children: [
           Text(
             '${volume.round()}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppDesign.of(context).meta.copyWith(color: Colors.white),
           ),
           Expanded(
             child: RotatedBox(
@@ -1669,36 +1660,18 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       alignment: Alignment.topCenter,
       child: isAndroidPadUi(context)
           ? ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.dialog,
+              ),
               child: AndroidPlayerSaveWarning(
                 message: warning,
                 retry: _session.saveProgress,
               ),
             )
-          : Material(
-              color: const Color(0xE6322424),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        warning,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _session.saveProgress,
-                      child: Text(tr('重试保存')),
-                    ),
-                  ],
-                ),
-              ),
+          : PlayerSaveWarning(
+              message: warning,
+              retry: _session.saveProgress,
+              compact: true,
             ),
     ),
   );
@@ -1813,7 +1786,7 @@ class PlaybackLoading extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             session.loadingMessage,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
+            style: AppDesign.of(context).body.copyWith(color: Colors.white),
           ),
         ],
       ),
@@ -1851,21 +1824,20 @@ class PlaybackFailure extends StatelessWidget {
               const SizedBox(height: 16),
               Text(
                 tr('暂时无法播放'),
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: AppDesign.of(
+                  context,
+                ).sectionTitle.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 8),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(
+                  maxWidth: AppLayoutWidth.compactDialog,
+                ),
                 child: Text(
                   error,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: AppDesign.of(context).body.copyWith(
                     color: Colors.white.withValues(alpha: .78),
-                    fontSize: 14,
                     height: 1.5,
                   ),
                 ),

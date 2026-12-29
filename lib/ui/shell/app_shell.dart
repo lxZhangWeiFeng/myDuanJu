@@ -11,7 +11,7 @@ import '../../download_overview.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/components/glass_surface.dart';
+import '../components/glass_surface.dart';
 import '../android/shell/android_shell.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
@@ -23,7 +23,7 @@ import '../player/docked_playback_bar.dart';
 import '../modules/module_install.dart';
 import '../modules/module_update_prompt.dart';
 import '../widgets/bar_button.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -377,7 +377,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final home = tabs.first;
     if (!tabs.contains(_tab)) _tab = home;
     final foreground = ModalRoute.of(context)?.isCurrent ?? true;
-    final android = isAndroidUi(context);
+    final cineMobile = isCineMobileUi(context);
     final covered = _covered = canPopCurrentTab;
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
@@ -394,7 +394,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             else
               _TabFade(
                 selected: tab == _tab,
-                foreground: android ? foreground && tab == _tab : null,
+                foreground: cineMobile ? foreground && tab == _tab : null,
                 child: Navigator(
                   key: _navigators[tab.index],
                   routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -424,9 +424,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone when isCineMobileUi(context) => ShellBars(
+        FormFactor.phone when cineMobile => ShellBars(
           notifier: _barsShown,
-          child: _androidShell(
+          child: _cineMobileShell(
             phone: true,
             foreground: foreground,
             hasNavDock: !covered,
@@ -437,7 +437,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
           ),
         ),
-        FormFactor.pad when isAndroidPadUi(context) => _androidShell(
+        FormFactor.pad when cineMobile => _cineMobileShell(
           phone: false,
           foreground: foreground,
           hasNavDock: false,
@@ -549,7 +549,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _androidShell({
+  Widget _cineMobileShell({
     required bool phone,
     required bool foreground,
     required bool hasNavDock,
@@ -603,7 +603,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _wide(Widget pages) {
-    final roomy = MediaQuery.sizeOf(context).width >= 840;
+    final roomy = AppBreakpoints.isWide(AppBreakpoints.of(context));
     final expanded = roomy && widget.store.sideBarExpanded;
     return Scaffold(
       body: Row(
@@ -672,7 +672,7 @@ _SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
         menuGap: 12,
         spacing: 4,
         itemHeight: 56,
-        iconSize: 24,
+        iconSize: CineIconSize.lg,
         labelSize: 15,
         labelPadding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
       );

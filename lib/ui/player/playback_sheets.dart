@@ -10,10 +10,10 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_pressable.dart';
 import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
@@ -59,7 +59,9 @@ Future<void> showPlayerSheet(
     barrierColor: barrierColor,
     backgroundColor: theme.colorScheme.surfaceContainerLow,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(CineRadius.radiusXL),
+      ),
     ),
     clipBehavior: Clip.antiAlias,
     constraints: fitContent
@@ -154,8 +156,6 @@ class SheetHeader extends StatelessWidget {
   );
 }
 
-const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
-
 class PlaybackSettings extends StatelessWidget {
   const PlaybackSettings({
     super.key,
@@ -179,7 +179,9 @@ class PlaybackSettings extends StatelessWidget {
       else
         SheetHeader(
           children: [
-            Expanded(child: Text(tr('播放设置'), style: sheetTitle)),
+            Expanded(
+              child: Text(tr('播放设置'), style: AppDesign.of(context).pageTitle),
+            ),
             IconButton(
               onPressed: () => Navigator.pop(context),
               icon: const Icon(Icons.close_rounded),
@@ -229,7 +231,9 @@ class PlaybackSettingsList extends StatelessWidget {
     listenable: session,
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
-      final label = TextStyle(fontSize: 14, color: colors.onSurfaceVariant);
+      final label = AppDesign.of(
+        context,
+      ).body.copyWith(color: colors.onSurfaceVariant);
       final bottom = MediaQuery.paddingOf(context).bottom;
       final cine = isAndroidUi(context);
       final sections = [
@@ -310,7 +314,7 @@ class PlaybackSettingsList extends StatelessWidget {
             title: Text(tr('弹幕样式')),
             subtitle: Text(
               tr('字号、颜色、透明度、合并与显示区域'),
-              style: TextStyle(fontSize: 12, color: label.color),
+              style: AppDesign.of(context).meta.copyWith(color: label.color),
             ),
             children: [
               DanmakuSettings(
@@ -331,7 +335,7 @@ class PlaybackSettingsList extends StatelessWidget {
               Platform.isAndroid || Platform.isIOS
                   ? tr('离开应用或锁屏后继续播放')
                   : tr('最小化后继续播放'),
-              style: TextStyle(fontSize: 12, color: label.color),
+              style: AppDesign.of(context).meta.copyWith(color: label.color),
             ),
             value: session.backgroundPlayback,
             onChanged: (value) =>
@@ -343,7 +347,7 @@ class PlaybackSettingsList extends StatelessWidget {
             title: Text(tr('退出播放页后继续播放')),
             subtitle: Text(
               tr('播放中返回主界面时继续播放'),
-              style: TextStyle(fontSize: 12, color: label.color),
+              style: AppDesign.of(context).meta.copyWith(color: label.color),
             ),
             value: session.keepPlayingOnExit,
             onChanged: (value) =>
@@ -385,7 +389,7 @@ class PlaybackSettingsList extends StatelessWidget {
                     header: true,
                     child: Text(
                       section.title,
-                      style: AndroidDesign.of(context).sectionTitle,
+                      style: AppDesign.of(context).sectionTitle,
                     ),
                   ),
                   const SizedBox(height: 8),

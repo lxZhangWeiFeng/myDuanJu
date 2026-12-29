@@ -13,6 +13,7 @@ import '../../danmaku_models.dart';
 import '../../danmaku_scheduler.dart';
 import '../../danmaku_style.dart';
 import '../../playback_preferences.dart';
+import '../theme/app_breakpoints.dart';
 import '../theme/app_theme.dart';
 
 TextStyle danmakuTextStyle({
@@ -95,7 +96,8 @@ class DanmakuOverlay extends StatelessWidget {
             null => videoTop,
           };
           final height = videoTop + videoHeight - top;
-          final fontSize = (width < 600 ? 16.0 : 20.0) * style.scale;
+          final fontSize =
+              (AppBreakpoints.isCompact(width) ? 16.0 : 20.0) * style.scale;
           final scaler = MediaQuery.textScalerOf(context);
           final rowHeight = scaler.scale(fontSize) * 1.5;
           final rows = ((height * style.coverage.fraction - 8) / rowHeight)

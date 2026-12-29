@@ -11,11 +11,11 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_pressable.dart';
-import '../theme/android_design.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_pressable.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import 'module_install.dart';
 
@@ -142,11 +142,17 @@ Future<void> installLocalModuleZips(
             ],
           );
           void close() => Navigator.pop(dialog);
-          return isAndroidUi(dialog)
+          return useCineUi(dialog)
               ? CineDialogPanel(
                   title: title,
                   body: content,
-                  actions: [CineActionPill(label: tr('关闭'), onPressed: close)],
+                  actions: [
+                    CineActionPill(
+                      autofocus: true,
+                      label: tr('关闭'),
+                      onPressed: close,
+                    ),
+                  ],
                 )
               : AlertDialog(
                   title: Text(title),
@@ -240,7 +246,10 @@ class _BundleSelectionState extends State<_BundleSelection> {
       return _androidBundle(context, modules, allSelected);
     }
     return Dialog(
-      constraints: const BoxConstraints(maxWidth: 580, maxHeight: 640),
+      constraints: const BoxConstraints(
+        maxWidth: AppLayoutWidth.dialog,
+        maxHeight: 640,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -352,7 +361,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
               Expanded(
                 child: Text(
                   tr('已选 {0} 个', [_selected.length]),
-                  style: AndroidDesign.of(context).meta,
+                  style: AppDesign.of(context).meta,
                 ),
               ),
               CineFilterPill(
@@ -405,7 +414,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
 
   Widget _androidBundleItem(BuildContext context, ModuleBundleItem item) {
     final module = item.module;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     if (module == null) {
       return CineNotice(
@@ -436,7 +445,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
                     checked
                         ? Icons.check_box_rounded
                         : Icons.check_box_outline_blank_rounded,
-                    size: 20,
+                    size: CineIconSize.regular,
                     color: checked ? colors.primary : design.textSecondary,
                   ),
                   Expanded(

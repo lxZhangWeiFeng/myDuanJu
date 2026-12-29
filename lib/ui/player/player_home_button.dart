@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 
 class PlayerHomeButton extends StatelessWidget {
   const PlayerHomeButton({super.key, this.size = 48, this.glass = true});

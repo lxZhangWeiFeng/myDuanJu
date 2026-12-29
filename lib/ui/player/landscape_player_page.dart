@@ -12,15 +12,15 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_pressable.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_pressable.dart';
 import '../android/pages/android_season_strip.dart';
 import '../android/player/android_player_chrome.dart';
 import '../android/player/android_player_progress.dart';
 import '../app_scope.dart';
 import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -34,6 +34,7 @@ import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_home_button.dart';
+import 'player_save_warning.dart';
 import 'player_lock.dart';
 import 'player_status.dart';
 import 'fade_presence.dart';
@@ -748,14 +749,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                             ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: .72),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(
+                                CineRadius.radiusControl,
+                              ),
                             ),
                             child: Text(
                               _hint,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
+                              style: AppDesign.of(
+                                context,
+                              ).body.copyWith(color: Colors.white),
                             ),
                           ),
                   ),
@@ -1228,10 +1230,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                             session.detail.drama.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: AppDesign.of(context).sectionTitle.copyWith(
                               color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
                               shadows: shadow,
                             ),
                           ),
@@ -1239,9 +1239,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                             session.episode.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                            style: AppDesign.of(context).meta.copyWith(
                               color: Colors.white.withValues(alpha: .78),
-                              fontSize: 12,
                               shadows: shadow,
                             ),
                           ),
@@ -1263,10 +1262,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       NetworkSpeedText(
                         session: session,
                         active: visible,
-                        style: TextStyle(
+                        style: AppDesign.of(context).meta.copyWith(
                           color: Colors.white.withValues(alpha: .78),
-                          fontSize: 12,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -1478,8 +1475,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         padding: const EdgeInsets.symmetric(horizontal: 12),
         foregroundColor: Colors.white,
         disabledForegroundColor: Colors.white.withValues(alpha: .6),
-        textStyle: TextStyle(
-          fontSize: 14,
+        textStyle: AppDesign.of(context).cardTitle.copyWith(
           fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
         ),
       ),
@@ -1625,11 +1621,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           ),
         ],
       ),
-      style: const TextStyle(
+      style: AppDesign.of(context).pageTitle.copyWith(
         color: Colors.white,
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
-        fontFeatures: [FontFeature.tabularFigures()],
+        fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
     final content = SeekPreview(
@@ -1643,7 +1637,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: .58),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(CineRadius.radiusControl),
             ),
             child: content,
           );
@@ -1662,16 +1656,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       children: [
         Icon(
           forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
-          size: 20,
+          size: CineIconSize.regular,
           color: Colors.white,
         ),
         Text(
           '${tr('{0} {1} 秒', [forward ? tr('快进') : tr('快退'), _streak.abs() * 10])} · ${formatClock(Duration(milliseconds: target))}',
-          style: const TextStyle(
+          style: AppDesign.of(context).cardTitle.copyWith(
             color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            fontFeatures: [FontFeature.tabularFigures()],
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
       ],
@@ -1686,7 +1678,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: .55),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
                 ),
                 child: content,
               ),
@@ -1702,16 +1694,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       children: [
         Icon(
           locked ? Icons.lock_rounded : Icons.fast_forward_rounded,
-          size: 16,
+          size: CineIconSize.sm,
           color: Colors.white,
         ),
         Text(
           locked ? tr('{0} 已锁定 · 点击取消', [boost]) : tr('{0}播放中', [boost]),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
+          style: AppDesign.of(
+            context,
+          ).meta.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
         ),
         if (locked)
           const Icon(Icons.close_rounded, size: 15, color: Colors.white70),
@@ -1740,7 +1730,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: .52),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(CineRadius.radiusCard),
         ),
         child: content,
       );
@@ -1764,24 +1754,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
   }
 
-  Widget _saveWarning(String warning) => Material(
-    color: const Color(0xE6322424),
-    borderRadius: BorderRadius.circular(10),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              warning,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-            ),
-          ),
-          TextButton(onPressed: _session.saveProgress, child: Text(tr('重试保存'))),
-        ],
-      ),
-    ),
-  );
+  Widget _saveWarning(String warning) =>
+      PlayerSaveWarning(message: warning, retry: _session.saveProgress);
 
   Widget _panelBody(BuildContext context, _Panel panel) {
     final colors = Theme.of(context).colorScheme;
@@ -1797,7 +1771,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           children: [
             SheetHeader(
               children: [
-                Text(episodes ? tr('选集') : tr('播放设置'), style: sheetTitle),
+                Text(
+                  episodes ? tr('选集') : tr('播放设置'),
+                  style: AppDesign.of(context).pageTitle,
+                ),
                 Expanded(
                   child: Text(
                     episodes
@@ -1805,10 +1782,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                         : '',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: AppDesign.of(
+                      context,
+                    ).meta.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ),
                 IconButton(
@@ -1860,8 +1836,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           112,
     );
     return Material(
-      color: const Color(0xE0141414),
-      borderRadius: BorderRadius.circular(12),
+      color: AppDesign.of(context).playerPanelSurface,
+      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -1906,7 +1882,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         children: [
           for (final value in values)
             InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
               onTap: () {
                 _closePanel();
                 onSelected(value);
@@ -1918,8 +1894,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 alignment: Alignment.center,
                 child: Text(
                   label(value),
-                  style: TextStyle(
-                    fontSize: 14,
+                  style: AppDesign.of(context).cardTitle.copyWith(
                     fontWeight: value == selected
                         ? FontWeight.w700
                         : FontWeight.w500,
@@ -2036,8 +2011,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         child: Center(
           child: Text(
             label,
-            style: TextStyle(
-              fontSize: 15,
+            style: AppDesign.of(context).cardTitle.copyWith(
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               color: selected ? colors.primary : colors.onSurfaceVariant,
             ),
@@ -2068,7 +2042,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     ];
     final description = drama.description.trim();
     if (isAndroidUi(context)) {
-      final design = AndroidDesign.of(context);
+      final design = AppDesign.of(context);
       return ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
         children: [
@@ -2130,10 +2104,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   drama.title,
-                  style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: AppDesign.of(
+                    context,
+                  ).pageTitle.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
             ),
@@ -2151,13 +2124,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         Text(
           meta.join(' · '),
-          style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+          style: AppDesign.of(
+            context,
+          ).meta.copyWith(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 10),
         Text(
           description.isEmpty ? tr('暂无简介') : description,
-          style: TextStyle(
-            fontSize: 14,
+          style: AppDesign.of(context).body.copyWith(
             height: 1.6,
             color: description.isEmpty
                 ? colors.onSurfaceVariant
@@ -2218,7 +2192,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     : tr('{0}共 {1} 集', [status, episodes.length]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                style: AppDesign.of(
+                  context,
+                ).meta.copyWith(color: colors.onSurfaceVariant),
               ),
             ),
             if (_canDownload && !_selecting)
@@ -2280,7 +2256,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       const Spacer(),
                       FilledButton.icon(
                         onPressed: _selected.isEmpty ? null : _download,
-                        icon: const Icon(Icons.download_rounded, size: 18),
+                        icon: const Icon(
+                          Icons.download_rounded,
+                          size: CineIconSize.md,
+                        ),
                         label: Text(tr('下载')),
                       ),
                     ],
@@ -2397,17 +2376,14 @@ class _FullSystemStatusState extends State<_FullSystemStatus> {
             battery.charging
                 ? Icons.battery_charging_full_rounded
                 : levels[(level * 7 / 100).round()],
-            size: 18,
+            size: CineIconSize.md,
             color: Colors.white,
           ),
           Text(
             '$level%',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppDesign.of(
+              context,
+            ).meta.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -2428,12 +2404,9 @@ class _FullSystemStatusState extends State<_FullSystemStatus> {
         if (widget.showClock)
           Text(
             '${_two(_now.hour)}:${_two(_now.minute)}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppDesign.of(
+              context,
+            ).meta.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
           ),
       ],
     );

@@ -7,7 +7,7 @@ import '../models.dart';
 import 'android/pages/android_entry.dart';
 import 'app_scope.dart';
 import 'settings/settings_page.dart';
-import 'theme/android_design.dart';
+import 'theme/app_design.dart';
 import 'theme/motion.dart';
 import 'widgets/focus_ring.dart';
 
@@ -55,7 +55,7 @@ class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
           await showDialog<bool>(
             context: context,
             barrierDismissible: false,
-            animationStyle: isAndroidUi(context) && Motion.reduced(context)
+            animationStyle: Motion.reduced(context)
                 ? AnimationStyle.noAnimation
                 : null,
             builder: (_) => _RegistrationDialog(

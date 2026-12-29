@@ -8,7 +8,7 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../android/pages/android_mine_page.dart';
-import '../android/shell/android_shell_metrics.dart';
+import '../shell/shell_metrics.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
@@ -16,7 +16,8 @@ import '../history/history_page.dart';
 import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
+import '../widgets/desktop_content.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
@@ -154,7 +155,7 @@ class MinePage extends StatelessWidget {
     return ListView(
       padding: EdgeInsets.only(
         bottom:
-            AndroidShellMetrics.maybeOf(context)?.bottomClearance ??
+            ShellMetrics.maybeOf(context)?.bottomClearance ??
             24 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
@@ -202,58 +203,67 @@ class MinePage extends StatelessWidget {
     const sectionPadding = EdgeInsets.fromLTRB(4, 12, 0, 0);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth - 48;
-        final split = width >= side + gap + 400;
-        final summary = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _userCard(context),
-            const SizedBox(height: 16),
-            _entries(context),
-          ],
+        final margin = desktopContentMargin(
+          context,
+          constraints.maxWidth,
+          maxWidth: side + gap + 48 + AppLayoutWidth.wideContent,
         );
-        final recent = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SectionHeader(
-              title: tr('最近观看'),
-              action: tr('全部'),
-              onAction: () => _openHistory(context),
-              padding: split ? const EdgeInsets.only(left: 4) : sectionPadding,
+        final width = constraints.maxWidth - margin * 2 - 48;
+          final split = width >= side + gap + 400;
+          final summary = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _userCard(context),
+              const SizedBox(height: 16),
+              _entries(context),
+            ],
+          );
+          final recent = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionHeader(
+                title: tr('最近观看'),
+                action: tr('全部'),
+                onAction: () => _openHistory(context),
+                padding: split
+                    ? const EdgeInsets.only(left: 4)
+                    : sectionPadding,
+              ),
+              const SizedBox(height: 10),
+              _historyGrid(
+                context,
+                split ? width - side - gap : width,
+                desktop: desktop,
+              ),
+            ],
+          );
+          return ListView(
+            padding: EdgeInsets.only(
+              left: margin,
+              right: margin,
+              bottom: ShellMetrics.maybeOf(context)?.bottomClearance ?? 32,
             ),
-            const SizedBox(height: 10),
-            _historyGrid(
-              context,
-              split ? width - side - gap : width,
-              desktop: desktop,
-            ),
-          ],
-        );
-        return ListView(
-          padding: EdgeInsets.only(
-            bottom: AndroidShellMetrics.maybeOf(context)?.bottomClearance ?? 32,
-          ),
-          children: [
-            PageHeader(title: tr('我的')),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: split
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: gap,
-                      children: [
-                        SizedBox(width: side, child: summary),
-                        Expanded(child: recent),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 12,
-                      children: [summary, recent],
-                    ),
-            ),
-          ],
-        );
+            children: [
+              PageHeader(title: tr('我的')),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: split
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: gap,
+                        children: [
+                          SizedBox(width: side, child: summary),
+                          Expanded(child: recent),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 12,
+                        children: [summary, recent],
+                      ),
+              ),
+            ],
+          );
       },
     );
   }
@@ -293,10 +303,7 @@ class MinePage extends StatelessWidget {
                       header: true,
                       child: Text(
                         tr('最近观看'),
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: AppDesign.of(context).pageTitle,
                       ),
                     ),
                     if (recent.isEmpty)
@@ -428,10 +435,10 @@ class _UserCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final profile = store.profile;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -462,19 +469,15 @@ class _UserCard extends StatelessWidget {
                         profile.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: AppDesign.of(context).sectionTitle,
                       ),
                       Text(
                         tr('{0} · 轻点切换用户', [
                           profile.admin ? tr('管理员') : tr('普通用户'),
                         ]),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.onSurfaceVariant,
-                        ),
+                        style: AppDesign.of(
+                          context,
+                        ).meta.copyWith(color: colors.onSurfaceVariant),
                       ),
                     ],
                   ),
@@ -554,12 +557,11 @@ class _DownloadBadgeState extends State<_DownloadBadge> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
           color: colors.primaryContainer,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(CineRadius.radiusPill),
         ),
         child: Text(
           tr('{0} 个进行中', [_count]),
-          style: TextStyle(
-            fontSize: 12,
+          style: AppDesign.of(context).meta.copyWith(
             fontWeight: FontWeight.w600,
             color: colors.onPrimaryContainer,
           ),
@@ -589,10 +591,10 @@ class _Entry extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -607,10 +609,9 @@ class _Entry extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: AppDesign.of(
+                        context,
+                      ).sectionTitle.copyWith(fontWeight: FontWeight.w500),
                     ),
                   ),
                   if (badge case final badge?)
@@ -639,10 +640,10 @@ class _AllHistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
-      radius: 12,
+      radius: CineRadius.radiusControl,
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(CineRadius.radiusControl),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -664,17 +665,13 @@ class _AllHistoryTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  tr('全部'),
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
+                Text(tr('全部'), style: AppDesign.of(context).cardTitle),
                 const SizedBox(height: 2),
                 Text(
                   tr('{0} 部', [count]),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: AppDesign.of(
+                    context,
+                  ).meta.copyWith(color: colors.onSurfaceVariant),
                 ),
               ],
             ),
@@ -705,11 +702,11 @@ class _TelevisionEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
-      radius: 20,
+      radius: CineRadius.radiusPanel,
       scale: 1,
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           focusNode: focusNode,
@@ -749,19 +746,15 @@ class _TelevisionEntry extends StatelessWidget {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: AppDesign.of(context).sectionTitle,
                         ),
                         Text(
                           subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: colors.onSurfaceVariant,
-                          ),
+                          style: AppDesign.of(
+                            context,
+                          ).body.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -786,7 +779,7 @@ class _EmptyHistory extends StatelessWidget {
     return Container(
       height: height,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
         border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
@@ -796,7 +789,9 @@ class _EmptyHistory extends StatelessWidget {
           Icon(Icons.history_rounded, size: 32, color: colors.onSurfaceVariant),
           Text(
             tr('还没有观看记录'),
-            style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+            style: AppDesign.of(
+              context,
+            ).body.copyWith(color: colors.onSurfaceVariant),
           ),
         ],
       ),

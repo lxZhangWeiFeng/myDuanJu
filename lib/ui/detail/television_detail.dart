@@ -9,6 +9,7 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/follow_button.dart';
@@ -566,21 +567,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           alignment: Alignment.topLeft,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x73000000),
-                  blurRadius: 30,
-                  offset: Offset(0, 10),
-                ),
-              ],
+              borderRadius: BorderRadius.circular(CineRadius.radiusSM),
+              boxShadow: [CineShadow.poster(Theme.of(context).brightness)],
             ),
             child: SizedBox(
               width: 150,
               height: 225,
               child: DramaCover(
                 drama: drama,
-                radius: 10,
+                radius: CineRadius.radiusSM,
                 details: false,
                 adaptiveDecode: true,
               ),
@@ -771,7 +766,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   focused: focused,
                   scale: 1.06,
                   color: _colors.surfaceContainerHigh,
-                  radius: 20,
+                  radius: CineRadius.radiusPanel,
                   height: 40,
                   padding: padding,
                   onTap: () => _tap(_Row.actions, index),
@@ -779,7 +774,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     mainAxisSize: MainAxisSize.min,
                     spacing: 8,
                     children: [
-                      Icon(icon, size: 16, color: color),
+                      Icon(icon, size: CineIconSize.sm, color: color),
                       Text(label, style: _text(15, 20, color, weight)),
                     ],
                   ),
@@ -908,7 +903,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       color: selected
                           ? _colors.surfaceContainerHigh
                           : Colors.transparent,
-                      radius: 14,
+                      radius: CineRadius.radiusMD,
                       height: 28,
                       padding: wide ? 9 : 12,
                       onTap: () => _tap(_Row.ranges, range),
@@ -1084,7 +1079,7 @@ class _EpisodeTile extends StatelessWidget {
       focused: focused,
       scale: 1.1,
       color: colors.surfaceContainerHigh,
-      radius: 8,
+      radius: CineRadius.radiusBadge,
       height: _cellHeight,
       onTap: onTap,
       child: Stack(

@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../app_build.dart';
 import '../../../app_language.dart';
-import '../../theme/android_design.dart';
-import '../components/cine_cards.dart';
-import '../components/glass_surface.dart';
+import '../../theme/app_design.dart';
+import '../../components/cine_cards.dart';
+import '../../components/glass_surface.dart';
 
 const androidEntryButtonStyle = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(44, 38)),
@@ -37,7 +37,7 @@ class AndroidEntryMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final fill = warning ? colors.errorContainer : colors.primaryContainer;
     final ink = warning ? colors.onErrorContainer : colors.onPrimaryContainer;
     return ExcludeSemantics(
@@ -71,7 +71,7 @@ class AndroidEntryHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: CineSpace.spaceXS,
@@ -103,7 +103,7 @@ class AndroidBootScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final retry = onRetry;
     return Scaffold(
@@ -166,7 +166,7 @@ class AndroidEntryDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return GlassDialog(
       tierOverride: ModalRoute.isCurrentOf(context) == false
           ? GlassTier.tintedGlass

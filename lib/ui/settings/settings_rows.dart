@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../android/components/cine_collection.dart';
-import '../android/components/cine_settings.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_settings.dart';
 import '../app_scope.dart';
-import '../theme/android_design.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 
@@ -15,7 +15,7 @@ bool settingsSplit(BuildContext context) =>
       FormFactor.phone => false,
       FormFactor.television => true,
       FormFactor.pad ||
-      FormFactor.window => MediaQuery.sizeOf(context).width >= 840,
+      FormFactor.window => AppBreakpoints.isWide(AppBreakpoints.of(context)),
     };
 
 Future<void> saveSetting(
@@ -36,7 +36,7 @@ Future<T?> showOptionDialog<T>(
   required T? selected,
   Map<T, String> subtitles = const {},
 }) {
-  if (isAndroidUi(context)) {
+  if (isCineMobileUi(context)) {
     return showCineOptions(
       context,
       title: title,
@@ -158,7 +158,7 @@ class SettingsCard extends StatelessWidget {
     children: [
       for (final (index, child) in children.indexed) ...[
         if (index > 0)
-          if (isAndroidUi(context))
+          if (useCineUi(context))
             const Divider(height: 1, indent: 12, endIndent: 12)
           else
             const Divider(indent: 16, endIndent: 16),
@@ -176,7 +176,7 @@ void showSettingsWorkDialog(BuildContext context, String message) {
       animationStyle: cineDialogAnimation(context),
       builder: (context) => PopScope(
         canPop: false,
-        child: isAndroidUi(context)
+        child: useCineUi(context)
             ? CineDialogPanel(
                 title: message,
                 body: const LinearProgressIndicator(),
@@ -217,8 +217,8 @@ class SwitchTile extends StatelessWidget {
       change?.call(next);
     }
 
-    if (isAndroidUi(context)) {
-      final design = AndroidDesign.of(context);
+    if (useCineUi(context)) {
+      final design = AppDesign.of(context);
       return ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 56),
         child: SwitchListTile(
@@ -283,7 +283,7 @@ class ValueTile<T> extends StatelessWidget {
     final label = options[value];
     final enabled = onChanged != null;
     final onTap = enabled ? () => _choose(context) : null;
-    if (isAndroidUi(context) || !settingsSplit(context)) {
+    if (isCineMobileUi(context) || !settingsSplit(context)) {
       return SettingsTile(
         title: title,
         subtitle: subtitle,
@@ -307,7 +307,7 @@ class ValueTile<T> extends StatelessWidget {
                 border: Border.all(
                   color: enabled ? colors.outline : colors.outlineVariant,
                 ),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -323,7 +323,7 @@ class ValueTile<T> extends StatelessWidget {
                   ),
                   Icon(
                     Icons.expand_more_rounded,
-                    size: 18,
+                    size: CineIconSize.md,
                     color: enabled
                         ? colors.onSurface
                         : colors.onSurface.withValues(alpha: 0.38),

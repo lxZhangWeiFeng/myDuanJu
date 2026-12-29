@@ -66,7 +66,7 @@ extension _AndroidHistoryPresentation on _HistoryPageState {
             ),
       body: (context, top, bottom, inset) => LayoutBuilder(
         builder: (context, box) {
-          final pad = isAndroidPadUi(context) && box.maxWidth >= 600;
+          final pad = isCinePadLayout(context, width: box.maxWidth);
           final scaler = MediaQuery.textScalerOf(context);
           final cardHeight =
               40 +
@@ -183,7 +183,7 @@ class _AndroidHistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final source = SourceSite.byId(entry.drama.source).name;
     final caption = cineWatchCaption(entry);

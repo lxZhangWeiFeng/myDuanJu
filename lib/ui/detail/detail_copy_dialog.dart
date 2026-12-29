@@ -4,9 +4,9 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../models.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../theme/android_design.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../theme/app_design.dart';
 import '../widgets/copy_feedback.dart';
 
 Future<void> copySelectedDramaText(
@@ -49,6 +49,7 @@ Future<void> copySelectedDramaText(
   final selected = fields.toSet();
   final text = await showDialog<String>(
     context: context,
+    animationStyle: cineDialogAnimation(context),
     builder: (dialog) => StatefulBuilder(
       builder: (context, update) {
         final all = selected.length == fields.length;
@@ -64,7 +65,7 @@ Future<void> copySelectedDramaText(
         }
 
         final body = SizedBox(
-          width: 440,
+          width: AppLayoutWidth.compactDialog,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -107,7 +108,7 @@ Future<void> copySelectedDramaText(
         void cancel() => Navigator.pop(dialog);
         final title = tr('选择复制内容');
         final confirm = selected.isEmpty ? null : copy;
-        if (isAndroidUi(context)) {
+        if (useCineUi(context)) {
           return CineDialogPanel(
             title: title,
             body: body,

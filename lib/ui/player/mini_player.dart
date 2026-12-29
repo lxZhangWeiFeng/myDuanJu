@@ -9,6 +9,7 @@ import '../../app_language.dart';
 import '../../picture_in_picture.dart';
 import '../../desktop_player_bindings.dart';
 import '../../playback_session.dart';
+import '../theme/app_design.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/focus_ring.dart';
 import 'playback_handle.dart';
@@ -190,7 +191,9 @@ class _MiniWindowViewState extends State<MiniWindowView> {
               child: Center(
                 child: Text(
                   tr('暂时无法播放'),
-                  style: TextStyle(color: Colors.white, fontSize: 14),
+                  style: AppDesign.of(
+                    context,
+                  ).body.copyWith(color: Colors.white),
                 ),
               ),
             ),

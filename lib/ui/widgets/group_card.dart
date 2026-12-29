@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_settings.dart';
-import '../theme/android_design.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_settings.dart';
+import '../theme/app_design.dart';
 import 'focus_ring.dart';
 
 class GroupCard extends StatelessWidget {
@@ -10,7 +10,7 @@ class GroupCard extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
+  Widget build(BuildContext context) => useCineUi(context)
       ? CineGroupedCard(
           padding: EdgeInsets.zero,
           borderRadius: BorderRadius.circular(CineRadius.radiusLG),
@@ -21,7 +21,7 @@ class GroupCard extends StatelessWidget {
         )
       : Material(
           color: Theme.of(context).colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
           clipBehavior: Clip.antiAlias,
           child: Column(children: children),
         );
@@ -48,7 +48,7 @@ class SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isAndroidUi(context)) {
+    if (useCineUi(context)) {
       return CineSettingRow(
         title: title,
         subtitle: subtitle,
@@ -141,7 +141,7 @@ class SectionHeader extends StatelessWidget {
           ),
           if (action != null)
             FocusRing(
-              radius: 999,
+              radius: CineRadius.radiusPill,
               child: TextButton(onPressed: onAction, child: Text(action!)),
             ),
         ],

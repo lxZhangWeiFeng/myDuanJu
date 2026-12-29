@@ -5,15 +5,15 @@ import 'package:flutter/material.dart';
 
 import '../../../app_language.dart';
 import '../../../models.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/copy_feedback.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/cover_viewer.dart';
 import '../../widgets/translated_text.dart';
-import '../components/cine_browse.dart';
-import '../components/cine_cards.dart';
-import '../components/cine_pressable.dart';
+import '../../components/cine_browse.dart';
+import '../../components/cine_cards.dart';
+import '../../components/cine_pressable.dart';
 
 class AndroidDetailStage extends StatelessWidget {
   const AndroidDetailStage({
@@ -122,15 +122,9 @@ class AndroidDetailStage extends StatelessWidget {
           semanticLabel: label,
           onTap: () => showCoverViewer(context, drama, heroTag: coverTag),
           child: DecoratedBox(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               borderRadius: radius,
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x43000000),
-                  offset: Offset(0, 8),
-                  blurRadius: 22,
-                ),
-              ],
+              boxShadow: [CineShadow.poster(Theme.of(context).brightness)],
             ),
             child: Hero(
               tag: coverTag,
@@ -152,7 +146,7 @@ class AndroidDetailStage extends StatelessWidget {
   }
 
   Widget _headline(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: CineSpace.spaceXS,
@@ -184,7 +178,7 @@ class AndroidDetailStage extends StatelessWidget {
       children: [
         _metadataBadges(),
         if (secondary.isNotEmpty)
-          Text(secondary.join(' · '), style: AndroidDesign.of(context).meta),
+          Text(secondary.join(' · '), style: AppDesign.of(context).meta),
       ],
     );
   }
@@ -227,7 +221,7 @@ class AndroidDetailStage extends StatelessWidget {
   );
 
   Widget _actions(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final actions = [
       CineRoundAction(
@@ -265,7 +259,7 @@ class AndroidDetailStage extends StatelessWidget {
       child: Row(
         spacing: 8,
         children: [
-          const Icon(Icons.play_arrow_rounded, size: 20),
+          const Icon(Icons.play_arrow_rounded, size: CineIconSize.regular),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -362,7 +356,7 @@ class AndroidDetailAmbience extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     if (MediaQuery.highContrastOf(context)) {
       return ColoredBox(color: design.canvas);
     }
@@ -425,7 +419,7 @@ class _AndroidSynopsisCardState extends State<AndroidSynopsisCard> {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final body = design.body.copyWith(color: design.textSecondary);
     final english = body.copyWith(fontStyle: FontStyle.italic);
     final synopsis = widget.synopsis;

@@ -9,11 +9,11 @@ import '../../app_scope.dart';
 import '../../player/fade_presence.dart';
 import '../../player/player_status.dart';
 import '../../settings/source_account_view.dart';
-import '../../theme/android_design.dart';
+import '../../theme/app_design.dart';
 import '../../theme/motion.dart';
 import '../../widgets/follow_button.dart';
-import '../components/cine_pressable.dart';
-import '../components/glass_surface.dart';
+import '../../components/cine_pressable.dart';
+import '../../components/glass_surface.dart';
 
 const playerPillRadius = BorderRadius.all(Radius.circular(11));
 const playerPanelRadius = BorderRadius.all(
@@ -52,7 +52,7 @@ Future<T?> showAndroidPlayerSheet<T>({
     constraints: BoxConstraints(
       minHeight: fitContent ? 0 : height,
       maxHeight: height,
-      maxWidth: 640,
+      maxWidth: AppLayoutWidth.readable,
     ),
   );
 }
@@ -136,7 +136,7 @@ class AndroidPlayerPauseMark extends StatelessWidget {
     child: DecoratedBox(
       decoration: BoxDecoration(
         color: Color(0x66000000),
-        borderRadius: BorderRadius.all(Radius.circular(16)),
+        borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusCard)),
       ),
       child: Center(
         child: Icon(
@@ -443,7 +443,7 @@ class AndroidPlayerHeader extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AndroidDesign.of(
+                    style: AppDesign.of(
                       context,
                     ).sectionTitle.copyWith(color: Colors.white),
                   ),
@@ -639,7 +639,7 @@ class AndroidPlayerShade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -771,7 +771,9 @@ class AndroidPlayerFailure extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(12),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
+            constraints: const BoxConstraints(
+              maxWidth: AppLayoutWidth.compactDialog,
+            ),
             child: AndroidPlayerGlass(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -787,7 +789,7 @@ class AndroidPlayerFailure extends StatelessWidget {
                     header: true,
                     child: Text(
                       tr('暂时无法播放'),
-                      style: AndroidDesign.of(
+                      style: AppDesign.of(
                         context,
                       ).sectionTitle.copyWith(color: Colors.white),
                       textAlign: TextAlign.center,

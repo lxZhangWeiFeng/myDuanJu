@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../playback_session.dart';
 import '../../seek_preview.dart';
+import '../theme/app_design.dart';
 
 class SeekPreview extends StatefulWidget {
   SeekPreview({
@@ -125,7 +126,7 @@ class _SeekPreviewState extends State<SeekPreview> {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(CineRadius.radiusXS),
                 child: RepaintBoundary(
                   child: CustomPaint(
                     size: Size(width * scale, height * scale),

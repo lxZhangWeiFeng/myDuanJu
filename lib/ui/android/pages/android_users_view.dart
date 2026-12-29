@@ -21,7 +21,7 @@ extension _AndroidUsersPresentation on UsersView {
         : !store.adminProtected
         ? tr('请先为管理员设置密码，再添加用户')
         : null;
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -189,7 +189,7 @@ class _MemberIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final design = AndroidDesign.of(context);
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     return Row(
       spacing: 12,
@@ -236,7 +236,7 @@ class _MemberIdentity extends StatelessWidget {
                   if (profile.protected)
                     Icon(
                       Icons.lock_outline_rounded,
-                      size: 16,
+                      size: CineIconSize.sm,
                       color: design.textSecondary,
                       semanticLabel: tr('有密码'),
                     ),
@@ -249,7 +249,7 @@ class _MemberIdentity extends StatelessWidget {
         if (!current)
           Icon(
             Icons.chevron_right_rounded,
-            size: 20,
+            size: CineIconSize.regular,
             color: design.textSecondary,
           ),
       ],

@@ -6,10 +6,10 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../source_modules.dart';
-import '../android/components/cine_browse.dart';
-import '../android/components/cine_cards.dart';
-import '../android/components/cine_collection.dart';
-import '../theme/android_design.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
@@ -106,39 +106,14 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
   Future<void> _delete(ModuleRepository repo) async {
     final title = tr('删除订阅源 {0}？', [repo.label]);
     final message = tr('仅删除订阅源，已安装的站源模块会保留。');
-    final accepted = isAndroidUi(context)
-        ? await showCineConfirm(
-            context,
-            title: title,
-            message: message,
-            action: tr('删除'),
-            danger: true,
-          )
-        : await showDialog<bool>(
-            context: context,
-            builder: (dialog) => AlertDialog(
-              title: Text(title),
-              content: Text(message),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(dialog, false),
-                    child: Text(tr('取消')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(dialog, true),
-                    child: Text(tr('删除')),
-                  ),
-                ),
-              ],
-            ),
-          );
-    if (accepted != true || !mounted) return;
+    final accepted = await showCineConfirm(
+      context,
+      title: title,
+      message: message,
+      action: tr('删除'),
+      danger: true,
+    );
+    if (!accepted || !mounted) return;
     await _run(() => widget.repository.deleteModuleRepository(repo.id));
   }
 
@@ -153,7 +128,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
     return tr('正常 · {0} 个模块 · {1}', [repo.moduleCount, stamp]);
   }
 
-  Widget _item(ModuleRepository repo, bool android) {
+  Widget _item(ModuleRepository repo) {
     final colors = Theme.of(context).colorScheme;
     final hasError = repo.active && repo.lastError.isNotEmpty;
     final textStyle = Theme.of(context).textTheme.bodySmall;
@@ -200,7 +175,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
                     : repo.lastSyncedAt == null
                     ? Icons.schedule_rounded
                     : Icons.check_circle_outline_rounded,
-                size: 16,
+                size: CineIconSize.sm,
                 color: hasError ? colors.error : colors.primary,
               ),
               Expanded(
@@ -261,14 +236,11 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
         ],
       ),
     );
-    return android
-        ? CineGroupedCard(padding: EdgeInsets.zero, child: body)
-        : GroupCard(children: [body]);
+    return GroupCard(children: [body]);
   }
 
   @override
   Widget build(BuildContext context) {
-    final android = isAndroidUi(context);
     final canAdd = !_busy && _repositories.length < customModuleRepositoryLimit;
     final feedback = _feedback;
     final body = SizedBox(
@@ -310,7 +282,7 @@ class _RepositoryManagerState extends State<_RepositoryManager> {
                   shrinkWrap: true,
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   itemCount: _repositories.length,
-                  itemBuilder: (_, i) => _item(_repositories[i], android),
+                  itemBuilder: (_, i) => _item(_repositories[i]),
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                 ),
               ),
@@ -347,7 +319,7 @@ class _RepositoryManagerEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final message = tr('尚未配置订阅源。请点击「新增订阅源」手动添加。');
-    return isAndroidUi(context)
+    return useCineUi(context)
         ? CineNotice(message: message, icon: Icons.rss_feed_rounded)
         : GroupCard(
             children: [
@@ -462,7 +434,7 @@ class _RepositoryEditorState extends State<_RepositoryEditor> {
     String? hint,
     TextInputType? keyboardType,
   }) {
-    final decoration = isAndroidUi(context)
+    final decoration = useCineUi(context)
         ? cineFieldDecoration(context, label: label, hint: hint)
         : InputDecoration(
             labelText: label,
@@ -585,7 +557,7 @@ class _RepositoryUrlGuide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final design = isAndroidUi(context) ? AndroidDesign.of(context) : null;
+    final design = useCineUi(context) ? AppDesign.of(context) : null;
     const padding = EdgeInsets.all(CineSpace.spaceSM);
     final body = DefaultTextStyle.merge(
       style:
@@ -610,9 +582,7 @@ class _RepositoryUrlGuide extends StatelessWidget {
             ),
           ),
           Text(
-            tr(
-              '建议填写具体分支下 index.json 的完整地址。GitHub 文件链接会自动转换为原始文件地址，并使用多个镜像加速。',
-            ),
+            tr('建议填写具体分支下 index.json 的完整地址。GitHub 文件链接会自动转换为原始文件地址，并使用多个镜像加速。'),
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -646,17 +616,15 @@ class _RepositoryUrlGuide extends StatelessWidget {
               'https://github.com/owner/repo',
             ]),
           ),
-          Text(
-            tr(
-              '填完可先点「测试连接」验证地址。测试会显示可用模块数，并在索引提供名称时自动填入空白名称。',
-            ),
-          ),
+          Text(tr('填完可先点「测试连接」验证地址。测试会显示可用模块数，并在索引提供名称时自动填入空白名称。')),
         ],
       ),
     );
     return design != null
         ? CineGroupedCard(padding: padding, child: body)
-        : GroupCard(children: [Padding(padding: padding, child: body)]);
+        : GroupCard(
+            children: [Padding(padding: padding, child: body)],
+          );
   }
 }
 
@@ -673,7 +641,7 @@ class _RepositoryDialog extends StatelessWidget {
   final bool scroll;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
+  Widget build(BuildContext context) => useCineUi(context)
       ? CineDialogPanel(
           title: title,
           body: body,
@@ -695,7 +663,7 @@ class _RepositoryFeedback extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
-    child: isAndroidUi(context)
+    child: useCineUi(context)
         ? CineNotice(message: message, warning: error)
         : Text(
             message,
@@ -726,7 +694,7 @@ class _RepositoryAction extends StatelessWidget {
   final bool primary;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
+  Widget build(BuildContext context) => useCineUi(context)
       ? primary
             ? CineActionPill(label: label, onPressed: onPressed)
             : CineFilterPill(label: label, onPressed: onPressed)
