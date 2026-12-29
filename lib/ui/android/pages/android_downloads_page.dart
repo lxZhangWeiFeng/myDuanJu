@@ -171,6 +171,7 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
     }
     final active = pending.where((job) => job.active).toList();
     final resumable = pending.where((job) => job.resumable).toList();
+    final failed = pending.where((job) => job.state == 'failed').toList();
     final indices = {for (final (index, job) in pending.indexed) job.id: index};
     return SliverMainAxisGroup(
       slivers: [
@@ -219,6 +220,14 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
                       ? null
                       : () => _controlAll('resume', resumable),
                 ),
+                if (failed.isNotEmpty)
+                  CineFilterPill(
+                    label: tr('仅重试失败'),
+                    icon: Icons.refresh_rounded,
+                    onPressed: _busy
+                        ? null
+                        : () => _controlAll('resume', failed),
+                  ),
               ],
             ),
           ),
@@ -397,7 +406,7 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
                     : CineRoundAction(
                         icon: Icons.close_rounded,
                         label: tr('取消合并'),
-                        onPressed: () => widget.merges.cancel(task),
+                        onPressed: () => _cancelMerge(task),
                       ),
               );
             },

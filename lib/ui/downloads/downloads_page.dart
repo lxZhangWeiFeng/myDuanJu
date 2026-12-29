@@ -144,6 +144,22 @@ class _DownloadsPageState extends State<DownloadsPage>
     }
   });
 
+  Future<void> _cancelMerge(MergeTask task) async {
+    final epoch = widget.store.profileEpoch;
+    if (task.state == MergeState.running &&
+        !await confirmRemoval(
+          context,
+          title: tr('取消正在运行的合并任务？'),
+          message: tr('当前合并进度将丢失，原下载文件会保留。'),
+          action: tr('取消合并'),
+        )) {
+      return;
+    }
+    if (mounted && widget.store.profileEpoch == epoch && !widget.store.locked) {
+      widget.merges.cancel(task);
+    }
+  }
+
   Future<void> _cancel(Set<String> ids) async {
     if (ids.isEmpty ||
         !await confirmRemoval(
@@ -805,6 +821,7 @@ class _DownloadsPageState extends State<DownloadsPage>
       ])
         if (counts[state] case final count?) '$label $count',
     ].join(' · ');
+    final failed = view.pending.where((job) => job.state == 'failed').toList();
     final bottomPad = 32.0 + MediaQuery.paddingOf(context).bottom;
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(inset, 8, inset, bottomPad),
@@ -813,12 +830,25 @@ class _DownloadsPageState extends State<DownloadsPage>
       itemBuilder: (context, index) => index == 0
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                summary,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              child: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    summary,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (failed.isNotEmpty && view.selection == null)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _controlAll('resume', failed),
+                      child: Text(tr('仅重试失败')),
+                    ),
+                ],
               ),
             )
           : EnterOnce(
@@ -917,7 +947,7 @@ class _DownloadsPageState extends State<DownloadsPage>
       itemBuilder: (context, index) => _MergeRow(
         key: ValueKey(tasks[index].id),
         task: tasks[index],
-        onCancel: () => widget.merges.cancel(tasks[index]),
+        onCancel: () => _cancelMerge(tasks[index]),
       ),
     );
   }

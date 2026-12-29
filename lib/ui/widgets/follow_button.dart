@@ -10,26 +10,22 @@ import '../theme/motion.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
 
-Future<void> toggleFollow(BuildContext context, LocalStore store, Drama drama) {
-  unawaited(HapticFeedback.selectionClick());
-  return store.toggleFavorite(drama).catchError((Object failure) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('$failure')));
-    }
-  });
-}
+Future<void> toggleFollow(
+  BuildContext context,
+  LocalStore store,
+  Drama drama,
+) => quickFollow(context, store, drama, notifyOnAdd: false);
 
 Future<void> quickFollow(
   BuildContext context,
   LocalStore store,
-  Drama drama,
-) async {
-  final messenger = ScaffoldMessenger.of(context);
+  Drama drama, {
+  bool notifyOnAdd = true,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final epoch = store.profileEpoch;
   bool allowed() =>
-      messenger.mounted &&
+      !store.locked &&
       store.profileEpoch == epoch &&
       store.allowsSource(drama.source);
   if (!allowed()) return;
@@ -38,10 +34,17 @@ Future<void> quickFollow(
   try {
     await store.toggleFavorite(drama);
   } catch (failure) {
-    if (allowed()) messenger.showSnackBar(SnackBar(content: Text('$failure')));
+    if (allowed() && messenger?.mounted == true) {
+      messenger!.showSnackBar(SnackBar(content: Text('$failure')));
+    }
     return;
   }
-  if (!allowed()) return;
+  if (!allowed() ||
+      messenger == null ||
+      !messenger.mounted ||
+      (!followed && !notifyOnAdd)) {
+    return;
+  }
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -59,7 +62,7 @@ Future<void> quickFollow(
             try {
               await store.toggleFavorite(drama);
             } catch (failure) {
-              if (allowed()) {
+              if (allowed() && messenger.mounted) {
                 messenger.showSnackBar(SnackBar(content: Text('$failure')));
               }
             }

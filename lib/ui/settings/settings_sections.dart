@@ -674,10 +674,8 @@ class SettingsSection extends StatelessWidget {
               subtitle: canDownload ? tr('删除后 App 内不能再离线播放') : _noDownload,
               value: store.deleteAfterAutoExport,
               onChanged: canDownload
-                  ? (value) => saveSetting(
-                      context,
-                      () => store.setDeleteAfterAutoExport(value),
-                    )
+                  ? (value) =>
+                        _setDeleteAfterExport(context, value, automatic: true)
                   : null,
             ),
             SwitchTile(
@@ -685,16 +683,43 @@ class SettingsSection extends StatelessWidget {
               subtitle: canDownload ? tr('在已下载剧页「编辑」里点「导出」后删除') : _noDownload,
               value: store.deleteAfterManualExport,
               onChanged: canDownload
-                  ? (value) => saveSetting(
-                      context,
-                      () => store.setDeleteAfterManualExport(value),
-                    )
+                  ? (value) =>
+                        _setDeleteAfterExport(context, value, automatic: false)
                   : null,
             ),
           ],
         ),
       if (Platform.isIOS) _Note(tr('iOS 下载和媒体处理需要保持应用在前台；切到后台会暂停，回到前台后可继续。')),
     ];
+  }
+
+  Future<void> _setDeleteAfterExport(
+    BuildContext context,
+    bool value, {
+    required bool automatic,
+  }) async {
+    final epoch = store.profileEpoch;
+    if (value &&
+        !await showCineConfirm(
+          context,
+          title: automatic
+              ? tr('开启自动导出后删除 App 内副本？')
+              : tr('开启手动导出后删除 App 内副本？'),
+          message: tr('导出成功后将删除 App 内的副本，无法再在 App 内离线播放。'),
+          action: tr('开启'),
+          danger: true,
+        )) {
+      return;
+    }
+    if (!context.mounted || store.profileEpoch != epoch || !store.canDownload) {
+      return;
+    }
+    await saveSetting(
+      context,
+      () => automatic
+          ? store.setDeleteAfterAutoExport(value)
+          : store.setDeleteAfterManualExport(value),
+    );
   }
 
   Future<void> _setAutoExport(BuildContext context, bool value) =>
