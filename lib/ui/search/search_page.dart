@@ -435,7 +435,6 @@ class _SearchPageState extends State<SearchPage> {
       _startSearch('');
       return;
     }
-    final wasPending = _debounce != null;
     _debounce?.cancel();
     _debounce = null;
     final generation = ++_suggestion;
@@ -457,9 +456,7 @@ class _SearchPageState extends State<SearchPage> {
         });
       });
     }
-    if (_suggestions.isNotEmpty || wasPending != (_debounce != null)) {
-      setState(() => _suggestions = const []);
-    }
+    setState(() => _suggestions = const []);
   }
 
   void _open(Drama drama) {
@@ -644,7 +641,8 @@ class _SearchPageState extends State<SearchPage> {
     final bottomPad = television
         ? 27.0
         : 16.0 + MediaQuery.paddingOf(context).bottom;
-    if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
+    final editing = _controller.text.trim() != _submitted;
+    if (_suggestions.isNotEmpty && editing) {
       final keyword = _controller.text.trim();
       return ListView(
         key: const ValueKey('suggest'),
@@ -679,6 +677,16 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ),
         ],
+      );
+    }
+    if (editing) {
+      if (_debounce != null) {
+        return StatusView.loading(key: const ValueKey('editing-loading'));
+      }
+      return StatusView(
+        key: const ValueKey('editing'),
+        title: tr('提交关键词开始搜索'),
+        icon: Icons.search_rounded,
       );
     }
     if (_aggregateProgress case final progress?) {
@@ -828,7 +836,22 @@ class _SearchPageState extends State<SearchPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 if (failed > 0)
-                                  Text(tr('{0} 个站源未能完成搜索', [failed])),
+                                  Wrap(
+                                    spacing: 8,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(tr('{0} 个站源未能完成搜索', [failed])),
+                                      TextButton(
+                                        onPressed:
+                                            progress.complete &&
+                                                !progress.loadingMore
+                                            ? _aggregate.retryFailed
+                                            : null,
+                                        child: Text(tr('重试失败')),
+                                      ),
+                                    ],
+                                  ),
                                 if (_protectsAdult) Text(tr('当前仅搜索非限制级站源')),
                               ],
                             ),
@@ -893,8 +916,6 @@ class _SearchPageState extends State<SearchPage> {
                     icon: failed == progress.totalSources
                         ? Icons.cloud_off_rounded
                         : Icons.search_off_rounded,
-                    action: failed == 0 ? null : tr('重试'),
-                    onAction: failed == 0 ? null : _aggregate.retryFailed,
                   ),
                 ),
               SliverPadding(

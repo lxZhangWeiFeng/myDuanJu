@@ -216,7 +216,7 @@ void main() {
   );
 
   test(
-    'replacement skips queued work and ignores old answers without exceeding the pool',
+    'replacement starts immediately without waiting for a cancelled request',
     () async {
       final stale = Completer<CatalogPage>();
       final pending = Completer<CatalogPage>();
@@ -233,14 +233,16 @@ void main() {
       final before = search.start('旧词', [current, other], onProgress: old.add);
       final after = search.start('新词', [other], onProgress: fresh.add);
       await before;
-      expect(calls, ['旧词:current']);
-      stale.complete(CatalogPage([item('current')]));
-      await tick();
-      expect(old.length, 1);
       expect(calls, ['旧词:current', '新词:other']);
       pending.complete(CatalogPage([item('other')]));
       await after;
       expect(fresh.last.matches.keys, ['other']);
+      final updates = fresh.length;
+      stale.complete(CatalogPage([item('current')]));
+      await tick();
+      expect(old.length, 1);
+      expect(fresh.length, updates);
+      expect(calls, ['旧词:current', '新词:other']);
     },
   );
 

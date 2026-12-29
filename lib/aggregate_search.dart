@@ -148,7 +148,6 @@ class AggregateSearch {
   final int maxConcurrent;
   final Duration sourceTimeout;
 
-  int _inFlight = 0;
   _SearchRun? _active;
   _SearchRun? _completed;
 
@@ -214,10 +213,10 @@ class AggregateSearch {
     final run = _active;
     if (run == null) return;
     while (identical(_active, run) &&
-        _inFlight < maxConcurrent &&
+        run.inFlight < maxConcurrent &&
         run.next < run.pending.length) {
       final entry = run.pending[run.next++];
-      _inFlight++;
+      run.inFlight++;
       unawaited(_fetch(run, entry.key, entry.value));
     }
   }
@@ -231,7 +230,7 @@ class AggregateSearch {
             : loadPage!(source, run.query, number, sourceTimeout),
       ).timeout(sourceTimeout);
     } catch (_) {}
-    _inFlight--;
+    run.inFlight--;
     try {
       if (identical(_active, run)) {
         run.processed++;
@@ -293,6 +292,7 @@ class _SearchRun {
   final nextPages = <String, int>{};
   late List<MapEntry<SourceSite, int>> pending;
   int next = 0;
+  int inFlight = 0;
   int searched = 0;
   int processed = 0;
   bool paging = false;
