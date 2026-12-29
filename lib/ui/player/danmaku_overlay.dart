@@ -154,6 +154,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
   late final Ticker _ticker = createTicker(_tick);
   final _clock = ValueNotifier<double>(0);
   final _imageRevision = ValueNotifier<int>(0);
+  late final _repaint = Listenable.merge([_clock, _imageRevision]);
   late final _DanmakuPaintCache _cache;
   Timer? _nextFlight;
   double? _scheduledStart;
@@ -181,6 +182,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
       oldWidget.controller.removeListener(_changed);
       widget.controller.addListener(_changed);
       _motionRevision = -1;
+      _layout = null;
     }
     _sync();
   }
@@ -237,12 +239,11 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     );
     if (_layout != signature) {
       _layout = signature;
-      _scheduler = _newScheduler();
-      _scheduler!.append(controller.items, now: _clockBaseMs);
       _cache.clear();
+      _scheduler = _newScheduler()..setTimeline(controller.items, now: _nowMs);
       changed = true;
     } else if (_dataRevision != controller.dataRevision) {
-      _scheduler?.append(controller.items, now: _nowMs);
+      _scheduler?.setTimeline(controller.items, now: _nowMs);
       changed = true;
     }
     _dataRevision = controller.dataRevision;
@@ -283,7 +284,6 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
   void _tick(Duration elapsed) {
     _tickerElapsed = elapsed;
     _clock.value = _nowMs;
-    _scheduler?.prune(_clock.value);
     _drive();
   }
 
@@ -324,7 +324,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
         _clock.value = _clockBaseMs;
       }
     }
-    scheduler.prune(_nowMs);
+    scheduler.advance(_nowMs);
     if (scheduler.hasActive(_nowMs)) {
       _nextFlight?.cancel();
       _nextFlight = null;
@@ -366,7 +366,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     final painter = _DanmakuPainter(
       scheduler: _scheduler!,
       clock: _clock,
-      imageRevision: _imageRevision,
+      repaint: _repaint,
       cache: _cache,
       width: widget.width,
       rowHeight: widget.rowHeight,
@@ -388,7 +388,7 @@ class _DanmakuPainter extends CustomPainter {
   _DanmakuPainter({
     required this.scheduler,
     required this.clock,
-    required this.imageRevision,
+    required super.repaint,
     required this.cache,
     required this.width,
     required this.rowHeight,
@@ -396,11 +396,10 @@ class _DanmakuPainter extends CustomPainter {
     required this.style,
     required this.scaler,
     required this.dataRevision,
-  }) : super(repaint: Listenable.merge([clock, imageRevision]));
+  });
 
   final DanmakuScheduler scheduler;
   final ValueListenable<double> clock;
-  final ValueListenable<int> imageRevision;
   final _DanmakuPaintCache cache;
   final double width, rowHeight, fontSize;
   final DanmakuStyle style;
@@ -410,33 +409,17 @@ class _DanmakuPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final now = clock.value;
-    scheduler.prune(now);
     for (final flight in scheduler.flights) {
-      if (flight.item.timeMs > now || flight.endMs <= now) continue;
-      final x = flight.xAt(now, width);
-      final color = style.useSourceColor && flight.item.color != null
-          ? Color(flight.item.color!)
-          : style.color;
-      final origin = Offset(x, 8 + flight.lane * rowHeight);
-      final fill = cache.painter(
-        flight.segments,
-        style,
-        scaler,
-        fontSize,
-        color: color,
+      if (flight.item.timeMs > now) break;
+      if (flight.endMs <= now) continue;
+      final origin = Offset(
+        flight.xAt(now, width),
+        8 + flight.lane * rowHeight,
       );
-      if (style.hasStroke) {
-        final outline = cache.painter(
-          flight.segments,
-          style,
-          scaler,
-          fontSize,
-          stroke: true,
-        );
-        outline.painter.paint(canvas, origin);
-      }
-      fill.painter.paint(canvas, origin);
-      cache.paintEmojis(canvas, fill, origin, style.opacity);
+      final paints = cache.resolve(flight, style, scaler, fontSize);
+      paints.outline?.painter.paint(canvas, origin);
+      paints.fill.painter.paint(canvas, origin);
+      cache.paintEmojis(canvas, paints.fill, origin, style.opacity);
     }
   }
 
@@ -452,21 +435,62 @@ class _DanmakuPainter extends CustomPainter {
 }
 
 class _DanmakuPaintEntry {
-  const _DanmakuPaintEntry(this.painter, this.assets);
+  _DanmakuPaintEntry(this.painter, this.assets);
+
+  bool disposed = false;
+
+  void dispose() {
+    disposed = true;
+    painter.dispose();
+  }
 
   final TextPainter painter;
   final List<String> assets;
 }
+
+typedef _FlightPaints = ({
+  _DanmakuPaintEntry fill,
+  _DanmakuPaintEntry? outline,
+});
 
 class _DanmakuPaintCache {
   _DanmakuPaintCache({required this.onImageReady});
 
   final VoidCallback onImageReady;
   final _entries = <DanmakuPaintKey, _DanmakuPaintEntry>{};
+  final _handles = Expando<_FlightPaints>();
+  final _emojiPaint = Paint()..filterQuality = FilterQuality.medium;
   final _images = <String, ui.Image>{};
   final _loading = <String, Future<void>>{};
   final _failed = <String>{};
   bool _disposed = false;
+
+  _FlightPaints resolve(
+    DanmakuFlight flight,
+    DanmakuStyle style,
+    TextScaler scaler,
+    double fontSize,
+  ) {
+    final old = _handles[flight];
+    if (old != null && !old.fill.disposed && old.outline?.disposed != true) {
+      return old;
+    }
+    final source = flight.item.color;
+    final paints = (
+      fill: painter(
+        flight.segments,
+        style,
+        scaler,
+        fontSize,
+        color: style.useSourceColor && source != null ? Color(source) : null,
+      ),
+      outline: style.hasStroke
+          ? painter(flight.segments, style, scaler, fontSize, stroke: true)
+          : null,
+    );
+    _handles[flight] = paints;
+    return paints;
+  }
 
   _DanmakuPaintEntry painter(
     List<DanmakuSegment> segments,
@@ -529,7 +553,7 @@ class _DanmakuPaintCache {
     final entry = _DanmakuPaintEntry(painter, List.unmodifiable(assets));
     _entries[key] = entry;
     while (_entries.length > 240) {
-      _entries.remove(_entries.keys.first)?.painter.dispose();
+      _entries.remove(_entries.keys.first)?.dispose();
     }
     return entry;
   }
@@ -543,27 +567,24 @@ class _DanmakuPaintCache {
     if (entry.assets.isEmpty) return;
     final boxes = entry.painter.inlinePlaceholderBoxes;
     if (boxes == null) return;
-    final paint = Paint()
-      ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0))
-      ..filterQuality = FilterQuality.medium;
+    _emojiPaint.color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0));
     for (
       var index = 0;
       index < math.min(boxes.length, entry.assets.length);
       index++
     ) {
       final asset = entry.assets[index];
-      final image = _images.remove(asset);
+      final image = _images[asset];
       if (image == null) {
         _load(asset);
         continue;
       }
-      _images[asset] = image;
       final destination = boxes[index].toRect().shift(origin);
       canvas.drawImageRect(
         image,
         Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
         destination,
-        paint,
+        _emojiPaint,
       );
     }
   }
@@ -618,7 +639,7 @@ class _DanmakuPaintCache {
 
   void clear() {
     for (final entry in _entries.values) {
-      entry.painter.dispose();
+      entry.dispose();
     }
     _entries.clear();
   }
