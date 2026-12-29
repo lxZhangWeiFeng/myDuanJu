@@ -37,6 +37,8 @@ class _StorageViewState extends State<StorageView> {
   Map<String, dynamic>? _info;
   String? _error;
   bool _loaded = false;
+  bool _moving = false;
+  int _refreshTicket = 0;
 
   @override
   void didChangeDependencies() {
@@ -48,16 +50,23 @@ class _StorageViewState extends State<StorageView> {
 
   Future<void> _refresh() async {
     if (!widget.store.canDownload) return;
+    final ticket = ++_refreshTicket;
+    final epoch = widget.store.profileEpoch;
+    bool current() =>
+        mounted &&
+        widget.store.canDownload &&
+        epoch == widget.store.profileEpoch &&
+        ticket == _refreshTicket;
     try {
       final info = await AppScope.of(context).repository.storage();
-      if (mounted) {
+      if (current()) {
         setState(() {
           _info = info;
           _error = null;
         });
       }
     } catch (failure) {
-      if (mounted) setState(() => _error = '$failure');
+      if (current()) setState(() => _error = '$failure');
     }
   }
 
@@ -87,15 +96,42 @@ class _StorageViewState extends State<StorageView> {
     );
   }
 
-  Future<void> _move() async {
-    final parent = await _pickParent();
-    if (parent == null || !mounted) return;
-    await _migrate(parent, parent);
+  Future<void> _move() => _changeDirectory(_pickParent);
+
+  Future<void> _restore() => _changeDirectory(() async => '');
+
+  Future<void> _changeDirectory(Future<String?> Function() choose) async {
+    if (_moving || !widget.store.canDownload || !widget.store.profile.admin) {
+      return;
+    }
+    final epoch = widget.store.profileEpoch;
+    setState(() => _moving = true);
+    try {
+      final parent = await choose();
+      if (parent == null ||
+          !mounted ||
+          widget.store.profileEpoch != epoch ||
+          !widget.store.canDownload ||
+          !widget.store.profile.admin) {
+        return;
+      }
+      await _migrate(parent, parent.isEmpty ? tr('应用默认目录') : parent);
+    } catch (failure) {
+      if (mounted && widget.store.profileEpoch == epoch) {
+        setState(() => _error = '$failure');
+      }
+    } finally {
+      if (mounted) setState(() => _moving = false);
+    }
   }
 
-  Future<void> _restore() => _migrate('', tr('应用默认目录'));
-
   Future<void> _migrate(String parent, String destination) async {
+    final epoch = widget.store.profileEpoch;
+    bool allowed() =>
+        mounted &&
+        widget.store.profileEpoch == epoch &&
+        widget.store.canDownload &&
+        widget.store.profile.admin;
     final title = tr('迁移已下载内容？');
     final message = tr(
       '将下载目录里的全部内容迁移到：\n{0}\n\n下载会先暂停，复制成功后清理旧目录。请保证目标有足够空间，并在完成后继续下载。',
@@ -127,10 +163,9 @@ class _StorageViewState extends State<StorageView> {
               ],
             ),
           );
-    if (confirmed != true || !mounted) return;
+    if (!mounted || confirmed != true || !allowed()) return;
     final repository = AppScope.of(context).repository;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    showSettingsWorkDialog(context, tr('正在迁移，请保持应用运行…'));
+    final closeWork = showSettingsWorkDialog(context, tr('正在迁移，请保持应用运行…'));
     var leftover = (path: '', reason: '');
     String? failed;
     try {
@@ -138,11 +173,12 @@ class _StorageViewState extends State<StorageView> {
     } catch (failure) {
       failed = '$failure';
     } finally {
-      navigator.pop();
+      closeWork();
     }
+    if (!allowed()) return;
     await _refresh();
-    if (failed != null && mounted) setState(() => _error = failed);
-    if (leftover.path.isEmpty || !mounted) return;
+    if (failed != null && allowed()) setState(() => _error = failed);
+    if (!mounted || leftover.path.isEmpty || !allowed()) return;
     final warningTitle = tr('旧下载目录没有删干净');
     final details = tr(
       '下载内容已迁移到新位置，但旧目录没能删除，仍然占用空间：\n{0}\n\n系统报错：{1}\n\n常见原因是文件被其他程序占用、只读或没有权限，处理后请手动删除该文件夹。',
@@ -265,8 +301,8 @@ class _StorageViewState extends State<StorageView> {
             SettingsTile(
               title: tr('更改并迁移目录'),
               subtitle: admin ? tr('下载会先暂停，复制成功后清理旧目录') : tr('需要管理员'),
-              enabled: admin,
-              onTap: _move,
+              enabled: admin && !_moving,
+              onTap: _moving ? null : _move,
             ),
             const Divider(indent: 16, endIndent: 16),
             SettingsTile(
@@ -276,8 +312,8 @@ class _StorageViewState extends State<StorageView> {
                   : isDefault
                   ? tr('正在使用默认目录')
                   : tr('迁移回应用默认目录'),
-              enabled: admin && !isDefault,
-              onTap: _restore,
+              enabled: admin && !isDefault && !_moving,
+              onTap: _moving ? null : _restore,
             ),
             const Divider(indent: 16, endIndent: 16),
             SettingsTile(title: tr('刷新用量'), onTap: _refresh),

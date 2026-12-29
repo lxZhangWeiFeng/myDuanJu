@@ -168,32 +168,41 @@ class SettingsCard extends StatelessWidget {
   );
 }
 
-void showSettingsWorkDialog(BuildContext context, String message) {
-  unawaited(
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      animationStyle: cineDialogAnimation(context),
-      builder: (context) => PopScope(
-        canPop: false,
-        child: useCineUi(context)
-            ? CineDialogPanel(
-                title: message,
-                body: const LinearProgressIndicator(),
-                scrollActions: true,
-              )
-            : AlertDialog(
-                content: Row(
-                  spacing: 20,
-                  children: [
-                    const CircularProgressIndicator(),
-                    Expanded(child: Text(message)),
-                  ],
-                ),
+VoidCallback showSettingsWorkDialog(BuildContext context, String message) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = DialogRoute<void>(
+    context: context,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    barrierColor:
+        DialogTheme.of(context).barrierColor ??
+        Theme.of(context).dialogTheme.barrierColor ??
+        Colors.black54,
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+    barrierDismissible: false,
+    animationStyle: cineDialogAnimation(context),
+    builder: (context) => PopScope(
+      canPop: false,
+      child: useCineUi(context)
+          ? CineDialogPanel(
+              title: message,
+              body: const LinearProgressIndicator(),
+              scrollActions: true,
+            )
+          : AlertDialog(
+              content: Row(
+                spacing: 20,
+                children: [
+                  const CircularProgressIndicator(),
+                  Expanded(child: Text(message)),
+                ],
               ),
-      ),
+            ),
     ),
   );
+  unawaited(navigator.push(route));
+  return () {
+    if (navigator.mounted && route.isActive) navigator.removeRoute(route);
+  };
 }
 
 class SwitchTile extends StatelessWidget {

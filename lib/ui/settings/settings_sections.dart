@@ -114,7 +114,7 @@ List<List<(String, String)>> get _links => [
   [(tr('感谢赞助 · mnyyds'), 'https://github.com/mnyyds')],
 ];
 
-class SettingsSection extends StatelessWidget {
+class SettingsSection extends StatefulWidget {
   const SettingsSection({
     super.key,
     required this.group,
@@ -126,6 +126,18 @@ class SettingsSection extends StatelessWidget {
   final LocalStore store;
   final ResourceSettingsEditor editor;
   final OpenSubpage open;
+
+  @override
+  State<SettingsSection> createState() => _SettingsSectionState();
+}
+
+class _SettingsSectionState extends State<SettingsSection> {
+  bool _changingExportSettings = false;
+
+  SettingsGroup get group => widget.group;
+  LocalStore get store => widget.store;
+  ResourceSettingsEditor get editor => widget.editor;
+  OpenSubpage get open => widget.open;
 
   Future<void> _saveResource(BuildContext context, ResourceSettings settings) =>
       saveSetting(context, () => editor.save(settings));
@@ -665,7 +677,7 @@ class SettingsSection extends StatelessWidget {
                   ? tr('导出到 Movies/剧名/，相册和文件管理器可见，卸载后保留')
                   : _noDownload,
               value: store.autoExport,
-              onChanged: canDownload
+              onChanged: canDownload && !_changingExportSettings
                   ? (value) => _setAutoExport(context, value)
                   : null,
             ),
@@ -673,7 +685,7 @@ class SettingsSection extends StatelessWidget {
               title: tr('自动导出后删除 App 内副本'),
               subtitle: canDownload ? tr('删除后 App 内不能再离线播放') : _noDownload,
               value: store.deleteAfterAutoExport,
-              onChanged: canDownload
+              onChanged: canDownload && !_changingExportSettings
                   ? (value) =>
                         _setDeleteAfterExport(context, value, automatic: true)
                   : null,
@@ -682,7 +694,7 @@ class SettingsSection extends StatelessWidget {
               title: tr('手动导出后删除 App 内副本'),
               subtitle: canDownload ? tr('在已下载剧页「编辑」里点「导出」后删除') : _noDownload,
               value: store.deleteAfterManualExport,
-              onChanged: canDownload
+              onChanged: canDownload && !_changingExportSettings
                   ? (value) =>
                         _setDeleteAfterExport(context, value, automatic: false)
                   : null,
@@ -693,12 +705,40 @@ class SettingsSection extends StatelessWidget {
     ];
   }
 
+  bool _exportSettingsAllowed(LocalStore owner, int epoch) =>
+      mounted &&
+      identical(store, owner) &&
+      owner.profileEpoch == epoch &&
+      owner.canDownload;
+
+  Future<void> _changeExportSettings(
+    BuildContext context,
+    Future<void> Function(LocalStore owner, int epoch) change,
+  ) async {
+    if (_changingExportSettings || !context.mounted || !store.canDownload) {
+      return;
+    }
+    final owner = store;
+    final epoch = owner.profileEpoch;
+    setState(() => _changingExportSettings = true);
+    try {
+      await change(owner, epoch);
+    } catch (failure) {
+      if (context.mounted && _exportSettingsAllowed(owner, epoch)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
+      }
+    } finally {
+      if (mounted) setState(() => _changingExportSettings = false);
+    }
+  }
+
   Future<void> _setDeleteAfterExport(
     BuildContext context,
     bool value, {
     required bool automatic,
-  }) async {
-    final epoch = store.profileEpoch;
+  }) => _changeExportSettings(context, (owner, epoch) async {
     if (value &&
         !await showCineConfirm(
           context,
@@ -711,23 +751,20 @@ class SettingsSection extends StatelessWidget {
         )) {
       return;
     }
-    if (!context.mounted || store.profileEpoch != epoch || !store.canDownload) {
-      return;
+    if (!context.mounted || !_exportSettingsAllowed(owner, epoch)) return;
+    if (automatic) {
+      await owner.setDeleteAfterAutoExport(value);
+    } else {
+      await owner.setDeleteAfterManualExport(value);
     }
-    await saveSetting(
-      context,
-      () => automatic
-          ? store.setDeleteAfterAutoExport(value)
-          : store.setDeleteAfterManualExport(value),
-    );
-  }
+  });
 
   Future<void> _setAutoExport(BuildContext context, bool value) =>
-      saveSetting(context, () async {
-        if (value && !await AppDevice.requestVideoExport()) {
-          throw AppFailure(tr('未获得存储权限，无法自动导出'));
-        }
-        await store.setAutoExport(value);
+      _changeExportSettings(context, (owner, epoch) async {
+        final granted = !value || await AppDevice.requestVideoExport();
+        if (!context.mounted || !_exportSettingsAllowed(owner, epoch)) return;
+        if (!granted) throw AppFailure(tr('未获得存储权限，无法自动导出'));
+        await owner.setAutoExport(value);
       });
 
   List<Widget> _storage() => [
@@ -1041,6 +1078,7 @@ class _RenderingTile extends StatefulWidget {
 
 class _RenderingTileState extends State<_RenderingTile> {
   bool? _compatible;
+  bool _switching = false;
 
   @override
   void initState() {
@@ -1051,6 +1089,22 @@ class _RenderingTileState extends State<_RenderingTile> {
   }
 
   Future<void> _switch(bool enabled) async {
+    if (_switching || _compatible == null) return;
+    setState(() => _switching = true);
+    try {
+      await _confirmSwitch(enabled);
+    } catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
+      }
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  Future<void> _confirmSwitch(bool enabled) async {
     final title = enabled ? tr('开启兼容渲染模式？') : tr('关闭兼容渲染模式？');
     final message = tr('需要重启应用才能生效，正在进行的下载会中断。');
     final action = tr('立即重启');
@@ -1100,7 +1154,7 @@ class _RenderingTileState extends State<_RenderingTile> {
         ? tr('正在加载…')
         : tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
     value: _compatible ?? false,
-    onChanged: _compatible == null ? null : _switch,
+    onChanged: _compatible == null || _switching ? null : _switch,
   );
 }
 

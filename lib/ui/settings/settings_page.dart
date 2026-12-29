@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,7 +40,10 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
               16,
               8,
               16,
-              24 + MediaQuery.paddingOf(context).bottom,
+              math.max(
+                24 + MediaQuery.paddingOf(context).bottom,
+                ShellMetrics.bottomClearanceOf(context),
+              ),
             ),
             children: [
               UsersView(
@@ -90,7 +94,10 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
               16,
               8,
               16,
-              24 + MediaQuery.paddingOf(context).bottom,
+              math.max(
+                24 + MediaQuery.paddingOf(context).bottom,
+                ShellMetrics.bottomClearanceOf(context),
+              ),
             ),
             children: [_content(context)],
           ),
@@ -341,7 +348,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ?scope.webDavSync,
         ]),
         builder: (context, _) => ListView.separated(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            math.max(24 + bottom, ShellMetrics.bottomClearanceOf(context)),
+          ),
           itemCount: sections.length,
           separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (context, index) => SettingsCard(
@@ -369,7 +381,10 @@ class _SettingsPageState extends State<SettingsPage> {
           16,
           8,
           16,
-          24 + MediaQuery.paddingOf(context).bottom,
+          math.max(
+            24 + MediaQuery.paddingOf(context).bottom,
+            ShellMetrics.bottomClearanceOf(context),
+          ),
         ),
         children: [_section(group)],
       ),
@@ -390,6 +405,7 @@ class _SettingsPageState extends State<SettingsPage> {
       },
       child: Scaffold(
         body: SafeArea(
+          bottom: false,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -463,9 +479,15 @@ class _SettingsPageState extends State<SettingsPage> {
               context,
             ).copyWith(scrollbars: false),
             child: ListView(
-              padding: television
-                  ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
-                  : const EdgeInsets.fromLTRB(16, 4, 12, 24),
+              padding: EdgeInsets.fromLTRB(
+                left,
+                4,
+                television ? 16 : 12,
+                math.max(
+                  television ? 27.0 : 24.0,
+                  ShellMetrics.bottomClearanceOf(context),
+                ),
+              ),
               children: _groupItems(television),
             ),
           ),
@@ -496,7 +518,15 @@ class _SettingsPageState extends State<SettingsPage> {
     final top = television ? 27.0 : 20.0;
     final right = television ? televisionInset : 24.0;
     final content = SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        8,
+        right,
+        math.max(
+          television ? 27.0 : 32.0,
+          ShellMetrics.bottomClearanceOf(context),
+        ),
+      ),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(

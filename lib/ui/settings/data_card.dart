@@ -81,13 +81,12 @@ class _DataCardState extends State<DataCard> {
     }
     if (!mounted) return;
     final repository = AppScope.of(context).repository;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    showSettingsWorkDialog(context, tr('正在删除，请保持应用运行…'));
+    final closeWork = showSettingsWorkDialog(context, tr('正在删除，请保持应用运行…'));
     List<String> leftover;
     try {
       leftover = await store.eraseAll(repository.deleteAllData);
     } catch (failure) {
-      navigator.pop();
+      closeWork();
       if (mounted) {
         ScaffoldMessenger.of(
           context,
@@ -95,7 +94,7 @@ class _DataCardState extends State<DataCard> {
       }
       return;
     }
-    navigator.pop();
+    closeWork();
     if (leftover.isEmpty && !Platform.isIOS) exit(0);
     if (!mounted) return;
     final resultTitle = tr('数据已删除');
