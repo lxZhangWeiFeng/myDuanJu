@@ -46,9 +46,11 @@ void main() {
       bool continues = true,
       Duration? position,
       double? rate,
+      int seekRevision = 0,
     }) => (
       player: player,
       generation: generation,
+      seekRevision: seekRevision,
       acceptingFrames: opened,
       opened: opened,
       failed: false,
@@ -122,6 +124,7 @@ void main() {
         continues: false,
         position: const Duration(milliseconds: 10050),
         rate: 0.0,
+        seekRevision: 1,
       ),
     );
     await pumpEventQueue();

@@ -213,6 +213,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             ? (
                 player: session.player,
                 generation: session.videoGeneration,
+                seekRevision: session.completedSeekRevision,
                 acceptingFrames: opened || session.openingVideo,
                 opened: opened,
                 failed: session.error != null,

@@ -22,6 +22,8 @@ class MediaState {
     required this.hasPrevious,
     required this.hasNext,
     this.remote = false,
+    this.buffering = false,
+    this.timeline,
   });
 
   final String title;
@@ -35,6 +37,8 @@ class MediaState {
   final bool hasPrevious;
   final bool hasNext;
   final bool remote;
+  final bool buffering;
+  final Object? timeline;
 
   Map<String, Object> get _identity => {
     'title': title,
@@ -55,7 +59,7 @@ class MediaControls {
 
   static final instance = MediaControls._();
   static const _channel = MethodChannel('duanju/media');
-  static const _drift = Duration(milliseconds: 1500);
+  static const _drift = Duration(seconds: 1);
 
   static bool get supported => switch (defaultTargetPlatform) {
     TargetPlatform.android ||
@@ -96,10 +100,13 @@ class MediaControls {
       a.rate == b.rate &&
       a.hasPrevious == b.hasPrevious &&
       a.hasNext == b.hasNext &&
-      a.remote == b.remote;
+      a.remote == b.remote &&
+      a.buffering == b.buffering &&
+      a.timeline == b.timeline;
 
   void update(Object owner, MediaState state, MediaCommandHandler handler) {
     if (!supported) return;
+    if (!owns(owner)) _sent = null;
     _owner = owner;
     _handler = handler;
     _localPlaying = state.playing;
@@ -126,7 +133,7 @@ class MediaControls {
   bool _drifted(MediaState state) {
     final sent = _sent;
     if (sent == null) return true;
-    final elapsed = sent.playing
+    final elapsed = sent.playing && !sent.buffering
         ? DateTime.now().difference(_sentAt) * sent.rate
         : Duration.zero;
     return (state.position - (sent.position + elapsed)).abs() > _drift;

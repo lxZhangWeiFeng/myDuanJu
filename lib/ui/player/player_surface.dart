@@ -141,13 +141,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         final target = _seekTarget;
         if (target != null && (position.inMilliseconds - target).abs() < 1000) {
           _endSeek();
+          _refresh();
         }
-        if (_controlsVisible) _refresh();
-      }),
-    );
-    _subscriptions.add(
-      stream.buffer.listen((_) {
-        if (_controlsVisible) _refresh();
       }),
     );
     for (final changes in [stream.duration, stream.buffering, stream.volume]) {
@@ -750,7 +745,14 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     );
   }
 
-  Widget _controls(BuildContext context, bool visible) {
+  Widget _progress(bool visible) => PlaybackProgressBuilder(
+    player: _session.player,
+    active: visible,
+    minInterval: const Duration(milliseconds: 200),
+    builder: _progressSlider,
+  );
+
+  Widget _progressSlider(BuildContext context) {
     final state = _session.player.state;
     final duration = state.duration;
     final max = duration.inMilliseconds > 0
@@ -803,15 +805,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       },
     );
     if (isAndroidPadUi(context)) {
-      return _tabletControls(
-        visible: visible,
-        progress: AndroidPlayerProgress(
-          slider: slider,
-          elapsed: formatClock(Duration(milliseconds: position.round())),
-          total: formatClock(duration),
-          dragging: _seekValue != null && _seekTarget == null,
-          availability: _session.danmaku.densityCurve,
-        ),
+      return AndroidPlayerProgress(
+        slider: slider,
+        elapsed: formatClock(Duration(milliseconds: position.round())),
+        total: formatClock(duration),
+        dragging: _seekValue != null && _seekTarget == null,
+        availability: _session.danmaku.densityCurve,
       );
     }
     final colors = Theme.of(context).colorScheme;
@@ -827,7 +826,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       ),
       child: ContainedSlider(slider: slider),
     );
-    final progressSlider = Stack(
+    return Stack(
       fit: StackFit.expand,
       children: [
         if (_session.danmaku.densityCurve.isNotEmpty)
@@ -841,6 +840,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         themedSlider,
       ],
     );
+  }
+
+  Widget _controls(BuildContext context, bool visible) {
+    final progressSlider = _progress(visible);
+    if (isAndroidPadUi(context)) {
+      return _tabletControls(visible: visible, progress: progressSlider);
+    }
+    final duration = _session.player.state.duration;
+    final max = duration.inMilliseconds;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -905,7 +913,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           height: 48,
           child: LayoutBuilder(
             builder: (context, constraints) =>
-                _toolbar(context, position, constraints.maxWidth),
+                _toolbar(context, visible, constraints.maxWidth),
           ),
         ),
         if (widget.fullscreen &&
@@ -1218,21 +1226,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     return width < 64 ? 64 : width;
   }
 
-  Widget _toolbar(BuildContext context, double position, double width) {
+  Widget _toolbar(BuildContext context, bool visible, double width) {
     final colors = Theme.of(context).colorScheme;
     final state = _session.player.state;
     final playing = state.playing;
     final ready = _session.ready;
     final sleeping = _session.sleepAt != null || _session.sleepAtEpisodeEnd;
-    final clock =
-        '${formatClock(Duration(milliseconds: position.round()))} / ${formatClock(state.duration)}';
+    final total = formatClock(state.duration);
+    final episodes = widget.onEpisodes;
     final clockStyle = TextStyle(
       fontSize: 13,
       color: Colors.white.withValues(alpha: .86),
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final speed = '${_session.speed}x';
-    var room = width - _iconSlot * 5 - 8 - _textWidth(clock, clockStyle);
+    final slots = episodes == null ? 5 : 6;
+    final clockWidth = _textWidth('$total / $total', clockStyle);
+    final available = width - _iconSlot * slots - 8;
+    var room = available - clockWidth;
     bool fits(double slot) {
       if (room < slot) {
         room = 0;
@@ -1273,7 +1284,25 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           _session.hasNext ? () => unawaited(_session.next()) : null,
         ),
         const SizedBox(width: 8),
-        Text(clock, maxLines: 1, style: clockStyle),
+        SizedBox(
+          width: available.clamp(0.0, clockWidth),
+          child: PlaybackProgressBuilder(
+            player: _session.player,
+            active: visible,
+            listenBuffer: false,
+            minInterval: const Duration(milliseconds: 200),
+            builder: (context) {
+              final elapsed = _seekValue == null
+                  ? _session.player.state.position
+                  : Duration(milliseconds: _seekValue!.round());
+              return Text(
+                '${formatClock(elapsed)} / $total',
+                maxLines: 1,
+                style: clockStyle,
+              );
+            },
+          ),
+        ),
         if (showDanmaku) ...[
           const SizedBox(width: 4),
           _icon(
@@ -1691,6 +1720,7 @@ class PlaybackProgressBuilder extends StatefulWidget {
 class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
   final List<StreamSubscription<Duration>> _subscriptions = [];
   final Stopwatch _throttle = Stopwatch();
+  Timer? _progressTimer;
 
   @override
   void initState() {
@@ -1703,12 +1733,9 @@ class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.player, widget.player) ||
         oldWidget.active != widget.active ||
-        oldWidget.listenBuffer != widget.listenBuffer) {
+        oldWidget.listenBuffer != widget.listenBuffer ||
+        oldWidget.minInterval != widget.minInterval) {
       _listen();
-    } else if (oldWidget.minInterval != widget.minInterval) {
-      _throttle
-        ..stop()
-        ..reset();
     }
   }
 
@@ -1729,18 +1756,28 @@ class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
   }
 
   void _onProgress(Duration _) {
-    if (!mounted) return;
-    final interval = widget.minInterval;
-    if (interval > Duration.zero) {
-      if (_throttle.isRunning && _throttle.elapsed < interval) return;
-      _throttle
-        ..reset()
-        ..start();
+    if (!mounted || !widget.active) return;
+    final remaining = widget.minInterval - _throttle.elapsed;
+    if (_throttle.isRunning && remaining > Duration.zero) {
+      _progressTimer ??= Timer(remaining, _updateProgress);
+      return;
     }
+    _updateProgress();
+  }
+
+  void _updateProgress() {
+    _progressTimer?.cancel();
+    _progressTimer = null;
+    if (!mounted || !widget.active) return;
+    _throttle
+      ..reset()
+      ..start();
     setState(() {});
   }
 
   void _cancel() {
+    _progressTimer?.cancel();
+    _progressTimer = null;
     _throttle
       ..stop()
       ..reset();

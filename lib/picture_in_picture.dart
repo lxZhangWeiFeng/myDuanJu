@@ -17,6 +17,7 @@ typedef MiniWindowFrame = ({double left, double top, double extent});
 typedef IOSPictureInPicturePlayback = ({
   Player player,
   int generation,
+  int seekRevision,
   bool acceptingFrames,
   bool opened,
   bool failed,
@@ -223,6 +224,7 @@ class PictureInPicture extends ChangeNotifier {
     if (previous == next) return true;
     if (!identical(previous.player, next.player) ||
         previous.generation != next.generation ||
+        previous.seekRevision != next.seekRevision ||
         previous.acceptingFrames != next.acceptingFrames ||
         previous.opened != next.opened ||
         previous.failed != next.failed ||
@@ -230,19 +232,17 @@ class PictureInPicture extends ChangeNotifier {
         previous.autoEnter != next.autoEnter ||
         previous.continues != next.continues ||
         previous.duration != next.duration ||
-        previous.rate != next.rate ||
-        next.rate <= 0) {
+        previous.rate != next.rate) {
       return false;
     }
     final sentAt = _iosSentAt;
     if (sentAt == null) return false;
     final elapsed = now.difference(sentAt);
-    if (elapsed >= const Duration(seconds: 1)) return false;
-    if (next.position < previous.position) return false;
     final expectedMicros =
         previous.position.inMicroseconds +
         (elapsed.inMicroseconds * next.rate).round();
-    return (next.position.inMicroseconds - expectedMicros).abs() < 200000;
+    return (next.position.inMicroseconds - expectedMicros).abs() <=
+        Duration.microsecondsPerSecond;
   }
 
   void updateIOS(IOSPictureInPicturePlayback? playback) {

@@ -580,6 +580,8 @@ class PlaybackSession extends ChangeNotifier {
   @visibleForTesting
   bool get healthTimerActive => _healthTimer?.isActive ?? false;
   int get videoGeneration => _generation;
+  int get completedSeekRevision => _completedSeekRevision;
+  int _completedSeekRevision = 0;
   bool get openingVideo => _openingVideoGeneration == _generation;
   bool get videoOpened {
     final platform = player.platform;
@@ -906,6 +908,8 @@ class PlaybackSession extends ChangeNotifier {
         rate: state.rate,
         hasPrevious: hasPrevious,
         hasNext: hasNext,
+        buffering: state.buffering,
+        timeline: (_generation, _index, _completedSeekRevision),
       ),
       _mediaCommand,
     );
@@ -2381,6 +2385,8 @@ class PlaybackSession extends ChangeNotifier {
         _outroConsumed = false;
       }
       _watchSeek(target);
+      _completedSeekRevision++;
+      _notify();
     }
     return succeeded;
   }
