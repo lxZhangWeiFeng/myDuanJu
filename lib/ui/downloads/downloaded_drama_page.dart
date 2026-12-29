@@ -29,6 +29,7 @@ import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
+import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
 import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
@@ -99,110 +100,146 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     await widget.downloads.refresh();
   }
 
-  Future<void> _remove(DownloadedDrama item, Set<String> ids) async {
-    if (ids.isEmpty ||
-        !await confirmRemoval(
-          context,
-          title: tr('删除 {0} 集？', [ids.length]),
-          message: tr('视频文件会一起删除。'),
-          action: tr('删除'),
-        ) ||
-        !mounted) {
-      return;
+  bool _downloadOperationCurrent(int epoch) =>
+      mounted && widget.store.profileEpoch == epoch && widget.store.canDownload;
+
+  void _closeProgressDialog(
+    NavigatorState navigator,
+    DialogRoute<void>? dialog,
+  ) {
+    if (navigator.mounted && dialog != null && dialog.isActive) {
+      navigator.removeRoute(dialog);
     }
+  }
+
+  Future<void> _remove(DownloadedDrama item, Set<String> ids) async {
+    if (_busy || ids.isEmpty || !widget.store.canDownload) return;
+    final epoch = widget.store.profileEpoch;
     setState(() => _busy = true);
-    final removed = await removeDownloads(
-      context,
-      ids.toList(),
-      done: tr('已删除'),
-    );
-    await widget.downloads.refresh();
-    if (!mounted) return;
-    if (removed && ids.length == item.episodes.length) {
-      Navigator.pop(context);
-    } else {
-      setState(() {
-        _busy = false;
-        _selection = null;
-      });
+    try {
+      final confirmed = await confirmRemoval(
+        context,
+        title: tr('删除 {0} 集？', [ids.length]),
+        message: tr('视频文件会一起删除。'),
+        action: tr('删除'),
+      );
+      if (!confirmed || !_downloadOperationCurrent(epoch) || !mounted) return;
+      final removed = await removeDownloads(
+        context,
+        ids.toList(),
+        done: tr('已删除'),
+      );
+      await widget.downloads.refresh();
+      if (!_downloadOperationCurrent(epoch) || !mounted) return;
+      if (removed &&
+          ids.length == item.episodes.length &&
+          ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _selection = null);
+      }
+    } catch (error) {
+      if (_downloadOperationCurrent(epoch) && mounted) {
+        showMessage(context, '$error');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _merge(DownloadedDrama item, Set<String> ids) async {
+    if (_busy || ids.isEmpty || !widget.store.canDownload) return;
+    final epoch = widget.store.profileEpoch;
     setState(() => _busy = true);
-    final queued = await enqueueMerges(context, widget.merges, [
-      [
-        for (final job in item.episodes)
-          if (ids.contains(job.id)) job,
-      ],
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (queued) _selection = null;
-    });
+    try {
+      final queued = await enqueueMerges(context, widget.merges, [
+        [
+          for (final job in item.episodes)
+            if (ids.contains(job.id)) job,
+        ],
+      ]);
+      if (_downloadOperationCurrent(epoch) && queued) {
+        setState(() => _selection = null);
+      }
+    } catch (error) {
+      if (_downloadOperationCurrent(epoch) && mounted) {
+        showMessage(context, '$error');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _export(DownloadedDrama item, Set<String> ids) async {
+    if (_busy || ids.isEmpty || !widget.store.canDownload) return;
+    final epoch = widget.store.profileEpoch;
     final repository = AppScope.of(context).repository;
-    final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context, rootNavigator: true);
     final jobs = [
       for (final job in item.episodes)
         if (ids.contains(job.id)) job,
     ];
+    final exported = ValueNotifier(0);
+    DialogRoute<void>? dialog;
+    setState(() => _busy = true);
     try {
-      if (!await AppDevice.requestVideoExport()) {
-        throw AppFailure(tr('未获得存储权限，无法导出'));
+      final granted = await AppDevice.requestVideoExport();
+      if (!_downloadOperationCurrent(epoch) || !mounted) return;
+      if (!granted) throw AppFailure(tr('未获得存储权限，无法导出'));
+      final delete = widget.store.deleteAfterManualExport;
+      dialog = DialogRoute<void>(
+        context: context,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        barrierColor:
+            DialogTheme.of(context).barrierColor ??
+            Theme.of(context).dialogTheme.barrierColor ??
+            Colors.black54,
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+        barrierDismissible: false,
+        animationStyle: cineDialogAnimation(context),
+        builder: (context) => _downloadProgressDialog(
+          context,
+          title: tr('导出到 Movies'),
+          count: exported,
+          total: jobs.length,
+          label: (count) => tr('已导出 {0} / {1} 集', [count, jobs.length]),
+        ),
+      );
+      unawaited(navigator.push(dialog));
+      final failures = <String>[];
+      for (final job in jobs) {
+        if (!_downloadOperationCurrent(epoch)) break;
+        try {
+          await exportDownload(repository, job, delete: delete);
+          exported.value++;
+        } catch (error) {
+          failures.add('$error');
+        }
+      }
+      _closeProgressDialog(navigator, dialog);
+      await widget.downloads.refresh();
+      if (!_downloadOperationCurrent(epoch) || !mounted) return;
+      showMessage(
+        context,
+        failures.isEmpty
+            ? tr('已导出到 Movies/{0}', [safeFileName(item.drama.title)])
+            : tr('{0} 集未能导出：{1}', [failures.length, failures.first]),
+      );
+      if (delete &&
+          exported.value == item.episodes.length &&
+          ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _selection = null);
       }
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('$error')));
-      return;
-    }
-    if (!mounted) return;
-    final delete = widget.store.deleteAfterManualExport;
-    final exported = ValueNotifier(0);
-    setState(() => _busy = true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      animationStyle: cineDialogAnimation(context),
-      builder: (context) => _downloadProgressDialog(
-        context,
-        title: tr('导出到 Movies'),
-        count: exported,
-        total: jobs.length,
-        label: (count) => tr('已导出 {0} / {1} 集', [count, jobs.length]),
-      ),
-    );
-    final failures = <String>[];
-    for (final job in jobs) {
-      try {
-        await exportDownload(repository, job, delete: delete);
-        exported.value++;
-      } catch (error) {
-        failures.add('$error');
+      if (_downloadOperationCurrent(epoch) && mounted) {
+        showMessage(context, '$error');
       }
-    }
-    navigator.pop();
-    await widget.downloads.refresh();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          failures.isEmpty
-              ? tr('已导出到 Movies/{0}', [safeFileName(item.drama.title)])
-              : tr('{0} 集未能导出：{1}', [failures.length, failures.first]),
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (delete && exported.value == item.episodes.length) {
-      Navigator.pop(context);
-    } else {
-      setState(() {
-        _busy = false;
-        _selection = null;
-      });
+    } finally {
+      _closeProgressDialog(navigator, dialog);
+      exported.dispose();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -332,91 +369,106 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     DownloadedDrama item,
     List<DownloadJob> jobs,
   ) async {
+    if (_busy || jobs.isEmpty || !widget.store.canDownload) return;
+    final epoch = widget.store.profileEpoch;
     final repository = AppScope.of(context).repository;
-    final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context, rootNavigator: true);
     final executor = FFmpegExecutor();
     final progress = ValueNotifier(0);
-    var stopped = false;
-    setState(() => _busy = true);
     final stopping = ValueNotifier(false);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      animationStyle: cineDialogAnimation(context),
-      builder: (context) => _downloadProgressDialog(
-        context,
-        title: tr('缓存弹幕'),
-        count: progress,
-        total: jobs.length,
-        label: (count) => tr('已处理 {0} / {1} 集', [count, jobs.length]),
-        actions: [
-          ValueListenableBuilder<bool>(
-            valueListenable: stopping,
-            builder: (context, isStopping, _) {
-              final label = isStopping ? tr('正在停止…') : tr('停止');
-              final stop = isStopping
-                  ? null
-                  : () {
-                      stopped = true;
-                      stopping.value = true;
-                    };
-              return isAndroidUi(context)
-                  ? CineFilterPill(
-                      label: label,
-                      icon: Icons.stop_rounded,
-                      onPressed: stop,
-                    )
-                  : FocusRing(
-                      radius: CineRadius.radiusPanel,
-                      child: TextButton(onPressed: stop, child: Text(label)),
-                    );
-            },
-          ),
-        ],
-      ),
-    );
-    var succeeded = 0;
-    var totalItems = 0;
-    final failures = <String>[];
-    for (final job in jobs) {
-      if (stopped) break;
-      try {
-        final durationMs = await _resolveJobDurationMs(
-          repository,
-          executor,
-          job,
-        );
-        if (stopped) break;
-        totalItems += await repository.cacheDownloadDanmaku(
-          job.id,
-          durationMs: durationMs,
-        );
-        succeeded++;
-      } catch (error) {
-        failures.add('$error');
+    var stopped = false;
+    DialogRoute<void>? dialog;
+    setState(() => _busy = true);
+    try {
+      dialog = DialogRoute<void>(
+        context: context,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        barrierColor:
+            DialogTheme.of(context).barrierColor ??
+            Theme.of(context).dialogTheme.barrierColor ??
+            Colors.black54,
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+        barrierDismissible: false,
+        animationStyle: cineDialogAnimation(context),
+        builder: (context) => _downloadProgressDialog(
+          context,
+          title: tr('缓存弹幕'),
+          count: progress,
+          total: jobs.length,
+          label: (count) => tr('已处理 {0} / {1} 集', [count, jobs.length]),
+          actions: [
+            ValueListenableBuilder<bool>(
+              valueListenable: stopping,
+              builder: (context, isStopping, _) {
+                final label = isStopping ? tr('正在停止…') : tr('停止');
+                final stop = isStopping
+                    ? null
+                    : () {
+                        stopped = true;
+                        stopping.value = true;
+                      };
+                return isAndroidUi(context)
+                    ? CineFilterPill(
+                        label: label,
+                        icon: Icons.stop_rounded,
+                        onPressed: stop,
+                      )
+                    : FocusRing(
+                        radius: CineRadius.radiusPanel,
+                        child: TextButton(onPressed: stop, child: Text(label)),
+                      );
+              },
+            ),
+          ],
+        ),
+      );
+      unawaited(navigator.push(dialog));
+      var succeeded = 0;
+      var totalItems = 0;
+      final failures = <String>[];
+      for (final job in jobs) {
+        if (stopped || !_downloadOperationCurrent(epoch)) break;
+        try {
+          final durationMs = await _resolveJobDurationMs(
+            repository,
+            executor,
+            job,
+          );
+          if (stopped || !_downloadOperationCurrent(epoch)) break;
+          totalItems += await repository.cacheDownloadDanmaku(
+            job.id,
+            durationMs: durationMs,
+          );
+          succeeded++;
+        } catch (error) {
+          failures.add('$error');
+        }
+        progress.value++;
       }
-      progress.value++;
+      _closeProgressDialog(navigator, dialog);
+      await widget.downloads.refresh();
+      if (!_downloadOperationCurrent(epoch) || !mounted) return;
+      final summary = stopped
+          ? tr('已停止，已缓存 {0} 集弹幕（共 {1} 条）', [succeeded, totalItems])
+          : failures.isEmpty
+          ? tr('已缓存 {0} 集弹幕，共 {1} 条', [succeeded, totalItems])
+          : tr('已缓存 {0} 集，{1} 集失败：{2}', [
+              succeeded,
+              failures.length,
+              failures.first,
+            ]);
+      showMessage(context, summary);
+      setState(() => _selection = null);
+    } catch (error) {
+      if (_downloadOperationCurrent(epoch) && mounted) {
+        showMessage(context, '$error');
+      }
+    } finally {
+      _closeProgressDialog(navigator, dialog);
+      progress.dispose();
+      stopping.dispose();
+      if (mounted) setState(() => _busy = false);
     }
-    navigator.pop();
-    progress.dispose();
-    stopping.dispose();
-    await widget.downloads.refresh();
-    final summary = stopped
-        ? tr('已停止，已缓存 {0} 集弹幕（共 {1} 条）', [succeeded, totalItems])
-        : failures.isEmpty
-        ? tr('已缓存 {0} 集弹幕，共 {1} 条', [succeeded, totalItems])
-        : tr('已缓存 {0} 集，{1} 集失败：{2}', [
-            succeeded,
-            failures.length,
-            failures.first,
-          ]);
-    messenger.showSnackBar(SnackBar(content: Text(summary)));
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _selection = null;
-    });
   }
 
   Future<void> _play(DownloadedDrama item, int index) async {
@@ -782,104 +834,114 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
           builder: (context, constraints) {
             final margin = desktopContentMargin(context, constraints.maxWidth);
             return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(margin + 12, 8, margin + 24, 8),
-                child: SizedBox(
-                  height: 48,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      ToggleIconSwitcher(
-                        child: editing
-                            ? IconButton(
-                                key: const ValueKey('close'),
-                                tooltip: tr('退出编辑'),
-                                onPressed: () =>
-                                    setState(() => _selection = null),
-                                icon: const Icon(Icons.close_rounded),
-                              )
-                            : const BackButton(key: ValueKey('back')),
-                      ),
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: FadeSwitcher(
-                            duration: Motion.short,
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Text(
-                              editing
-                                  ? tr('已选择 {0} 集', [selection.length])
-                                  : drama.title,
-                              key: ValueKey(editing),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.headlineMedium
-                                  ?.copyWith(fontWeight: FontWeight.w800),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(margin + 12, 8, margin + 24, 8),
+                  child: SizedBox(
+                    height: 48,
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        ToggleIconSwitcher(
+                          child: editing
+                              ? IconButton(
+                                  key: const ValueKey('close'),
+                                  tooltip: tr('退出编辑'),
+                                  onPressed: () =>
+                                      setState(() => _selection = null),
+                                  icon: const Icon(Icons.close_rounded),
+                                )
+                              : const BackButton(key: ValueKey('back')),
+                        ),
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: FadeSwitcher(
+                              duration: Motion.short,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                editing
+                                    ? tr('已选择 {0} 集', [selection.length])
+                                    : drama.title,
+                                key: ValueKey(editing),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      FadeSwitcher(
-                        duration: Motion.short,
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: editing
-                            ? Row(
-                                key: const ValueKey('editing'),
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 8,
-                                children: [
-                                  _fillButton(drama),
-                                  _selectAll(item, selection),
-                                  _mergeButton(item, selection),
-                                  IconButton(
-                                    tooltip: tr('生成进度条预览图'),
-                                    icon: const Icon(Icons.view_comfy_rounded),
-                                    onPressed: selection.isEmpty || _busy
-                                        ? null
-                                        : () => _generatePreviews(
-                                            item,
-                                            selection,
-                                          ),
-                                  ),
-                                  if (SourceSite.byId(
-                                    item.drama.source,
-                                  ).danmaku)
-                                    _danmakuButton(item, selection),
-                                  if (Platform.isAndroid)
-                                    _exportButton(item, selection),
-                                  _deleteButton(item, selection),
-                                  _textButton(
-                                    tr('完成'),
-                                    () => setState(() => _selection = null),
-                                  ),
-                                ],
-                              )
-                            : Row(
-                                key: const ValueKey('normal'),
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 8,
-                                children: [
-                                  _textButton(
-                                    tr('详情'),
-                                    () => _openDetail(drama),
-                                    icon: Icons.info_outline_rounded,
-                                  ),
-                                  _editButton(item),
-                                ],
-                              ),
-                      ),
-                    ],
+                        FadeSwitcher(
+                          duration: Motion.short,
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: editing
+                              ? Row(
+                                  key: const ValueKey('editing'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 8,
+                                  children: [
+                                    _fillButton(drama),
+                                    _selectAll(item, selection),
+                                    _mergeButton(item, selection),
+                                    IconButton(
+                                      tooltip: tr('生成进度条预览图'),
+                                      icon: const Icon(
+                                        Icons.view_comfy_rounded,
+                                      ),
+                                      onPressed: selection.isEmpty || _busy
+                                          ? null
+                                          : () => _generatePreviews(
+                                              item,
+                                              selection,
+                                            ),
+                                    ),
+                                    if (SourceSite.byId(
+                                      item.drama.source,
+                                    ).danmaku)
+                                      _danmakuButton(item, selection),
+                                    if (Platform.isAndroid)
+                                      _exportButton(item, selection),
+                                    _deleteButton(item, selection),
+                                    _textButton(
+                                      tr('完成'),
+                                      () => setState(() => _selection = null),
+                                    ),
+                                  ],
+                                )
+                              : Row(
+                                  key: const ValueKey('normal'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 8,
+                                  children: [
+                                    _textButton(
+                                      tr('详情'),
+                                      () => _openDetail(drama),
+                                      icon: Icons.info_outline_rounded,
+                                    ),
+                                    _editButton(item),
+                                  ],
+                                ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: _content(context, item, selection, inset: margin + 24, lead: margin + 68),
-              ),
-            ],
-          );
-        },
+                Expanded(
+                  child: _content(
+                    context,
+                    item,
+                    selection,
+                    inset: margin + 24,
+                    lead: margin + 68,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1227,8 +1289,11 @@ class _EpisodeListState extends State<_EpisodeList> {
               widget.inset,
               _gridTop,
               widget.inset,
-              widget.bottomPadding ??
-                  (32 + MediaQuery.paddingOf(context).bottom),
+              max(
+                widget.bottomPadding ??
+                    (32 + MediaQuery.paddingOf(context).bottom),
+                ShellMetrics.bottomClearanceOf(context),
+              ),
             ),
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

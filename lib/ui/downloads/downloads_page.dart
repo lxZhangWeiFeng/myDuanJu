@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +20,7 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/player_status.dart' show formatNetworkSpeed;
 import '../shell/app_shell.dart';
+import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
 import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
@@ -112,14 +114,29 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
+    final downloads = widget.downloads;
+    final epoch = widget.store.profileEpoch;
     setState(() => _busy = true);
+    String? failure;
     try {
       await action();
     } catch (error) {
-      if (mounted) showMessage(context, error.toString());
+      failure = '$error';
     } finally {
-      await widget.downloads.refresh();
-      if (mounted) setState(() => _busy = false);
+      try {
+        await downloads.refresh();
+        failure ??= downloads.error;
+      } catch (error) {
+        failure ??= '$error';
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    if (failure != null &&
+        mounted &&
+        epoch == widget.store.profileEpoch &&
+        identical(downloads, widget.downloads)) {
+      showMessage(context, failure);
     }
   }
 
@@ -489,6 +506,28 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
+  Widget? _downloadError(BuildContext context) {
+    final error = widget.downloads.error;
+    if (error == null) return null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+          TextButton(
+            onPressed: _busy ? null : () => _run(() async {}),
+            child: Text(tr('重试')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget? _missingDownloads(BuildContext context) {
     if (_selection != null || !widget.downloads.available) return null;
     final counts = widget.downloads.repository.missingSourceDownloads();
@@ -612,6 +651,7 @@ class _DownloadsPageState extends State<DownloadsPage>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _wifiNotice(),
+            if (!_mergeTab) ?_downloadError(context),
             if (!_mergeTab) ?_missingDownloads(context),
             _chipsSlot(context, _sourceChips(view, inset: 16, scroll: true)),
             Expanded(child: _body(context, view, 16)),
@@ -678,6 +718,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _wifiNotice(),
+      if (!_mergeTab) ?_downloadError(context),
       if (!_mergeTab) ?_missingDownloads(context),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
@@ -837,7 +878,10 @@ class _DownloadsPageState extends State<DownloadsPage>
         if (counts[state] case final count?) '$label $count',
     ].join(' · ');
     final failed = view.pending.where((job) => job.state == 'failed').toList();
-    final bottomPad = 32.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomPad = math.max(
+      32.0 + MediaQuery.paddingOf(context).bottom,
+      ShellMetrics.bottomClearanceOf(context),
+    );
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(inset, 8, inset, bottomPad),
       itemCount: view.pending.length + 1,
@@ -951,7 +995,10 @@ class _DownloadsPageState extends State<DownloadsPage>
         inset,
         12,
         inset,
-        32 + MediaQuery.paddingOf(context).bottom,
+        math.max(
+          32 + MediaQuery.paddingOf(context).bottom,
+          ShellMetrics.bottomClearanceOf(context),
+        ),
       ),
       itemCount: tasks.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -998,7 +1045,10 @@ class _DownloadsPageState extends State<DownloadsPage>
             inset,
             12,
             inset,
-            32 + MediaQuery.paddingOf(context).bottom,
+            math.max(
+              32 + MediaQuery.paddingOf(context).bottom,
+              ShellMetrics.bottomClearanceOf(context),
+            ),
           ),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,

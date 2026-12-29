@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:duanju_app/app_device.dart';
 import 'package:duanju_app/background_downloads.dart';
 import 'package:duanju_app/download_overview.dart';
@@ -9,6 +11,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+
+class _RefreshRepository extends FakeRepository {
+  Completer<List<DownloadJob>>? next;
+  Object? refreshFailure;
+
+  @override
+  Future<List<DownloadJob>> downloads() async {
+    downloadRequests++;
+    if (next case final pending?) {
+      next = null;
+      return pending.future;
+    }
+    if (refreshFailure case final error?) throw error;
+    return jobs ?? const [];
+  }
+}
 
 class _WifiRepository extends FakeRepository {
   @override
@@ -333,6 +351,69 @@ void main() {
     expect(changes, 3);
     expect(overview.jobs.single.danmakuCached, isTrue);
     expect(overview.jobs.single.danmakuCount, 15);
+  });
+
+  test(
+    'refresh failure preserves jobs and is cleared by a successful retry',
+    () async {
+      final repository = _RefreshRepository()..jobs = [downloadJob(first, 1)];
+      final overview = _watch(repository, await openStore());
+      await pumpEventQueue();
+      repository.refreshFailure = StateError('offline');
+      await overview.refresh();
+      expect(overview.error, contains('offline'));
+      expect(overview.jobs.single.drama.id, first.id);
+      repository.refreshFailure = null;
+      repository.jobs = [downloadJob(second, 2)];
+      await overview.refresh();
+      expect(overview.error, isNull);
+      expect(overview.jobs.single.drama.id, second.id);
+    },
+  );
+
+  test(
+    'concurrent refreshes share work and drain exactly one queued refresh',
+    () async {
+      final repository = _RefreshRepository()..jobs = [downloadJob(first, 1)];
+      final overview = _watch(repository, await openStore());
+      await pumpEventQueue();
+      final before = repository.downloadRequests;
+      final pending = Completer<List<DownloadJob>>();
+      repository.next = pending;
+      final refreshes = [
+        overview.refresh(),
+        overview.refresh(),
+        overview.refresh(),
+      ];
+      expect(repository.downloadRequests, before + 1);
+      repository.jobs = [downloadJob(second, 2)];
+      pending.complete([downloadJob(first, 1)]);
+      await Future.wait(refreshes);
+      expect(repository.downloadRequests, before + 2);
+      expect(overview.jobs.single.drama.id, second.id);
+      expect(overview.error, isNull);
+    },
+  );
+
+  test('an old account refresh cannot publish a delayed error', () async {
+    final repository = _RefreshRepository()..jobs = [downloadJob(first, 1)];
+    final store = await openStore({
+      ...viewerPreferences,
+      'activeProfile': 'default',
+      'forceLogin': false,
+    });
+    final overview = _watch(repository, store);
+    await pumpEventQueue();
+    final pending = Completer<List<DownloadJob>>();
+    repository.next = pending;
+    final old = overview.refresh();
+    repository.jobs = [downloadJob(second, 2)];
+    await store.switchProfile('viewer');
+    await pumpEventQueue();
+    pending.completeError(StateError('stale failure'));
+    await old;
+    expect(overview.error, isNull);
+    expect(overview.jobs, isEmpty);
   });
 
   test('users without download permission are never polled', () async {

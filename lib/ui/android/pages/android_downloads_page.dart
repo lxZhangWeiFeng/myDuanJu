@@ -123,6 +123,9 @@ extension _AndroidDownloadsPresentation on _DownloadsPageState {
                     if (widget.downloads.networkBlocked)
                       SliverToBoxAdapter(child: _wifiNotice()),
                     if (page != 2)
+                      if (_downloadError(context) case final error?)
+                        SliverToBoxAdapter(child: error),
+                    if (page != 2)
                       if (_missingDownloads(context) case final action?)
                         _downloadBlock(inset, action),
                     if (model.sources.length >= 2)

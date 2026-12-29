@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
@@ -10,6 +12,7 @@ import '../components/cine_collection.dart';
 import '../app_scope.dart';
 import '../player/episode_grid.dart';
 import '../theme/app_design.dart';
+import '../shell/shell_metrics.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -187,6 +190,10 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
     inset: inset,
     touch: touch,
     header: _legend(inset),
+    bottomPadding: math.max(
+      16 + MediaQuery.paddingOf(context).bottom,
+      ShellMetrics.bottomClearanceOf(context),
+    ),
     onSelectionChanged: () => setState(() {}),
     onPick: (_) {},
   );
@@ -281,8 +288,14 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
           child: _grid(inset: 16, minCellWidth: 60, touch: true),
         ),
         bottomNavigationBar: SafeArea(
+          bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              math.max(12, ShellMetrics.bottomClearanceOf(context)),
+            ),
             child: SizedBox(height: 48, child: _submitButton()),
           ),
         ),

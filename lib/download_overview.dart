@@ -38,6 +38,15 @@ class DownloadOverview extends ChangeNotifier {
   bool _disposed = false;
   List<DownloadJob> _jobs = const [];
   Map<String, int> _missing = const {};
+  String? _error;
+  String? get error => _error;
+
+  void _setError(String? value) {
+    if (_error == value) return;
+    _error = value;
+    if (!_disposed) notifyListeners();
+  }
+
   bool get networkBlocked => _wifi.blocked;
 
   bool get available => store.canDownload && repository.supportsDownloads;
@@ -127,6 +136,7 @@ class DownloadOverview extends ChangeNotifier {
       _request++;
       _inFlight = null;
       _refreshQueued = false;
+      _setError(null);
       _replace(const []);
       _updateTimer();
       unawaited(refresh());
@@ -177,6 +187,7 @@ class DownloadOverview extends ChangeNotifier {
     _inFlight = null;
     _refreshQueued = false;
     _wifi = DownloadWifiPolicy();
+    _setError(null);
     _replace(const []);
   }
 
@@ -219,9 +230,13 @@ class DownloadOverview extends ChangeNotifier {
         try {
           final jobs = await repository.downloads();
           fresh = !_disposed && request == _request;
-          if (fresh) _replace(jobs);
-        } catch (_) {
+          if (fresh) {
+            _setError(null);
+            _replace(jobs);
+          }
+        } catch (failure) {
           fresh = false;
+          if (!_disposed && request == _request) _setError('$failure');
         }
         if (!_disposed && request == _request) _updateTimer();
       } while (!_disposed &&
