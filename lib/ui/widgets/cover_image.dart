@@ -257,7 +257,7 @@ class DramaCover extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (blurred) _blurredCover(image) else image,
+          _blurredCover(image, enabled: blurred),
           if (details && (hasBadge || hasScore))
             IgnorePointer(
               child: DecoratedBox(
@@ -421,8 +421,9 @@ class RankBadge extends StatelessWidget {
   }
 }
 
-Widget _blurredCover(Widget child) => RepaintBoundary(
+Widget _blurredCover(Widget child, {bool enabled = true}) => RepaintBoundary(
   child: ImageFiltered(
+    enabled: enabled,
     imageFilter: ImageFilter.blur(
       sigmaX: 10,
       sigmaY: 10,
@@ -638,7 +639,7 @@ class _CoverImageState extends State<CoverImage> {
   }
 
   void _measureProvider(ImageProvider provider, CoverAsset asset) {
-    if (_measuredProvider == provider) return;
+    if (widget.blurred || _measuredProvider == provider) return;
     _stopMeasuring();
     _measuredProvider = provider;
     final drama = widget.drama;
@@ -656,7 +657,9 @@ class _CoverImageState extends State<CoverImage> {
         info.dispose();
         if (!identical(_measuredStream, stream)) return;
         _stopMeasuring();
-        cache.record(drama, ratio, revision: asset.revision);
+        if (!widget.blurred) {
+          cache.record(drama, ratio, revision: asset.revision);
+        }
         if (synchronous) {
           _imageRatio = ratio;
         } else if (mounted && _imageRatio != ratio) {
@@ -808,7 +811,8 @@ class _CoverImageState extends State<CoverImage> {
   }
 
   Widget _renderImage(CoverAsset asset, ImageProvider provider, Size size) {
-    if (widget.measureAspect || widget.smartFill || widget.fullResolution) {
+    if (!widget.blurred &&
+        (widget.measureAspect || widget.smartFill || widget.fullResolution)) {
       _measureProvider(provider, asset);
     }
     Widget foreground(BoxFit fit) => Image(
