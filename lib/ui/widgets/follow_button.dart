@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../follow_actions.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
@@ -29,20 +30,20 @@ Future<void> quickFollow(
       store.profileEpoch == epoch &&
       store.allowsSource(drama.source);
   if (!allowed()) return;
-  unawaited(HapticFeedback.selectionClick());
-  final followed = store.isFavorite(drama.id);
+  FollowChange? result;
   try {
-    await store.toggleFavorite(drama);
+    result = await changeFollow(store, drama);
   } catch (failure) {
     if (allowed() && messenger?.mounted == true) {
       messenger!.showSnackBar(SnackBar(content: Text('$failure')));
     }
     return;
   }
-  if (!allowed() ||
-      messenger == null ||
-      !messenger.mounted ||
-      (!followed && !notifyOnAdd)) {
+  final change = result;
+  if (change == null || !allowed()) return;
+  unawaited(HapticFeedback.selectionClick());
+  final followed = change.wasFollowing;
+  if (messenger == null || !messenger.mounted || (!followed && !notifyOnAdd)) {
     return;
   }
   messenger
@@ -58,9 +59,9 @@ Future<void> quickFollow(
         action: SnackBarAction(
           label: tr('撤销'),
           onPressed: () async {
-            if (!allowed() || store.isFavorite(drama.id) == followed) return;
+            if (!allowed()) return;
             try {
-              await store.toggleFavorite(drama);
+              await change.undo();
             } catch (failure) {
               if (allowed() && messenger.mounted) {
                 messenger.showSnackBar(SnackBar(content: Text('$failure')));

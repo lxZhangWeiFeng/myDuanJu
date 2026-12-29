@@ -125,16 +125,19 @@ class CineDramaSliver extends StatelessWidget {
     ),
   );
 
-  Widget _magazine(BuildContext context, Drama drama) => CineMagazineCard(
-    key: ValueKey(drama.id),
-    drama: drama,
-    rank: rankOf?.call(drama),
-    sourceLabel: labelSources ? SourceSite.byId(drama.source).name : null,
-    watched: store.watched(drama.id) != null,
-    following: store.isFavorite(drama.id),
-    onTap: () => onOpen(drama),
-    onLongPress: () => onMore(drama),
-    onToggleFollow: () => quickFollow(context, store, drama),
+  Widget _magazine(BuildContext context, Drama drama) => ListenableBuilder(
+    listenable: store.followListenable,
+    builder: (context, _) => CineMagazineCard(
+      key: ValueKey(drama.id),
+      drama: drama,
+      rank: rankOf?.call(drama),
+      sourceLabel: labelSources ? SourceSite.byId(drama.source).name : null,
+      watched: store.watched(drama.id) != null,
+      following: store.isFavorite(drama.id),
+      onTap: () => onOpen(drama),
+      onLongPress: () => onMore(drama),
+      onToggleFollow: () => quickFollow(context, store, drama),
+    ),
   );
 }
 

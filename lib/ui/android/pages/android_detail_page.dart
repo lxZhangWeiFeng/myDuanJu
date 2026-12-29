@@ -392,7 +392,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
             ),
       onPlay: widget.onPlay,
       onDownload: widget.onDownload,
-      onFollow: () => quickFollow(context, widget.store, drama),
+      onFollow: () => toggleFollow(context, widget.store, drama),
       onSearchTag: widget.onSearchTag,
     );
     return PullRefresh(
