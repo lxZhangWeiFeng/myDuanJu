@@ -49,8 +49,11 @@ func (cache *nativeCoverCache) clear() error {
 	cache.mu.Lock()
 	cancels := cache.cancelPendingLocked()
 	clear(cache.entries)
+	clear(cache.diskNodes)
+	cache.diskLRU.Init()
 	cache.size = 0
 	clear(cache.memory)
+	cache.memoryLRU.Init()
 	cache.memorySize = 0
 	cache.mu.Unlock()
 	for _, cancel := range cancels {

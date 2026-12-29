@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -49,8 +50,8 @@ type nativeCoverCall struct {
 }
 
 type nativeMemoryCover struct {
-	data   []byte
-	usedAt time.Time
+	data []byte
+	node *list.Element
 }
 
 type nativeMemoryCoverCall struct {
@@ -68,6 +69,10 @@ type nativeCoverCache struct {
 	mu             sync.Mutex
 	diskMu         sync.Mutex
 	entries        map[string]nativeCoverEntry
+	diskLRU        list.List
+	diskNodes      map[string]*list.Element
+	memoryLRU      list.List
+	pruneSequence  uint64
 	pending        map[string]*nativeCoverCall
 	memory         map[string]nativeMemoryCover
 	memoryPending  map[string]*nativeMemoryCoverCall
@@ -84,14 +89,14 @@ type nativeCoverCache struct {
 func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverCache {
 	cache := &nativeCoverCache{
 		directory: filepath.Join(directory, "covers-v1"), downloader: downloader,
-		entries: map[string]nativeCoverEntry{}, pending: map[string]*nativeCoverCall{},
+		entries: map[string]nativeCoverEntry{}, diskNodes: map[string]*list.Element{}, pending: map[string]*nativeCoverCall{},
 		memory: map[string]nativeMemoryCover{}, memoryPending: map[string]*nativeMemoryCoverCall{},
 		slots: make(chan struct{}, 6), limit: nativeCoverCacheBytes,
 		repairSlots: make(chan struct{}, 1), repairs: map[string]*nativeCoverRepair{},
 	}
 	files, _ := os.ReadDir(cache.directory)
 	for _, file := range files {
-		if strings.HasPrefix(file.Name(), ".decode-") && !file.IsDir() {
+		if (strings.HasPrefix(file.Name(), ".decode-") || strings.HasPrefix(file.Name(), ".prune-")) && !file.IsDir() {
 			if info, err := file.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
 				_ = os.Remove(filepath.Join(cache.directory, file.Name()))
 			}
@@ -110,10 +115,15 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 		cache.entries[key] = nativeCoverEntry{size: info.Size(), updatedAt: info.ModTime(), usedAt: info.ModTime()}
 		cache.size += info.Size()
 	}
-	cache.mu.Lock()
-	pruned := cache.pruneLocked("")
-	cache.mu.Unlock()
-	cache.removePruned(pruned)
+	keys := make([]string, 0, len(cache.entries))
+	for key := range cache.entries {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return cache.entries[keys[i]].usedAt.Before(cache.entries[keys[j]].usedAt) })
+	for _, key := range keys {
+		cache.touchDiskLocked(key)
+	}
+	cache.removePruned(cache.detachPruned(cache.pruneLocked("")))
 	return cache
 }
 
@@ -144,12 +154,21 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDra
 	digest := sha256.Sum256([]byte(source + "\x00" + drama.Cover + "\x00" + referer))
 	key := hex.EncodeToString(digest[:])
 	path := filepath.Join(cache.directory, key+".img")
-	cache.mu.Lock()
 	fallback := ""
-	if entry, found := cache.entries[key]; found {
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() == entry.size {
-			entry.usedAt = time.Now()
-			cache.entries[key] = entry
+	cache.mu.Lock()
+	for {
+		entry, found := cache.entries[key]
+		if !found {
+			break
+		}
+		cache.mu.Unlock()
+		info, err := os.Stat(path)
+		cache.mu.Lock()
+		if cache.entries[key] != entry {
+			continue
+		}
+		if err == nil && info.Mode().IsRegular() && info.Size() == entry.size {
+			cache.touchDiskLocked(key)
 			age := time.Since(entry.updatedAt)
 			if !force && age >= 0 && age < nativeCoverTTL {
 				cache.mu.Unlock()
@@ -158,10 +177,10 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDra
 			if !force {
 				fallback = path
 			}
-		} else {
-			delete(cache.entries, key)
-			cache.size -= entry.size
+		} else if cache.writing == nil || cache.pending[key] != cache.writing {
+			cache.forgetDiskLocked(key)
 		}
+		break
 	}
 	call := cache.pending[key]
 	if call == nil {
@@ -240,15 +259,22 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 		}
 		err = writer(path, data)
 	}
+	fallbackExists := false
+	if err != nil && fallback != "" && ctx.Err() == nil {
+		_, statErr := os.Stat(fallback)
+		fallbackExists = statErr == nil
+	}
 	cache.mu.Lock()
 	cache.writing = nil
 	var pruned []nativeCoverVictim
 	switch {
 	case call.cancelled:
 		if err == nil {
-			if removeErr := os.Remove(path); removeErr == nil || os.IsNotExist(removeErr) {
-				cache.size -= cache.entries[key].size
-				delete(cache.entries, key)
+			cache.mu.Unlock()
+			removeErr := os.Remove(path)
+			cache.mu.Lock()
+			if removeErr == nil || os.IsNotExist(removeErr) {
+				cache.forgetDiskLocked(key)
 			} else {
 				cache.recordDiskEntryLocked(key, int64(len(data)))
 			}
@@ -258,10 +284,8 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 		cache.recordDiskEntryLocked(key, int64(len(data)))
 		pruned = cache.pruneLocked(key)
 		call.path = path
-	case fallback != "" && ctx.Err() == nil && cache.pending[key] == call:
-		if _, statErr := os.Stat(fallback); statErr == nil {
-			call.path, err = fallback, nil
-		}
+	case fallbackExists && ctx.Err() == nil && cache.pending[key] == call:
+		call.path, err = fallback, nil
 	}
 	call.err = err
 	if cache.pending[key] == call {
@@ -269,8 +293,9 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 	}
 	close(call.done)
 	cache.mu.Unlock()
-	cache.removePruned(pruned)
+	detached := cache.detachPruned(pruned)
 	cache.diskMu.Unlock()
+	cache.removePruned(detached)
 	if err != nil {
 		cache.downloader.recordDiagnostic(diagnosticEvent{Event: "cover_failed", Source: drama.Source, DramaID: drama.ID, Message: err.Error()})
 	}
@@ -280,6 +305,24 @@ func (cache *nativeCoverCache) recordDiskEntryLocked(key string, size int64) {
 	now := time.Now()
 	cache.size += size - cache.entries[key].size
 	cache.entries[key] = nativeCoverEntry{size: size, updatedAt: now, usedAt: now}
+	cache.touchDiskLocked(key)
+}
+
+func (cache *nativeCoverCache) touchDiskLocked(key string) {
+	if node := cache.diskNodes[key]; node != nil {
+		cache.diskLRU.MoveToFront(node)
+		return
+	}
+	cache.diskNodes[key] = cache.diskLRU.PushFront(key)
+}
+
+func (cache *nativeCoverCache) forgetDiskLocked(key string) {
+	cache.size -= cache.entries[key].size
+	delete(cache.entries, key)
+	if node := cache.diskNodes[key]; node != nil {
+		cache.diskLRU.Remove(node)
+		delete(cache.diskNodes, key)
+	}
 }
 
 func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
@@ -471,43 +514,51 @@ func nativeIsCoverImage(data []byte) bool {
 }
 
 func (cache *nativeCoverCache) pruneLocked(keep string) []nativeCoverVictim {
-	if cache.size <= cache.limit && len(cache.entries) <= nativeCoverCacheEntries {
-		return nil
-	}
-	keys := make([]string, 0, len(cache.entries))
-	for key := range cache.entries {
-		if key != keep {
-			keys = append(keys, key)
-		}
-	}
-	sort.Slice(keys, func(i, j int) bool { return cache.entries[keys[i]].usedAt.Before(cache.entries[keys[j]].usedAt) })
 	var victims []nativeCoverVictim
-	for _, key := range keys {
-		if cache.size <= cache.limit && len(cache.entries) <= nativeCoverCacheEntries {
+	for cache.size > cache.limit || len(cache.entries) > nativeCoverCacheEntries {
+		node := cache.diskLRU.Back()
+		if node != nil && node.Value.(string) == keep {
+			node = node.Prev()
+		}
+		if node == nil {
 			break
 		}
-		entry, found := cache.entries[key]
-		if !found {
-			continue
-		}
-		cache.size -= entry.size
-		delete(cache.entries, key)
-		victims = append(victims, nativeCoverVictim{key: key, entry: entry})
+		key := node.Value.(string)
+		victims = append(victims, nativeCoverVictim{key: key, entry: cache.entries[key]})
+		cache.forgetDiskLocked(key)
 	}
 	return victims
 }
 
-func (cache *nativeCoverCache) removePruned(victims []nativeCoverVictim) {
+func (cache *nativeCoverCache) detachPruned(victims []nativeCoverVictim) []string {
+	var detached []string
 	for _, victim := range victims {
 		path := filepath.Join(cache.directory, victim.key+".img")
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		cache.pruneSequence++
+		target := filepath.Join(cache.directory, fmt.Sprintf(".prune-%d-%s", cache.pruneSequence, victim.key))
+		info, err := os.Lstat(path)
+		if err == nil && !info.Mode().IsRegular() {
+			err = errors.New("not a regular cover file")
+		}
+		if err == nil {
+			err = os.Rename(path, target)
+		}
+		if err == nil {
+			detached = append(detached, target)
+		} else if !os.IsNotExist(err) {
 			cache.mu.Lock()
-			if _, replaced := cache.entries[victim.key]; !replaced {
-				cache.entries[victim.key] = victim.entry
-				cache.size += victim.entry.size
-			}
+			cache.entries[victim.key] = victim.entry
+			cache.size += victim.entry.size
+			cache.diskNodes[victim.key] = cache.diskLRU.PushBack(victim.key)
 			cache.mu.Unlock()
 		}
+	}
+	return detached
+}
+
+func (cache *nativeCoverCache) removePruned(paths []string) {
+	for _, path := range paths {
+		_ = os.Remove(path)
 	}
 }
 
@@ -541,7 +592,8 @@ func (cache *nativeCoverCache) cancelPendingLocked() []context.CancelFunc {
 
 func (cache *nativeCoverCache) clearMemory() {
 	cache.mu.Lock()
-	cache.memory = map[string]nativeMemoryCover{}
+	clear(cache.memory)
+	cache.memoryLRU.Init()
 	cache.memorySize = 0
 	cancels := make([]context.CancelFunc, 0, len(cache.memoryPending))
 	for key, call := range cache.memoryPending {
@@ -571,10 +623,9 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 	cache.mu.Lock()
 	if !force {
 		if entry, found := cache.memory[key]; found {
-			entry.usedAt = time.Now()
-			cache.memory[key] = entry
+			cache.memoryLRU.MoveToFront(entry.node)
 			cache.mu.Unlock()
-			return append([]byte(nil), entry.data...), nil
+			return entry.data, nil
 		}
 	}
 	call := cache.memoryPending[key]
@@ -596,7 +647,7 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 		cache.releaseMemoryCoverWaiter(key, call)
 		return nil, ctx.Err()
 	case <-call.done:
-		return append([]byte(nil), call.data...), call.err
+		return call.data, call.err
 	}
 }
 
@@ -641,12 +692,18 @@ func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, refer
 		err = context.Canceled
 	}
 	if err == nil && int64(len(data)) <= nativeCoverMemoryBytes {
-		cache.memorySize -= int64(len(cache.memory[key].data))
-		cache.memory[key] = nativeMemoryCover{data: append([]byte(nil), data...), usedAt: time.Now()}
+		if old, ok := cache.memory[key]; ok {
+			cache.memorySize -= int64(len(old.data))
+			cache.memoryLRU.Remove(old.node)
+		}
+		cache.memory[key] = nativeMemoryCover{data: data, node: cache.memoryLRU.PushFront(key)}
 		cache.memorySize += int64(len(data))
 		cache.pruneMemory(key)
 	}
-	call.data, call.err = append([]byte(nil), data...), err
+	if err == nil {
+		call.data = data
+	}
+	call.err = err
 	if cache.memoryPending[key] == call {
 		delete(cache.memoryPending, key)
 	}
@@ -655,21 +712,17 @@ func (cache *nativeCoverCache) fetchMemory(key string, drama LibraryDrama, refer
 }
 
 func (cache *nativeCoverCache) pruneMemory(keep string) {
-	if cache.memorySize <= nativeCoverMemoryBytes && len(cache.memory) <= nativeCoverMemoryEntries {
-		return
-	}
-	keys := make([]string, 0, len(cache.memory))
-	for key := range cache.memory {
-		if key != keep {
-			keys = append(keys, key)
+	for cache.memorySize > nativeCoverMemoryBytes || len(cache.memory) > nativeCoverMemoryEntries {
+		node := cache.memoryLRU.Back()
+		if node != nil && node.Value.(string) == keep {
+			node = node.Prev()
 		}
-	}
-	sort.Slice(keys, func(i, j int) bool { return cache.memory[keys[i]].usedAt.Before(cache.memory[keys[j]].usedAt) })
-	for _, key := range keys {
-		if cache.memorySize <= nativeCoverMemoryBytes && len(cache.memory) <= nativeCoverMemoryEntries {
+		if node == nil {
 			break
 		}
+		key := node.Value.(string)
 		cache.memorySize -= int64(len(cache.memory[key].data))
 		delete(cache.memory, key)
+		cache.memoryLRU.Remove(node)
 	}
 }

@@ -341,7 +341,7 @@ func TestBackgroundFailuresLeavePlaybackConnectionReusable(t *testing.T) {
 	if fetch(background) == mainConn {
 		t.Fatal("background reused foreground connection")
 	}
-	if _, err := engine.covers.download(t.Context(), server.URL+"/cover", server.URL); err == nil {
+	if _, err := engine.covers.download(t.Context(), "", server.URL+"/cover", server.URL); err == nil {
 		t.Fatal("aborted cover request unexpectedly succeeded")
 	}
 	if _, err := engine.downloads.downloadFile(background, server.URL+"/segment", server.URL, t.TempDir()+"/segment", false, func(int64, int64) {}); err == nil {

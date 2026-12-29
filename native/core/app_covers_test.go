@@ -232,6 +232,8 @@ func TestNativeCoverPruneRestoresAccountingOnRemoveError(t *testing.T) {
 	old := nativeCoverEntry{size: 9, updatedAt: now.Add(-time.Hour), usedAt: now.Add(-time.Hour)}
 	cache.entries["blocked"] = old
 	cache.entries["missing"] = nativeCoverEntry{size: 4, usedAt: now}
+	cache.touchDiskLocked("blocked")
+	cache.touchDiskLocked("missing")
 	cache.size = 13
 	cache.limit = 1
 	cache.mu.Lock()
@@ -240,7 +242,7 @@ func TestNativeCoverPruneRestoresAccountingOnRemoveError(t *testing.T) {
 	if len(victims) != 2 {
 		t.Fatalf("预期两个待淘汰条目，实际 %d", len(victims))
 	}
-	cache.removePruned(victims)
+	cache.removePruned(cache.detachPruned(victims))
 	if cache.entries["blocked"] != old || cache.size != old.size || len(cache.entries) != 1 {
 		t.Fatalf("淘汰失败或文件不存在后账目有误：entries=%v size=%d", cache.entries, cache.size)
 	}
