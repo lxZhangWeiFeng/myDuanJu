@@ -82,7 +82,7 @@ func (engine *nativeEngine) rememberCategories(ctx context.Context, source, vers
 		engine.markIncognitoSourceLocked(source)
 		return
 	}
-	engine.scheduleCatalogFlushLocked()
+	engine.scheduleCatalogFlushLocked(source)
 }
 
 func providerModuleVersion(p Provider) string {

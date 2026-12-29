@@ -61,7 +61,7 @@ func TestCatalogFlushCoalescesAndRespectsModeAndClear(t *testing.T) {
 			downloads: &nativeDownloads{root: filepath.Join(directory, "downloads")},
 			covers:    &nativeCoverCache{directory: filepath.Join(cache, "covers-v1")},
 		}
-		path := filepath.Join(cache, "catalogs.json")
+		path := nativeCatalogShardPath(cache, "hongguo")
 		remember := func(name string) {
 			engine.rememberCategories(t.Context(), "hongguo", "1", []Category{{Name: name}})
 		}
@@ -142,7 +142,7 @@ func TestClearCacheInvalidatesCatalogAndRankingWrites(t *testing.T) {
 	engine.rememberCategories(t.Context(), source, "1", []Category{{Name: "待写分类"}})
 	engine.mu.Lock()
 	catalog := engine.takeCatalogSnapshotLocked()
-	engine.scheduleCatalogFlushLocked()
+	engine.scheduleCatalogFlushLocked(source)
 	engine.mu.Unlock()
 	rankings := &engine.downloader.rankings
 	rankings.mu.Lock()
@@ -183,11 +183,12 @@ func TestClearCacheInvalidatesCatalogAndRankingWrites(t *testing.T) {
 
 func TestSkippedCatalogSnapshotRetainsLatestWriteFailure(t *testing.T) {
 	engine := &nativeEngine{downloader: &Downloader{}, cacheDirectory: t.TempDir()}
-	path := filepath.Join(engine.cacheDirectory, "catalogs.json")
-	if err := os.Mkdir(path, 0700); err != nil {
+	path := nativeCatalogShardPath(engine.cacheDirectory, "test")
+	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
 	}
 	engine.mu.Lock()
+	engine.markCatalogDirtyLocked("test")
 	older := engine.takeCatalogSnapshotLocked()
 	newer := engine.takeCatalogSnapshotLocked()
 	engine.mu.Unlock()

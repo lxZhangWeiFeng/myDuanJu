@@ -163,8 +163,12 @@ func (engine *nativeEngine) saveCoverAddress(ctx context.Context, id, address st
 	if !engine.catalogSaveAllowedLocked(ctx) || engine.downloader.cacheScope(ctx, nativeDramaSource(id)) != nativeCacheDisk {
 		return
 	}
+	source := nativeDramaSource(id)
 	changed := false
-	for _, items := range engine.catalogs {
+	for key, items := range engine.catalogs {
+		if nativeBaseSource(key) != source {
+			continue
+		}
 		for index := range items {
 			if items[index].ID == id && items[index].Cover != address {
 				items[index].Cover = address
@@ -173,7 +177,7 @@ func (engine *nativeEngine) saveCoverAddress(ctx context.Context, id, address st
 		}
 	}
 	if changed {
-		engine.scheduleCatalogFlushLocked()
+		engine.scheduleCatalogFlushLocked(nativeDramaSource(id))
 	}
 }
 

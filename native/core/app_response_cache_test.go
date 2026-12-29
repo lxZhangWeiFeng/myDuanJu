@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -419,7 +418,7 @@ func TestNativeDetailSessionCancellationAndAsyncCatalogFlush(t *testing.T) {
 	if flush != nil {
 		t.Fatal("未变化的详情字段触发了目录写盘")
 	}
-	if _, err := os.Stat(filepath.Join(engine.cacheDirectory, "catalogs.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(nativeCatalogShardPath(engine.cacheDirectory, responseCacheTestSource)); !os.IsNotExist(err) {
 		t.Fatalf("未变化的详情字段写入了目录缓存：%v", err)
 	}
 
@@ -440,12 +439,12 @@ func TestNativeDetailSessionCancellationAndAsyncCatalogFlush(t *testing.T) {
 	if flush == nil {
 		t.Fatal("变化的详情字段未安排防抖刷盘")
 	}
-	if _, err := os.Stat(filepath.Join(engine.cacheDirectory, "catalogs.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(nativeCatalogShardPath(engine.cacheDirectory, responseCacheTestSource)); !os.IsNotExist(err) {
 		t.Fatalf("详情返回前同步写入目录缓存：%v", err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(engine.cacheDirectory, "catalogs.json")); err == nil {
+		if _, err := os.Stat(nativeCatalogShardPath(engine.cacheDirectory, responseCacheTestSource)); err == nil {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

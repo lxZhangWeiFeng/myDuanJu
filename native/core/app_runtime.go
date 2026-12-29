@@ -205,6 +205,7 @@ type nativeEngine struct {
 	catalogDiskClosed   bool
 	installIDMu         sync.Mutex
 	incognitoMu         sync.Mutex
+	catalogDirty        map[string]uint64
 	catalogs            map[string][]LibraryDrama
 	catalogStates       map[string]nativeCatalogState
 	categoryOptions     map[string][]Category
@@ -441,6 +442,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 	if input.Action == "cancelRead" {
 		engine.cancelRead(input)
 		return true, nil
+	}
+	if input.Action == "flushCatalog" {
+		return true, engine.writeCatalogDisk(context.Background())
 	}
 	mode := input.Incognito
 	if validIncognitoMode(mode) {

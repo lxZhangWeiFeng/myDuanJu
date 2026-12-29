@@ -3,11 +3,12 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,6 +17,7 @@ const nativeCatalogTTL = 15 * time.Minute
 const nativeCatalogFlushDelay = 400 * time.Millisecond
 
 const nativeProviderStatesFile = "provider-states.json"
+const nativeCatalogShards = "catalogs-v1"
 
 type nativeCatalogState struct {
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -103,13 +105,9 @@ func (engine *nativeEngine) writeProviderStatesLocked() error {
 func (engine *nativeEngine) loadCatalogCache() {
 	var legacyStates nativeCatalogDisk
 	defer func() { engine.restoreProviderStates(legacyStates) }()
-	file, err := os.Open(filepath.Join(engine.cacheDirectory, "catalogs.json"))
+	defer engine.loadCatalogShards()
+	body, err := readNativeCatalogFile(filepath.Join(engine.cacheDirectory, "catalogs.json"))
 	if err != nil {
-		return
-	}
-	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, nativeCatalogMaxBytes+1))
-	if err != nil || len(body) > nativeCatalogMaxBytes {
 		return
 	}
 	var disk nativeCatalogDisk
@@ -150,6 +148,80 @@ func (engine *nativeEngine) loadCatalogCache() {
 				items[index] = migrateNativeDrama(items[index])
 			}
 		}
+
+	}
+}
+
+func readNativeCatalogFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, nativeCatalogMaxBytes+1))
+	if len(body) > nativeCatalogMaxBytes {
+		return nil, errNativeCatalogLimit
+	}
+	return body, err
+}
+
+func nativeCatalogShardPath(cache, source string) string {
+	return filepath.Join(cache, nativeCatalogShards, hex.EncodeToString([]byte(source))+".json")
+}
+
+func replaceNativeCatalogSource[T any](dst map[string]T, src map[string]T, source string) map[string]T {
+	if dst == nil {
+		dst = make(map[string]T)
+	}
+	for key := range dst {
+		if nativeBaseSource(key) == source {
+			delete(dst, key)
+		}
+	}
+	for key, value := range src {
+		if nativeBaseSource(key) == source {
+			dst[key] = value
+		}
+	}
+	return dst
+}
+
+func (engine *nativeEngine) loadCatalogShards() {
+	root := filepath.Join(engine.cacheDirectory, nativeCatalogShards)
+	files, _ := os.ReadDir(root)
+	for _, file := range files {
+		name, ok := strings.CutSuffix(file.Name(), ".json")
+		if !ok || file.IsDir() {
+			continue
+		}
+		source, err := hex.DecodeString(name)
+		if err != nil || len(source) == 0 {
+			continue
+		}
+		body, err := readNativeCatalogFile(filepath.Join(root, file.Name()))
+		var disk nativeCatalogDisk
+		if err != nil || json.Unmarshal(body, &disk) != nil || disk.Version != 3 {
+			continue
+		}
+		trimNativeCatalogs(disk.Catalogs)
+		for _, items := range disk.Catalogs {
+			for index := range items {
+				items[index] = migrateNativeDrama(items[index])
+			}
+		}
+		for key, state := range disk.Recommendations {
+			base, genre, ok := strings.Cut(key, "|recommendation:")
+			recommender, err := engine.recommender(base)
+			if !ok || err != nil || state.Page <= 0 || recommender.ValidRecommendation(genre, state.Query) != nil {
+				delete(disk.Recommendations, key)
+			}
+		}
+		base := string(source)
+		engine.catalogs = replaceNativeCatalogSource(engine.catalogs, disk.Catalogs, base)
+		engine.catalogStates = replaceNativeCatalogSource(engine.catalogStates, disk.States, base)
+		engine.categoryOptions = replaceNativeCatalogSource(engine.categoryOptions, disk.Categories, base)
+		engine.categoryVersions = replaceNativeCatalogSource(engine.categoryVersions, disk.CategoryVersions, base)
+		engine.recommendations = replaceNativeCatalogSource(engine.recommendations, disk.Recommendations, base)
 	}
 }
 
@@ -329,7 +401,7 @@ func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string,
 			result.Page, result.HasMore = state.Page, state.HasMore
 		}
 	}
-	engine.catalogs[source] = items
+	engine.catalogs[source] = items[:min(len(items), nativeCatalogMaxItems):min(len(items), nativeCatalogMaxItems)]
 	engine.commitProviderStateLocked(source)
 	if result.Warning != "" {
 		result.Page = max(1, state.Page)
@@ -343,25 +415,23 @@ func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string,
 	}
 	engine.catalogStates[source] = state
 	if base, _, categorized := strings.Cut(source, "|"); categorized {
-		engine.catalogs[base] = mergeNativeCatalog(engine.catalogs[base], items)
+		combined := mergeNativeCatalog(engine.catalogs[base], items)
+		engine.catalogs[base] = combined[:min(len(combined), nativeCatalogMaxItems)]
 	}
 	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)
 		engine.mu.Unlock()
 		return nil
 	}
-	snapshot := engine.takeCatalogSnapshotLocked()
+	engine.scheduleCatalogFlushLocked(source)
 	engine.mu.Unlock()
-	err := engine.saveCatalogSnapshot(snapshot)
-	result.saveError = err
-	if err != nil {
-		result.Warning = joinNativeWarnings(result.Warning, err.Error())
-		result.Fresh, result.HasMore = false, true
-	}
-	return err
+	return nil
 }
 
-func (engine *nativeEngine) scheduleCatalogFlushLocked() {
+func (engine *nativeEngine) scheduleCatalogFlushLocked(sources ...string) {
+	for _, source := range sources {
+		engine.markCatalogDirtyLocked(source)
+	}
 	if engine.catalogFlush != nil || engine.catalogClosed {
 		return
 	}
@@ -388,7 +458,8 @@ func (engine *nativeEngine) cancelCatalogFlushLocked() {
 }
 
 type nativeCatalogWriteSnapshot struct {
-	catalogs       nativeCatalogDisk
+	shards         map[string]nativeCatalogDisk
+	dirty          map[string]uint64
 	providerStates map[string]json.RawMessage
 	providerSaved  []byte
 	version        uint64
@@ -408,7 +479,6 @@ func (engine *nativeEngine) writeCatalogDisk(ctx context.Context) error {
 
 func (engine *nativeEngine) takeCatalogSnapshotLocked() nativeCatalogWriteSnapshot {
 	engine.cancelCatalogFlushLocked()
-	trimNativeCatalogs(engine.catalogs)
 	engine.catalogVersion++
 	return engine.catalogDiskSnapshotLocked()
 }
@@ -428,54 +498,69 @@ func (engine *nativeEngine) saveCatalogSnapshot(snapshot nativeCatalogWriteSnaps
 	if written && snapshot.version >= engine.catalogSaveVersion {
 		engine.catalogSaveVersion = snapshot.version
 		engine.catalogSaveError = err
+		if err == nil {
+			for source, revision := range snapshot.dirty {
+				if engine.catalogDirty[source] == revision {
+					delete(engine.catalogDirty, source)
+				}
+			}
+		}
 	}
 	return err
 }
 
+func (engine *nativeEngine) markCatalogDirtyLocked(source string) {
+	if engine.catalogDirty == nil {
+		engine.catalogDirty = make(map[string]uint64)
+	}
+	engine.catalogDirty[nativeBaseSource(source)] = engine.catalogVersion + 1
+}
+
+func copyNativeCatalogValues[T any](values map[string]T, shards map[string]nativeCatalogDisk, set func(*nativeCatalogDisk, string, T)) {
+	for key, value := range values {
+		if shard, ok := shards[nativeBaseSource(key)]; ok {
+			set(&shard, key, value)
+			shards[nativeBaseSource(key)] = shard
+		}
+	}
+}
+
 func (engine *nativeEngine) catalogDiskSnapshotLocked() nativeCatalogWriteSnapshot {
-	catalogs := make(map[string][]LibraryDrama, len(engine.catalogs))
-	for key, items := range engine.catalogs {
-		if engine.skipDiskSourceLocked(key) {
+	shards := make(map[string]nativeCatalogDisk)
+	dirty := make(map[string]uint64)
+	for source, revision := range engine.catalogDirty {
+		if engine.skipDiskSourceLocked(source) {
 			continue
 		}
-		copyItems := make([]LibraryDrama, len(items))
-		for index, item := range items {
+		dirty[source] = revision
+		shards[source] = nativeCatalogDisk{Version: 3,
+			Catalogs: make(map[string][]LibraryDrama), States: make(map[string]nativeCatalogState),
+			Categories: make(map[string][]Category), CategoryVersions: make(map[string]string),
+			Recommendations: make(map[string]nativeRecommendationState)}
+	}
+	copyNativeCatalogValues(engine.catalogs, shards, func(disk *nativeCatalogDisk, key string, items []LibraryDrama) {
+		copyItems := make([]LibraryDrama, min(len(items), nativeCatalogMaxItems))
+		for index, item := range items[:len(copyItems)] {
 			copyItems[index] = cloneLibraryDrama(item)
 		}
-		catalogs[key] = copyItems
-	}
-	states := make(map[string]nativeCatalogState, len(engine.catalogStates))
-	for key, state := range engine.catalogStates {
-		if !engine.skipDiskSourceLocked(key) {
-			states[key] = state
-		}
-	}
-	categories := make(map[string][]Category, len(engine.categoryOptions))
-	for key, items := range engine.categoryOptions {
-		if !engine.skipDiskSourceLocked(key) {
-			categories[key] = append([]Category(nil), items...)
-		}
-	}
-	categoryVersions := make(map[string]string, len(engine.categoryVersions))
-	for key, version := range engine.categoryVersions {
-		if !engine.skipDiskSourceLocked(key) {
-			categoryVersions[key] = version
-		}
-	}
-	recommendations := make(map[string]nativeRecommendationState, len(engine.recommendations))
-	for key, state := range engine.recommendations {
-		if engine.skipDiskSourceLocked(key) {
-			continue
-		}
-		state.Query = append(json.RawMessage(nil), state.Query...)
-		state.Seen = append([]string(nil), state.Seen...)
-		recommendations[key] = state
-	}
+		disk.Catalogs[key] = copyItems
+	})
+	copyNativeCatalogValues(engine.catalogStates, shards, func(disk *nativeCatalogDisk, key string, state nativeCatalogState) {
+		disk.States[key] = state
+	})
+	copyNativeCatalogValues(engine.categoryOptions, shards, func(disk *nativeCatalogDisk, key string, items []Category) {
+		disk.Categories[key] = slices.Clone(items)
+	})
+	copyNativeCatalogValues(engine.categoryVersions, shards, func(disk *nativeCatalogDisk, key, version string) {
+		disk.CategoryVersions[key] = version
+	})
+	copyNativeCatalogValues(engine.recommendations, shards, func(disk *nativeCatalogDisk, key string, state nativeRecommendationState) {
+		state.Query, state.Seen = slices.Clone(state.Query), slices.Clone(state.Seen)
+		disk.Recommendations[key] = state
+	})
 	providerStates, providerSaved := engine.providerStatesSnapshotLocked()
 	return nativeCatalogWriteSnapshot{
-		catalogs: nativeCatalogDisk{Version: 3, Catalogs: catalogs, States: states, Categories: categories,
-			CategoryVersions: categoryVersions, Recommendations: recommendations},
-		providerStates: providerStates, providerSaved: providerSaved,
+		shards: shards, dirty: dirty, providerStates: providerStates, providerSaved: providerSaved,
 		version: engine.catalogVersion, epoch: engine.catalogClearEpoch,
 	}
 }
@@ -500,12 +585,18 @@ func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogWriteSnap
 		return engine.catalogWriteError, nil, false, false
 	}
 	engine.catalogWriteAttempt = snapshot.version
-	body, err := json.Marshal(snapshot.catalogs)
-	if err == nil && len(body) > nativeCatalogMaxBytes {
-		err = errNativeCatalogLimit
-	}
-	if err == nil {
-		err = writeNativeCacheFileWithoutSync(filepath.Join(engine.cacheDirectory, "catalogs.json"), body)
+	var err error
+	for source, shard := range snapshot.shards {
+		body, writeErr := json.Marshal(shard)
+		if writeErr == nil && len(body) > nativeCatalogMaxBytes {
+			writeErr = errNativeCatalogLimit
+		}
+		if writeErr == nil {
+			writeErr = writeNativeCacheFileWithoutSync(nativeCatalogShardPath(engine.cacheDirectory, source), body)
+		}
+		if writeErr != nil {
+			err = writeErr
+		}
 	}
 	states, saved := snapshot.providerStates, snapshot.providerSaved
 	providerStatesBody := []byte(nil)
@@ -529,7 +620,7 @@ func moveLegacyNativeCache(directory, cache string) {
 	if filepath.Clean(directory) == filepath.Clean(cache) {
 		return
 	}
-	for _, name := range []string{"catalogs.json", "rankings.json", "covers-v1"} {
+	for _, name := range []string{"catalogs.json", nativeCatalogShards, "rankings.json", "covers-v1"} {
 		legacy, target := filepath.Join(directory, name), filepath.Join(cache, name)
 		if _, err := os.Lstat(target); os.IsNotExist(err) && os.Rename(legacy, target) == nil {
 			continue
@@ -590,13 +681,16 @@ func (engine *nativeEngine) saveDetailMetadata(ctx context.Context, drama Librar
 		return nil
 	}
 	changed := false
-	for _, items := range engine.catalogs {
+	for key, items := range engine.catalogs {
+		if key != source && !strings.HasPrefix(key, source+"|") {
+			continue
+		}
 		for index := range items {
 			if items[index].ID != drama.ID {
 				continue
 			}
 			merged := MergeNativeDrama(items[index], drama)
-			if !reflect.DeepEqual(items[index], merged) {
+			if !sameLibraryDrama(items[index], merged) {
 				items[index] = merged
 				changed = true
 			}
@@ -609,6 +703,15 @@ func (engine *nativeEngine) saveDetailMetadata(ctx context.Context, drama Librar
 		engine.markIncognitoSourceLocked(source)
 		return nil
 	}
-	engine.scheduleCatalogFlushLocked()
+	engine.scheduleCatalogFlushLocked(source)
 	return nil
+}
+
+func sameLibraryDrama(a, b LibraryDrama) bool {
+	return a.MetadataSchema == b.MetadataSchema && a.ID == b.ID && a.Source == b.Source &&
+		a.SourceID == b.SourceID && a.Title == b.Title && a.Description == b.Description &&
+		a.Cover == b.Cover && a.Episodes == b.Episodes && a.Category == b.Category &&
+		(a.VIP == b.VIP || a.VIP != nil && b.VIP != nil && *a.VIP == *b.VIP) &&
+		a.Heat == b.Heat && a.Views == b.Views && a.OnlineDate == b.OnlineDate && a.Score == b.Score &&
+		slices.Equal(a.Tags, b.Tags) && a.ReleaseStatus == b.ReleaseStatus && a.Badge == b.Badge
 }

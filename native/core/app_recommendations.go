@@ -142,8 +142,9 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		return result, nil
 	}
 	engine.recommendations[key] = state
-	engine.catalogs[key] = items
-	engine.catalogs[source] = mergeNativeCatalog(engine.catalogs[source], fresh)
+	engine.catalogs[key] = items[:min(len(items), nativeCatalogMaxItems)]
+	combined := mergeNativeCatalog(engine.catalogs[source], fresh)
+	engine.catalogs[source] = combined[:min(len(combined), nativeCatalogMaxItems)]
 	engine.commitProviderStateLocked(source)
 	engine.catalogStates[key] = nativeCatalogState{UpdatedAt: time.Now(), Page: state.Page, HasMore: state.HasMore}
 	if scope == nativeCacheMemory {
@@ -151,10 +152,7 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		engine.mu.Unlock()
 		return result, nil
 	}
-	snapshot := engine.takeCatalogSnapshotLocked()
+	engine.scheduleCatalogFlushLocked(source)
 	engine.mu.Unlock()
-	if err := engine.saveCatalogSnapshot(snapshot); err != nil {
-		result.Fresh, result.Warning, result.saveError = false, err.Error(), err
-	}
 	return result, nil
 }

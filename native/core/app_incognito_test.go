@@ -59,7 +59,7 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 		t.Fatalf("save adult catalog: %v", err)
 	}
 	engine.rememberCategories(t.Context(), "adult1", "1", []Category{{Name: "全部"}, {ID: "c1", Name: "C1"}})
-	if _, err := os.Stat(filepath.Join(cache, "catalogs.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(nativeCatalogShardPath(cache, "adult1")); !os.IsNotExist(err) {
 		t.Fatalf("adult catalog wrote catalogs.json: %v", err)
 	}
 
@@ -67,7 +67,10 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	if err := engine.saveCatalogCache(t.Context(), "normal1", &normalCatalog); err != nil {
 		t.Fatalf("save normal catalog: %v", err)
 	}
-	body, err := os.ReadFile(filepath.Join(cache, "catalogs.json"))
+	if err := engine.writeCatalogDisk(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(nativeCatalogShardPath(cache, "normal1"))
 	if err != nil {
 		t.Fatalf("read catalogs.json: %v", err)
 	}
@@ -283,7 +286,7 @@ func TestNativeIncognitoDropsCategoriesCompletedAfterLeaving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(engine.cacheDirectory, "catalogs.json"))
+	body, err := os.ReadFile(nativeCatalogShardPath(engine.cacheDirectory, source))
 	if err != nil || strings.Contains(string(body), "Private") || !strings.Contains(string(body), "Public") {
 		t.Fatalf("expected only public categories on disk: %s (%v)", body, err)
 	}

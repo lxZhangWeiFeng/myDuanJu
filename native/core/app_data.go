@@ -77,6 +77,7 @@ func (engine *nativeEngine) clearCache() error {
 	engine.catalogWriteMu.Lock()
 	defer engine.catalogWriteMu.Unlock()
 	engine.catalogClearEpoch++
+	clear(engine.catalogDirty)
 	engine.cancelCatalogFlushLocked()
 	engine.catalogWriteError = nil
 	engine.catalogSaveError = nil
