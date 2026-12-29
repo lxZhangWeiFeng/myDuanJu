@@ -34,6 +34,7 @@ Future<T?> showOptionDialog<T>(
   required String title,
   required Map<T, String> options,
   required T? selected,
+  Map<T, String> subtitles = const {},
 }) {
   if (isAndroidUi(context)) {
     return showCineOptions(
@@ -41,6 +42,7 @@ Future<T?> showOptionDialog<T>(
       title: title,
       options: options,
       selected: selected,
+      subtitles: subtitles,
     );
   }
   if (AppScope.formFactorOf(context) == FormFactor.phone) {
@@ -85,6 +87,9 @@ Future<T?> showOptionDialog<T>(
                             ),
                             selected: option.key == selected,
                             selectedColor: colors.primary,
+                            subtitle: subtitles.containsKey(option.key)
+                                ? Text(subtitles[option.key]!)
+                                : null,
                             title: Text(
                               option.value,
                               style: option.key == selected
@@ -130,6 +135,9 @@ Future<T?> showOptionDialog<T>(
               autofocus: option.key == selected,
               selected: option.key == selected,
               title: Text(option.value),
+              subtitle: subtitles.containsKey(option.key)
+                  ? Text(subtitles[option.key]!)
+                  : null,
               trailing: option.key == selected
                   ? const Icon(Icons.check_rounded)
                   : null,

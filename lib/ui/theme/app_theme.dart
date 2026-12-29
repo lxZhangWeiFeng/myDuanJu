@@ -65,7 +65,7 @@ abstract final class AppTheme {
     if (white && brightness == Brightness.light) {
       seeded = seeded.copyWith(surface: Colors.white);
     }
-    final design = !television
+    var design = !television
         ? AppDesignExtension.forBrightness(
             brightness,
             pureBlack: pureBlack,
@@ -73,6 +73,19 @@ abstract final class AppTheme {
             glassStyle: glassStyle,
           )
         : null;
+    if (design != null) {
+      final tint = !white && seed != Colors.black;
+      design = design.copyWith(
+        canvas: white && brightness == Brightness.light
+            ? Colors.white
+            : tint && !(pureBlack && brightness == Brightness.dark)
+            ? Color.lerp(design.canvas, seeded.primary, .025)
+            : design.canvas,
+        surfaceCard: tint
+            ? Color.lerp(design.surfaceCard, seeded.primary, .025)
+            : design.surfaceCard,
+      );
+    }
     final scheme = design != null
         ? seeded.copyWith(
             surface: design.canvas,
@@ -85,7 +98,7 @@ abstract final class AppTheme {
             surfaceContainerHighest: design.surfaceElevated,
             onSurface: design.textPrimary,
             onSurfaceVariant: design.textSecondary,
-            outline: design.textSecondary,
+            outline: design.borderDefault,
             outlineVariant: design.hairline,
           )
         : pureBlack && brightness == Brightness.dark

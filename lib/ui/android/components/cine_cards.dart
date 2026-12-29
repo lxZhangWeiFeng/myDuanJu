@@ -243,7 +243,7 @@ class CineSegmentedControl<T> extends StatelessWidget {
     final direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
     final scaler = MediaQuery.textScalerOf(context);
-    var segmentWidth = 38.0;
+    var segmentWidth = 48.0;
     for (final segment in segments) {
       final width = TextPainter.computeWidth(
         text: TextSpan(text: segment.label, style: inheritedStyle),
@@ -344,8 +344,8 @@ class CineSegmentedControl<T> extends StatelessWidget {
     final ink = selected ? colors.onPrimaryContainer : colors.onSurfaceVariant;
     return CinePressable(
       borderRadius: _segmentRadius,
-      minHeight: 31,
-      minWidth: 38,
+      minHeight: 48,
+      minWidth: 48,
       selected: selected,
       mutuallyExclusive: true,
       haptic: CineHaptic.selection,
@@ -553,8 +553,8 @@ class _CinePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CinePressable(
-    minWidth: 36,
-    minHeight: 38,
+    minWidth: 48,
+    minHeight: 48,
     onTap: onPressed,
     onLongPress: onLongPress,
     haptic: haptic,

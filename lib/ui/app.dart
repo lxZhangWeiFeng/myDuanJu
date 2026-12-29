@@ -66,6 +66,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   var _phone = false;
   (Color, bool, bool, GlassTier, GlassTier, GlassStyle)? _themeKey;
   final _coverBlur = ValueNotifier(CoverBlur.off);
+  (LocalStore?, bool)? _translationKey;
+  FocusHighlightStrategy? _highlightStrategy;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
   final _backgroundPlayback = BackgroundPlaybackController();
@@ -388,16 +390,21 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         englishActive &&
         ContentTranslation.supported &&
         (store?.translateContent ?? false);
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => contentTranslation.sync(
-        translating,
-        onMissingModel: store == null
-            ? null
-            : () => unawaited(
-                store.setTranslateContent(false).catchError((_) {}),
-              ),
-      ),
-    );
+    final translationKey = (store, translating);
+    if (_translationKey != translationKey) {
+      _translationKey = translationKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _translationKey != translationKey) return;
+        contentTranslation.sync(
+          translating,
+          onMissingModel: store == null
+              ? null
+              : () => unawaited(
+                  store.setTranslateContent(false).catchError((_) {}),
+                ),
+        );
+      });
+    }
     _resetRoutes(store);
     final formFactor = switch (store?.displayMode) {
       'television' => FormFactor.television,
@@ -470,11 +477,17 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         ),
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => FocusManager.instance.highlightStrategy = television
-          ? FocusHighlightStrategy.alwaysTraditional
-          : FocusHighlightStrategy.automatic,
-    );
+    final strategy = television
+        ? FocusHighlightStrategy.alwaysTraditional
+        : FocusHighlightStrategy.automatic;
+    if (_highlightStrategy != strategy) {
+      _highlightStrategy = strategy;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _highlightStrategy == strategy) {
+          FocusManager.instance.highlightStrategy = strategy;
+        }
+      });
+    }
     return MaterialApp(
       navigatorKey: _navigator,
       title: appName,
@@ -504,6 +517,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               repository: widget.repository,
               webDavSync: _webDavSync,
               backgroundPlayback: _backgroundPlayback,
+              darkTheme: _themes.$2,
               formFactor: formFactor,
               systemColorAvailable: _systemColor != null,
               version: widget.version,

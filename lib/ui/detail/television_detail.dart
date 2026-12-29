@@ -9,21 +9,18 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/follow_button.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
 
-const _background = Color(0xFF101015);
-const _accent = Color(0xFF8C7BFF);
-const _focusText = Color(0xFF121216);
-const _scoreColor = Color(0xFFF5C451);
 const _inset = 48.0;
 const _columns = 10;
 const _cellHeight = 48.0;
 const _rowGap = 10.0;
 const _columnGap = 8.0;
 const _rowExtent = _cellHeight + _rowGap;
-const _focusDuration = Duration(milliseconds: 150);
 const _focusShadow = [
   BoxShadow(color: Color(0x80000000), blurRadius: 22, offset: Offset(0, 8)),
 ];
@@ -356,15 +353,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _activate();
   }
 
-  void _toggleFollow() => unawaited(
-    widget.store.toggleFavorite(_details.drama).catchError((Object failure) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
-      }
-    }),
-  );
+  void _toggleFollow() =>
+      unawaited(toggleFollow(context, widget.store, _details.drama));
 
   void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted) return;
@@ -379,7 +369,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         Scrollable.maybeOf(
           target,
           axis: Axis.horizontal,
-        )?.position.ensureVisible(box, alignment: .5, duration: _focusDuration),
+        )?.position.ensureVisible(
+          box,
+          alignment: .5,
+          duration: Motion.of(context, Motion.short),
+        ),
       );
     }
   });
@@ -420,7 +414,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           },
           onKeyEvent: (_, event) => _onKey(event),
           child: ColoredBox(
-            color: _background,
+            color: _colors.surface,
             child: Stack(
               children: [
                 ..._backdrop(),
@@ -439,14 +433,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     );
   }
 
+  ColorScheme get _colors => Theme.of(context).colorScheme;
+
   List<Widget> _backdrop() {
-    final (sideStops, sideColors) = _eased(_background, const [
+    final (sideStops, sideColors) = _eased(_colors.surface, const [
       (0, 1),
       (.3, 1),
       (.62, .72),
       (1, .5),
     ]);
-    final (bottomStops, bottomColors) = _eased(_background, const [
+    final (bottomStops, bottomColors) = _eased(_colors.surface, const [
       (0, 1),
       (.55, 1),
       (1, 0),
@@ -457,7 +453,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         top: -40,
         width: 640,
         height: 460,
-        child: PosterGlow(drama: _details.drama, background: _background),
+        child: PosterGlow(drama: _details.drama, background: _colors.surface),
       ),
       Positioned.fill(
         child: IgnorePointer(
@@ -553,8 +549,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (drama.score.isNotEmpty)
         TextSpan(
           text: tr('{0} 分', [drama.score]),
-          style: const TextStyle(
-            color: _scoreColor,
+          style: TextStyle(
+            color: _colors.tertiary,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -602,14 +598,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 style: _text(
                   32,
                   40,
-                  Colors.white,
+                  _colors.onSurface,
                   FontWeight.w700,
                 ).copyWith(letterSpacing: 1),
               ),
               TranslatedText(
                 drama.title,
                 maxLines: 1,
-                style: _text(16, 24, const Color(0xFFC9C9D3)),
+                style: _text(16, 24, _colors.onSurfaceVariant),
               ),
               const SizedBox(height: 6),
               Text.rich(
@@ -624,7 +620,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: _text(14, 20, const Color(0xFFA9A9B6)),
+                style: _text(14, 20, _colors.onSurfaceVariant),
               ),
               if (drama.tags.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -638,7 +634,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       for (final tag in drama.tags.take(12))
                         DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: .08),
+                            color: _colors.surfaceContainerHigh,
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Padding(
@@ -650,11 +646,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                               tag,
                               builder: (translation) => Text(
                                 '$tag · $translation',
-                                style: _text(12, 20, const Color(0xFFC9C9D3)),
+                                style: _text(12, 20, _colors.onSurfaceVariant),
                               ),
                               placeholder: Text(
                                 tag,
-                                style: _text(12, 20, const Color(0xFFC9C9D3)),
+                                style: _text(12, 20, _colors.onSurfaceVariant),
                               ),
                             ),
                           ),
@@ -676,13 +672,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           drama.description,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(14, 22, const Color(0xFFB9B9C4)),
+                          style: _text(14, 22, _colors.onSurfaceVariant),
                         ),
                         Text(
                           translation,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(14, 22, const Color(0xFFB9B9C4)),
+                          style: _text(14, 22, _colors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -690,7 +686,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       drama.description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: _text(14, 22, const Color(0xFFB9B9C4)),
+                      style: _text(14, 22, _colors.onSurfaceVariant),
                     ),
                   ),
                 ),
@@ -770,11 +766,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             Builder(
               builder: (context) {
                 final focused = _focused(_Row.actions) && _action == index;
-                final color = focused ? _focusText : const Color(0xFFF2F2F5);
+                final color = focused ? _colors.onPrimary : _colors.onSurface;
                 return _Surface(
                   focused: focused,
                   scale: 1.06,
-                  color: Colors.white.withValues(alpha: .12),
+                  color: _colors.surfaceContainerHigh,
                   radius: 20,
                   height: 40,
                   padding: padding,
@@ -851,10 +847,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           16,
                           20,
                           focused
-                              ? _focusText
+                              ? _colors.onPrimary
                               : selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                              ? _colors.onSurface
+                              : _colors.onSurfaceVariant,
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -862,7 +858,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         width: 16,
                         height: 3,
                         decoration: BoxDecoration(
-                          color: selected ? _accent : Colors.transparent,
+                          color: selected
+                              ? (focused ? _colors.onPrimary : _colors.primary)
+                              : Colors.transparent,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -881,7 +879,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final wide = _episodes.length > 200;
     final first = _start + _top * _columns;
     final last = math.min(_start + (_top + 2) * _columns, _end) - 1;
-    final hint = _text(12, 16, const Color(0xFF9A9AAA));
+    final hint = _text(12, 16, _colors.onSurfaceVariant);
     Widget arrow(String glyph, bool active) => Opacity(
       opacity: active ? 1 : .25,
       child: Text(glyph, style: hint.copyWith(fontSize: 10)),
@@ -908,7 +906,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       focused: focused,
                       scale: 1.06,
                       color: selected
-                          ? Colors.white.withValues(alpha: .14)
+                          ? _colors.surfaceContainerHigh
                           : Colors.transparent,
                       radius: 14,
                       height: 28,
@@ -920,10 +918,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           13,
                           16,
                           focused
-                              ? _focusText
+                              ? _colors.onPrimary
                               : selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                              ? _colors.onSurface
+                              : _colors.onSurfaceVariant,
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -966,7 +964,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       child: TweenAnimationBuilder<double>(
         key: ValueKey((_details.drama.id, _range)),
         tween: Tween(end: _top.toDouble()),
-        duration: _focusDuration,
+        duration: Motion.of(context, Motion.short),
         curve: Curves.easeOut,
         builder: (context, offset, _) => Stack(
           clipBehavior: Clip.none,
@@ -1046,10 +1044,10 @@ class _Surface extends StatelessWidget {
     onTap: onTap,
     child: AnimatedScale(
       scale: focused ? scale : 1,
-      duration: _focusDuration,
+      duration: Motion.of(context, Motion.short),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: focused ? Colors.white : color,
+          color: focused ? Theme.of(context).colorScheme.primary : color,
           borderRadius: BorderRadius.circular(radius),
           boxShadow: focused ? _focusShadow : null,
         ),
@@ -1080,52 +1078,63 @@ class _EpisodeTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => _Surface(
-    focused: focused,
-    scale: 1.1,
-    color: Colors.white.withValues(alpha: .07),
-    radius: 8,
-    height: _cellHeight,
-    onTap: onTap,
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        Center(
-          child: Text(
-            '${episode.number}',
-            style: _text(
-              17,
-              22,
-              focused
-                  ? _focusText
-                  : current
-                  ? Colors.white
-                  : watched
-                  ? const Color(0xFF85859A)
-                  : const Color(0xFFD2D2DC),
-              current ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
-        ),
-        if (current)
-          const Positioned(
-            top: 6,
-            right: 6,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: _accent, shape: BoxShape.circle),
-              child: SizedBox.square(dimension: 6),
-            ),
-          ),
-        if (episode.vip)
-          Positioned(
-            top: 4,
-            left: 6,
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return _Surface(
+      focused: focused,
+      scale: 1.1,
+      color: colors.surfaceContainerHigh,
+      radius: 8,
+      height: _cellHeight,
+      onTap: onTap,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
             child: Text(
-              'VIP',
-              style: _text(9, 12, _scoreColor, FontWeight.w800),
+              '${episode.number}',
+              style: _text(
+                17,
+                22,
+                focused
+                    ? colors.onPrimary
+                    : current
+                    ? colors.primary
+                    : watched
+                    ? colors.onSurfaceVariant
+                    : colors.onSurface,
+                current ? FontWeight.w700 : FontWeight.w500,
+              ),
             ),
           ),
-      ],
-    ),
-  );
+          if (current)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: focused ? colors.onPrimary : colors.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: const SizedBox.square(dimension: 6),
+              ),
+            ),
+          if (episode.vip)
+            Positioned(
+              top: 4,
+              left: 6,
+              child: Text(
+                'VIP',
+                style: _text(
+                  9,
+                  12,
+                  focused ? colors.onPrimary : colors.tertiary,
+                  FontWeight.w800,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

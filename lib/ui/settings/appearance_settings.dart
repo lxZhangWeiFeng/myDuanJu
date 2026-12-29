@@ -9,7 +9,6 @@ import '../../local_store.dart';
 import '../../theme_color.dart';
 import '../android/components/cine_cards.dart';
 import '../android/components/cine_pressable.dart';
-import '../android/components/cine_settings.dart';
 import '../app_scope.dart';
 import '../theme/android_design.dart';
 import '../theme/motion.dart';
@@ -178,13 +177,12 @@ class AppearanceSettings extends StatelessWidget {
                   saveSetting(context, () => store.setLargeTextMode(value)),
             ),
             if (!AppScope.of(context).television) ...[
-              const Divider(height: 1, indent: 12, endIndent: 12),
+              const Divider(indent: 16, endIndent: 16),
               SettingsTile(
                 title: tr('玻璃效果'),
-                icon: Icons.blur_on_rounded,
                 subtitle: glassEffectSummary(context, store),
                 onTap: () async {
-                  final mode = await showCineOptions<String>(
+                  final mode = await showOptionDialog<String>(
                     context,
                     title: tr('玻璃效果'),
                     options: _glassEffectModes,

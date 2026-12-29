@@ -46,7 +46,7 @@ class AndroidExplorePage extends StatelessWidget {
   final VoidCallback? onManage;
   final Widget Function(double) content;
   static const _toolbarHeight = 48.0;
-  static const _ribbonHeight = 40.0;
+  static const _ribbonHeight = 48.0;
 
   @override
   Widget build(BuildContext context) {

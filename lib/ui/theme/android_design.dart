@@ -121,7 +121,7 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
       playerGlassRim: const Color(0x38FFFFFF),
       textPrimary: neutral(0xFF0F172A, 0xFFF4F6FA, 0xFFF7F8FA),
       textSecondary: neutral(0xFF475569, 0xFF9AA3B5, 0xFF9CA3AF),
-      textMuted: neutral(0xFF4B5563, 0xFF8B95A7, 0xFF94A3B8),
+      textMuted: neutral(0xFF64748B, 0xFF8B95A7, 0xFF94A3B8),
       vipGold: dark ? const Color(0xFFF59E0B) : const Color(0xFFB45309),
       updateGreen: dark ? const Color(0xFF22C55E) : const Color(0xFF15803D),
       danger: dark ? const Color(0xFFEF4444) : const Color(0xFFDC2626),
@@ -165,6 +165,10 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
 
   static Color _badgeInk(Color fill) =>
       fill.computeLuminance() < .18 ? Colors.white : Colors.black;
+
+  Color get borderDefault => canvas.computeLuminance() > .5
+      ? const Color(0xFF778398)
+      : const Color(0xFF778195);
 
   Color get hairline => glassTier == GlassTier.accessibleSolid
       ? textSecondary

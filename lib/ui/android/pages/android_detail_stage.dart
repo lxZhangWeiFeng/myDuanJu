@@ -63,7 +63,7 @@ class AndroidDetailStage extends StatelessWidget {
         Column(
           spacing: CineSpace.spaceLG,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [_metadata(), actions, ?tags],
+          children: [_metadata(context), actions, ?tags],
         ),
       );
     }
@@ -89,7 +89,7 @@ class AndroidDetailStage extends StatelessWidget {
       final info = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: CineSpace.spaceXS,
-        children: [_headline(context), _metadata()],
+        children: [_headline(context), _metadata(context)],
       );
       if (inline) {
         return Row(
@@ -171,7 +171,25 @@ class AndroidDetailStage extends StatelessWidget {
     );
   }
 
-  Widget _metadata() => Wrap(
+  Widget _metadata(BuildContext context) {
+    final secondary = [
+      if (drama.views.isNotEmpty && drama.views != '0')
+        tr('播放 {0}', [drama.views]),
+      if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
+      if (drama.category.trim().isNotEmpty) drama.category,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: CineSpace.spaceXS,
+      children: [
+        _metadataBadges(),
+        if (secondary.isNotEmpty)
+          Text(secondary.join(' · '), style: AndroidDesign.of(context).meta),
+      ],
+    );
+  }
+
+  Widget _metadataBadges() => Wrap(
     spacing: 6,
     runSpacing: 6,
     children: [
@@ -195,11 +213,6 @@ class AndroidDetailStage extends StatelessWidget {
           icon: Icons.local_fire_department_rounded,
           semanticLabel: tr('热度：{0}', [drama.heat]),
         ),
-      if (drama.views.isNotEmpty && drama.views != '0')
-        CineBadge(label: tr('播放 {0}', [drama.views])),
-      if (drama.onlineDate.isNotEmpty)
-        CineBadge(label: tr('{0} 上线', [drama.onlineDate])),
-      if (drama.category.isNotEmpty) CineBadge(label: drama.category),
       if (drama.vip)
         CineBadge(
           label: 'VIP',
@@ -246,7 +259,7 @@ class AndroidDetailStage extends StatelessWidget {
       key: const ValueKey('detail-play'),
       onPressed: onPlay,
       style: FilledButton.styleFrom(
-        minimumSize: const Size(44, 38),
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       ),
       child: Row(

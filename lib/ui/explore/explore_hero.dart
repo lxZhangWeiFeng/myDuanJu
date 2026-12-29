@@ -295,10 +295,7 @@ class ExploreHero extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(metrics.radius),
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: metrics.height,
-            maxHeight: phone ? double.infinity : metrics.height,
-          ),
+          constraints: BoxConstraints(minHeight: metrics.height),
           child: Stack(
             fit: StackFit.passthrough,
             children: [

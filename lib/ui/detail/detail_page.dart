@@ -2651,7 +2651,8 @@ class _DetailPageState extends State<DetailPage> {
     final named = details.namedEpisodes;
     final base = named && m.columns == 0 ? 44.0 : m.cell;
     final text = named && m.columns == 0 ? 14.0 : m.cellText;
-    return math.max(base, MediaQuery.textScalerOf(context).scale(text) + 24);
+    final scaler = MediaQuery.textScalerOf(context);
+    return math.max(base, scaler.scale(text) + scaler.scale(11) + 14);
   }
 
   Widget _grid(DramaDetails details, _Metrics m, {required bool reversed}) {
@@ -2886,66 +2887,69 @@ class _EpisodeCell extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (named)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      14,
-                      0,
-                      episode.vip ? 36 : 14,
-                      0,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        spacing: 6,
-                        children: [
-                          if (current)
-                            Icon(
-                              Icons.play_arrow_rounded,
-                              size: 16,
-                              color: colors.primary,
-                            ),
-                          Expanded(
-                            child: Text(
-                              episode.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: style,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  Center(child: Text('${episode.number}', style: style)),
-                if (current && !named)
-                  Positioned(
-                    right: 4,
-                    bottom: 3,
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      size: 13,
-                      color: colors.primary,
-                    ),
-                  ),
-                if (episode.vip)
-                  Positioned(
-                    right: 5,
-                    top: 4,
-                    child: Text(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: named ? 12 : 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: named
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
+                children: [
+                  if (episode.vip)
+                    Text(
                       'VIP',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: metrics.cellText - 7,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
                         color: dark ? vipGold : const Color(0xFFB08200),
                       ),
                     ),
+                  Flexible(
+                    child: named
+                        ? Row(
+                            spacing: 6,
+                            children: [
+                              if (current)
+                                Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 16,
+                                  color: colors.primary,
+                                ),
+                              Expanded(
+                                child: Text(
+                                  episode.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: style,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 2,
+                            children: [
+                              if (current)
+                                Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 13,
+                                  color: colors.primary,
+                                ),
+                              Flexible(
+                                child: Text(
+                                  '${episode.number}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: style,
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

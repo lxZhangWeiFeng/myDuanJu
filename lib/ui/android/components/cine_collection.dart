@@ -109,7 +109,7 @@ class _CinePageFrameState extends State<CinePageFrame> {
     final ribbon = widget.ribbon;
     final ribbonHeight = ribbon == null
         ? 0.0
-        : math.max(42.0, scale.scale(12.5) * 1.3 + 20);
+        : math.max(54.0, scale.scale(12.5) * 1.3 + 20);
     final search = widget.search;
     final searchHeight = !_searching || search == null
         ? 0.0

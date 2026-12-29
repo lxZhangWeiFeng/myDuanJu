@@ -5,11 +5,11 @@ import '../../../local_store.dart';
 import '../../../models.dart';
 import '../../../playback_session.dart';
 import '../../../source_account.dart';
+import '../../app_scope.dart';
 import '../../player/fade_presence.dart';
 import '../../player/player_status.dart';
 import '../../settings/source_account_view.dart';
 import '../../theme/android_design.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/follow_button.dart';
 import '../components/cine_pressable.dart';
@@ -28,31 +28,10 @@ const playerStatusStyle = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
-(Color, GlassTier, GlassStyle, ThemeData)? _darkTheme;
-
 ThemeData androidPlayerTheme(BuildContext context) {
   final theme = Theme.of(context);
-  if (theme.brightness == Brightness.dark) return theme;
-  final seed = theme.colorScheme.primary;
-  final design = AndroidDesign.of(context);
-  final tier = design.glassTier;
-  if (_darkTheme case (
-    final color,
-    final glass,
-    final style,
-    final dark,
-  ) when color == seed && glass == tier && style == design.glassStyle) {
-    return dark;
-  }
-  final dark = AppTheme.build(
-    seed,
-    Brightness.dark,
-    television: false,
-    glassTier: tier,
-    glassStyle: design.glassStyle,
-  );
-  _darkTheme = (seed, tier, design.glassStyle, dark);
-  return dark;
+  return AppScope.maybeOf(context)?.darkTheme ??
+      (theme.brightness == Brightness.dark ? theme : ThemeData.dark());
 }
 
 Future<T?> showAndroidPlayerSheet<T>({

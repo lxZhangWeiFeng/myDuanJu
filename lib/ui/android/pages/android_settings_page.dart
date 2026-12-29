@@ -17,18 +17,23 @@ String _settingsSectionTitle(int index) => switch (index) {
   _ => tr('账号与系统'),
 };
 
-Color _settingsAccent(SettingsGroup group) => switch (group) {
-  SettingsGroup.appearance => const Color(0xFFA06BE8),
-  SettingsGroup.playback => const Color(0xFF548EF2),
-  SettingsGroup.danmaku => const Color(0xFFD46EAB),
-  SettingsGroup.download => const Color(0xFF36A98F),
-  SettingsGroup.storage => const Color(0xFFE2A343),
-  SettingsGroup.backup => const Color(0xFF619FE2),
-  SettingsGroup.proxy => const Color(0xFF38A5AC),
-  SettingsGroup.users => const Color(0xFFD98861),
-  SettingsGroup.about => const Color(0xFF8483DD),
-  _ => const Color(0xFF6D96B4),
-};
+Color _settingsAccent(BuildContext context, SettingsGroup group) {
+  final (light, dark) = switch (group) {
+    SettingsGroup.appearance => (0xFF703BB1, 0xFFBF96F4),
+    SettingsGroup.playback => (0xFF295EAF, 0xFF8DB8FF),
+    SettingsGroup.danmaku => (0xFF963B76, 0xFFF3A0D0),
+    SettingsGroup.download => (0xFF16745D, 0xFF68D5B0),
+    SettingsGroup.storage => (0xFF845506, 0xFFF4C16A),
+    SettingsGroup.backup => (0xFF2B6598, 0xFF91C9FF),
+    SettingsGroup.proxy => (0xFF167078, 0xFF69CFD8),
+    SettingsGroup.users => (0xFF944A2D, 0xFFF2AB87),
+    SettingsGroup.about => (0xFF514BA8, 0xFFB1ACFF),
+    SettingsGroup.diagnostics ||
+    SettingsGroup.bindings ||
+    SettingsGroup.slacking => (0xFF426477, 0xFFA1C8E3),
+  };
+  return Color(Theme.of(context).brightness == Brightness.dark ? dark : light);
+}
 
 extension _AndroidSettingsPresentation on _SettingsPageState {
   Widget _androidSettings(BuildContext context) {
@@ -115,7 +120,7 @@ extension _AndroidSettingsPresentation on _SettingsPageState {
                           CineSettingRow(
                             key: ValueKey('android-settings-${group.name}'),
                             icon: group.icon,
-                            accent: _settingsAccent(group),
+                            accent: _settingsAccent(context, group),
                             title: group.label,
                             subtitle: _androidSummary(scope, group),
                             onTap: () => _showAndroidGroup(group),
@@ -249,7 +254,7 @@ class _AndroidSettingsNavigation extends StatelessWidget {
                       key: ValueKey('android-settings-nav-${group.name}'),
                       title: group.label,
                       icon: group.icon,
-                      accent: _settingsAccent(group),
+                      accent: _settingsAccent(context, group),
                       selected: group == selected,
                       onTap: () => onSelect(group),
                     ),
