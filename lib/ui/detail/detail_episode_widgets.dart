@@ -128,6 +128,7 @@ class DetailEpisodeCell extends StatelessWidget {
     final design = AppDesign.of(context);
     final radius = BorderRadius.circular(metrics.cellRadius);
     final style = TextStyle(
+      height: 1.2,
       fontSize: named && metrics.columns == 0
           ? design.cardTitle.fontSize
           : metrics.cellText,

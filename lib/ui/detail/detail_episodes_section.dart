@@ -231,10 +231,7 @@ extension _DetailEpisodesSection on _DetailPageState {
           child: AnimatedBuilder(
             animation: pager,
             builder: (context, child) {
-              final page =
-                  pager.hasClients &&
-                      pager.positions.length == 1 &&
-                      pager.position.hasContentDimensions
+              final page = _pagerReady(pager)
                   ? pager.page ?? targetPage.toDouble()
                   : targetPage.toDouble();
               final last = details.groupCount - 1;
@@ -290,9 +287,7 @@ extension _DetailEpisodesSection on _DetailPageState {
     } else if (notification is ScrollEndNotification && _groupDragging) {
       _groupDragging = false;
       final pager = _groupPager;
-      final page = pager != null && pager.hasClients
-          ? pager.page?.round()
-          : null;
+      final page = _pagerReady(pager) ? pager!.page?.round() : null;
       if (page != null) {
         final group = details.groupAt(page, reversed: reversed);
         if (group >= 0 &&
@@ -307,10 +302,10 @@ extension _DetailEpisodesSection on _DetailPageState {
 
   void _followGroup(int group) {
     final pager = _groupPager;
-    if (!mounted || pager == null || !pager.hasClients || _groupDragging) {
+    if (!mounted || !_pagerReady(pager) || _groupDragging) {
       return;
     }
-    final page = pager.page;
+    final page = pager!.page;
     if (page == null || _groupTarget == group) return;
     if ((page - group).abs() < .01) return;
     final duration = Motion.of(context, Motion.long);
@@ -334,10 +329,18 @@ extension _DetailEpisodesSection on _DetailPageState {
     );
   }
 
+  bool _pagerReady(PageController? pager) =>
+      pager != null &&
+      pager.positions.length == 1 &&
+      pager.position.hasContentDimensions;
+
   void _renewKeys(String drama) {
     if (drama == _keyedDrama) return;
     _keyedDrama = drama;
     _currentEpisode = GlobalKey();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _keyedDrama == drama) _phoneBarTitle.value = false;
+    });
   }
 
   void _swipeTo(DramaDetails details, int group) => details.selectGroup(group);
@@ -358,7 +361,10 @@ extension _DetailEpisodesSection on _DetailPageState {
     final base = named && m.columns == 0 ? 44.0 : m.cell;
     final text = named && m.columns == 0 ? 14.0 : m.cellText;
     final scaler = MediaQuery.textScalerOf(context);
-    return math.max(base, scaler.scale(text) + scaler.scale(11) + 14);
+    return math.max(
+      base,
+      scaler.scale(text) * 1.2 + scaler.scale(11) * 1.2 + 14,
+    );
   }
 
   Widget _grid(

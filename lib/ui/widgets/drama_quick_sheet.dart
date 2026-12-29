@@ -95,7 +95,12 @@ Future<void> showDramaQuickActions(
 
 Widget _cineAction(_QuickAction action, bool followed, VoidCallback onPressed) {
   final (icon, label) = _item(action, followed);
-  return CineMenuItem(icon: icon, label: label, onPressed: onPressed);
+  return CineMenuItem(
+    icon: icon,
+    label: label,
+    onPressed: onPressed,
+    autofocus: action == _QuickAction.follow,
+  );
 }
 
 (IconData, String) _item(_QuickAction action, bool followed) =>

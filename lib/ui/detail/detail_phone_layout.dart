@@ -554,6 +554,7 @@ extension _DetailPhoneLayout on _DetailPageState {
     final colors = Theme.of(context).colorScheme;
     final padding = MediaQuery.paddingOf(context);
     final height = MediaQuery.sizeOf(context).height;
+    final shell = ShellMetrics.maybeOf(context);
     final left = padding.left;
     final right = padding.right;
     final gutters = EdgeInsets.only(left: 16 + left, right: 16 + right);
@@ -802,12 +803,17 @@ extension _DetailPhoneLayout on _DetailPageState {
               ),
               child: SafeArea(
                 top: false,
+                minimum: EdgeInsets.only(bottom: shell?.bottomClearance ?? 0),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                   child: _phoneActions(details, m),
                 ),
               ),
             ),
+          if (immersive != null &&
+              shell != null &&
+              shell.bottomClearance > padding.bottom)
+            SizedBox(height: shell.bottomClearance - padding.bottom),
         ],
       ),
     );

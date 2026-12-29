@@ -45,6 +45,7 @@ Future<T?> showCineQuickActions<T>({
               child: TextButton(
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: cancel,
+                autofocus: true,
                 child: Text(tr('取消')),
               ),
             ),
@@ -55,7 +56,9 @@ Future<T?> showCineQuickActions<T>({
         title: title,
         body: builder(panel),
         scrollable: false,
-        actions: [CineFilterPill(label: tr('取消'), onPressed: cancel)],
+        actions: [
+          CineFilterPill(autofocus: true, label: tr('取消'), onPressed: cancel),
+        ],
       );
     },
   );

@@ -7,7 +7,10 @@ extension _DetailWideLayout on _DetailPageState {
     final top = padding.top + 64;
     final left = padding.left;
     final right = padding.right;
-    final bottom = padding.bottom;
+    final bottom = math.max(
+      40 + padding.bottom,
+      ShellMetrics.bottomClearanceOf(context),
+    );
     final inset = desktop ? 32.0 : 24.0;
     final gap = desktop ? 40.0 : 32.0;
     final side = desktop ? 420.0 : 380.0;
@@ -113,7 +116,7 @@ extension _DetailWideLayout on _DetailPageState {
                     inset + left,
                     top + 4,
                     inset + right,
-                    40 + bottom,
+                    bottom,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -133,32 +136,32 @@ extension _DetailWideLayout on _DetailPageState {
             drama,
             top + 336,
             Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: margin + side + inset + left,
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(
-                        margin + inset + left,
-                        top + 4,
-                        0,
-                        40 + bottom,
-                      ),
-                      child: info,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: margin + side + inset + left,
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      margin + inset + left,
+                      top + 4,
+                      0,
+                      bottom,
                     ),
+                    child: info,
                   ),
-                  SizedBox(width: gap),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(
-                        0,
-                        top + 4,
-                        margin + inset + right,
-                        40 + bottom,
-                      ),
-                      child: episodes,
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      0,
+                      top + 4,
+                      margin + inset + right,
+                      bottom,
                     ),
+                    child: episodes,
                   ),
+                ),
               ],
             ),
           );

@@ -371,6 +371,7 @@ class CineFilterPill extends StatelessWidget {
   const CineFilterPill({
     super.key,
     this.autofocus = false,
+    this.focusNode,
     required this.label,
     this.maxLines = 2,
     this.onPressed,
@@ -392,6 +393,7 @@ class CineFilterPill extends StatelessWidget {
   final String? semanticHint;
   final int maxLines;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -401,6 +403,7 @@ class CineFilterPill extends StatelessWidget {
     final ink = active ? colors.onPrimaryContainer : design.textPrimary;
     return _CinePill(
       autofocus: autofocus,
+      focusNode: focusNode,
       label: label,
       onPressed: onPressed,
       selected: selected,
@@ -501,6 +504,7 @@ class CineEmptyState extends StatelessWidget {
                   children: [
                     if (primaryAction case final action?)
                       _CinePill(
+                        autofocus: true,
                         label: action.label,
                         icon: action.icon,
                         onPressed: action.onPressed,
@@ -509,6 +513,7 @@ class CineEmptyState extends StatelessWidget {
                       ),
                     if (secondaryAction case final action?)
                       _CinePill(
+                        autofocus: primaryAction == null,
                         label: action.label,
                         icon: action.icon,
                         onPressed: action.onPressed,
@@ -543,6 +548,7 @@ class _CinePill extends StatelessWidget {
     this.semanticHint,
     this.border,
     this.onLongPress,
+    this.focusNode,
   });
 
   final String label;
@@ -559,10 +565,12 @@ class _CinePill extends StatelessWidget {
   final String? semanticHint;
   final Border? border;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) => CinePressable(
     autofocus: autofocus,
+    focusNode: focusNode,
     minWidth: 48,
     minHeight: 48,
     onTap: onPressed,

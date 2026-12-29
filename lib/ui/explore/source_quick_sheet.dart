@@ -62,6 +62,7 @@ Future<SourceQuickAction?> showSourceQuickActions(
           group: customGroup.isNotEmpty ? customGroup : source.groupLabel,
           items: [
             CineMenuItem(
+              autofocus: true,
               icon: pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
               label: pinned ? tr('取消置顶') : tr('置顶站源'),
               onPressed: allowed()

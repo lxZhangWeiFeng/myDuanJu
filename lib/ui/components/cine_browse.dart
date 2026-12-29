@@ -38,6 +38,8 @@ class CineRoundAction extends StatelessWidget {
     this.glow = false,
     this.optical = false,
     this.compact = false,
+    this.focusNode,
+    this.autofocus = false,
   });
 
   final IconData icon;
@@ -48,6 +50,8 @@ class CineRoundAction extends StatelessWidget {
   final bool glow;
   final bool optical;
   final bool compact;
+  final FocusNode? focusNode;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +67,8 @@ class CineRoundAction extends StatelessWidget {
       message: label,
       excludeFromSemantics: true,
       child: CinePressable(
+        focusNode: focusNode,
+        autofocus: autofocus,
         onTap: onPressed,
         selected: selected,
         haptic: haptic,
@@ -316,6 +322,10 @@ Future<T?> showCineChoices<T>(
                   );
                   return CinePressable(
                     expand: true,
+                    autofocus:
+                        active ||
+                        (index == 0 &&
+                            !choices.any((option) => option.value == selected)),
                     selected: active,
                     mutuallyExclusive: true,
                     haptic: CineHaptic.selection,
@@ -363,12 +373,16 @@ class CineMenuItem extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.destructive = false,
+    this.focusNode,
+    this.autofocus = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final bool destructive;
+  final FocusNode? focusNode;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -381,6 +395,8 @@ class CineMenuItem extends StatelessWidget {
         : design.textPrimary;
     return CinePressable(
       expand: true,
+      focusNode: focusNode,
+      autofocus: autofocus,
       onTap: onPressed,
       semanticLabel: label,
       child: Padding(
@@ -418,7 +434,9 @@ class CineMenuPanel extends StatelessWidget {
     container: true,
     explicitChildNodes: true,
     child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: isCineMobileUi(context)
+          ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
+          : EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,

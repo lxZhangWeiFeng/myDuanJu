@@ -110,7 +110,7 @@ class _CinePageFrameState extends State<CinePageFrame> {
     final ribbon = widget.ribbon;
     final ribbonHeight = ribbon == null
         ? 0.0
-        : math.max(54.0, scale.scale(12.5) * 1.3 + 20);
+        : math.max(58.0, scale.scale(12.5) * 1.3 + 20);
     final search = widget.search;
     final searchHeight = !_searching || search == null
         ? 0.0
@@ -405,12 +405,14 @@ class CineActionPill extends StatelessWidget {
     this.icon,
     this.danger = false,
     this.autofocus = false,
+    this.focusNode,
   });
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final bool danger;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -424,6 +426,7 @@ class CineActionPill extends StatelessWidget {
     return CinePressable(
       onTap: onPressed,
       autofocus: autofocus,
+      focusNode: focusNode,
       focusColor: ink,
       semanticLabel: label,
       minWidth: 36,

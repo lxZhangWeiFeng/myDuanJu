@@ -21,6 +21,7 @@ import '../player/playback_sheets.dart';
 import '../search/search_page.dart';
 import '../settings/source_account_view.dart';
 import '../shell/app_shell.dart';
+import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
 import '../widgets/desktop_content.dart';
 import '../widgets/choice_panel.dart';
@@ -83,6 +84,7 @@ class _DetailPageState extends State<DetailPage> {
   bool _groupDragging = false;
   final _phoneScroll = ScrollController();
   final _phoneBarTitle = ValueNotifier(false);
+  bool _phoneBarResetPending = false;
   bool _reverseEpisodes = false;
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
@@ -112,9 +114,26 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _onPhoneScroll() {
-    if (!_phoneScroll.hasClients) return;
-    final show = _phoneScroll.offset > 110;
+    final show = _phoneScroll.hasClients && _phoneScroll.offset > 110;
     if (show != _phoneBarTitle.value) _phoneBarTitle.value = show;
+  }
+
+  bool get _usesPhoneLayout {
+    final form = AppScope.formFactorOf(context);
+    return !isAndroidUi(context) &&
+        form != FormFactor.television &&
+        (form == FormFactor.phone ||
+            !AppBreakpoints.isWide(AppBreakpoints.of(context)));
+  }
+
+  void _resetPhoneBarAfterLayout() {
+    if (_phoneBarResetPending || !_phoneBarTitle.value) return;
+    _phoneBarResetPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _phoneBarResetPending = false;
+      if (!mounted || _usesPhoneLayout) return;
+      _phoneBarTitle.value = false;
+    });
   }
 
   @override
@@ -450,9 +469,9 @@ class _DetailPageState extends State<DetailPage> {
     final group = index ~/ episodeGroupSize;
     details.selectGroup(group);
     final pager = _groupPager;
-    if (pager != null && pager.hasClients) {
+    if (_pagerReady(pager)) {
       _groupTarget = null;
-      pager.jumpToPage(
+      pager!.jumpToPage(
         details.pageOf(group, reversed: _groupPagerKey?.$2 ?? false),
       );
     }
@@ -484,6 +503,7 @@ class _DetailPageState extends State<DetailPage> {
     builder: (context, _) {
       final details = _details!;
       _renewKeys(details.drama.id);
+      if (!_usesPhoneLayout) _resetPhoneBarAfterLayout();
       if (isAndroidUi(context)) {
         if (details.allowed && _curtain) return _transition(widget.drama);
         return _androidPage(details);
@@ -501,10 +521,7 @@ class _DetailPageState extends State<DetailPage> {
       if (_curtain) return _transition(widget.drama);
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
-      if (form == FormFactor.phone ||
-          !AppBreakpoints.isWide(AppBreakpoints.of(context))) {
-        return _phonePage(details);
-      }
+      if (_usesPhoneLayout) return _phonePage(details);
       return _widePage(details, desktop: form == FormFactor.window);
     },
   );
