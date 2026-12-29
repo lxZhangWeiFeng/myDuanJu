@@ -227,35 +227,28 @@ class DramaCover extends StatelessWidget {
     final loadsImage = !imagesDisabled && drama.id.isNotEmpty;
     final blurred =
         CoverBlurScope.of(context)?.blurs(drama, explore: exploreBlur) ?? false;
-    final image = ImageFiltered(
-      enabled: blurred,
-      imageFilter: ImageFilter.blur(
-        sigmaX: 16,
-        sigmaY: 16,
-        tileMode: TileMode.clamp,
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (loadsImage)
-            ColoredBox(color: colors.surfaceContainerHighest)
-          else
-            placeholder,
-          if (loadsImage)
-            CoverImage(
-              key: ValueKey((drama.source, drama.id, drama.cover)),
-              drama: drama,
-              repository: AppScope.of(context).repository,
-              placeholder: placeholder,
-              fit: fit,
-              alignment: alignment,
-              measureAspect: measureAspect,
-              smartFill: smartFill,
-              fullResolution: fullResolution,
-              adaptiveDecode: adaptiveDecode,
-            ),
-        ],
-      ),
+    final image = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (loadsImage)
+          ColoredBox(color: colors.surfaceContainerHighest)
+        else
+          placeholder,
+        if (loadsImage)
+          CoverImage(
+            key: ValueKey((drama.source, drama.id, drama.cover)),
+            drama: drama,
+            repository: AppScope.of(context).repository,
+            placeholder: placeholder,
+            fit: fit,
+            alignment: alignment,
+            measureAspect: measureAspect,
+            smartFill: smartFill && !blurred,
+            blurred: blurred,
+            fullResolution: fullResolution,
+            adaptiveDecode: adaptiveDecode,
+          ),
+      ],
     );
     final hasBadge = details && (drama.badge.isNotEmpty || drama.episodes > 0);
     final hasScore = details && showScore && drama.score.isNotEmpty;
@@ -264,7 +257,7 @@ class DramaCover extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          image,
+          if (blurred) _blurredCover(image) else image,
           if (details && (hasBadge || hasScore))
             const IgnorePointer(
               child: DecoratedBox(
@@ -425,6 +418,17 @@ class RankBadge extends StatelessWidget {
   }
 }
 
+Widget _blurredCover(Widget child) => RepaintBoundary(
+  child: ImageFiltered(
+    imageFilter: ImageFilter.blur(
+      sigmaX: 10,
+      sigmaY: 10,
+      tileMode: TileMode.clamp,
+    ),
+    child: child,
+  ),
+);
+
 class CoverImage extends StatefulWidget {
   const CoverImage({
     super.key,
@@ -435,6 +439,7 @@ class CoverImage extends StatefulWidget {
     this.alignment = Alignment.center,
     this.measureAspect = false,
     this.retryable = true,
+    this.blurred = false,
     this.smartFill = false,
     this.fullResolution = false,
     this.adaptiveDecode = false,
@@ -446,6 +451,7 @@ class CoverImage extends StatefulWidget {
   final AlignmentGeometry alignment;
   final bool measureAspect;
   final bool retryable;
+  final bool blurred;
   final bool smartFill;
   final bool fullResolution;
   final bool adaptiveDecode;
@@ -569,7 +575,8 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.smartFill != widget.smartFill ||
+    if (oldWidget.blurred != widget.blurred ||
+        oldWidget.smartFill != widget.smartFill ||
         oldWidget.measureAspect != widget.measureAspect ||
         oldWidget.fullResolution != widget.fullResolution ||
         oldWidget.adaptiveDecode != widget.adaptiveDecode) {
@@ -753,11 +760,14 @@ class _CoverImageState extends State<CoverImage> {
     );
   }
 
+  ImageProvider<Object> _source(CoverAsset asset) => switch (asset.bytes) {
+    final bytes? => MemoryImage(bytes),
+    null => _CoverFileImage(File(asset.path!), asset.revision),
+  };
+
   ImageProvider _imageProvider(CoverAsset asset, {Size? pixels}) {
-    final ImageProvider<Object> provider = switch (asset.bytes) {
-      final bytes? => MemoryImage(bytes),
-      null => _CoverFileImage(File(asset.path!), asset.revision),
-    };
+    final provider = _source(asset);
+    if (widget.blurred) return ResizeImage(provider, width: 64);
     if (widget.fullResolution) return provider;
     if (pixels == null || !pixels.isFinite || pixels.isEmpty) {
       return ResizeImage(provider, width: _decodeWidth);
@@ -822,14 +832,9 @@ class _CoverImageState extends State<CoverImage> {
       fit: StackFit.expand,
       children: [
         ClipRect(
-          child: ImageFiltered(
-            imageFilter: ImageFilter.blur(
-              sigmaX: 18,
-              sigmaY: 18,
-              tileMode: TileMode.clamp,
-            ),
-            child: Image(
-              image: provider,
+          child: _blurredCover(
+            Image(
+              image: ResizeImage(_source(asset), width: 64),
               fit: BoxFit.cover,
               color: const Color(0x48000000),
               colorBlendMode: BlendMode.darken,

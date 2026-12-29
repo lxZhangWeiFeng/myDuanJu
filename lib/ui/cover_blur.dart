@@ -4,19 +4,19 @@ import '../models.dart';
 
 enum CoverBlur { off, adult, all }
 
-class CoverBlurScope extends InheritedWidget {
+class CoverBlurScope extends InheritedNotifier<ValueNotifier<CoverBlur>> {
   const CoverBlurScope({
     super.key,
-    required this.mode,
+    required ValueNotifier<CoverBlur> mode,
     required this.enabled,
     required this.everywhere,
-    required this.onToggle,
     required super.child,
-  });
-  final CoverBlur mode;
+  }) : super(notifier: mode);
+  CoverBlur get mode => notifier!.value;
   final bool enabled;
   final bool everywhere;
-  final VoidCallback onToggle;
+  void onToggle() =>
+      notifier!.value = mode == CoverBlur.off ? CoverBlur.all : CoverBlur.off;
 
   static CoverBlurScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<CoverBlurScope>();
@@ -31,8 +31,8 @@ class CoverBlurScope extends InheritedWidget {
       };
 
   @override
-  bool updateShouldNotify(CoverBlurScope oldWidget) =>
-      mode != oldWidget.mode ||
+  bool updateShouldNotify(covariant CoverBlurScope oldWidget) =>
+      super.updateShouldNotify(oldWidget) ||
       enabled != oldWidget.enabled ||
       everywhere != oldWidget.everywhere;
 }

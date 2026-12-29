@@ -207,7 +207,12 @@ class _AndroidHistoryCard extends StatelessWidget {
             SizedBox(
               width: 64,
               height: 88,
-              child: DramaCover(drama: entry.drama, radius: 10, details: false),
+              child: DramaCover(
+                drama: entry.drama,
+                radius: 10,
+                details: false,
+                adaptiveDecode: true,
+              ),
             ),
             Expanded(
               child: Column(

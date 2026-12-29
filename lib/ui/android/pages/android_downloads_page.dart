@@ -595,7 +595,12 @@ class _CineTransferCard extends StatelessWidget {
         SizedBox(
           width: 46,
           height: 66,
-          child: DramaCover(drama: drama, radius: 8, details: false),
+          child: DramaCover(
+            drama: drama,
+            radius: 8,
+            details: false,
+            adaptiveDecode: true,
+          ),
         ),
         Expanded(
           child: Column(

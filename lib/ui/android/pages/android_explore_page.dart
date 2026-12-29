@@ -53,7 +53,6 @@ class AndroidExplorePage extends StatelessWidget {
     final design = AndroidDesign.of(context);
     final source = this.source;
     final inset = cinePageInset(context);
-    final blur = store.blurCoversButton ? CoverBlurScope.of(context) : null;
     final tier = cinePageGlassTier(context);
     final scaler = MediaQuery.textScalerOf(context);
     final toolbar = math.max(_toolbarHeight, scaler.scale(16) * 1.22 + 16);
@@ -67,26 +66,6 @@ class AndroidExplorePage extends StatelessWidget {
       onTap: source == null ? null : onPickSource,
       onLongPress: onSourceActions,
     );
-    final actions = [
-      if (source != null && blur != null)
-        CineRoundAction(
-          icon: blur.mode == CoverBlur.off
-              ? Icons.visibility_rounded
-              : Icons.visibility_off_rounded,
-          label: blur.mode == CoverBlur.off ? tr('模糊封面') : tr('显示封面'),
-          selected: blur.mode != CoverBlur.off,
-          glow: blur.mode != CoverBlur.off,
-          haptic: CineHaptic.selection,
-          onPressed: blur.onToggle,
-        ),
-      if (source != null && isAndroidPhoneUi(context)) _layoutButton(source.id),
-      if (onOpenSearch != null)
-        CineRoundAction(
-          icon: Icons.search_rounded,
-          label: tr('搜索'),
-          onPressed: onOpenSearch,
-        ),
-    ];
     final ribbon = source == null
         ? null
         : SizedBox(
@@ -113,19 +92,48 @@ class AndroidExplorePage extends StatelessWidget {
             top: 0,
             start: 0,
             end: 0,
-            child: ValueListenableBuilder<double>(
-              valueListenable: scrollOffset,
-              builder: (context, offset, _) => CineGlassAppBar(
-                title: header,
-                actions: actions,
-                bottom: ribbon,
-                horizontalPadding: inset,
-                toolbarHeight: toolbar,
-                scrollOffset: source == null
-                    ? 0
-                    : offset.clamp(0.0, 36.0).toDouble(),
-                tierOverride: tier,
-              ),
+            child: Builder(
+              builder: (context) {
+                final blur = CoverBlurScope.of(context);
+                final actions = [
+                  if (source != null && blur != null && blur.enabled)
+                    CineRoundAction(
+                      icon: blur.mode == CoverBlur.off
+                          ? Icons.visibility_rounded
+                          : Icons.visibility_off_rounded,
+                      label: blur.mode == CoverBlur.off
+                          ? tr('模糊封面')
+                          : tr('显示封面'),
+                      selected: blur.mode != CoverBlur.off,
+                      glow: blur.mode != CoverBlur.off,
+                      haptic: CineHaptic.selection,
+                      onPressed: blur.onToggle,
+                    ),
+                  if (source != null && isAndroidPhoneUi(context))
+                    _layoutButton(source.id),
+                  if (onOpenSearch != null)
+                    CineRoundAction(
+                      icon: Icons.search_rounded,
+                      label: tr('搜索'),
+                      onPressed: onOpenSearch,
+                    ),
+                ];
+
+                return ValueListenableBuilder<double>(
+                  valueListenable: scrollOffset,
+                  builder: (context, offset, _) => CineGlassAppBar(
+                    title: header,
+                    actions: actions,
+                    bottom: ribbon,
+                    horizontalPadding: inset,
+                    toolbarHeight: toolbar,
+                    scrollOffset: source == null
+                        ? 0
+                        : offset.clamp(0.0, 36.0).toDouble(),
+                    tierOverride: tier,
+                  ),
+                );
+              },
             ),
           ),
         ],

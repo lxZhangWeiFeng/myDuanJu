@@ -224,6 +224,7 @@ class _BarContent extends StatelessWidget {
                               width: 34,
                               height: 46,
                               child: DramaCover(
+                                adaptiveDecode: true,
                                 drama: drama,
                                 radius: 6,
                                 details: false,

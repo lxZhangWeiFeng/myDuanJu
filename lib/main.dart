@@ -192,6 +192,12 @@ class _LinuxExitGuard with WindowListener {
   }
 }
 
+void configureImageCache(ImageCache cache, {required bool lowPower}) {
+  cache
+    ..maximumSize = lowPower ? 100 : 200
+    ..maximumSizeBytes = (lowPower ? 32 : 64) << 20;
+}
+
 class AppBootstrap extends StatefulWidget {
   const AppBootstrap({
     super.key,
@@ -219,8 +225,14 @@ class _AppBootstrapState extends State<AppBootstrap>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _configureCache();
     _initialize();
   }
+
+  void _configureCache() => configureImageCache(
+    PaintingBinding.instance.imageCache,
+    lowPower: _lowPower,
+  );
 
   @override
   void didUpdateWidget(AppBootstrap oldWidget) {
@@ -228,6 +240,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (oldWidget.lowPower != widget.lowPower) {
       _powerProbe++;
       _lowPower = widget.lowPower;
+      _configureCache();
     }
   }
 
@@ -286,6 +299,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     final lowPower = lowMemory || batterySaver;
     if (mounted && probe == _powerProbe && lowPower != _lowPower) {
       setState(() => _lowPower = lowPower);
+      _configureCache();
     }
   }
 

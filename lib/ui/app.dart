@@ -65,7 +65,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   var _television = false;
   var _phone = false;
   (Color, bool, bool, GlassTier, GlassTier, GlassStyle)? _themeKey;
-  CoverBlur? _coverBlur;
+  final _coverBlur = ValueNotifier(CoverBlur.off);
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
   final _backgroundPlayback = BackgroundPlaybackController();
@@ -86,13 +86,28 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     if (widget.store case final store?) {
       _webDavSync = WebDavSyncController(store, repository: widget.repository);
     }
+    _initializeCoverBlur();
     _loadSystemColor();
+  }
+
+  void _initializeCoverBlur() {
+    final store = widget.store;
+    _coverBlur.value = store != null && store.blurCoversButton
+        ? CoverBlur.values.byName(store.blurCoversLaunch)
+        : CoverBlur.off;
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    widget.repository.clearMemoryCovers();
   }
 
   @override
   void didUpdateWidget(DuanjuApp oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
+      _initializeCoverBlur();
       _webDavSync?.dispose();
       _webDavSync = widget.store == null
           ? null
@@ -102,6 +117,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _coverBlur.dispose();
     _backgroundPlayback.dispose();
     _webDavSync?.dispose();
     FocusManager.instance
@@ -407,12 +423,6 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         ),
       );
     }
-    if (store != null) {
-      _coverBlur ??= store.blurCoversButton
-          ? CoverBlur.values.byName(store.blurCoversLaunch)
-          : CoverBlur.off;
-    }
-    final coverBlur = _coverBlur ?? CoverBlur.off;
     final systemColor = (store?.followSystemColor ?? true)
         ? _systemColor
         : null;
@@ -500,14 +510,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               compatibleRendering: widget.compatibleRendering,
               lowPower: widget.lowPower,
               child: CoverBlurScope(
-                mode: coverBlur,
+                mode: _coverBlur,
                 enabled: !television && (store?.blurCoversButton ?? false),
                 everywhere: store?.blurAllCovers ?? false,
-                onToggle: () => setState(
-                  () => _coverBlur = coverBlur == CoverBlur.off
-                      ? CoverBlur.all
-                      : CoverBlur.off,
-                ),
                 child: Builder(
                   builder: (context) {
                     final phone =
