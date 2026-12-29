@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -81,8 +80,8 @@ class CoverDecoder {
   ) async {
     final prepared = await prepare();
     if (prepared['heic'] != true) {
-      if (prepared['bytes'] case final String encoded when encoded.isNotEmpty) {
-        return base64Decode(encoded);
+      if (decodeNativeBytes(prepared['bytes']) case final bytes?) {
+        return bytes;
       }
       final filePath = prepared['path'] as String? ?? '';
       if (filePath.isNotEmpty) return File(filePath).readAsBytes();

@@ -96,7 +96,7 @@ String _nativeRequest(String body) {
 }
 
 abstract interface class NativeWorker {
-  Future<Map<String, dynamic>> request(String body);
+  Future<Map<String, dynamic>> request(Object body);
 
   void close();
 }
@@ -116,7 +116,7 @@ class NativeWorkerPool {
   int get activeWorkerCount => _active;
   int get queuedRequestCount => _queued.length;
 
-  Future<Map<String, dynamic>> request(String body) {
+  Future<Map<String, dynamic>> request(Object body) {
     final completer = Completer<Map<String, dynamic>>();
     _queued.add(_QueuedNativeRequest(body, completer));
     _pump();
@@ -166,16 +166,30 @@ class NativeWorkerPool {
 class _QueuedNativeRequest {
   const _QueuedNativeRequest(this.body, this.completer);
 
-  final String body;
+  final Object body;
   final Completer<Map<String, dynamic>> completer;
 }
 
 abstract final class _NativeWorkers {
-  static const _maxActive = 6;
-  static final _pool = NativeWorkerPool(maxActive: _maxActive, spawn: _spawn);
+  static const _fastActions = {
+    'store',
+    'cancelRead',
+    'cancelPlayback',
+    'release',
+    'playbackActivity',
+    'cached',
+    'cachedRecommendations',
+    'flushCatalog',
+  };
+  static final _fastPool = NativeWorkerPool(maxActive: 2, spawn: _spawn);
+  static final _normalPool = NativeWorkerPool(maxActive: 6, spawn: _spawn);
 
-  static Future<Map<String, dynamic>> request(String body) =>
-      _pool.request(body);
+  static Future<Map<String, dynamic>> request(Map<String, dynamic> input) {
+    final pool = _fastActions.contains(input['action'])
+        ? _fastPool
+        : _normalPool;
+    return pool.request(input);
+  }
 
   static Future<NativeWorker> _spawn() async {
     final ready = ReceivePort();
@@ -193,13 +207,20 @@ abstract final class _NativeWorkers {
     ready.send(requests.sendPort);
     requests.listen((message) {
       if (message == null) return requests.close();
-      final (body, reply) = message as (String, SendPort);
+      final (input, reply) = message as (Object, SendPort);
       try {
-        reply.send((
-          jsonDecode(_nativeRequest(body)) as Map<String, dynamic>,
-          null,
-          null,
-        ));
+        final body = input is String ? input : jsonEncode(input);
+        final result = jsonDecode(_nativeRequest(body)) as Map<String, dynamic>;
+        final data = result['data'];
+        if (data is Map) {
+          final encoded = data['bytes'];
+          if (encoded is String && encoded.isNotEmpty) {
+            data['bytes'] = TransferableTypedData.fromList([
+              base64Decode(encoded),
+            ]);
+          }
+        }
+        reply.send((result, null, null));
       } catch (error, stack) {
         try {
           reply.send((null, error, stack));
@@ -217,7 +238,7 @@ class _IsolateNativeWorker implements NativeWorker {
   final SendPort _port;
 
   @override
-  Future<Map<String, dynamic>> request(String body) async {
+  Future<Map<String, dynamic>> request(Object body) async {
     final reply = ReceivePort();
     _port.send((body, reply.sendPort));
     try {
@@ -235,6 +256,12 @@ class _IsolateNativeWorker implements NativeWorker {
   @override
   void close() => _port.send(null);
 }
+
+Uint8List? decodeNativeBytes(Object? value) => switch (value) {
+  final TransferableTypedData data => data.materialize().asUint8List(),
+  final String encoded when encoded.isNotEmpty => base64Decode(encoded),
+  _ => null,
+};
 
 class AppFailure implements Exception {
   AppFailure(this.message, {this.code = '', this.retryAt});
@@ -595,6 +622,7 @@ abstract class AppRepository {
   });
   Future<CatalogPage> cached(String source, {String category = ''});
   Future<CoverAsset> cover(Drama drama, {bool force = false});
+  void clearMemoryCovers() {}
   bool coverCached(Drama drama) => false;
   String? knownCover(Drama drama) => null;
   CoverAsset? cachedCover(Drama drama) => null;
@@ -632,8 +660,15 @@ class NativeRepository extends AppRepository {
     this.background = false,
     this.lowPower,
     Future<Map<String, dynamic>> Function(String)? request,
-  }) : _request = request ?? _NativeWorkers.request;
-  final Future<Map<String, dynamic>> Function(String) _request;
+  }) : _request = request == null
+           ? _NativeWorkers.request
+           : ((input) => request(jsonEncode(input)));
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic>) _request;
+
+  Future<void> flushCatalog() async {
+    if (_initialized) await _call({'action': 'flushCatalog'});
+  }
+
   final bool background;
   final bool Function()? lowPower;
   LocalStore? access;
@@ -1322,20 +1357,21 @@ class NativeRepository extends AppRepository {
     _clearCoverCache();
   }
 
-  static void _clearCoverCache() {
-    _coverGeneration++;
+  void _clearCoverCache() {
     _fileCovers.clear();
+    clearMemoryCovers();
+  }
+
+  @override
+  void clearMemoryCovers() {
+    _coverGeneration++;
     _memoryCovers.clear();
     _memoryCoverBytes = 0;
   }
 
   @override
   Future<void> syncIncognito(String mode, {bool clear = false}) async {
-    if (clear) {
-      _coverGeneration++;
-      _memoryCovers.clear();
-      _memoryCoverBytes = 0;
-    }
+    if (clear) clearMemoryCovers();
     await _call({'action': 'setIncognito', 'incognito': mode, 'clear': clear});
   }
 
@@ -1560,6 +1596,7 @@ class NativeRepository extends AppRepository {
             'setIncognito',
             'store',
             'playbackActivity',
+            'flushCatalog',
           }.contains(action) ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
@@ -1627,8 +1664,7 @@ class NativeRepository extends AppRepository {
       if (epoch != null && preparing) {
         input['profileEpoch'] = epoch;
       }
-      final body = jsonEncode(input);
-      final response = await _request(body).timeout(
+      final response = await _request(input).timeout(
         timeout ??
             Duration(
               seconds: action == 'moveDownloads' || action == 'deleteAllData'
@@ -1942,9 +1978,10 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> discardModulePackages(List<String> tokens) async {
     if (tokens.isEmpty) return;
-    final response = await _request(
-      jsonEncode({'action': 'discardModulePackages', 'tokens': tokens}),
-    ).timeout(const Duration(seconds: 10));
+    final response = await _request({
+      'action': 'discardModulePackages',
+      'tokens': tokens,
+    }).timeout(const Duration(seconds: 10));
     if (response['ok'] != true) throw AppFailure.fromNative(response);
   }
 
@@ -2207,8 +2244,8 @@ class NativeRepository extends AppRepository {
       'force': force,
     });
     _validateCoverScope(drama, scope);
-    if (result['bytes'] case final String encoded when encoded.isNotEmpty) {
-      return _rememberMemoryCover(key, base64Decode(encoded));
+    if (decodeNativeBytes(result['bytes']) case final bytes?) {
+      return _rememberMemoryCover(key, bytes);
     }
     Future<Map<String, dynamic>> prepare() {
       _validateCoverScope(drama, scope);

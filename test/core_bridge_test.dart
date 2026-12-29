@@ -34,10 +34,10 @@ class _SearchRepository extends FakeRepository {
 class _ControlledNativeWorker implements NativeWorker {
   _ControlledNativeWorker(this.handle);
 
-  final Future<Map<String, dynamic>> Function(String) handle;
+  final Future<Map<String, dynamic>> Function(Object) handle;
 
   @override
-  Future<Map<String, dynamic>> request(String body) => handle(body);
+  Future<Map<String, dynamic>> request(Object body) => handle(body);
 
   @override
   void close() {}
@@ -350,7 +350,8 @@ void main() {
         return _ControlledNativeWorker((body) {
           active++;
           if (active > peak) peak = active;
-          final reply = pending[body] = Completer<Map<String, dynamic>>();
+          final reply = pending[body as String] =
+              Completer<Map<String, dynamic>>();
           return reply.future.whenComplete(() => active--);
         });
       },
@@ -415,8 +416,52 @@ void main() {
     expect(repository.cachedCover(first), isNotNull);
     expect(repository.cachedCover(second), isNull);
     expect(repository.cachedCover(third), isNotNull);
+    repository.clearMemoryCovers();
+    expect(repository.cachedCover(first), isNull);
+    expect(repository.coverCached(third), isFalse);
     await repository.syncIncognito('off', clear: true);
   });
+
+  test(
+    'clearing memory covers discards an in-flight incognito cover',
+    () async {
+      final store = await openStore();
+      await store.setIncognitoBrowse('all');
+      final requested = Completer<void>();
+      final reply = Completer<Map<String, dynamic>>();
+      final bytes = base64Encode([1, 2, 3]);
+      var requests = 0;
+      final repository = NativeRepository(
+        request: (body) async {
+          final input = jsonDecode(body) as Map<String, dynamic>;
+          if (input['action'] != 'cover') return {'ok': true, 'data': true};
+          if (++requests == 1) {
+            requested.complete();
+            return reply.future;
+          }
+          return {
+            'ok': true,
+            'data': {'bytes': bytes},
+          };
+        },
+      )..access = store;
+      final item = drama('cleared-in-flight');
+      final pending = repository.cover(item);
+      final discarded = expectLater(pending, throwsA(isA<AppFailure>()));
+      await requested.future;
+      repository.clearMemoryCovers();
+      reply.complete({
+        'ok': true,
+        'data': {'bytes': bytes},
+      });
+      await discarded;
+      expect(repository.cachedCover(item), isNull);
+      await repository.cover(item);
+      expect(requests, 2);
+      expect(repository.cachedCover(item), isNotNull);
+      repository.clearMemoryCovers();
+    },
+  );
 
   testWidgets('空闲搜索页输入空格不取消请求，清空正在防抖的联想才取消本页请求', (tester) async {
     final store = await openStore();
