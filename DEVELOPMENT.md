@@ -144,7 +144,13 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 
 ## 发布
 
-工作流 `.github/workflows/build.yml` 仅在 `main` 分支运行，推送和 PR 不会自动触发：
+### 本仓库 Android / Windows 开发快照
+
+`lxZhangWeiFeng/myDuanJu` 使用[本仓库打包与 Release 流程](docs/release-process.md)，最近一次成功记录见 [3.0.17+137](docs/releases/3.0.17-137.md)。流程包括版本递增、分组提交、新发布分支推送、`test-build.yml` 构建、签名与产物校验，以及将完整更新说明和安装包发布到 GitHub Releases。该构建工作流不会自动创建 Release，必须完成后续发布和核验。
+
+### 上游全平台发布（仅适用于上游仓库）
+
+以下为 `Xanerix/guoapp` 的上游流程，不是本仓库当前的发布入口。工作流 `.github/workflows/build.yml` 的准备作业限制上游仓库，且仅允许从 `main` 分支发布，推送和 PR 不会自动触发：
 
 - **定时自动构建**：每天 UTC 20:00 自动以 `pre-release` 模式构建滚动测试版并更新 `app-pre-release`（若 `main` 相比上次构建无新提交则跳过）。
 - **手动触发**：在 Actions 中运行 **Build app packages**，发布类型默认为正式版（`release`），也可切换为测试版（`pre-release`）。

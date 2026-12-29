@@ -2,6 +2,10 @@
 
 未发布改动记录在 `Unreleased`；发布版本的标题使用 `pubspec.yaml` 中的完整版本号，发布工作流会把对应一节写入 GitHub Release 说明。
 
+## Unreleased
+
+- 补充本仓库 Android 与 Windows 打包发布流程及 3.0.17+137 发布记录。
+
 ## 3.0.17+137
 
 **开发快照**，本次提供 Android 和 Windows 安装包，均不内置站源。未经过实机验证，请在对应平台测试存储恢复、无痕切换、iPhone 底部避让、iPad 布局、Android 大字与追剧、电视遥控，以及桌面播放器。
