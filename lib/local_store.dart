@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -258,6 +259,8 @@ class LocalStore extends ChangeNotifier {
   Map<String, Object?> _settings = {};
   Map<String, Object?> _userSettings = {};
   Future<void> _writes = Future<void>.value();
+  Timer? _quietHistoryTimer;
+  List<WatchEntry>? _quietHistoryRows;
   List<LocalProfile> _profiles = [];
   String _current = 'default';
   bool? _forceLogin;
@@ -790,6 +793,7 @@ class LocalStore extends ChangeNotifier {
     var leftover = const <String>[];
     await _queue(() async {
       _requireAdmin();
+      await _flushQuietHistory();
       leftover = await wipe();
       _erased = true;
       await preferences.clear();
@@ -1525,18 +1529,42 @@ class LocalStore extends ChangeNotifier {
     _followStates = states;
   }
 
-  Future<void> _saveHistory(
-    Iterable<WatchEntry> entries, {
-    bool flush = true,
-  }) async {
-    final rows = entries.toList();
-    await _write(_userFile(_current, 'history'), [
-      for (final entry in rows) entry.toJson(),
-    ], flush: flush);
+  void _setHistoryRows(List<WatchEntry> rows) {
     _historyCache = null;
     _history
       ..clear()
       ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));
+  }
+
+  Future<void> _writeHistoryRows(
+    List<WatchEntry> rows, {
+    required bool flush,
+  }) async {
+    await _write(_userFile(_current, 'history'), [
+      for (final entry in rows) entry.toJson(),
+    ], flush: flush);
+    _setHistoryRows(rows);
+  }
+
+  void _cancelQuietHistory() {
+    _quietHistoryTimer?.cancel();
+    _quietHistoryTimer = null;
+    _quietHistoryRows = null;
+  }
+
+  void _scheduleQuietHistory(List<WatchEntry> rows) {
+    _quietHistoryRows = List.unmodifiable(rows);
+    _quietHistoryTimer ??= Timer(const Duration(seconds: 1), () {
+      unawaited(flushPendingWrites().catchError((Object _) {}));
+    });
+  }
+
+  Future<void> _saveHistory(
+    Iterable<WatchEntry> entries, {
+    bool flush = true,
+  }) async {
+    await _writeHistoryRows(entries.toList(), flush: flush);
+    _cancelQuietHistory();
   }
 
   Set<String> get _activeSearchKeys => {
@@ -1830,7 +1858,13 @@ class LocalStore extends ChangeNotifier {
           if (other.drama.id != id) other,
         current,
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      await _saveHistory(sorted.take(300), flush: !quiet);
+      final rows = sorted.take(300).toList(growable: false);
+      if (quiet) {
+        _setHistoryRows(rows);
+        _scheduleQuietHistory(rows);
+      } else {
+        await _saveHistory(rows);
+      }
       if (_syncMeta.historyDeletedAt.containsKey(id)) {
         final historyDeleted = Map<String, int>.of(_syncMeta.historyDeletedAt)
           ..remove(id);
@@ -1879,6 +1913,18 @@ class LocalStore extends ChangeNotifier {
       }
       _notifySync(immediate: !quiet);
     });
+  }
+
+  Future<void> flushPendingWrites() => _queue(_flushQuietHistory);
+
+  Future<void> _flushQuietHistory() async {
+    final pending = _quietHistoryRows;
+    _quietHistoryTimer?.cancel();
+    _quietHistoryTimer = null;
+    if (pending != null && !_erased) {
+      await _writeHistoryRows(pending, flush: true);
+    }
+    _quietHistoryRows = null;
   }
 
   Future<void> clearHistory() {
@@ -2104,6 +2150,7 @@ class LocalStore extends ChangeNotifier {
     if (_configurationError != null) throw StateError(_configurationError!);
     final target = _profiles.firstWhere((profile) => profile.id == id);
     await _checkPin(target, pin);
+    await _flushQuietHistory();
     final user = await _readUser(id);
     await _saveUsers(_profiles, id, _forceLogin);
     _current = id;
@@ -2516,6 +2563,7 @@ class LocalStore extends ChangeNotifier {
     } catch (_) {
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
+    _cancelQuietHistory();
     await _removeLegacy();
     await _initialize();
     await _restoredPackages?.discard();
@@ -2604,6 +2652,7 @@ class LocalStore extends ChangeNotifier {
   }
 
   Future<void> reload() => _queue(() async {
+    await _flushQuietHistory();
     final previousProfiles = _configurationError == null
         ? jsonEncode(_profiles)
         : null;
@@ -2640,6 +2689,7 @@ class LocalStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(flushPendingWrites().catchError((Object _) {}));
     _syncListeners.clear();
     _appearanceChanges.dispose();
     _sessionChanges.dispose();

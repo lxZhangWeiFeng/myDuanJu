@@ -8,7 +8,10 @@ import 'picture_in_picture.dart';
 
 const _key = 'mainWindow';
 
-Future<void> rememberWindowFrame({bool rememberMaximized = false}) async {
+Future<void> rememberWindowFrame({
+  bool rememberMaximized = false,
+  Future<void> Function()? beforeClose,
+}) async {
   final preferences = await SharedPreferences.getInstance();
   final values = preferences
       .getString(_key)
@@ -29,14 +32,21 @@ Future<void> rememberWindowFrame({bool rememberMaximized = false}) async {
       });
     } catch (_) {}
   }
-  windowManager.addListener(_WindowFrameKeeper(preferences, rememberMaximized));
+  windowManager.addListener(
+    _WindowFrameKeeper(preferences, rememberMaximized, beforeClose),
+  );
   if (rememberMaximized) await windowManager.setPreventClose(true);
 }
 
 class _WindowFrameKeeper with WindowListener {
-  _WindowFrameKeeper(this.preferences, this.rememberMaximized);
+  _WindowFrameKeeper(
+    this.preferences,
+    this.rememberMaximized,
+    this.beforeClose,
+  );
   final SharedPreferences preferences;
   final bool rememberMaximized;
+  final Future<void> Function()? beforeClose;
   Future<void> _pending = Future.value();
   bool _closing = false;
 
@@ -96,6 +106,7 @@ class _WindowFrameKeeper with WindowListener {
     _closing = true;
     try {
       await _queueSave();
+      await beforeClose?.call();
       await windowManager.setPreventClose(false);
       windowManager.removeListener(this);
       await windowManager.close();

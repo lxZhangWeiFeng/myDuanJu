@@ -1262,17 +1262,24 @@ void main() {
       expect((await restartStore(store)).watched(first.id)?.position, 15);
     });
 
-    test('quiet watch saves skip fsync while critical saves flush', () async {
+    test('quiet watch saves coalesce while critical saves flush', () async {
       final files = _FailingFiles(temporaryFiles().root);
       final store = await openStore(const {}, null, files);
       files.flushes.clear();
 
+      await store.saveWatch(watching(first, position: 10), quiet: true);
       await store.saveWatch(watching(first, position: 15), quiet: true);
-      expect(files.flushes, [false]);
+      expect(store.watched(first.id)?.position, 15);
+      expect(files.flushes, isEmpty);
+      await store.flushPendingWrites();
+      expect(files.flushes, [true]);
       expect((await restartStore(store)).watched(first.id)?.position, 15);
 
+      await store.saveWatch(watching(first, position: 20), quiet: true);
       await store.saveWatch(watching(first, position: 25), quiet: false);
-      expect(files.flushes, [false, true]);
+      await store.flushPendingWrites();
+      expect(files.flushes, [true, true]);
+      expect((await restartStore(store)).watched(first.id)?.position, 25);
 
       await store.toggleFavorite(first);
       expect(files.flushes.last, isTrue);
@@ -1367,6 +1374,7 @@ void main() {
 
   test('erasing all data clears preferences and blocks later writes', () async {
     final store = await _open({'plugin_secret': 'gone'});
+    await store.saveWatch(watching(first), quiet: true);
     final leftover = await store.eraseAll(() async {
       await store.files.root.delete(recursive: true);
       return ['locked.log'];
@@ -1374,6 +1382,8 @@ void main() {
     expect(leftover, ['locked.log']);
     expect(store.preferences.getKeys(), isEmpty);
     await store.setHistoryTab(false);
+    await store.saveWatch(watching(second), quiet: true);
+    await store.flushPendingWrites();
     expect(store.files.root.existsSync(), isFalse);
   });
 }

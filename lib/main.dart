@@ -30,10 +30,16 @@ import 'windows_data_migration.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final bootstrap = GlobalKey<_AppBootstrapState>();
+  Future<void> prepareForExit() async {
+    await PlaybackSession.disposeForAppExit();
+    await bootstrap.currentState?._flushPendingData();
+  }
+
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
       onExitRequested: () async {
-        await PlaybackSession.disposeForAppExit();
+        await prepareForExit();
         return AppExitResponse.exit;
       },
     );
@@ -46,7 +52,10 @@ Future<void> main() async {
     enablePortableData();
     if (portableDataPath == null) await migrateWindowsData();
     await windowManager.ensureInitialized();
-    await rememberWindowFrame(rememberMaximized: true);
+    await rememberWindowFrame(
+      rememberMaximized: true,
+      beforeClose: prepareForExit,
+    );
   }
   if (Platform.isMacOS || Platform.isLinux) {
     await windowManager.ensureInitialized();
@@ -64,7 +73,7 @@ Future<void> main() async {
       );
     } catch (_) {}
     if (Platform.isLinux) {
-      await _installLinuxExitGuard();
+      await _installLinuxExitGuard(prepareForExit);
     }
   }
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
@@ -90,6 +99,7 @@ Future<void> main() async {
   );
   runApp(
     AppBootstrap(
+      key: bootstrap,
       device: device,
       compatibleRendering: compatibleRendering,
       lowPower: power.lowMemory || power.batterySaver,
@@ -156,14 +166,17 @@ Future<void> _preserveLegacyStore(Directory source) async {
   }
 }
 
-Future<void> _installLinuxExitGuard() async {
+Future<void> _installLinuxExitGuard(Future<void> Function() beforeClose) async {
   try {
     await windowManager.setPreventClose(true);
-    windowManager.addListener(_LinuxExitGuard());
+    windowManager.addListener(_LinuxExitGuard(beforeClose));
   } catch (_) {}
 }
 
 class _LinuxExitGuard with WindowListener {
+  _LinuxExitGuard(this.beforeClose);
+
+  final Future<void> Function() beforeClose;
   bool _closing = false;
 
   @override
@@ -171,7 +184,7 @@ class _LinuxExitGuard with WindowListener {
     if (_closing) return;
     _closing = true;
     try {
-      await PlaybackSession.disposeForAppExit();
+      await beforeClose();
     } finally {
       windowManager.removeListener(this);
       await windowManager.destroy();
@@ -225,6 +238,14 @@ class _AppBootstrapState extends State<AppBootstrap>
     super.dispose();
   }
 
+  Future<void> _flushPendingData() async {
+    await Future.wait([
+      if (store case final local?)
+        local.flushPendingWrites().catchError((Object _) {}),
+      repository.flushCatalog().catchError((Object _) {}),
+    ]);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     DiaryService.add('[App] 生命周期：${state.name}');
@@ -237,9 +258,10 @@ class _AppBootstrapState extends State<AppBootstrap>
         unawaited(repository.resetNetwork().catchError((Object _) {}));
       }
     }
-    if (!Platform.isIOS) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      unawaited(_flushPendingData());
+      if (!Platform.isIOS) return;
       unawaited(
         NativeRepository(
           background: true,
