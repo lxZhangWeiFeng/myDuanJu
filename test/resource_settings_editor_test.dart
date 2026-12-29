@@ -70,10 +70,9 @@ void main() {
     expect(roundTripped.filterHlsAds, isFalse);
   });
 
-  test(
+  testWidgets(
     'system proxy monitor pauses polling in background and resumes on foreground',
-    () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
+    (tester) async {
       var reads = 0;
       final updates = <Map<String, dynamic>>[];
       final monitor = SystemProxyMonitor.startForTesting(
@@ -81,32 +80,35 @@ void main() {
         interval: const Duration(milliseconds: 25),
         readProxy: () async => {'seq': ++reads},
       );
-      addTearDown(SystemProxyMonitor.stop);
-      await pumpEventQueue();
+      try {
+        await tester.pump();
 
-      expect(monitor.polling, isTrue);
-      expect(reads, 1);
-      expect(updates, hasLength(1));
+        expect(monitor.polling, isTrue);
+        expect(reads, 1);
+        expect(updates, hasLength(1));
 
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-      ]) {
-        monitor.didChangeAppLifecycleState(state);
-        expect(monitor.polling, isFalse);
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          monitor.didChangeAppLifecycleState(state);
+          expect(monitor.polling, isFalse);
+        }
+        final pausedReads = reads;
+        await tester.pump(const Duration(milliseconds: 75));
+        expect(reads, pausedReads);
+
+        monitor.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(monitor.polling, isTrue);
+        expect(reads, pausedReads + 1);
+
+        await tester.pump(const Duration(milliseconds: 25));
+        expect(reads, pausedReads + 2);
+      } finally {
+        SystemProxyMonitor.stop();
       }
-      final pausedReads = reads;
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      expect(reads, pausedReads);
-
-      monitor.didChangeAppLifecycleState(AppLifecycleState.resumed);
-      await pumpEventQueue();
-      expect(monitor.polling, isTrue);
-      expect(reads, pausedReads + 1);
-
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      expect(reads, greaterThan(pausedReads + 1));
     },
   );
 }

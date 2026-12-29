@@ -72,7 +72,7 @@ void main() {
 
       final configUri = base
           .resolve('config')
-          .replace(queryParameters: {'token': pairingToken!});
+          .replace(queryParameters: {'token': pairingToken});
       final missingPostToken = await _send(
         client,
         'POST',

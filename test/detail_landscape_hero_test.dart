@@ -2,6 +2,7 @@ import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/detail/detail_landscape_hero.dart';
+import 'package:duanju_app/ui/widgets/cover_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -102,5 +103,5 @@ void main() {
     await tester.tapAt(const Offset(80, 100));
     await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsOneWidget);
-  });
+  }, skip: DramaCover.imagesDisabled);
 }
