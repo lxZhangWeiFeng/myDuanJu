@@ -1,12 +1,94 @@
 import 'package:duanju_app/follow_state.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/webdav_sync_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
 void main() {
+  group('tapToPause preference sync', () {
+    test('default is included and invalid incoming types are ignored', () {
+      expect(syncPlaybackDefaults['tapToPause'], isFalse);
+      for (final raw in [
+        <String, Object?>{},
+        {
+          'playback': {'tapToPause': 'true'},
+        },
+      ]) {
+        expect(
+          (safeSyncPreferences(raw)['playback'] as Map)['tapToPause'],
+          isFalse,
+        );
+      }
+      final preserved = safeSyncPreferences(
+        {
+          'playback': {'tapToPause': null},
+        },
+        base: {
+          'playback': {'tapToPause': true},
+        },
+      );
+      expect((preserved['playback'] as Map)['tapToPause'], isTrue);
+    });
+
+    test('V2 compressed shards retain tapToPause and newer changes merge', () {
+      final shards = createSyncShards(
+        SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+        ),
+        preferences: {
+          'playback': const PlaybackPreferences(tapToPause: true).toJson(),
+        },
+        nodeId: 'local',
+        now: DateTime.utc(2026, 11, 30),
+      );
+      final prefs = shards['prefs']!;
+      final decoded = SyncShard.decodeGzip(
+        'prefs',
+        prefs.encodeGzip(),
+        expectedHash: prefs.hash,
+      );
+      expect(decoded.fields['playback/tapToPause']?.value, isTrue);
+      final restored = safeSyncPreferences(syncPreferencesFromShard(decoded));
+      expect(
+        PlaybackPreferences.fromJson(
+          Map<String, dynamic>.from(restored['playback'] as Map),
+        ).tapToPause,
+        isTrue,
+      );
+      final merged = mergeSyncShards(
+        decoded,
+        SyncShard('prefs', {
+          'playback/tapToPause': SyncField(
+            false,
+            const HybridClock(physicalMs: 1, nodeId: 'remote'),
+          ),
+        }),
+      );
+      expect(
+        (safeSyncPreferences(syncPreferencesFromShard(merged))['playback']
+            as Map)['tapToPause'],
+        isFalse,
+      );
+    });
+
+    test('deleting a synced tapToPause field restores the off default', () {
+      final shard = SyncShard('prefs', {
+        'playback/tapToPause': SyncField(
+          null,
+          const HybridClock(physicalMs: 2, nodeId: 'remote'),
+          deleted: true,
+        ),
+      });
+      final restored = safeSyncPreferences(syncPreferencesFromShard(shard));
+      expect((restored['playback'] as Map)['tapToPause'], isFalse);
+    });
+  });
+
   group('WebDavConfig', () {
     test('normalizes base url, nested directories and target file uri', () {
       const config = WebDavConfig(

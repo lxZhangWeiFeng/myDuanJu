@@ -1,4 +1,7 @@
 const englishTexts = <String, String>{
+  '单击屏幕暂停/播放': 'Tap the screen to pause or play',
+  '横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控':
+      'Tap the video to pause or resume in landscape and on tablets. When off, a tap only shows or hides playback controls.',
   '切换设备': 'Switch device',
   '暂时无法读取设备音量': 'Device volume is temporarily unavailable',
   '设备不支持音量控制': 'This device does not support volume control',

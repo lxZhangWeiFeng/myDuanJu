@@ -82,6 +82,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   int? _boundGeneration;
   Timer? _hideTimer;
   Timer? _tapTimer;
+  int _tapSide = 0;
   Timer? _streakTimer;
   Timer? _seekTimer;
   Timer? _hintTimer;
@@ -91,6 +92,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   bool _selecting = false;
   bool _holding = false;
   bool _dragging = false;
+  bool _casting = false;
   double? _seekValue;
   double? _seekTarget;
   int _streak = 0;
@@ -99,6 +101,46 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   bool _sidePanelShown = false;
 
   PlaybackSession get _session => widget.handle.session;
+
+  bool _canApplyTap(int generation) =>
+      mounted &&
+      generation == _session.videoGeneration &&
+      !_session.exiting &&
+      !_session.locked &&
+      !_casting &&
+      _panel == null;
+
+  void _cancelTap() {
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _tapSide = 0;
+  }
+
+  void _miniWindow() {
+    _cancelTap();
+    widget.onMiniWindow?.call();
+  }
+
+  void _fullscreen(bool full) {
+    _cancelTap();
+    final onFullscreen = widget.onFullscreen;
+    if (onFullscreen != null) {
+      onFullscreen();
+    } else {
+      _rotate(full);
+    }
+  }
+
+  Future<void> _cast() async {
+    if (!mounted || _casting || _session.exiting || _session.locked) return;
+    _cancelTap();
+    _casting = true;
+    try {
+      await startCast(context, _session);
+    } finally {
+      _casting = false;
+    }
+  }
 
   @override
   void initState() {
@@ -123,6 +165,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     super.didChangeDependencies();
     final full = MediaQuery.orientationOf(context) == Orientation.landscape;
     if (full == _full) return;
+    _cancelTap();
     _full = full;
     _panel = null;
     _visible = true;
@@ -168,6 +211,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   void _bind() {
     if (_boundGeneration != _session.videoGeneration) {
+      _cancelTap();
       _boundGeneration = _session.videoGeneration;
       _streakTimer?.cancel();
       _streak = 0;
@@ -278,8 +322,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _say(tr('已锁定，点屏幕显示锁图标'));
       return;
     }
+    if (!_canApplyTap(_session.videoGeneration)) return;
+    final preferences = _session.store.playbackPreferences;
+    final tapToPause = !desktopPlatform && preferences.tapToPause;
     final x = details.localPosition.dx;
-    final side = !_session.store.playbackPreferences.doubleTapSeek
+    final side = !preferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -290,16 +337,34 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       if (side == _streak.sign) return _streakTap(side);
       setState(_commitStreak);
     }
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      if (side == 0) {
-        _session.togglePlayback();
-      } else {
-        _startStreak(side);
-      }
+    if (tapToPause && side == 0) {
+      _tapTimer?.cancel();
+      _session.togglePlayback();
+      _show();
       return;
     }
-    _tapTimer = Timer(const Duration(milliseconds: 300), _toggleControls);
+    if (_tapTimer?.isActive ?? false) {
+      _tapTimer!.cancel();
+      if (side == _tapSide) {
+        if (side == 0) {
+          _session.togglePlayback();
+        } else {
+          _startStreak(side);
+        }
+        return;
+      }
+    }
+    _tapSide = side;
+    final generation = _session.videoGeneration;
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_canApplyTap(generation)) return;
+      if (tapToPause) {
+        _session.togglePlayback();
+        _show();
+      } else {
+        _toggleControls();
+      }
+    });
   }
 
   void _startStreak(int side) {
@@ -352,13 +417,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     setState(() => _holding = false);
   }
 
-  void _rotate(bool full) => unawaited(
-    desktopPlatform
-        ? setWindowFullScreen(!full)
-        : AppDevice.setPlayerOrientation(
-            full ? PlayerOrientation.portrait : PlayerOrientation.landscape,
-          ),
-  );
+  void _rotate(bool full) {
+    _cancelTap();
+    unawaited(
+      desktopPlatform
+          ? setWindowFullScreen(!full)
+          : AppDevice.setPlayerOrientation(
+              full ? PlayerOrientation.portrait : PlayerOrientation.landscape,
+            ),
+    );
+  }
 
   void _back(bool full) {
     if (_session.locked) {
@@ -377,11 +445,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _openPanel(_Panel panel) {
+    _cancelTap();
     _hideTimer?.cancel();
     setState(() => _panel = panel);
   }
 
   void _closePanel() {
+    _cancelTap();
     setState(() => _panel = null);
     _scheduleHide();
   }
@@ -407,6 +477,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   Future<void> _openRoutes() {
+    _cancelTap();
     _hideTimer?.cancel();
     return showPlaybackRoutes(context, _session).whenComplete(() {
       if (mounted) _scheduleHide();
@@ -414,6 +485,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   Future<void> _openSettings() {
+    _cancelTap();
     _hideTimer?.cancel();
     return showPlayerSheet(
       context,
@@ -513,11 +585,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     session: () => _session,
     scope: PlayerInputScope.video,
     onHint: _say,
-    onFullscreen:
-        widget.onFullscreen ??
-        () => _rotate(
-          MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height,
-        ),
+    onFullscreen: () => _fullscreen(
+      MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height,
+    ),
   );
 
   Widget _videoBody(BuildContext context, bool full) {
@@ -806,9 +876,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       icon: full ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
       label: full ? tr('退出全屏') : tr('全屏'),
       glass: false,
-      onPressed: full
-          ? () => _rotate(true)
-          : widget.onFullscreen ?? () => _rotate(false),
+      onPressed: full ? () => _rotate(true) : () => _fullscreen(false),
     );
     final danmakuControl = AndroidPlayerAction(
       icon: danmaku ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
@@ -906,12 +974,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   drama: session.detail.drama,
                   glass: false,
                 ),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (widget.onMiniWindow != null)
                 AndroidPlayerAction(
                   icon: Icons.picture_in_picture_alt_rounded,
                   label: tr('小窗'),
                   glass: false,
-                  onPressed: onMiniWindow,
+                  onPressed: _miniWindow,
                 ),
               if (!full && session.error != null) fullscreen,
               AndroidPlayerRouteAction(onPressed: _openRoutes),
@@ -1049,13 +1117,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               onFailure: _saveFailed,
               onCast: () {
                 _closePanel();
-                unawaited(startCast(context, session));
+                unawaited(_cast());
               },
               onMiniWindow: widget.onMiniWindow == null
                   ? null
                   : () {
                       _closePanel();
-                      widget.onMiniWindow!();
+                      _miniWindow();
                     },
             ),
             _Panel.speed => AndroidPlayerChoices<double>(
@@ -1117,11 +1185,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
               const Spacer(),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (widget.onMiniWindow != null)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),
-                  onMiniWindow,
+                  _miniWindow,
                 ),
               _icon(Icons.swap_horiz_rounded, tr('线路与换源'), _openRoutes),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
@@ -1154,7 +1222,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     _icon(
                       Icons.fullscreen_rounded,
                       tr('全屏'),
-                      widget.onFullscreen ?? () => _rotate(false),
+                      () => _fullscreen(false),
                       size: 40,
                     ),
                   ],
@@ -1280,7 +1348,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       _icon(
                         Icons.picture_in_picture_alt_rounded,
                         tr('小窗'),
-                        widget.onMiniWindow,
+                        _miniWindow,
                       ),
                     _icon(
                       Icons.settings_rounded,
@@ -1815,7 +1883,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       onFailure: _saveFailed,
                       onCast: () {
                         _closePanel();
-                        unawaited(startCast(context, session));
+                        unawaited(_cast());
                       },
                     ),
             ),

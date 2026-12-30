@@ -205,9 +205,11 @@ void main() {
     expect(tr('单集循环'), 'Repeat episode');
   });
 
-  test('cast controls have English translations', () {
+  test('cast controls and tap-to-pause settings have English translations', () {
     applyLanguage('en');
     for (final message in [
+      '单击屏幕暂停/播放',
+      '横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控',
       '切换设备',
       '暂时无法读取设备音量',
       '设备不支持音量控制',

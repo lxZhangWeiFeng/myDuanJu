@@ -208,6 +208,7 @@ class PlaybackPreferences {
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.preopen,
     this.doubleTapSeek = true,
+    this.tapToPause = false,
     this.swipeLevels = true,
     this.swipeEpisodes = false,
     this.progressLine = true,
@@ -260,6 +261,7 @@ class PlaybackPreferences {
   final TelevisionDecoder televisionDecoder;
   final bool? preopen;
   final bool doubleTapSeek;
+  final bool tapToPause;
   final bool swipeLevels;
   final bool swipeEpisodes;
   final bool progressLine;
@@ -311,6 +313,7 @@ class PlaybackPreferences {
     TelevisionDecoder? televisionDecoder,
     bool? preopen,
     bool? doubleTapSeek,
+    bool? tapToPause,
     bool? swipeLevels,
     bool? swipeEpisodes,
     bool? progressLine,
@@ -363,6 +366,7 @@ class PlaybackPreferences {
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
+    tapToPause: tapToPause ?? this.tapToPause,
     swipeLevels: swipeLevels ?? this.swipeLevels,
     swipeEpisodes: swipeEpisodes ?? this.swipeEpisodes,
     progressLine: progressLine ?? this.progressLine,
@@ -414,6 +418,7 @@ class PlaybackPreferences {
     'televisionDecoder': televisionDecoder.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
+    'tapToPause': tapToPause,
     'swipeLevels': swipeLevels,
     'swipeEpisodes': swipeEpisodes,
     'progressLine': progressLine,
@@ -505,6 +510,7 @@ class PlaybackPreferences {
           TelevisionDecoder.optimized,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
+      tapToPause: value['tapToPause'] == true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,
       swipeEpisodes: value['swipeEpisodes'] as bool? ?? false,
       progressLine: value['progressLine'] as bool? ?? true,

@@ -84,6 +84,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Timer? _hideTimer;
   Timer? _closeTimer;
   Timer? _tapTimer;
+  int _tapSide = 0;
   Timer? _streakTimer;
   int? _primaryPointer;
   Offset? _primaryDown;
@@ -97,6 +98,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _overBar = false;
   bool _accessibleNavigation = false;
   bool _tabletSheet = false;
+  bool _casting = false;
   _Popup? _popup;
   double? _seekValue;
   final _hoverPosition = ValueNotifier<int?>(null);
@@ -106,6 +108,43 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   int? _boundGeneration;
 
   PlaybackSession get _session => widget.handle.session;
+
+  bool _canApplyTap(int generation) =>
+      mounted &&
+      generation == _session.videoGeneration &&
+      !_session.exiting &&
+      !_session.locked &&
+      !_casting &&
+      !_tabletSheet &&
+      _popup == null;
+
+  void _cancelTap() {
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _tapSide = 0;
+    _lastDesktopTap = null;
+  }
+
+  void _fullscreen() {
+    _cancelTap();
+    widget.onFullscreen();
+  }
+
+  void _miniWindow() {
+    _cancelTap();
+    widget.onMiniWindow?.call();
+  }
+
+  Future<void> _cast() async {
+    if (!mounted || _casting || _session.exiting || _session.locked) return;
+    _close();
+    _casting = true;
+    try {
+      await startCast(context, _session);
+    } finally {
+      _casting = false;
+    }
+  }
 
   void _endSeek() {
     _seekTimer?.cancel();
@@ -122,6 +161,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _bind() {
     if (_boundGeneration != _session.videoGeneration) {
+      _cancelTap();
       _boundGeneration = _session.videoGeneration;
       _streakTimer?.cancel();
       _streak = 0;
@@ -239,6 +279,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _open(_Popup popup) {
+    _cancelTap();
     _closeTimer?.cancel();
     if (_popup != popup) setState(() => _popup = popup);
     _show();
@@ -250,6 +291,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _close() {
+    _cancelTap();
     _closeTimer?.cancel();
     if (!mounted || _popup == null) return;
     setState(() => _popup = null);
@@ -266,9 +308,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _tapUp(TapUpDetails details, double width) {
+    if (!_canApplyTap(_session.videoGeneration)) return;
     widget.onSurface();
+    final preferences = _session.store.playbackPreferences;
+    final tapToPause =
+        widget.touch && !desktopPlatform && preferences.tapToPause;
     final x = details.localPosition.dx;
-    final side = !_session.store.playbackPreferences.doubleTapSeek
+    final side = !preferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -279,16 +325,34 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       if (side == _streak.sign) return _streakTap(side);
       setState(_commitStreak);
     }
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      if (side == 0) {
-        _session.togglePlayback();
-      } else {
-        _startStreak(side);
-      }
+    if (tapToPause && side == 0) {
+      _tapTimer?.cancel();
+      _session.togglePlayback();
+      _show();
       return;
     }
-    _tapTimer = Timer(const Duration(milliseconds: 300), _toggleControls);
+    if (_tapTimer?.isActive ?? false) {
+      _tapTimer!.cancel();
+      if (side == _tapSide) {
+        if (side == 0) {
+          _session.togglePlayback();
+        } else {
+          _startStreak(side);
+        }
+        return;
+      }
+    }
+    _tapSide = side;
+    final generation = _session.videoGeneration;
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_canApplyTap(generation)) return;
+      if (tapToPause) {
+        _session.togglePlayback();
+        _show();
+      } else {
+        _toggleControls();
+      }
+    });
   }
 
   void _wheel(PointerSignalEvent event) {
@@ -340,14 +404,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           (event.position - _lastDesktopTap!).distance <= kDoubleTapSlop) {
         _tapTimer!.cancel();
         _lastDesktopTap = null;
-        widget.onFullscreen();
+        _fullscreen();
         return;
       }
       _lastDesktopTap = event.position;
       _tapTimer?.cancel();
+      final generation = _session.videoGeneration;
       _tapTimer = Timer(kDoubleTapTimeout, () {
         _lastDesktopTap = null;
-        if (!mounted) return;
+        if (!_canApplyTap(generation)) return;
         widget.onSurface();
         _session.togglePlayback();
       });
@@ -1001,7 +1066,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   : Icons.fullscreen_rounded,
               label: widget.fullscreen ? tr('退出全屏') : tr('全屏'),
               glass: false,
-              onPressed: widget.onFullscreen,
+              onPressed: _fullscreen,
             ),
             leading: [
               AndroidPlayerAction(
@@ -1069,12 +1134,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 selected: session.videoFit != VideoFit.auto,
                 onPressed: () => _tabletOptions(_Popup.fit),
               ),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (widget.onMiniWindow != null)
                 AndroidPlayerAction(
                   icon: Icons.picture_in_picture_alt_rounded,
                   label: tr('画中画'),
                   glass: false,
-                  onPressed: onMiniWindow,
+                  onPressed: _miniWindow,
                 ),
               AndroidPlayerAction(
                 icon: Icons.bedtime_outlined,
@@ -1103,6 +1168,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   Future<void> _withTabletSheet(Future<void> Function() open) async {
     if (_tabletSheet || _session.locked) return;
+    _cancelTap();
     _tabletSheet = true;
     _hideTimer?.cancel();
     try {
@@ -1123,7 +1189,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             ? null
             : () {
                 Navigator.pop(context);
-                widget.onMiniWindow!();
+                _miniWindow();
               },
       ),
     ),
@@ -1380,13 +1446,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           _icon(
             Icons.picture_in_picture_alt_rounded,
             tr('画中画'),
-            widget.onMiniWindow,
+            widget.onMiniWindow == null ? null : _miniWindow,
           ),
         if (showCast)
-          _icon(Icons.cast_rounded, tr('投屏'), () {
-            _close();
-            unawaited(startCast(context, _session));
-          }),
+          _icon(Icons.cast_rounded, tr('投屏'), () => unawaited(_cast())),
         if (showWide)
           _icon(
             Icons.width_wide_rounded,
@@ -1410,7 +1473,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               ? Icons.fullscreen_exit_rounded
               : Icons.fullscreen_rounded,
           widget.fullscreen ? tr('退出全屏') : tr('全屏'),
-          widget.onFullscreen,
+          _fullscreen,
         ),
       ],
     );
