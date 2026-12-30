@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -219,6 +220,112 @@ func (engine *nativeEngine) prepareModuleBundle(ctx context.Context, file string
 		return nil, err
 	}
 	return items, nil
+}
+
+func (engine *nativeEngine) pruneModuleBundleExports() {
+	entries, err := os.ReadDir(engine.cacheDirectory)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-modulePackageTTL)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "module-bundle-") || !strings.HasSuffix(entry.Name(), ".zip") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(engine.cacheDirectory, entry.Name()))
+		}
+	}
+}
+
+func (engine *nativeEngine) exportModuleBundle(ctx context.Context, ids []string) (_ string, err error) {
+	if len(ids) == 0 {
+		return "", errors.New("请选择要导出的站源")
+	}
+	if len(ids) > moduleBundleItems {
+		return "", fmt.Errorf("一次最多导出 %d 个站源，请分批导出", moduleBundleItems)
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !moduleIDPattern.MatchString(id) || seen[id] {
+			return "", errors.New("导出站源标识无效或重复")
+		}
+		seen[id] = true
+	}
+	ids = append([]string(nil), ids...)
+	sort.Strings(ids)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(engine.downloader.moduleRoot())
+	if err != nil {
+		return "", errors.New("无法读取已安装站源文件，请检查存储权限")
+	}
+	defer root.Close()
+	engine.pruneModuleBundleExports()
+	file, err := os.CreateTemp(engine.cacheDirectory, "module-bundle-*.zip")
+	if err != nil {
+		return "", errors.New("无法创建站源导出文件，请检查缓存目录与剩余空间")
+	}
+	archive := zip.NewWriter(file)
+	defer func() {
+		_ = archive.Close()
+		_ = file.Close()
+		if err != nil {
+			_ = os.Remove(file.Name())
+		}
+	}()
+	write := func(name string, data []byte) error {
+		entry, err := archive.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = entry.Write(data)
+		return err
+	}
+	remaining := moduleBundleExpandedBytes
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		module, err := readBackupModule(root.FS(), id, true)
+		if err != nil {
+			if errors.Is(err, errBackupArchive) {
+				return "", fmt.Errorf("%s：站源文件不完整或已损坏", id)
+			}
+			return "", fmt.Errorf("%s：%w", id, err)
+		}
+		remaining -= len(module.raw) + len(module.code)
+		if remaining < 0 {
+			return "", errors.New("导出的站源文件合计超过 128 MiB")
+		}
+		if _, err := parseInstalledModule(module.raw, module.code); err != nil {
+			return "", fmt.Errorf("%s：%w", id, err)
+		}
+		if err := write(id+"/"+moduleManifest, module.raw); err != nil {
+			return "", err
+		}
+		if err := write(id+"/"+module.manifest.entryName(), module.code); err != nil {
+			return "", err
+		}
+	}
+	if err := archive.Close(); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.Size() > moduleBundleBytes {
+		return "", errors.New("导出压缩包超过 64 MiB")
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	return file.Name(), nil
 }
 
 func (engine *nativeEngine) discardModulePackages(tokens []string) error {
