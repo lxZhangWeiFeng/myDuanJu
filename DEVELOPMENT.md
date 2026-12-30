@@ -109,6 +109,10 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - 内置模块由安装包版本更新，不再从独立云端接口热更新；用户可通过在线订阅源检查已安装站源模块更新。
 - 清单：`id`（小写字母、数字、`_`、`-`，最长 32 个字符，须与文件夹同名）、`name`、`version`、`description`、`runtime`（只支持 `js`）、`api`（支持 `1` 或 `2`）、`adult`（必填，是否限制级内容，`true` 或 `false`）、`hosts`（允许请求的静态域名，`*.example.com` 匹配子域名）、`dynamicHosts`（可选，需 `api: 2`，支持 `discovered` 导航页背书模式与 `script` 脚本注册模式：`mode`、`sources`（`discovered` 必填，支持域名、`*.suffix` 或精确 `https://` URL 前缀，且须已被 `hosts` 覆盖）、`max`（默认 `4`，上限 `8`）、`httpsOnly`（默认 `true`）、`includeSubdomains`（默认 `false`））、`capabilities`（可选能力，见下表）、`rankings`（榜单列表，每项 `id`、`name`、`description`）。`mediaAuthPaths`（声明 `mediaAuth` 时必填，见下表）。其余可选字段对应站源描述：`allowEmptyCatalog`、`group`、`groupName`、`entryName`、`skipVipPrompt`、`aliases`、`hostSuffixes`、`baseUrl`、`noHostRotation`、`keepDetailEpisodes`、`continuousFeed`、`browserFingerprint`。
 - 入口：`main.js` 是 CommonJS，用 `module.exports` 导出 `categories(force)`、`catalogPage(page, category)`、`detail(sourceId)`、`resolveMedia(task)`，以及可选的 `validCategory(category)`。`categories` 只取到部分分类时返回 `{ items, incomplete: true }`，应用稍后会重取；`catalogPage` 和 `search` 返回 `{ items, hasMore, warning }`，有剧集又有 `warning` 时作为提示显示。函数必须同步返回，不能是异步函数。需要用户登录时抛出带 `loginRequired = true` 属性的 `Error`。
+- 内容分类：`categories(force)` 返回 `[{ id, name, children? }]`，也可用前述 `items` 包装。`children` 是可选的二级分类数组，每项为 `{ id, name }`，不再往下嵌套。接口 `1` 和 `2` 都可用；旧客户端忽略 `children`，所以父分类也要能独立列出内容。搜索分类仍为单级。
+  - 顶层「全部」传空字符串，二级「全部」传父分类 `id`，点子分类直接传子分类 `id`。`validCategory(category)` 及 `catalogPage(page, category)` 应同时支持父、子标识。不要手动添加「全部」。
+  - 父子 `id` 在同一站源内须唯一，最长 128 字节，不含首尾空白、`|`、`/`、反斜杠、NUL、回车或换行，避开 `app:`、`local:` 前缀。不同父分类下可使用同名子分类。分类结构变更时更新模块 `version`，使旧分类缓存失效。
+  - 示例：`[{ id: "movie", name: "电影", children: [{ id: "movie_action", name: "动作" }] }, { id: "tv", name: "电视剧" }]`。可运行版本见 `native/module_example/jsexample/main.js`。
 - 分集：`detail` 返回的分集可带 `mediaType: "audio"` 标明是音频，播放时显示封面并隐藏画面比例；未声明时，文件只有音轨也按音频处理。多数分集的 `title` 不是「第 N 集」这类序号时，选集改为单列显示标题。
 - 能力：声明后才会调用对应的函数。
 
