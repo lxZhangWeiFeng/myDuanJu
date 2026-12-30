@@ -593,9 +593,19 @@ typedef DownloadConversion = ({
   String output,
   bool direct,
 });
-typedef CastDevice = ({String id, String name, bool hasVolume});
+String normalizeCastUdn(String udn) => udn.trim().toLowerCase();
+
+typedef CastDevice = ({String id, String udn, String name, bool hasVolume});
+typedef CastPlayResult = ({String name, String mode, bool vpnWarning});
+typedef CastNextResult = ({bool supported, String mode});
 typedef CastStatus = ({
   String state,
+  String transportState,
+  String mode,
+  bool vpnWarning,
+  bool relTimeValid,
+  bool advancedToNext,
+  int trackGeneration,
   double position,
   double duration,
   bool canVolume,
@@ -604,6 +614,47 @@ typedef CastStatus = ({
   bool muted,
   bool mutedKnown,
 });
+
+class SavedCastDevice {
+  const SavedCastDevice({
+    required this.id,
+    this.udn = '',
+    required this.name,
+    this.hasVolume = false,
+    this.manual = false,
+    required this.lastUsedAt,
+  });
+
+  final String id;
+  final String udn;
+  final String name;
+  final bool hasVolume;
+  final bool manual;
+  final DateTime lastUsedAt;
+
+  factory SavedCastDevice.fromJson(Map<String, dynamic> json) =>
+      SavedCastDevice(
+        id: json['id'] as String? ?? '',
+        udn: json['udn'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        hasVolume: json['hasVolume'] == true,
+        manual: json['manual'] == true,
+        lastUsedAt:
+            DateTime.tryParse('${json['lastUsedAt']}') ?? DateTime(2000),
+      );
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'udn': udn,
+    'name': name,
+    'hasVolume': hasVolume,
+    'manual': manual,
+    'lastUsedAt': lastUsedAt.toIso8601String(),
+  };
+
+  CastDevice toCastDevice() =>
+      (id: id, udn: udn, name: name, hasVolume: hasVolume);
+}
 
 List<Map<String, dynamic>> readJsonList(String? value) {
   try {

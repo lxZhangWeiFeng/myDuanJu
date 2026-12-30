@@ -11,6 +11,7 @@ import '../app_device.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
+import '../cast_session.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
@@ -71,6 +72,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
   final _backgroundPlayback = BackgroundPlaybackController();
+  final _castSession = CastSessionController();
   String? _syncedLanguage;
   (String, int)? _syncedIncognito;
   bool _shortcutGuideOpen = false;
@@ -108,6 +110,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(DuanjuApp oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store ||
+        oldWidget.repository != widget.repository) {
+      unawaited(_castSession.stop());
+    }
     if (oldWidget.store != widget.store) {
       _initializeCoverBlur();
       _webDavSync?.dispose();
@@ -121,6 +127,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   void dispose() {
     _coverBlur.dispose();
     _backgroundPlayback.dispose();
+    _castSession.dispose();
     _webDavSync?.dispose();
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
@@ -430,6 +437,19 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         ),
       );
     }
+    if (_castSession.active) {
+      final locked =
+          store == null || store.locked || store.acceptedTerms < termsVersion;
+      final profileEpoch = store?.profileEpoch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _castSession.syncEnvironment(
+          locked: locked,
+          television: television,
+          profileEpoch: profileEpoch,
+        );
+      });
+    }
     final systemColor = (store?.followSystemColor ?? true)
         ? _systemColor
         : null;
@@ -517,6 +537,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               repository: widget.repository,
               webDavSync: _webDavSync,
               backgroundPlayback: _backgroundPlayback,
+              castSession: _castSession,
               darkTheme: _themes.$2,
               formFactor: formFactor,
               systemColorAvailable: _systemColor != null,

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../background_playback.dart';
+import '../../cast_session.dart';
 import '../../local_store.dart';
 import '../../playback_session.dart';
 import '../android/shell/android_docked_bar.dart';
@@ -14,6 +15,7 @@ import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/motion/motion_widgets.dart';
+import 'cast_page.dart';
 import 'playback_page.dart';
 import 'player_surface.dart';
 
@@ -54,19 +56,43 @@ class DockedPlaybackBar extends StatelessWidget {
         ShellMetrics.maybeOf(context) != null) {
       return const SizedBox.shrink();
     }
-    final background = AppScope.of(context).backgroundPlayback;
-    if (background == null) return const SizedBox.shrink();
+    final scope = AppScope.of(context);
+    final background = scope.backgroundPlayback;
+    final cast = scope.castSession;
+    if (background == null && cast == null) return const SizedBox.shrink();
     void close() {
       unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
-      background.stop();
+      background?.stop();
+    }
+
+    void closeCast() {
+      unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
+      if (cast != null) unawaited(cast.stop());
+    }
+
+    void restoreCast() {
+      if (cast?.showMiniBar == true) {
+        unawaited(showCastSessionPage(context, cast!));
+      }
     }
 
     return ListenableBuilder(
-      listenable: background,
+      listenable: Listenable.merge([?background, ?cast]),
       builder: (context, _) {
-        final session = background.session;
+        final session = background?.session;
+        final casting = cast?.showMiniBar == true;
         if (cineMobile) {
-          final bar = session == null || !session.usable
+          final bar = casting
+              ? AndroidDockedBar(
+                  key: ValueKey('cast-${cast!.detail.drama.id}'),
+                  castSession: cast,
+                  bottomInset: bottomInset,
+                  inShell: inAndroidShell,
+                  tierOverride: androidTierOverride,
+                  onRestore: restoreCast,
+                  onClose: closeCast,
+                )
+              : session == null || !session.usable
               ? const SizedBox.shrink()
               : AndroidDockedBar(
                   key: ValueKey(session.detail.drama.id),
@@ -74,7 +100,7 @@ class DockedPlaybackBar extends StatelessWidget {
                   bottomInset: bottomInset,
                   inShell: inAndroidShell,
                   tierOverride: androidTierOverride,
-                  onRestore: () => _restore(context, background),
+                  onRestore: () => _restore(context, background!),
                   onClose: close,
                 );
           return inAndroidShell
@@ -91,17 +117,228 @@ class DockedPlaybackBar extends StatelessWidget {
           duration: Motion.of(context, Motion.medium),
           curve: Motion.standard,
           alignment: Alignment.topCenter,
-          child: session == null || !session.usable
+          child: casting
+              ? _CastBarContent(
+                  key: ValueKey('cast-${cast!.detail.drama.id}'),
+                  controller: cast,
+                  bottomInset: bottomInset,
+                  onRestore: restoreCast,
+                  onClose: closeCast,
+                )
+              : session == null || !session.usable
               ? const SizedBox.shrink()
               : _BarContent(
                   key: ValueKey(session.detail.drama.id),
                   session: session,
                   bottomInset: bottomInset,
-                  onRestore: () => _restore(context, background),
+                  onRestore: () => _restore(context, background!),
                   onClose: close,
                 ),
         );
       },
+    );
+  }
+}
+
+class _CastBarContent extends StatelessWidget {
+  const _CastBarContent({
+    super.key,
+    required this.controller,
+    required this.bottomInset,
+    required this.onRestore,
+    required this.onClose,
+  });
+  final CastSessionController controller;
+  final bool bottomInset;
+  final VoidCallback onRestore;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!controller.showMiniBar) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final failed = controller.error != null || !controller.started;
+    final playing = controller.state == 'playing';
+    final drama = controller.detail.drama;
+    final subtitle =
+        '${controller.device.name} · ${controller.currentEpisode.label} · ${castPlaybackLabel(controller)}';
+    final button = IconButton.styleFrom(
+      fixedSize: const Size.square(kMinInteractiveDimension),
+      minimumSize: const Size.square(kMinInteractiveDimension),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      padding: EdgeInsets.zero,
+    );
+    return Dismissible(
+      key: ValueKey('cast-dismiss-${drama.id}'),
+      direction: DismissDirection.horizontal,
+      resizeDuration: null,
+      onDismissed: (_) => onClose(),
+      background: ColoredBox(
+        color: colors.errorContainer,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Icon(Icons.close_rounded, color: colors.onErrorContainer),
+          ),
+        ),
+      ),
+      secondaryBackground: ColoredBox(
+        color: colors.errorContainer,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Icon(Icons.close_rounded, color: colors.onErrorContainer),
+          ),
+        ),
+      ),
+      child: GestureDetector(
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -240) onRestore();
+        },
+        child: Material(
+          color: colors.surfaceContainerHigh,
+          child: AnimatedPadding(
+            duration: Motion.of(context, Motion.medium),
+            curve: Motion.standard,
+            padding: EdgeInsets.only(
+              bottom: bottomInset ? MediaQuery.paddingOf(context).bottom : 0,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(
+                  onTap: onRestore,
+                  child: SizedBox(
+                    height:
+                        (MediaQuery.textScalerOf(context).scale(14) * 3 + 12)
+                            .clamp(60.0, double.infinity),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 34,
+                            height: 46,
+                            child: DramaCover(
+                              adaptiveDecode: true,
+                              drama: drama,
+                              radius: CineRadius.radiusXS,
+                              details: false,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 2,
+                              children: [
+                                Row(
+                                  spacing: 4,
+                                  children: [
+                                    Icon(
+                                      Icons.cast_connected_rounded,
+                                      size: 16,
+                                      color: colors.primary,
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        drama.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodySmall?.copyWith(
+                                    color: controller.error == null
+                                        ? colors.onSurfaceVariant
+                                        : colors.error,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            style: button,
+                            tooltip: failed
+                                ? tr('重试')
+                                : playing
+                                ? tr('暂停')
+                                : tr('播放'),
+                            onPressed: controller.busy || controller.leaving
+                                ? null
+                                : () {
+                                    if (failed) {
+                                      unawaited(controller.retry());
+                                    } else {
+                                      unawaited(controller.togglePlaying());
+                                    }
+                                  },
+                            icon: controller.busy
+                                ? const SizedBox.square(
+                                    dimension: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 1.5,
+                                    ),
+                                  )
+                                : Icon(
+                                    failed
+                                        ? Icons.refresh_rounded
+                                        : playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                          ),
+                          if (controller.hasNext)
+                            IconButton(
+                              style: button,
+                              tooltip: tr('下一集'),
+                              onPressed: controller.busy
+                                  ? null
+                                  : () => unawaited(
+                                      controller.playEpisode(
+                                        controller.index + 1,
+                                      ),
+                                    ),
+                              icon: const Icon(Icons.skip_next_rounded),
+                            ),
+                          IconButton(
+                            style: button,
+                            tooltip: tr('结束投屏'),
+                            onPressed: onClose,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                LinearProgressIndicator(
+                  value: controller.duration > 0
+                      ? (controller.position / controller.duration).clamp(
+                          0.0,
+                          1.0,
+                        )
+                      : 0,
+                  minHeight: 2.5,
+                  backgroundColor: colors.outlineVariant.withValues(alpha: .35),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

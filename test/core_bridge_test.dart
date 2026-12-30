@@ -662,13 +662,20 @@ void main() {
       await repository.castSetMute(false);
       expect(discovered.items.single, (
         id: 'tv',
+        udn: '',
         name: '客厅电视',
         hasVolume: true,
       ));
       expect(discovered.searching, isTrue);
-      expect(manual, (id: 'manual', name: '手动电视', hasVolume: false));
+      expect(manual, (id: 'manual', udn: '', name: '手动电视', hasVolume: false));
       expect(status, (
         state: 'playing',
+        transportState: '',
+        mode: 'relay',
+        vpnWarning: false,
+        relTimeValid: true,
+        advancedToNext: false,
+        trackGeneration: 0,
         position: 1.2,
         duration: 5.0,
         canVolume: true,
@@ -715,7 +722,7 @@ void main() {
         return {'ok': true, 'data': <String, dynamic>{}};
       },
     );
-    const device = (id: 'tv', name: '客厅电视', hasVolume: true);
+    const device = (id: 'tv', udn: '', name: '客厅电视', hasVolume: true);
     final show = drama('cast');
     final episode = Episode({'id': 'chapter'}, 3);
     await repository.castPlay(
@@ -738,6 +745,9 @@ void main() {
         'quality': 720,
         'routeIndex': 2,
         'startMs': 63250,
+        'relayMode': 'auto',
+        'cover': '',
+        'durationMs': 0,
       },
       {
         'action': 'cast',
@@ -749,8 +759,194 @@ void main() {
         'quality': 0,
         'routeIndex': 0,
         'startMs': 0,
+        'relayMode': 'auto',
+        'cover': '',
+        'durationMs': 0,
       },
     ]);
+  });
+
+  test('cast probe trims addresses and preserves UDN identity', () async {
+    final requests = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        requests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        return {
+          'ok': true,
+          'data': {
+            'id': 'http://192.168.1.30/device.xml',
+            'udn': 'uuid:bedroom',
+            'name': '卧室电视',
+            'hasVolume': true,
+          },
+        };
+      },
+    );
+    expect(await repository.castProbeDevice(' 192.168.1.30 '), (
+      id: 'http://192.168.1.30/device.xml',
+      udn: 'uuid:bedroom',
+      name: '卧室电视',
+      hasVolume: true,
+    ));
+    expect(requests.single, {
+      'action': 'cast',
+      'command': 'probeDevice',
+      'url': '192.168.1.30',
+    });
+  });
+
+  test(
+    'cast play and setNext transmit metadata and return negotiated modes',
+    () async {
+      final requests = <Map<String, dynamic>>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          final input = Map<String, dynamic>.from(jsonDecode(body) as Map);
+          requests.add(input);
+          return {
+            'ok': true,
+            'data': input['command'] == 'play'
+                ? {'name': '客厅电视', 'mode': 'direct', 'vpnWarning': true}
+                : {'supported': true, 'mode': 'relay'},
+          };
+        },
+      );
+      const device = (id: 'tv', udn: 'uuid:tv', name: '电视', hasVolume: true);
+      final show = drama('cast');
+      final episode = Episode({'id': 'chapter'}, 2);
+      final played = await repository.castPlay(
+        device,
+        show,
+        episode,
+        quality: 1080,
+        position: 13.5,
+        routeIndex: 1,
+        relayMode: 'direct',
+        cover: 'https://cover.test/cast.jpg',
+        durationMs: 100000,
+      );
+      final next = await repository.castSetNext(
+        device,
+        show,
+        episode,
+        quality: 720,
+        routeIndex: 2,
+        relayMode: 'relay',
+        cover: 'https://cover.test/next.jpg',
+        durationMs: 120000,
+      );
+      expect(played, (name: '客厅电视', mode: 'direct', vpnWarning: true));
+      expect(next, (supported: true, mode: 'relay'));
+      expect(requests, [
+        {
+          'action': 'cast',
+          'command': 'play',
+          'device': 'tv',
+          'drama': show.toJson(),
+          'chapter': episode.raw,
+          'index': 2,
+          'quality': 1080,
+          'routeIndex': 1,
+          'startMs': 13500,
+          'relayMode': 'direct',
+          'cover': 'https://cover.test/cast.jpg',
+          'durationMs': 100000,
+        },
+        {
+          'action': 'cast',
+          'command': 'setNext',
+          'device': 'tv',
+          'drama': show.toJson(),
+          'chapter': episode.raw,
+          'index': 2,
+          'quality': 720,
+          'routeIndex': 2,
+          'relayMode': 'relay',
+          'cover': 'https://cover.test/next.jpg',
+          'durationMs': 120000,
+        },
+      ]);
+    },
+  );
+
+  test(
+    'cast status parses transport validity, mode, VPN and advance fields',
+    () async {
+      final repository = NativeRepository(
+        request: (_) async => {
+          'ok': true,
+          'data': {
+            'state': 'playing',
+            'transportState': 'TRANSITIONING',
+            'mode': 'direct',
+            'vpnWarning': true,
+            'relTimeValid': false,
+            'advancedToNext': true,
+            'trackGeneration': 2,
+            'positionMs': 12500,
+            'durationMs': 90000,
+          },
+        },
+      );
+      final status = await repository.castStatus();
+      expect(status.transportState, 'TRANSITIONING');
+      expect(status.mode, 'direct');
+      expect(status.vpnWarning, isTrue);
+      expect(status.relTimeValid, isFalse);
+      expect(status.advancedToNext, isTrue);
+      expect(status.trackGeneration, 2);
+      expect(status.position, 12.5);
+      expect(status.duration, 90);
+    },
+  );
+
+  test(
+    'older cast results retain safe defaults for play setNext and status',
+    () async {
+      final repository = NativeRepository(
+        request: (_) async => {'ok': true, 'data': <String, dynamic>{}},
+      );
+      const device = (id: 'tv', udn: '', name: '电视', hasVolume: false);
+      final show = drama('cast');
+      final episode = Episode({}, 1);
+      expect(await repository.castPlay(device, show, episode), (
+        name: '电视',
+        mode: 'relay',
+        vpnWarning: false,
+      ));
+      expect(await repository.castSetNext(device, show, episode), (
+        supported: false,
+        mode: 'relay',
+      ));
+      final status = await repository.castStatus();
+      expect(status.mode, 'relay');
+      expect(status.relTimeValid, isTrue);
+      expect(status.advancedToNext, isFalse);
+      expect(status.trackGeneration, 0);
+      expect(status.vpnWarning, isFalse);
+      expect(status.transportState, '');
+    },
+  );
+
+  test('cast setNext enforces the same source permissions as play', () async {
+    final store = await openStore(viewerPreferences);
+    final requests = <String>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        requests.add(body);
+        return {'ok': true, 'data': <String, dynamic>{}};
+      },
+    )..access = store;
+    const device = (id: 'tv', udn: '', name: '电视', hasVolume: false);
+    await expectLater(
+      repository.castSetNext(
+        device,
+        drama('cast', source: 'unknown'),
+        Episode({}, 1),
+      ),
+      _failure('当前版本不包含此站源'),
+    );
+    expect(requests, isEmpty);
   });
 
   test(
@@ -1151,10 +1347,22 @@ void main() {
     await expectLater(repository.castDiscoverStart(), _failure('请先解锁当前用户'));
     await expectLater(
       repository.castPlay(
-        (id: 'tv', name: '电视', hasVolume: false),
+        (id: 'tv', udn: '', name: '电视', hasVolume: false),
         drama('cast'),
         Episode(const {}, 1),
         routeIndex: 2,
+      ),
+      _failure('请先解锁当前用户'),
+    );
+    await expectLater(
+      repository.castProbeDevice('192.168.1.20'),
+      _failure('请先解锁当前用户'),
+    );
+    await expectLater(
+      repository.castSetNext(
+        (id: 'tv', udn: '', name: '电视', hasVolume: false),
+        drama('cast'),
+        Episode({}, 1),
       ),
       _failure('请先解锁当前用户'),
     );

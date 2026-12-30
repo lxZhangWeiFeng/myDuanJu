@@ -920,7 +920,7 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  void _mediaCommand(MediaCommand command, Duration? position) {
+  void _mediaCommand(MediaCommand command, Duration? position, {int? volume}) {
     if (_closed) return;
     switch (command) {
       case MediaCommand.play:
@@ -939,6 +939,8 @@ class PlaybackSession extends ChangeNotifier {
         unawaited(previous());
       case MediaCommand.seek:
         if (position != null) unawaited(seekTo(position));
+      case MediaCommand.volume:
+        return;
     }
   }
 

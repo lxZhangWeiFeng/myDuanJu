@@ -1,4 +1,47 @@
 const englishTexts = <String, String>{
+  '设备暂时无法连接，请检查电视和局域网后重试：{0}':
+      'The device is unavailable. Check the TV and local network, then retry: {0}',
+  '手动添加': 'Added manually',
+  '最近使用': 'Recently used',
+  '暂时离线，点击重试': 'Currently offline. Tap to retry.',
+  '正在检测…': 'Checking…',
+  '移除已保存设备': 'Remove saved device',
+  '正在搜索投屏设备…': 'Searching for casting devices…',
+  '强制本机中转': 'Always relay through this device',
+  '仅直连': 'Direct only',
+  '自动优先直连': 'Auto, prefer direct',
+  '传输策略': 'Streaming strategy',
+  '优先让电视直连，失败时自动改为本机中转':
+      'Let the TV stream directly, falling back to this device as a relay if needed',
+  '由本机转发视频，兼容需要请求头或解密的视频':
+      'Relay video through this device for streams that need custom headers or decryption',
+  '仅让电视直接获取视频，不使用本机中转':
+      'Let the TV stream directly without using this device as a relay',
+  '无法打开电池设置，请在系统设置中将本应用设为无限制':
+      'Could not open battery settings. Set this app to unrestricted battery use in system settings.',
+  '电视直连': 'TV streaming directly',
+  '本机中转': 'Relaying through this device',
+  '已启用跳过片头/片尾': 'Intro/outro skipping enabled',
+  '线路': 'Route',
+  '后台保活已就绪': 'Background protection is ready',
+  '建议允许后台无限制运行': 'Allow unrestricted background activity',
+  '已忽略电池优化，投屏时仍请保持应用运行':
+      'Battery optimization is disabled. Keep the app running while casting.',
+  '为减少熄屏断流，请将本应用的电池用量设为“无限制”':
+      'To reduce interruptions with the screen off, set this app to unrestricted battery use.',
+  '前往电池设置': 'Open battery settings',
+  '熄屏静音保活': 'Silent screen-off keepalive',
+  '仅本机中转时生效，使用静音音轨减少系统熄屏冻结网络，不会播放声音':
+      'Only used in relay mode. A silent audio track helps prevent the system from freezing the network when the screen is off. No sound is played.',
+  '收起投屏': 'Minimize casting',
+  '局域网可能与 VPN 冲突：请关闭 VPN，或切换为电视直连后重试':
+      'The VPN may conflict with your local network. Disable it or switch to direct TV streaming and retry.',
+  '电视直接获取视频，本机仅负责遥控、自动连播和观看进度，请保持应用运行。':
+      'The TV streams directly. This app handles controls, episode transitions and watch progress. Keep it running.',
+  '视频经本机中转，请保持应用运行。Android 熄屏投屏建议开启后台无限制与静音保活，不要划掉应用。':
+      'Video is relayed through this device. Keep the app running. On Android, enable unrestricted background activity and silent keepalive for screen-off casting. Do not swipe the app away.',
+  '返回投屏：{0} · {1}': 'Return to casting: {0} · {1}',
+  '投屏连接已中断，请重试': 'The casting connection was interrupted. Please retry.',
   '单击屏幕暂停/播放': 'Tap the screen to pause or play',
   '横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控':
       'Tap the video to pause or resume in landscape and on tablets. When off, a tap only shows or hides playback controls.',

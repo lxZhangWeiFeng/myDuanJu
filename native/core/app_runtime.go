@@ -101,6 +101,8 @@ type nativeInput struct {
 	Index           int                     `json:"index"`
 	Quality         int                     `json:"quality"`
 	RouteIndex      int                     `json:"routeIndex"`
+	RelayMode       string                  `json:"relayMode"`
+	Cover           string                  `json:"cover"`
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`

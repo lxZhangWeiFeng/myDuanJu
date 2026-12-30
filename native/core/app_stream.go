@@ -74,6 +74,7 @@ type nativeStreamSession struct {
 type nativeStreamServer struct {
 	mu         sync.Mutex
 	listenerMu sync.Mutex
+	lanMu      sync.Mutex
 	downloader *Downloader
 	address    string
 	sessions   map[string]*nativeStreamSession
@@ -83,33 +84,88 @@ type nativeStreamServer struct {
 	lanListen  string
 }
 
-func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
+func (stream *nativeStreamServer) ensureLAN(ctx context.Context) error {
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(stream.lanListen)
+	if stream.lan != nil {
+		probeHost := host
+		if probeHost == "" || probeHost == "0.0.0.0" {
+			probeHost = "127.0.0.1"
+		}
+		dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+		conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(probeHost, strconv.Itoa(stream.lanPort)))
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			return nil
+		}
+		_ = stream.lan.Close()
+		stream.lan = nil
+	}
+	listen := stream.lanListen
+	if stream.lanPort > 0 {
+		listen = net.JoinHostPort(host, strconv.Itoa(stream.lanPort))
+	}
+	listener, err := net.Listen("tcp4", listen)
+	if err != nil && stream.lanPort > 0 {
+		listener, err = net.Listen("tcp4", net.JoinHostPort(host, "0"))
+	}
+	if err != nil {
+		return fmt.Errorf("无法开启局域网投屏服务：%w", err)
+	}
+	stream.lan = &http.Server{Handler: http.HandlerFunc(stream.nativeServe), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16384}
+	stream.lanPort = listener.Addr().(*net.TCPAddr).Port
+	go func(server *http.Server) { _ = server.Serve(listener) }(stream.lan)
+	return nil
+}
+
+func (stream *nativeStreamServer) lanOriginContext(ctx context.Context, device string) (string, bool, error) {
 	if _, _, err := net.SplitHostPort(device); err != nil {
 		device = net.JoinHostPort(device, "80")
 	}
-	probe, err := net.Dial("udp4", device)
+	dialer := net.Dialer{Timeout: time.Second}
+	probe, err := dialer.DialContext(ctx, "udp4", device)
 	if err != nil {
-		return "", fmt.Errorf("无法确定本机在局域网中的地址：%w", err)
+		return "", false, fmt.Errorf("无法确定本机在局域网中的地址：%w", err)
 	}
-	host := probe.LocalAddr().(*net.UDPAddr).IP.String()
+	ip := probe.LocalAddr().(*net.UDPAddr).IP
 	_ = probe.Close()
-	stream.mu.Lock()
-	defer stream.mu.Unlock()
-	if stream.lan == nil {
-		listener, err := net.Listen("tcp4", stream.lanListen)
-		if err != nil {
-			return "", fmt.Errorf("无法开启局域网投屏服务：%w", err)
-		}
-		stream.lan = &http.Server{Handler: http.HandlerFunc(stream.nativeServe), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-		stream.lanPort = listener.Addr().(*net.TCPAddr).Port
-		go func(server *http.Server) { _ = server.Serve(listener) }(stream.lan)
+	interfaces, interfacesErr := castNetworkInterfaces()
+	warning := castVPNWarning(ip, interfaces, interfacesErr)
+	if err := stream.ensureLAN(ctx); err != nil {
+		return "", warning, err
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(stream.lanPort)), nil
+	stream.lanMu.Lock()
+	port := stream.lanPort
+	stream.lanMu.Unlock()
+	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(port)), warning, nil
+}
+
+func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
+	origin, _, err := stream.lanOriginContext(context.Background(), device)
+	return origin, err
+}
+
+func (stream *nativeStreamServer) currentLANPort() int {
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
+	if stream.lan == nil {
+		return 0
+	}
+	return stream.lanPort
 }
 
 func (stream *nativeStreamServer) lanClose() {
-	stream.mu.Lock()
-	defer stream.mu.Unlock()
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
 	if stream.lan != nil {
 		_ = stream.lan.Close()
 		stream.lan = nil
@@ -506,6 +562,10 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	writer.Header().Set("Cache-Control", "no-store")
+	if asset.kind != "key" && !strings.HasSuffix(strings.ToLower(request.URL.Path), ".vtt") && !strings.HasSuffix(strings.ToLower(request.URL.Path), ".webvtt") {
+		writer.Header()["transferMode.dlna.org"] = []string{"Streaming"}
+		writer.Header()["contentFeatures.dlna.org"] = []string{"DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"}
+	}
 	if asset.kind == "local_file" {
 		file, err := os.Open(asset.localFile)
 		if err != nil {

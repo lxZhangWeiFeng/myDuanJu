@@ -409,14 +409,29 @@ abstract class AppRepository {
       (items: await castDevices(), searching: false);
   Future<CastDevice> castAddDevice(String address) async =>
       throw AppFailure(tr('当前环境不支持投屏'));
-  Future<void> castPlay(
+  Future<CastDevice> castProbeDevice(String address) async =>
+      throw AppFailure(tr('当前环境不支持投屏'));
+  Future<CastPlayResult> castPlay(
     CastDevice device,
     Drama drama,
     Episode episode, {
     int quality = 0,
     double position = 0,
     int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
+  Future<CastNextResult> castSetNext(
+    CastDevice device,
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
+  }) async => (supported: false, mode: 'relay');
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castSetVolume(int volume) async {}
   Future<void> castSetMute(bool muted) async {}
@@ -967,6 +982,7 @@ class NativeRepository extends AppRepository {
 
   CastDevice _castDevice(Map row) => (
     id: row['id'] as String? ?? '',
+    udn: row['udn'] as String? ?? '',
     name: row['name'] as String? ?? '',
     hasVolume: row['hasVolume'] == true,
   );
@@ -1012,15 +1028,28 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<void> castPlay(
+  Future<CastDevice> castProbeDevice(String address) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'probeDevice',
+      'url': address.trim(),
+    });
+    return _castDevice(result);
+  }
+
+  @override
+  Future<CastPlayResult> castPlay(
     CastDevice device,
     Drama drama,
     Episode episode, {
     int quality = 0,
     double position = 0,
     int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
   }) async {
-    await _call({
+    final result = await _call({
       'action': 'cast',
       'command': 'play',
       'device': device.id,
@@ -1030,7 +1059,45 @@ class NativeRepository extends AppRepository {
       'quality': quality,
       'routeIndex': routeIndex,
       'startMs': (position * 1000).round(),
+      'relayMode': relayMode,
+      'cover': cover,
+      'durationMs': durationMs,
     });
+    return (
+      name: result['name'] as String? ?? device.name,
+      mode: result['mode'] as String? ?? 'relay',
+      vpnWarning: result['vpnWarning'] == true,
+    );
+  }
+
+  @override
+  Future<CastNextResult> castSetNext(
+    CastDevice device,
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
+  }) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'setNext',
+      'device': device.id,
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+      'quality': quality,
+      'routeIndex': routeIndex,
+      'relayMode': relayMode,
+      'cover': cover,
+      'durationMs': durationMs,
+    });
+    return (
+      supported: result['supported'] == true,
+      mode: result['mode'] as String? ?? 'relay',
+    );
   }
 
   @override
@@ -1038,6 +1105,12 @@ class NativeRepository extends AppRepository {
     final result = await _call({'action': 'cast', 'command': 'status'});
     return (
       state: result['state'] as String? ?? 'stopped',
+      transportState: result['transportState'] as String? ?? '',
+      mode: result['mode'] as String? ?? 'relay',
+      vpnWarning: result['vpnWarning'] == true,
+      relTimeValid: result['relTimeValid'] != false,
+      advancedToNext: result['advancedToNext'] == true,
+      trackGeneration: intValue(result['trackGeneration']),
       position: intValue(result['positionMs']) / 1000,
       duration: intValue(result['durationMs']) / 1000,
       canVolume: result['canVolume'] == true,
@@ -1648,7 +1721,7 @@ class NativeRepository extends AppRepository {
             'enqueueDownloads',
             'localPlayback',
           }.contains(action) ||
-          action == 'cast' && input['command'] == 'play') {
+          action == 'cast' && {'play', 'setNext'}.contains(input['command'])) {
         _authorize(
           (input['drama'] as Map)['source'] as String,
           download: action == 'enqueueDownloads' || action == 'localPlayback',
