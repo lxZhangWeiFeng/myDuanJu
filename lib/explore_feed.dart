@@ -35,6 +35,7 @@ class ExploreFeed extends ChangeNotifier {
   CatalogCategory _tab = CatalogCategory.all;
   DramaFeed? _feed;
   final _feeds = <String, DramaFeed>{};
+  final _childIds = <String, String>{};
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
   int _recoveryEpoch = 0;
@@ -47,6 +48,13 @@ class ExploreFeed extends ChangeNotifier {
   DramaFeed? get feed => _feed;
   bool get slow => _slow;
   CatalogCategory get tab => _tab;
+  CatalogCategory get selection => selectionFor(_tab);
+
+  CatalogCategory selectionFor(CatalogCategory parent) {
+    final child = _childIds[parent.id];
+    return child == null ? parent : parent.child(child) ?? parent;
+  }
+
   bool get recommending => _tab.id == recommendTab.id;
 
   List<CatalogCategory> get tabs {
@@ -64,10 +72,10 @@ class ExploreFeed extends ChangeNotifier {
     ]);
   }
 
-  int? rankOf(Drama drama) => rankIn(_tab, drama);
+  int? rankOf(Drama drama) => rankIn(selection, drama);
   WatchEntry? get resume => resumeIn(_tab);
   Drama? get featured => featuredIn(_tab);
-  List<Drama> get items => itemsIn(_tab);
+  List<Drama> get items => itemsIn(selection);
 
   DramaFeed feedOf(CatalogCategory tab) => _feeds[tab.id] ?? _create(tab);
 
@@ -96,6 +104,18 @@ class ExploreFeed extends ChangeNotifier {
     if (id == _tab.id) return;
     final tab = tabs.where((tab) => tab.id == id).firstOrNull;
     if (tab != null) _select(tab);
+  }
+
+  void selectChild(String id) {
+    if (selection.id == id) return;
+    if (id == _tab.id) {
+      _childIds.remove(_tab.id);
+    } else if (_tab.child(id) != null) {
+      _childIds[_tab.id] = id;
+    } else {
+      return;
+    }
+    _select(_tab);
   }
 
   Future<void> refresh() async {
@@ -132,14 +152,40 @@ class ExploreFeed extends ChangeNotifier {
     try {
       await catalog.loadCategories(
         force: force,
-        onUpdated: () {
-          if (_disposed || catalog != _catalog) return;
-          _tabInputs = null;
-          _notify();
-        },
+        onUpdated: () => _categoriesUpdated(catalog),
       );
     } catch (_) {}
+    _categoriesUpdated(catalog);
+  }
+
+  void _categoriesUpdated(SourceCatalog catalog) {
     if (_disposed || catalog != _catalog) return;
+    _tabInputs = null;
+    final selectedId = selection.id;
+    final parents = {for (final tab in tabs) tab.id: tab};
+    _childIds.removeWhere(
+      (parent, child) => parents[parent]?.child(child) == null,
+    );
+    final ids = {
+      for (final tab in parents.values) ...[
+        tab.id,
+        for (final child in tab.children) child.id,
+      ],
+    };
+    for (final id in _feeds.keys.where((id) => !ids.contains(id)).toList()) {
+      final feed = _feeds.remove(id)!;
+      if (identical(feed, _feed)) _feed = null;
+      feed.dispose();
+    }
+    _rankings.removeWhere((id, _) => !ids.contains(id));
+    final current = parents[_tab.id];
+    if (current == null ||
+        selectionFor(current).id != selectedId ||
+        _feed == null) {
+      _select(current ?? tabs.first);
+      return;
+    }
+    _tab = current;
     _prefetch();
     _notify();
   }
@@ -148,7 +194,7 @@ class ExploreFeed extends ChangeNotifier {
     _clearSlow();
     _recoveryEpoch++;
     _tab = tab;
-    final feed = _feed = feedOf(tab);
+    final feed = _feed = feedOf(selection);
     unawaited(feed.ensureLoaded());
     _prefetch();
     _notify();
@@ -177,7 +223,7 @@ class ExploreFeed extends ChangeNotifier {
             cached: () => catalog.cached(tab),
             onFirstPageError: tab.id.isEmpty ? _recoverFirstPage : null,
             load: (page, force) {
-              if (page == 1 && catalog == _catalog && tab.id == _tab.id) {
+              if (page == 1 && catalog == _catalog && tab.id == selection.id) {
                 _watchLoading(catalog);
               }
               return _saved(
@@ -191,9 +237,11 @@ class ExploreFeed extends ChangeNotifier {
   }
 
   String _lane(CatalogCategory tab) {
-    if (tab.id == _tab.id) return '';
+    if (tab.id == selection.id) return '';
     final tabs = this.tabs;
-    final index = tabs.indexWhere((item) => item.id == tab.id);
+    final index = tabs.indexWhere(
+      (item) => item.id == tab.id || item.child(tab.id) != null,
+    );
     final current = tabs.indexWhere((item) => item.id == _tab.id);
     return index < current ? 'behind' : 'ahead';
   }
@@ -227,6 +275,7 @@ class ExploreFeed extends ChangeNotifier {
         return;
       }
       if (candidate.items.isNotEmpty) {
+        _childIds.remove(tab.id);
         _select(tab);
         return;
       }
@@ -292,7 +341,7 @@ class ExploreFeed extends ChangeNotifier {
     if (index < 0) return;
     for (final neighbor in [index - 1, index + 1]) {
       if (neighbor < 0 || neighbor >= tabs.length) continue;
-      final tab = tabs[neighbor];
+      final tab = selectionFor(tabs[neighbor]);
       if (_feeds.containsKey(tab.id)) continue;
       _create(tab);
     }
@@ -354,6 +403,7 @@ class ExploreFeed extends ChangeNotifier {
       feed.dispose();
     }
     _feeds.clear();
+    _childIds.clear();
     _rankings.clear();
     _feed = null;
   }
