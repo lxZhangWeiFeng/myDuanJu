@@ -31,6 +31,7 @@ import '../widgets/search_field.dart';
 import '../widgets/source_health_badge.dart';
 import 'installed_module_widgets.dart';
 import 'lan_transfer_dialog.dart';
+import 'module_bundle_export.dart';
 import 'module_bundle_install.dart';
 import 'module_install.dart';
 import 'module_repository_dialog.dart';
@@ -138,6 +139,7 @@ class _ModulesPageState extends State<ModulesPage>
   bool _indexLoading = false;
   bool _managingRepositories = false;
   bool _busy = false;
+  bool _exporting = false;
 
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
@@ -156,6 +158,14 @@ class _ModulesPageState extends State<ModulesPage>
   AppRepository get _repository => AppScope.of(context).repository;
 
   bool get _canInstall => _store.profile.admin && !_store.locked && !_busy;
+
+  bool get _showModuleExport =>
+      _store.profile.admin &&
+      !_store.locked &&
+      !AppScope.of(context).television;
+
+  bool get _canExportModules =>
+      !_exporting && _canInstall && (_modules?.any(canExportModule) ?? false);
 
   @override
   void initState() {
@@ -344,6 +354,34 @@ class _ModulesPageState extends State<ModulesPage>
         )).message,
       ),
     );
+  }
+
+  List<SourceModule> _arrangeInstalledModules(List<SourceModule> modules) =>
+      _arranged(
+        modules,
+        _moving ??
+            {
+              ..._store.sourceOrder,
+              for (final site in SourceSite.allValues) site.id,
+            }.toList(),
+      );
+
+  Future<void> _exportBundle() async {
+    if (!mounted || !_canExportModules) return;
+    final epoch = _store.profileEpoch;
+    setState(() => _exporting = true);
+    try {
+      await exportLocalModuleBundle(
+        context,
+        _repository,
+        _store,
+        _arrangeInstalledModules(_modules ?? const []),
+      );
+    } catch (failure) {
+      if (mounted && _canManageModules(_store, epoch)) _show('$failure');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   Future<void> _installFile() => _installLocal(multiSource: false);
@@ -815,14 +853,7 @@ class _ModulesPageState extends State<ModulesPage>
         tab: _ModulesTab.installed,
       );
     }
-    final modules = _arranged(
-      loaded,
-      _moving ??
-          {
-            ..._store.sourceOrder,
-            for (final site in SourceSite.allValues) site.id,
-          }.toList(),
-    );
+    final modules = _arrangeInstalledModules(loaded);
     final canSort =
         modules.length > 1 &&
         _store.profile.admin &&
@@ -838,33 +869,65 @@ class _ModulesPageState extends State<ModulesPage>
         ? _androidInstalledToolbar(sorting, canSort, toggleSort)
         : Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: sorting
-                      ? Text(tr('拖动调整顺序'))
-                      : SearchField(
-                          controller: _installedSearch,
-                          hint: tr('搜索已安装站源（支持拼音首字母）'),
-                          onSubmitted: (_) {},
-                          onChanged: (_) => setState(_collapsedMatches.clear),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final search = sorting
+                    ? Text(tr('拖动调整顺序'))
+                    : SearchField(
+                        controller: _installedSearch,
+                        hint: tr('搜索已安装站源（支持拼音首字母）'),
+                        onSubmitted: (_) {},
+                        onChanged: (_) => setState(_collapsedMatches.clear),
+                      );
+                final showExport = !sorting && _showModuleExport;
+                final actions = Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (showExport)
+                      FocusRing(
+                        radius: 20,
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.ios_share_rounded),
+                          label: Text(tr('批量导出')),
+                          onPressed: _canExportModules ? _exportBundle : null,
                         ),
-                ),
-                if (canSort)
-                  FocusRing(
-                    radius: 20,
-                    child: TextButton.icon(
-                      icon: Icon(
-                        sorting ? Icons.check_rounded : Icons.reorder_rounded,
                       ),
-                      label: Text(sorting ? tr('完成') : tr('排序')),
-                      onPressed: _canInstall && _moving == null
-                          ? toggleSort
-                          : null,
-                    ),
-                  ),
-              ],
+                    if (canSort)
+                      FocusRing(
+                        radius: 20,
+                        child: TextButton.icon(
+                          icon: Icon(
+                            sorting
+                                ? Icons.check_rounded
+                                : Icons.reorder_rounded,
+                          ),
+                          label: Text(sorting ? tr('完成') : tr('排序')),
+                          onPressed: _canInstall && _moving == null
+                              ? toggleSort
+                              : null,
+                        ),
+                      ),
+                  ],
+                );
+                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                if (showExport && constraints.maxWidth < 560 * scale) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 4,
+                    children: [search, actions],
+                  );
+                }
+                return Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: search),
+                    actions,
+                  ],
+                );
+              },
             ),
           );
     if (sorting) {

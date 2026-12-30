@@ -1316,6 +1316,31 @@ const englishTexts = <String, String>{
   '{0}。可改为保存 JSON 备份，其中只有站源清单，手动导入的站源需另行保存。':
       '{0}. You can save a JSON backup with only the source list. Keep a separate copy of manually installed sources.',
   '仅导出配置': 'Save JSON only',
+  '批量导出': 'Batch export',
+  '选择要导出的站源': 'Choose sources to export',
+  '导出所选': 'Export selected',
+  '仅已启用': 'Enabled only',
+  '已启用': 'Enabled',
+  '仅导出站源清单与脚本，不包含账号与个人偏好':
+      'Only source manifests and scripts are exported, not accounts or personal preferences',
+  '一次最多导出 {0} 个站源，请分批导出':
+      'Export up to {0} sources at a time. Split larger selections into batches.',
+  '正在打包 {0} 个站源…': 'Packaging {0} sources…',
+  '已导出 {0} 个站源': 'Exported {0} sources',
+  '仅支持导出 JavaScript 站源': 'Only JavaScript sources can be exported',
+  '站源异常，无法导出：{0}': 'This source cannot be exported: {0}',
+  '已达到单次导出上限': 'The per-export source limit has been reached',
+  '当前环境不支持导出站源': 'Source export is unavailable in this environment',
+  '请选择要导出的站源': 'Select sources to export',
+  '导出站源标识无效或重复': 'Source IDs for export are invalid or duplicated',
+  '站源文件不完整或已损坏': 'Source files are incomplete or damaged',
+  '模块缺少名称': 'The source manifest is missing a name',
+  '无法读取已安装站源文件，请检查存储权限':
+      'Could not read installed source files. Check storage permissions.',
+  '无法创建站源导出文件，请检查缓存目录与剩余空间':
+      'Could not create the source export file. Check the cache directory and available storage.',
+  '导出的站源文件合计超过 128 MiB': 'Source files for export exceed 128 MiB',
+  '导出压缩包超过 64 MiB': 'The exported archive exceeds 64 MiB',
   '备份压缩包损坏或站源文件不完整': 'The backup is damaged or source files are missing',
   '备份中的站源文件合计超过 128 MiB': 'Source files exceed the 128 MiB limit',
   '备份压缩包超过 64 MiB': 'The backup archive exceeds 64 MiB',

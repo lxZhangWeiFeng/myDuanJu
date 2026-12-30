@@ -270,7 +270,7 @@ class AppFailure implements Exception {
     final retryAt = response['retryAt'];
     final code = response['code'] as String? ?? '';
     return AppFailure(
-      tr(response['error'] as String? ?? '读取失败，请重试'),
+      trNativeError(response['error'] as String? ?? '读取失败，请重试'),
       code: code,
       retryAt: retryAt is String ? DateTime.tryParse(retryAt) : null,
     );
@@ -480,6 +480,8 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
+  Future<Uint8List> exportModuleBundle(List<String> ids) async =>
+      throw AppFailure(tr('当前环境不支持导出站源'));
   Future<Uint8List> exportBackupArchive(String content) async =>
       throw AppFailure(tr('当前环境不支持备份站源文件'));
   Future<BackupArchive> prepareBackupArchive(String file) async =>
@@ -1793,6 +1795,36 @@ class NativeRepository extends AppRepository {
       for (final row in result['items'] as List? ?? const [])
         SourceModule.fromJson(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  @override
+  Future<Uint8List> exportModuleBundle(List<String> ids) async {
+    _adminPermission();
+    final epoch = access?.profileEpoch;
+    void authorize() {
+      _adminPermission();
+      if (epoch != access?.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+    }
+
+    final result = await _call(
+      {'action': 'exportModuleBundle', 'sourceIds': ids},
+      verifiedBackup: true,
+      timeout: const Duration(seconds: 190),
+    );
+    final file = File(result['file'] as String);
+    try {
+      authorize();
+      final bytes = await file.readAsBytes();
+      authorize();
+      return bytes;
+    } finally {
+      await file.delete().catchError((Object error) {
+        if (error is! FileSystemException) throw error;
+        return file;
+      });
+    }
   }
 
   @override

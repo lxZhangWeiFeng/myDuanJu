@@ -104,6 +104,12 @@ extension _AndroidModulePresentation on _ModulesPageState {
                 onChanged: (_) => _clearAndroidModuleMatches(),
               ),
       ),
+      if (!sorting && _showModuleExport)
+        CineRoundAction(
+          icon: Icons.ios_share_rounded,
+          label: tr('批量导出'),
+          onPressed: _canExportModules ? _exportBundle : null,
+        ),
       if (canSort)
         CineRoundAction(
           icon: sorting ? Icons.done_rounded : Icons.reorder_rounded,
