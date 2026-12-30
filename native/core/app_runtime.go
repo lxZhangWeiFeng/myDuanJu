@@ -100,6 +100,7 @@ type nativeInput struct {
 	Chapter         Chapter                 `json:"chapter"`
 	Index           int                     `json:"index"`
 	Quality         int                     `json:"quality"`
+	RouteIndex      int                     `json:"routeIndex"`
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`

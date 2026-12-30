@@ -1,4 +1,9 @@
 const englishTexts = <String, String>{
+  '切换设备': 'Switch device',
+  '暂时无法读取设备音量': 'Device volume is temporarily unavailable',
+  '设备不支持音量控制': 'This device does not support volume control',
+  '快退 15 秒': 'Rewind 15 seconds',
+  '快进 15 秒': 'Forward 15 seconds',
   'WebDAV 未提供有效 ETag，无法安全合并同步':
       'WebDAV did not provide a strong ETag. Safe sync merging is unavailable.',
   'WebDAV 核心响应无效': 'Invalid response from the WebDAV network core',

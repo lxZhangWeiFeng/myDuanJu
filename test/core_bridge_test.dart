@@ -655,6 +655,7 @@ void main() {
       );
       await repository.castDiscoverStart();
       final discovered = await repository.castDiscoverPoll();
+      await repository.castDiscoverStop();
       final manual = await repository.castAddDevice('192.168.1.20');
       final status = await repository.castStatus();
       await repository.castSetVolume(67);
@@ -697,6 +698,7 @@ void main() {
       expect(commands, [
         'discoverStart',
         'discoverPoll',
+        'discoverStop',
         'addDevice',
         'status',
         'volume',
@@ -704,6 +706,52 @@ void main() {
       ]);
     },
   );
+
+  test('cast play preserves explicit and default route payloads', () async {
+    final requests = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        requests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        return {'ok': true, 'data': <String, dynamic>{}};
+      },
+    );
+    const device = (id: 'tv', name: '客厅电视', hasVolume: true);
+    final show = drama('cast');
+    final episode = Episode({'id': 'chapter'}, 3);
+    await repository.castPlay(
+      device,
+      show,
+      episode,
+      quality: 720,
+      position: 63.25,
+      routeIndex: 2,
+    );
+    await repository.castPlay(device, show, episode);
+    expect(requests, [
+      {
+        'action': 'cast',
+        'command': 'play',
+        'device': 'tv',
+        'drama': show.toJson(),
+        'chapter': episode.raw,
+        'index': 3,
+        'quality': 720,
+        'routeIndex': 2,
+        'startMs': 63250,
+      },
+      {
+        'action': 'cast',
+        'command': 'play',
+        'device': 'tv',
+        'drama': show.toJson(),
+        'chapter': episode.raw,
+        'index': 3,
+        'quality': 0,
+        'routeIndex': 0,
+        'startMs': 0,
+      },
+    ]);
+  });
 
   test(
     'health checks send only enabled permitted IDs and parse native results',
@@ -1092,8 +1140,31 @@ void main() {
       ]),
     });
     expect(store.locked, isTrue);
-    final repository = NativeRepository()..access = store;
+    final requests = <Map<String, dynamic>>[];
+    final repository = NativeRepository(
+      request: (body) async {
+        requests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        return {'ok': true, 'data': <String, dynamic>{}};
+      },
+    )..access = store;
     await expectLater(repository.catalog('hongguo'), _failure('请先解锁当前用户'));
+    await expectLater(repository.castDiscoverStart(), _failure('请先解锁当前用户'));
+    await expectLater(
+      repository.castPlay(
+        (id: 'tv', name: '电视', hasVolume: false),
+        drama('cast'),
+        Episode(const {}, 1),
+        routeIndex: 2,
+      ),
+      _failure('请先解锁当前用户'),
+    );
+    expect(requests, isEmpty);
+    await repository.castDiscoverStop();
+    await repository.castControl('stop');
+    expect(requests, [
+      {'action': 'cast', 'command': 'discoverStop', 'incognito': 'off'},
+      {'action': 'cast', 'command': 'stop', 'startMs': 0, 'incognito': 'off'},
+    ]);
   });
 
   test('unsupported seasons are skipped before the native request', () async {

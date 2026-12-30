@@ -205,6 +205,20 @@ void main() {
     expect(tr('单集循环'), 'Repeat episode');
   });
 
+  test('cast controls have English translations', () {
+    applyLanguage('en');
+    for (final message in [
+      '切换设备',
+      '暂时无法读取设备音量',
+      '设备不支持音量控制',
+      '快退 15 秒',
+      '快进 15 秒',
+    ]) {
+      expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+    }
+    expect(tr('共 {0} 集', [24]), '24 episodes');
+  });
+
   test('english texts keep every placeholder they use', () {
     final placeholder = RegExp(r'\{\d+\}');
     for (final MapEntry(:key, :value) in englishTexts.entries) {

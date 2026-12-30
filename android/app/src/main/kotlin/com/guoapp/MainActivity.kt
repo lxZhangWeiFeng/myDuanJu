@@ -32,6 +32,7 @@ import android.media.AudioManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -80,6 +81,7 @@ class MainActivity : FlutterActivity() {
     private var headroomReadAt = 0L
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
+    private var castMulticastLock: WifiManager.MulticastLock? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -330,11 +332,30 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        setCastMulticastLock(false)
         exoPlayer?.dispose()
         exoPlayer = null
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
         pictureInPictureReceiver = null
         super.onDestroy()
+    }
+
+    private fun setCastMulticastLock(enabled: Boolean) {
+        runCatching {
+            if (enabled) {
+                val lock = castMulticastLock ?: run {
+                    val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        ?: return@runCatching
+                    wifi.createMulticastLock("guoapp:cast").apply {
+                        setReferenceCounted(false)
+                    }.also { castMulticastLock = it }
+                }
+                if (!lock.isHeld) lock.acquire()
+            } else {
+                castMulticastLock?.let { if (it.isHeld) it.release() }
+                castMulticastLock = null
+            }
+        }
     }
 
     override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
@@ -390,6 +411,10 @@ class MainActivity : FlutterActivity() {
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
                         "networkType" -> result.success(downloadNetworkType())
+                        "setCastMulticastLock" -> {
+                            setCastMulticastLock(call.argument<Boolean>("enabled") == true)
+                            result.success(null)
+                        }
                         "deviceInfo" -> {
                             val version = packageManager.getPackageInfo(packageName, 0).versionName
                             result.success(mapOf("television" to isTelevisionDevice(), "version" to version))

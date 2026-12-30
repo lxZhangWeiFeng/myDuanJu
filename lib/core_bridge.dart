@@ -404,6 +404,7 @@ abstract class AppRepository {
   Future<List<CastDevice>> castDevices() async =>
       throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castDiscoverStart() async {}
+  Future<void> castDiscoverStop() async {}
   Future<({List<CastDevice> items, bool searching})> castDiscoverPoll() async =>
       (items: await castDevices(), searching: false);
   Future<CastDevice> castAddDevice(String address) async =>
@@ -414,6 +415,7 @@ abstract class AppRepository {
     Episode episode, {
     int quality = 0,
     double position = 0,
+    int routeIndex = 0,
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castSetVolume(int volume) async {}
@@ -986,6 +988,11 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<void> castDiscoverStop() async {
+    await _call({'action': 'cast', 'command': 'discoverStop'});
+  }
+
+  @override
   Future<({List<CastDevice> items, bool searching})> castDiscoverPoll() async {
     final result = await _call({'action': 'cast', 'command': 'discoverPoll'});
     return (
@@ -1011,6 +1018,7 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
     double position = 0,
+    int routeIndex = 0,
   }) async {
     await _call({
       'action': 'cast',
@@ -1020,6 +1028,7 @@ class NativeRepository extends AppRepository {
       'chapter': episode.raw,
       'index': episode.number,
       'quality': quality,
+      'routeIndex': routeIndex,
       'startMs': (position * 1000).round(),
     });
   }
@@ -1605,7 +1614,8 @@ class NativeRepository extends AppRepository {
           }.contains(action) ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
-          action == 'cast' && {'stop', 'active'}.contains(input['command']) ||
+          action == 'cast' &&
+              {'stop', 'active', 'discoverStop'}.contains(input['command']) ||
           action == 'lan' &&
               {
                 'stop',

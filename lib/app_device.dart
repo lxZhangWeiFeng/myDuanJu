@@ -284,6 +284,15 @@ class AppDevice {
     }
   }
 
+  static Future<void> setCastMulticastLock(bool enabled) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await channel.invokeMethod<void>('setCastMulticastLock', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
   static Future<bool> showAirPlayPicker() async {
     if (!Platform.isIOS) return false;
     try {

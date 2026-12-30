@@ -41,6 +41,20 @@ type nativeCast struct {
 	discoverCancel  context.CancelFunc
 	discoverVersion uint64
 	playVersion     uint64
+	tokenVersion    uint64
+	playCancel      context.CancelFunc
+	seekVersion     uint64
+	resumeCancel    context.CancelFunc
+	controls        map[string]*castControlGate
+	volumeFailures  int
+	volumeSkipUntil time.Time
+	muteFailures    int
+	muteSkipUntil   time.Time
+}
+
+type castControlGate struct {
+	ready chan struct{}
+	users int
 }
 
 type castDescriptionDevice struct {
@@ -125,16 +139,37 @@ func castSearchLocationsStream(ctx context.Context) <-chan string {
 			go func() {
 				defer group.Done()
 				defer conn.Close()
-				stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
-				defer stop()
-				_ = conn.SetReadDeadline(deadline)
-				for range 2 {
+				sendCtx, cancel := context.WithCancel(ctx)
+				_ = conn.SetDeadline(deadline)
+				stop := context.AfterFunc(sendCtx, func() { _ = conn.SetDeadline(time.Now()) })
+				send := func() {
 					for _, search := range castSearchTargets {
+						if sendCtx.Err() != nil {
+							return
+						}
 						if _, err := conn.WriteToUDP(castSearch(search), target); err != nil {
-							break
+							return
 						}
 					}
 				}
+				send()
+				resent := make(chan struct{})
+				go func() {
+					defer close(resent)
+					timer := time.NewTimer(500 * time.Millisecond)
+					defer timer.Stop()
+					select {
+					case <-sendCtx.Done():
+						return
+					case <-timer.C:
+						send()
+					}
+				}()
+				defer func() {
+					cancel()
+					<-resent
+					stop()
+				}()
 				buffer := make([]byte, 4096)
 				for {
 					size, _, err := conn.ReadFromUDP(buffer)
@@ -383,7 +418,7 @@ func castInvoke(ctx context.Context, device castDevice, action string, arguments
 
 func castClock(milliseconds int64) string {
 	seconds := max(0, milliseconds) / 1000
-	return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	return fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
 }
 
 func castMilliseconds(clock string) int64 {
@@ -415,7 +450,8 @@ func castState(transport string) string {
 
 func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (map[string]any, error) {
 	engine.cast.mu.Lock()
-	token := engine.cast.token
+	token, version := engine.cast.token, engine.cast.playVersion
+	volumeSkipUntil, muteSkipUntil := engine.cast.volumeSkipUntil, engine.cast.muteSkipUntil
 	engine.cast.mu.Unlock()
 	engine.mu.Lock()
 	stream := engine.stream
@@ -423,55 +459,85 @@ func (engine *nativeEngine) castStatus(ctx context.Context, device castDevice) (
 	if stream != nil {
 		stream.nativeTouch(token)
 	}
-	transport, err := castInvoke(ctx, device, "GetTransportInfo")
-	if err != nil {
-		return nil, err
+	var transport, position, volume, mute map[string]string
+	var transportErr, positionErr error
+	var group sync.WaitGroup
+	group.Add(2)
+	go func() {
+		defer group.Done()
+		transport, transportErr = castInvoke(ctx, device, "GetTransportInfo")
+	}()
+	go func() {
+		defer group.Done()
+		position, positionErr = castInvoke(ctx, device, "GetPositionInfo")
+	}()
+	queryVolume := device.HasVolume && time.Now().After(volumeSkipUntil)
+	queryMute := device.HasVolume && time.Now().After(muteSkipUntil)
+	if queryVolume || queryMute {
+		volumeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if queryVolume {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				volume, _ = castInvokeService(volumeCtx, device.renderingControl, device.renderingService, device.Name, "GetVolume", "Channel", "Master")
+			}()
+		}
+		if queryMute {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				mute, _ = castInvokeService(volumeCtx, device.renderingControl, device.renderingService, device.Name, "GetMute", "Channel", "Master")
+			}()
+		}
 	}
-	position, err := castInvoke(ctx, device, "GetPositionInfo")
-	if err != nil {
-		return nil, err
+	group.Wait()
+	if transportErr != nil {
+		return nil, transportErr
 	}
-	status := map[string]any{
+	if positionErr != nil {
+		return nil, positionErr
+	}
+	volumeValue, volumeErr := strconv.Atoi(volume["CurrentVolume"])
+	muteValue := strings.ToLower(mute["CurrentMute"])
+	volumeKnown := volumeErr == nil
+	mutedKnown := muteValue == "0" || muteValue == "1" || muteValue == "false" || muteValue == "true"
+	engine.cast.mu.Lock()
+	if engine.cast.playVersion == version {
+		if queryVolume {
+			if volumeKnown {
+				engine.cast.volumeFailures = 0
+				engine.cast.volumeSkipUntil = time.Time{}
+			} else {
+				engine.cast.volumeFailures++
+				if engine.cast.volumeFailures >= 3 {
+					engine.cast.volumeSkipUntil = time.Now().Add(15 * time.Second)
+				}
+			}
+		}
+		if queryMute {
+			if mutedKnown {
+				engine.cast.muteFailures = 0
+				engine.cast.muteSkipUntil = time.Time{}
+			} else {
+				engine.cast.muteFailures++
+				if engine.cast.muteFailures >= 3 {
+					engine.cast.muteSkipUntil = time.Now().Add(15 * time.Second)
+				}
+			}
+		}
+	}
+	engine.cast.mu.Unlock()
+	return map[string]any{
 		"state":       castState(transport["CurrentTransportState"]),
 		"positionMs":  castMilliseconds(position["RelTime"]),
 		"durationMs":  castMilliseconds(position["TrackDuration"]),
 		"canVolume":   device.HasVolume,
-		"volume":      0,
-		"volumeKnown": false,
-		"muted":       false,
-		"mutedKnown":  false,
-	}
-	if device.HasVolume {
-		volumeCtx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		if values, invokeErr := castInvokeService(
-			volumeCtx,
-			device.renderingControl,
-			device.renderingService,
-			device.Name,
-			"GetVolume",
-			"Channel",
-			"Master",
-		); invokeErr == nil {
-			if volume, parseErr := strconv.Atoi(values["CurrentVolume"]); parseErr == nil {
-				status["volume"] = max(0, min(volume, 100))
-				status["volumeKnown"] = true
-			}
-		}
-		if values, invokeErr := castInvokeService(
-			volumeCtx,
-			device.renderingControl,
-			device.renderingService,
-			device.Name,
-			"GetMute",
-			"Channel",
-			"Master",
-		); invokeErr == nil {
-			status["muted"] = values["CurrentMute"] == "1" || strings.EqualFold(values["CurrentMute"], "true")
-			status["mutedKnown"] = true
-		}
-	}
-	return status, nil
+		"volume":      max(0, min(volumeValue, 100)),
+		"volumeKnown": volumeKnown,
+		"muted":       muteValue == "1" || muteValue == "true",
+		"mutedKnown":  mutedKnown,
+	}, nil
 }
 
 func castMetadata(title, address, contentType string) string {
@@ -509,24 +575,48 @@ func castMediaType(address, contentType string) (string, string) {
 }
 
 func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (any, error) {
-	engine.cast.mu.Lock()
-	device, known := engine.cast.devices[input.Device]
-	if known {
-		engine.cast.playVersion++
-	}
-	version := engine.cast.playVersion
-	engine.cast.mu.Unlock()
-	if !known {
-		return nil, errors.New("投屏设备已失效，请重新搜索")
-	}
 	if _, _, valid := SplitProviderDramaID(input.Drama.ID); !valid {
 		return nil, errors.New("剧集信息无效")
 	}
+	playCtx, cancel := context.WithCancel(ctx)
+	engine.cast.mu.Lock()
+	device, known := engine.cast.devices[input.Device]
+	if !known {
+		engine.cast.mu.Unlock()
+		cancel()
+		return nil, errors.New("投屏设备已失效，请重新搜索")
+	}
+	previous, previousToken, wasActive := engine.cast.device, engine.cast.token, engine.cast.active
+	engine.cast.playVersion++
+	engine.cast.seekVersion++
+	if engine.cast.playCancel != nil {
+		engine.cast.playCancel()
+	}
+	engine.cast.playCancel = cancel
+	if engine.cast.resumeCancel != nil {
+		engine.cast.resumeCancel()
+		engine.cast.resumeCancel = nil
+	}
+	engine.cast.volumeFailures, engine.cast.muteFailures = 0, 0
+	engine.cast.volumeSkipUntil, engine.cast.muteSkipUntil = time.Time{}, time.Time{}
+	version, seekVersion := engine.cast.playVersion, engine.cast.seekVersion
+	engine.cast.mu.Unlock()
+	defer func() {
+		cancel()
+		engine.cast.mu.Lock()
+		if engine.cast.playVersion == version {
+			engine.cast.playCancel = nil
+		}
+		engine.cast.mu.Unlock()
+	}()
+	ctx = playCtx
+
 	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}
 	var localFile string
 	if engine.downloads != nil {
 		if plan, found, localErr := engine.downloads.localChapterPlan(input.Drama.ID, input.Index, input.Chapter.ID); localErr == nil && found {
-			if strings.EqualFold(filepath.Ext(plan.URL), ".mp4") {
+			switch strings.ToLower(filepath.Ext(plan.URL)) {
+			case ".mp4", ".m4a", ".mp3", ".aac", ".flac", ".ogg":
 				if info, statErr := os.Stat(plan.URL); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
 					localFile = plan.URL
 				}
@@ -539,10 +629,15 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 		if err != nil {
 			return nil, err
 		}
-		for _, option := range nativePlaybackChoices(resolved, input.Quality).media {
-			if IsProviderHTTPMediaURL(option.URL) {
-				media = &option
-				break
+		choices := nativePlaybackChoices(resolved, input.Quality).media
+		if input.RouteIndex >= 0 && input.RouteIndex < len(choices) && IsProviderHTTPMediaURL(choices[input.RouteIndex].URL) {
+			media = &choices[input.RouteIndex]
+		} else {
+			for index := range choices {
+				if IsProviderHTTPMediaURL(choices[index].URL) {
+					media = &choices[index]
+					break
+				}
 			}
 		}
 		if media == nil {
@@ -563,67 +658,167 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	} else {
 		local, token = stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media, true)
 	}
+	completed := false
+	defer func() {
+		if !completed {
+			engine.castReleaseToken(token)
+		}
+	}()
 	if media != nil && len(media.CENCKey) > 0 {
 		if err := stream.nativeDecrypt(ctx, token, *media); err != nil {
-			stream.nativeRelease(token)
 			return nil, err
 		}
 	}
 	engine.cast.mu.Lock()
-	if engine.cast.playVersion != version {
+	if engine.cast.playVersion != version || ctx.Err() != nil {
 		engine.cast.mu.Unlock()
-		stream.nativeRelease(token)
 		return nil, errors.New("投屏请求已过期，请重试")
 	}
-	previous, previousToken, wasActive := engine.cast.device, engine.cast.token, engine.cast.active
 	engine.cast.device, engine.cast.token, engine.cast.active = device, token, true
+	engine.cast.tokenVersion = version
 	engine.cast.mu.Unlock()
 	if wasActive {
-		_, _ = castInvoke(ctx, previous, "Stop")
+		stopCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+		_, _ = engine.castInvokeCurrent(stopCtx, previous, version, "Stop")
+		stop()
 		if previousToken != "" && previousToken != token {
 			stream.nativeRelease(previousToken)
 		}
 	}
+	if ctx.Err() != nil || !engine.castCurrent(version) {
+		return nil, errors.New("投屏请求已过期，请重试")
+	}
 	origin, err := stream.lanOrigin(control.Host)
 	if err != nil {
-		engine.castReleaseToken(token)
 		return nil, err
+	}
+	if ctx.Err() != nil || !engine.castCurrent(version) {
+		return nil, errors.New("投屏请求已过期，请重试")
 	}
 	localURL, err := url.Parse(local)
 	if err != nil {
-		engine.castReleaseToken(token)
 		return nil, err
 	}
 	address := origin + localURL.EscapedPath()
-	contentType := "video/mp4"
+	contentType, _ := castMediaType(address, "")
 	if strings.HasSuffix(strings.ToLower(localURL.Path), ".m3u8") {
 		contentType = "application/vnd.apple.mpegurl"
 	} else if media != nil {
 		contentType, _ = castMediaType(media.URL, "")
 	}
 	title := strings.TrimSpace(input.Drama.Title + " 第 " + strconv.Itoa(input.Index) + " 集")
-	if _, err := castInvoke(ctx, device, "SetAVTransportURI", "CurrentURI", address, "CurrentURIMetaData", castMetadata(title, address, contentType)); err != nil {
-		engine.castReleaseToken(token)
+	if _, err := engine.castInvokeCurrent(ctx, device, version, "SetAVTransportURI", "CurrentURI", address, "CurrentURIMetaData", castMetadata(title, address, contentType)); err != nil {
 		return nil, err
 	}
-	if _, err := castInvoke(ctx, device, "Play", "Speed", "1"); err != nil {
-		engine.castReleaseToken(token)
+	if _, err := engine.castInvokeCurrent(ctx, device, version, "Play", "Speed", "1"); err != nil {
 		return nil, err
 	}
-	if input.StartMS > 0 {
-		engine.castResume(ctx, device, input.StartMS)
+	engine.cast.mu.Lock()
+	if engine.cast.playVersion != version || !engine.cast.active || ctx.Err() != nil {
+		engine.cast.mu.Unlock()
+		return nil, errors.New("投屏请求已过期，请重试")
 	}
+	if input.StartMS > 0 && engine.cast.seekVersion == seekVersion {
+		resumeCtx, stopResume := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		engine.cast.resumeCancel = stopResume
+		go func() {
+			defer stopResume()
+			engine.castResume(resumeCtx, device, input.StartMS, version, seekVersion)
+			engine.cast.mu.Lock()
+			if engine.cast.playVersion == version && engine.cast.seekVersion == seekVersion {
+				engine.cast.resumeCancel = nil
+			}
+			engine.cast.mu.Unlock()
+		}()
+	}
+	engine.cast.mu.Unlock()
+	completed = true
 	return map[string]string{"name": device.Name}, nil
 }
 
-func (engine *nativeEngine) castResume(ctx context.Context, device castDevice, startMS int64) {
-	for range 20 {
+func (engine *nativeEngine) castCurrent(version uint64) bool {
+	engine.cast.mu.Lock()
+	defer engine.cast.mu.Unlock()
+	return engine.cast.playVersion == version && engine.cast.active
+}
+
+func (engine *nativeEngine) castLockControl(ctx context.Context, device castDevice) (func(), error) {
+	engine.cast.mu.Lock()
+	if engine.cast.controls == nil {
+		engine.cast.controls = map[string]*castControlGate{}
+	}
+	gate := engine.cast.controls[device.control]
+	if gate == nil {
+		gate = &castControlGate{ready: make(chan struct{}, 1)}
+		engine.cast.controls[device.control] = gate
+	}
+	gate.users++
+	engine.cast.mu.Unlock()
+	releaseUser := func() {
+		engine.cast.mu.Lock()
+		gate.users--
+		if gate.users == 0 {
+			delete(engine.cast.controls, device.control)
+		}
+		engine.cast.mu.Unlock()
+	}
+	select {
+	case gate.ready <- struct{}{}:
+		return func() {
+			<-gate.ready
+			releaseUser()
+		}, nil
+	case <-ctx.Done():
+		releaseUser()
+		return nil, ctx.Err()
+	}
+}
+
+func (engine *nativeEngine) castInvokeCurrent(ctx context.Context, device castDevice, version uint64, action string, arguments ...string) (map[string]string, error) {
+	unlock, err := engine.castLockControl(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !engine.castCurrent(version) {
+		return nil, errors.New("投屏请求已过期，请重试")
+	}
+	return castInvoke(ctx, device, action, arguments...)
+}
+
+func (engine *nativeEngine) castSeek(ctx context.Context, device castDevice, startMS int64, version, seekVersion uint64) error {
+	unlock, err := engine.castLockControl(ctx, device)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	engine.cast.mu.Lock()
+	current := engine.cast.playVersion == version && engine.cast.seekVersion == seekVersion && engine.cast.active
+	engine.cast.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !current {
+		return errors.New("投屏请求已过期，请重试")
+	}
+	_, err = castInvoke(ctx, device, "Seek", "Unit", "REL_TIME", "Target", castClock(startMS))
+	return err
+}
+
+func (engine *nativeEngine) castResume(ctx context.Context, device castDevice, startMS int64, version, seekVersion uint64) {
+	for {
+		if ctx.Err() != nil || !engine.castCurrent(version) {
+			return
+		}
 		transport, err := castInvoke(ctx, device, "GetTransportInfo")
 		if err != nil {
 			return
 		}
 		if transport["CurrentTransportState"] == "PLAYING" {
-			_, _ = castInvoke(ctx, device, "Seek", "Unit", "REL_TIME", "Target", castClock(startMS))
+			_ = engine.castSeek(ctx, device, startMS, version, seekVersion)
 			return
 		}
 		select {
@@ -640,7 +835,17 @@ func (engine *nativeEngine) castRelease() {
 	engine.mu.Unlock()
 	engine.cast.mu.Lock()
 	token := engine.cast.token
-	engine.cast.token, engine.cast.active = "", false
+	engine.cast.playVersion++
+	engine.cast.seekVersion++
+	if engine.cast.playCancel != nil {
+		engine.cast.playCancel()
+		engine.cast.playCancel = nil
+	}
+	if engine.cast.resumeCancel != nil {
+		engine.cast.resumeCancel()
+		engine.cast.resumeCancel = nil
+	}
+	engine.cast.token, engine.cast.active, engine.cast.tokenVersion = "", false, 0
 	if stream != nil {
 		if token != "" {
 			stream.nativeRelease(token)
@@ -657,13 +862,24 @@ func (engine *nativeEngine) castReleaseToken(token string) {
 	engine.cast.mu.Lock()
 	matched := token != "" && engine.cast.token == token
 	if matched {
-		engine.cast.token, engine.cast.active = "", false
+		if engine.cast.tokenVersion == engine.cast.playVersion {
+			if engine.cast.playCancel != nil {
+				engine.cast.playCancel()
+				engine.cast.playCancel = nil
+			}
+			engine.cast.seekVersion++
+		}
+		if engine.cast.resumeCancel != nil {
+			engine.cast.resumeCancel()
+			engine.cast.resumeCancel = nil
+		}
+		engine.cast.token, engine.cast.active, engine.cast.tokenVersion = "", false, 0
 	}
 	if stream != nil {
 		if token != "" {
 			stream.nativeRelease(token)
 		}
-		if matched {
+		if !engine.cast.active {
 			stream.lanClose()
 		}
 	}
@@ -840,7 +1056,8 @@ func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
 	if engine.cast.discoverCancel != nil {
 		engine.cast.discoverCancel()
 	}
-	searchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	discoverCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	searchCtx, stopSearch := context.WithTimeout(discoverCtx, 3*time.Second)
 	engine.cast.discoverCancel = cancel
 	engine.cast.discoverVersion++
 	version := engine.cast.discoverVersion
@@ -851,6 +1068,7 @@ func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
 	}
 	engine.cast.mu.Unlock()
 	go func() {
+		defer stopSearch()
 		seen := map[string]bool{}
 		var group sync.WaitGroup
 		sem := make(chan struct{}, 4)
@@ -861,17 +1079,19 @@ func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
 			seen[location] = true
 			select {
 			case sem <- struct{}{}:
-			case <-searchCtx.Done():
+			case <-discoverCtx.Done():
 				break
 			}
-			if searchCtx.Err() != nil {
+			if discoverCtx.Err() != nil {
 				break
 			}
 			group.Add(1)
 			go func(location string) {
 				defer group.Done()
 				defer func() { <-sem }()
-				if device, err := castDescribe(searchCtx, location); err == nil {
+				describeCtx, stopDescribe := context.WithTimeout(discoverCtx, 2500*time.Millisecond)
+				defer stopDescribe()
+				if device, err := castDescribe(describeCtx, location); err == nil {
 					engine.castRememberIfCurrent(version, device)
 				}
 			}(location)
@@ -885,6 +1105,17 @@ func (engine *nativeEngine) castDiscoverStart(ctx context.Context) {
 		}
 		engine.cast.mu.Unlock()
 	}()
+}
+
+func (engine *nativeEngine) castDiscoverStop() {
+	engine.cast.mu.Lock()
+	defer engine.cast.mu.Unlock()
+	if engine.cast.discoverCancel != nil {
+		engine.cast.discoverCancel()
+		engine.cast.discoverCancel = nil
+	}
+	engine.cast.discoverVersion++
+	engine.cast.searching = false
 }
 
 func (engine *nativeEngine) castDiscoverPoll() map[string]any {
@@ -903,6 +1134,10 @@ func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (
 		engine.castDiscoverStart(ctx)
 		return engine.castDiscoverPoll(), nil
 	}
+	if input.Command == "discoverStop" {
+		engine.castDiscoverStop()
+		return true, nil
+	}
 	if input.Command == "discoverPoll" {
 		return engine.castDiscoverPoll(), nil
 	}
@@ -917,12 +1152,51 @@ func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (
 		return engine.castPlay(ctx, input)
 	}
 	engine.cast.mu.Lock()
-	device, active := engine.cast.device, engine.cast.active
-	engine.cast.mu.Unlock()
-	if !active {
-		if input.Command == "stop" {
-			return true, nil
+	device, active, token := engine.cast.device, engine.cast.active, engine.cast.token
+	if input.Command == "stop" {
+		engine.cast.playVersion++
+		if engine.cast.playCancel != nil {
+			engine.cast.playCancel()
+			engine.cast.playCancel = nil
 		}
+	}
+	if input.Command == "stop" || input.Command == "seek" {
+		engine.cast.seekVersion++
+		if engine.cast.resumeCancel != nil {
+			engine.cast.resumeCancel()
+			engine.cast.resumeCancel = nil
+		}
+	}
+	version, seekVersion := engine.cast.playVersion, engine.cast.seekVersion
+	engine.cast.mu.Unlock()
+	if input.Command == "stop" {
+		var err error
+		if active {
+			stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			var unlock func()
+			unlock, err = engine.castLockControl(stopCtx, device)
+			if err == nil {
+				engine.cast.mu.Lock()
+				shouldStop := engine.cast.playVersion == version || !engine.cast.active || engine.cast.device.control != device.control
+				engine.cast.mu.Unlock()
+				if shouldStop {
+					if err = stopCtx.Err(); err == nil {
+						_, err = castInvoke(stopCtx, device, "Stop")
+					}
+				}
+				unlock()
+			}
+			cancel()
+		}
+		engine.cast.mu.Lock()
+		if engine.cast.playVersion == version && engine.cast.token == token {
+			engine.cast.token, engine.cast.active, engine.cast.tokenVersion = "", false, 0
+		}
+		engine.cast.mu.Unlock()
+		engine.castReleaseToken(token)
+		return true, err
+	}
+	if !active {
 		return nil, errors.New("当前没有正在进行的投屏")
 	}
 	switch input.Command {
@@ -968,17 +1242,13 @@ func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (
 		)
 		return true, err
 	case "pause":
-		_, err := castInvoke(ctx, device, "Pause")
+		_, err := engine.castInvokeCurrent(ctx, device, version, "Pause")
 		return true, err
 	case "resume":
-		_, err := castInvoke(ctx, device, "Play", "Speed", "1")
+		_, err := engine.castInvokeCurrent(ctx, device, version, "Play", "Speed", "1")
 		return true, err
 	case "seek":
-		_, err := castInvoke(ctx, device, "Seek", "Unit", "REL_TIME", "Target", castClock(input.StartMS))
-		return true, err
-	case "stop":
-		_, err := castInvoke(ctx, device, "Stop")
-		engine.castRelease()
+		err := engine.castSeek(ctx, device, input.StartMS, version, seekVersion)
 		return true, err
 	default:
 		return nil, errors.New("不支持的投屏操作")

@@ -256,6 +256,9 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia,
 	stream.nativeRegisterSession(token, session)
 	entry := nativeStreamAsset{kind: "media", address: media.URL, contentType: "video/mp4"}
 	parsedURL, parseErr := url.Parse(media.URL)
+	if parseErr == nil {
+		entry.contentType, _ = castMediaType(media.URL, "")
+	}
 	isHLS := media.Playlist != "" || (parseErr == nil && strings.HasSuffix(strings.ToLower(parsedURL.Path), ".m3u8"))
 	if isHLS {
 		entry.contentType = "application/vnd.apple.mpegurl"
@@ -291,7 +294,20 @@ func (stream *nativeStreamServer) nativeOpenLocalFile(source, file string) (stri
 		diagnosticID: nativeStreamID(token),
 	}
 	stream.nativeRegisterSession(token, session)
-	asset := nativeStreamAsset{kind: "local_file", localFile: file, contentType: "video/mp4"}
+	contentType := "video/mp4"
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".m4a":
+		contentType = "audio/mp4"
+	case ".mp3":
+		contentType = "audio/mpeg"
+	case ".aac":
+		contentType = "audio/aac"
+	case ".flac":
+		contentType = "audio/flac"
+	case ".ogg":
+		contentType = "audio/ogg"
+	}
+	asset := nativeStreamAsset{kind: "local_file", localFile: file, contentType: contentType}
 	return stream.nativeAsset(token, session, asset), token
 }
 
@@ -324,7 +340,7 @@ func (stream *nativeStreamServer) nativeAsset(token string, session *nativeStrea
 	extension := ".ts"
 	if parsed, err := url.Parse(asset.address); err == nil {
 		switch candidate := strings.ToLower(path.Ext(parsed.Path)); candidate {
-		case ".m3u8", ".ts", ".m4s", ".mp4", ".aac", ".m4a", ".mp3", ".vtt", ".webvtt", ".key":
+		case ".m3u8", ".ts", ".m4s", ".mp4", ".aac", ".m4a", ".mp3", ".flac", ".ogg", ".vtt", ".webvtt", ".key":
 			extension = candidate
 		}
 	}
@@ -335,6 +351,16 @@ func (stream *nativeStreamServer) nativeAsset(token string, session *nativeStrea
 		extension = ".key"
 	case "video/mp4":
 		extension = ".mp4"
+	case "audio/mp4":
+		extension = ".m4a"
+	case "audio/mpeg":
+		extension = ".mp3"
+	case "audio/aac":
+		extension = ".aac"
+	case "audio/flac":
+		extension = ".flac"
+	case "audio/ogg":
+		extension = ".ogg"
 	}
 	id := hex.EncodeToString(digest[:12]) + extension
 	session.mu.Lock()
@@ -492,7 +518,11 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 			http.NotFound(writer, request)
 			return
 		}
-		writer.Header().Set("Content-Type", "video/mp4")
+		contentType := asset.contentType
+		if contentType == "" {
+			contentType = "video/mp4"
+		}
+		writer.Header().Set("Content-Type", contentType)
 		http.ServeContent(writer, request, filepath.Base(asset.localFile), info.ModTime(), file)
 		return
 	}

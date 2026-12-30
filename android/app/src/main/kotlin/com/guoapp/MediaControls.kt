@@ -49,6 +49,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     private var artworkPath = ""
     private var artwork: Bitmap? = null
     private var active = false
+    private var playing = false
     private var hasPrevious = false
     private var hasNext = false
     private var remote = false
@@ -84,7 +85,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                 if (!active && serviceStarted) detachService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                resumeOnFocus = resumeOnFocus || active
+                resumeOnFocus = resumeOnFocus || playing
                 send("pause")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -160,8 +161,9 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     private fun update(args: Map<*, *>) {
         val nextActive = args["active"] == true
         val nextPlaying = args["playing"] == true
-        if (dismissed && !nextActive) return
+        if (dismissed && !nextPlaying) return
         dismissed = false
+        playing = nextPlaying
         title = args["title"] as? String ?: ""
         subtitle = args["subtitle"] as? String ?: ""
         hasPrevious = args["hasPrevious"] == true
@@ -196,7 +198,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                 .setState(
                     if (nextPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                     position,
-                    rate
+                    if (nextPlaying) rate else 0f
                 )
                 .build()
         )
@@ -207,7 +209,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private fun setActive(value: Boolean) {
         active = value
-        if (value && !remote) {
+        if (playing && !remote) {
             requestFocus()
             if (!noisyRegistered) {
                 register(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
@@ -261,7 +263,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private fun dismiss() {
         dismissed = true
-        if (active) send("pause")
+        if (playing) send("pause")
         hide()
     }
 
@@ -271,6 +273,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     }
 
     private fun hide() {
+        playing = false
         session.isActive = false
         setActive(false)
         abandonFocus()
@@ -291,7 +294,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         val actions = buildList {
             if (hasPrevious) add(action(1, "previous", R.drawable.ic_pip_previous, "上一集"))
             add(
-                if (active) action(2, "pause", R.drawable.ic_pip_pause, "暂停")
+                if (playing) action(2, "pause", R.drawable.ic_pip_pause, "暂停")
                 else action(2, "play", R.drawable.ic_pip_play, "播放")
             )
             if (hasNext) add(action(3, "next", R.drawable.ic_pip_next, "下一集"))
@@ -306,7 +309,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
             .setDeleteIntent(commandIntent(4, "dismiss"))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setOngoing(active)
+            .setOngoing(playing)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setStyle(
