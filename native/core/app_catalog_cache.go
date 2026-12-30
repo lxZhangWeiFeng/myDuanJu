@@ -561,7 +561,7 @@ func (engine *nativeEngine) catalogDiskSnapshotLocked() nativeCatalogWriteSnapsh
 		disk.States[key] = state
 	})
 	copyNativeCatalogValues(engine.categoryOptions, shards, func(disk *nativeCatalogDisk, key string, items []Category) {
-		disk.Categories[key] = slices.Clone(items)
+		disk.Categories[key] = cloneCategories(items)
 	})
 	copyNativeCatalogValues(engine.categoryVersions, shards, func(disk *nativeCatalogDisk, key, version string) {
 		disk.CategoryVersions[key] = version

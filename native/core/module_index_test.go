@@ -26,7 +26,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		files[name], sums[name] = data, hex.EncodeToString(sum[:])
 	}
 	entry := func(id, repo string, api int, hashes map[string]string) moduleIndexEntry {
-		return moduleIndexEntry{ID: id, Name: id, API: api, Repo: repo, Tag: "v1.0.0", SHA256: hashes}
+		return moduleIndexEntry{ID: id, Name: id, API: api, Repo: repo, Tag: "v1.1.0", SHA256: hashes}
 	}
 	wrong := map[string]string{moduleManifest: strings.Repeat("0", 64), moduleEntry: strings.Repeat("0", 64)}
 	index, err := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{
@@ -51,12 +51,12 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		}
 		if file := files[filepath.Base(request.URL.Path)]; file != nil {
 			switch {
-			case strings.HasPrefix(address, "https://cdn.jsdelivr.net/gh/owner/jsexample@v1.0.0/"):
+			case strings.HasPrefix(address, "https://cdn.jsdelivr.net/gh/owner/jsexample@v1.1.0/"):
 				if staleMirror.Load() {
 					return testHTTPResponse(request, http.StatusOK, nil, "stale"), nil
 				}
 				return testHTTPResponse(request, http.StatusOK, nil, string(file)), nil
-			case strings.HasPrefix(address, "https://raw.githubusercontent.com/owner/jsexample/v1.0.0/"):
+			case strings.HasPrefix(address, "https://raw.githubusercontent.com/owner/jsexample/v1.1.0/"):
 				rawFileHits.Add(1)
 				return testHTTPResponse(request, http.StatusOK, nil, string(file)), nil
 			}
@@ -76,7 +76,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		t.Fatalf("index = %+v, %v", entries, err)
 	}
 	info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID)
-	if err != nil || info.ID != "jsexample" || info.Version != "1.0.0" || info.Token == "" || rawFileHits.Load() != 0 {
+	if err != nil || info.ID != "jsexample" || info.Version != "1.1.0" || info.Token == "" || rawFileHits.Load() != 0 {
 		t.Fatalf("准备模块未复用索引镜像：%+v，%v，原始地址请求 %d 次", info, err, rawFileHits.Load())
 	}
 	staleMirror.Store(true)
@@ -95,7 +95,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 
 	previous := bundledModules
 	bundledModules = fstest.MapFS{
-		"jsexample/" + moduleManifest: {Data: []byte(strings.Replace(string(files[moduleManifest]), `"version": "1.0.0"`, `"version": "0.9.0"`, 1))},
+		"jsexample/" + moduleManifest: {Data: []byte(strings.Replace(string(files[moduleManifest]), `"version": "1.1.0"`, `"version": "0.9.0"`, 1))},
 		"jsexample/" + moduleEntry:    {Data: files[moduleEntry]},
 	}
 	t.Cleanup(func() { bundledModules = previous })
@@ -107,7 +107,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.Version != "0.9.0" {
 		t.Fatalf("bundled prepare = %+v, %v", info, err)
 	}
-	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID); err != nil || info.Version != "1.0.0" {
+	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID); err != nil || info.Version != "1.1.0" {
 		t.Fatalf("indexed prepare beside bundled = %+v, %v", info, err)
 	}
 	if _, err := engine.prepareModule(ctx, "", "", "renamed", true); err == nil || !strings.Contains(err.Error(), "没有内置 renamed") {

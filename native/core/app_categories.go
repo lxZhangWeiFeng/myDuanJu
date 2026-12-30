@@ -3,12 +3,63 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 )
 
-type Category struct {
+type CategoryChild struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+type Category struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Children []CategoryChild `json:"children,omitempty"`
+}
+
+func cloneCategories(items []Category) []Category {
+	cloned := slices.Clone(items)
+	for i := range cloned {
+		cloned[i].Children = slices.Clone(cloned[i].Children)
+	}
+	return cloned
+}
+
+func validCategoryID(id string) bool {
+	return id != "" && strings.TrimSpace(id) == id && len(id) <= 128 && !strings.ContainsAny(id, "|/\\\x00\r\n")
+}
+
+func normalizeCategoryChildren(categories []Category) []Category {
+	validRemoteID := func(id string) bool {
+		return validCategoryID(id) && !strings.HasPrefix(id, "app:") && !strings.HasPrefix(id, "local:")
+	}
+	ids := make(map[string]bool, len(categories))
+	for _, parent := range categories {
+		if validRemoteID(parent.ID) {
+			ids[parent.ID] = true
+		}
+	}
+	parents := make(map[string]bool, len(categories))
+	normalized := make([]Category, 0, len(categories))
+	for i, parent := range categories {
+		if !(i == 0 && parent.ID == "") && (!validRemoteID(parent.ID) || parents[parent.ID]) {
+			continue
+		}
+		parents[parent.ID] = true
+		var children []CategoryChild
+		for _, child := range parent.Children {
+			child.Name = strings.TrimSpace(child.Name)
+			if child.Name == "" || !validRemoteID(child.ID) || ids[child.ID] {
+				continue
+			}
+			ids[child.ID] = true
+			children = append(children, child)
+		}
+		parent.Children = children
+		normalized = append(normalized, parent)
+	}
+	return normalized
 }
 
 func nativeCatalogKey(source, category string) string {
@@ -23,7 +74,7 @@ func ValidNativeCategory(source, category string) bool {
 	if category == "" {
 		return true
 	}
-	if len(category) > 128 || strings.ContainsAny(category, "|/\\\x00\r\n") {
+	if !validCategoryID(category) {
 		return false
 	}
 	if descriptor, ok := registeredDescriptor(source); ok {
@@ -41,7 +92,7 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	}
 	version := providerModuleVersion(p)
 	engine.mu.Lock()
-	cached := append([]Category{}, engine.categoryOptions[source]...)
+	cached := cloneCategories(engine.categoryOptions[source])
 	current := engine.categoryVersions[source] == version
 	engine.mu.Unlock()
 	if len(cached) > 1 && current && !force {
@@ -50,6 +101,7 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	ctx = engine.withCatalogEpoch(ctx)
 	categories, err := p.Categories(ctx, force)
 	all = append(all, categories...)
+	all = normalizeCategoryChildren(all)
 	if errors.Is(err, ErrCategoriesIncomplete) {
 		return all, nil
 	}
@@ -76,7 +128,7 @@ func (engine *nativeEngine) rememberCategories(ctx context.Context, source, vers
 	if engine.categoryVersions == nil {
 		engine.categoryVersions = map[string]string{}
 	}
-	engine.categoryOptions[source] = all
+	engine.categoryOptions[source] = cloneCategories(all)
 	engine.categoryVersions[source] = version
 	if scope == nativeCacheMemory {
 		engine.markIncognitoSourceLocked(source)

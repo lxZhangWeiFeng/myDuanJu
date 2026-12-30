@@ -191,8 +191,8 @@ func TestRepositoryPackagesAndValidation(t *testing.T) {
 	dig := func(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 	var indexHits atomic.Int32
 	index := fmt.Sprintf(`{"format":1,"baseUrl":"files","modules":[
-    {"id":"jsexample","name":"ZIP","version":"1.0.0","url":"z.zip","sha256":%q},
-    {"id":"files","name":"Files","version":"1.0.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"manifest.json":%q,"main.js":%q}},
+    {"id":"jsexample","name":"ZIP","version":"1.1.0","url":"z.zip","sha256":%q},
+    {"id":"files","name":"Files","version":"1.1.0","manifestUrl":"manifest.json","entryUrl":"main.js","sha256":{"manifest.json":%q,"main.js":%q}},
     {"id":"older","name":"Older","version":"2.0.0","api":2,"repo":"owner/older","tag":"v2.0.0","sha256":{"manifest.json":%q,"main.js":%q}},
     {"id":"bad_hash","name":"Bad ZIP","version":"1.0.0","packageUrl":"z.zip","sha256":%q},
     {"id":"bad_url","name":"Bad URL","version":"1.0.0","packageUrl":"file:///tmp/z.zip"},
@@ -238,13 +238,13 @@ func TestRepositoryPackagesAndValidation(t *testing.T) {
 	if _, err := prepare("older"); err == nil || !strings.Contains(err.Error(), "安装包版本与索引不符") {
 		t.Fatalf("散文件版本不一致：%v", err)
 	}
-	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/old", "1.0.0"); err == nil || !strings.Contains(err.Error(), "地址已变更") {
+	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/old", "1.1.0"); err == nil || !strings.Contains(err.Error(), "地址已变更") {
 		t.Fatalf("未拒绝旧订阅源：%v", err)
 	}
 	if _, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "3.0.0"); err == nil || !strings.Contains(err.Error(), "版本已变化") {
 		t.Fatalf("未拒绝旧版本：%v", err)
 	}
-	if info, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "1.0.0"); err != nil || info.Token == "" {
+	if info, err := e.prepareModule(t.Context(), "", "", "jsexample", false, "external", origin+"/redirect", "1.1.0"); err != nil || info.Token == "" || info.Version != "1.1.0" {
 		t.Fatalf("prepare ZIP=%+v %v", info, err)
 	}
 	if info, err := prepare("files"); err != nil || info.ID != "files" || info.Token == "" {
