@@ -53,13 +53,16 @@ class _PosterGlowState extends State<PosterGlow> {
 
   Future<void> _load() async {
     final drama = widget.drama;
-    final source = '${drama.id}\u0000${drama.cover}';
+    final background = widget.background.toARGB32();
+    final source = '${drama.id}\u0000${drama.cover}\u0000$background';
     if (source == _source) return;
     _source = source;
     final generation = ++_generation;
+    final old = _image;
+    _image = null;
+    old?.dispose();
     if (DramaCover.imagesDisabled || drama.id.isEmpty) return;
     final repository = AppScope.of(context).repository;
-    final background = widget.background.toARGB32();
     try {
       final asset = await repository.cover(drama);
       final bytes = asset.bytes ?? await File(asset.path!).readAsBytes();
@@ -67,16 +70,28 @@ class _PosterGlowState extends State<PosterGlow> {
         bytes,
         targetWidth: _sampleWidth,
       );
-      final frame = await codec.getNextFrame();
-      codec.dispose();
+      final ui.FrameInfo frame;
+      try {
+        frame = await codec.getNextFrame();
+      } finally {
+        codec.dispose();
+      }
       final sample = frame.image;
       final width = sample.width;
       final height = sample.height;
-      final data = await sample.toByteData(
-        format: ui.ImageByteFormat.rawStraightRgba,
-      );
-      sample.dispose();
-      if (data == null || generation != _generation) return;
+      final ByteData? data;
+      try {
+        data = await sample.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        );
+      } finally {
+        sample.dispose();
+      }
+      if (generation != _generation) return;
+      if (data == null) {
+        _source = '';
+        return;
+      }
       final pixels = await compute(_render, (
         data.buffer.asUint8List(),
         width,
@@ -97,10 +112,10 @@ class _PosterGlowState extends State<PosterGlow> {
         image.dispose();
         return;
       }
-      final old = _image;
       setState(() => _image = image);
-      old?.dispose();
-    } catch (_) {}
+    } catch (_) {
+      if (generation == _generation) _source = '';
+    }
   }
 
   @override

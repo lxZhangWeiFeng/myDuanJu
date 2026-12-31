@@ -2,22 +2,24 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../local_store.dart';
-import '../../../models.dart';
-import '../../cover_blur.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/cover_image.dart';
-import '../../widgets/drama_grid.dart';
-import '../../widgets/translated_text.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/cine_pressable.dart';
-import '../../shell/shell_metrics.dart';
+import '../../app_language.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../app_scope.dart';
+import '../cover_blur.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../widgets/cover_image.dart';
+import '../widgets/drama_grid.dart';
+import '../widgets/source_bar.dart';
+import '../widgets/translated_text.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_pressable.dart';
+import '../shell/shell_metrics.dart';
 
-class AndroidExplorePage extends StatelessWidget {
-  const AndroidExplorePage({
+class ExploreBrowser extends StatelessWidget {
+  const ExploreBrowser({
     super.key,
     required this.store,
     required this.source,
@@ -27,6 +29,9 @@ class AndroidExplorePage extends StatelessWidget {
     required this.onPickSource,
     required this.onSourceActions,
     required this.onOpenSearch,
+    required this.searchController,
+    required this.onSearchSubmitted,
+    required this.onRefresh,
     required this.onLayoutChanged,
     required this.onSelect,
     required this.onManage,
@@ -41,6 +46,9 @@ class AndroidExplorePage extends StatelessWidget {
   final VoidCallback onPickSource;
   final VoidCallback? onSourceActions;
   final VoidCallback? onOpenSearch;
+  final TextEditingController searchController;
+  final ValueChanged<String>? onSearchSubmitted;
+  final VoidCallback onRefresh;
   final ValueChanged<PhoneListLayout> onLayoutChanged;
   final ValueChanged<String> onSelect;
   final VoidCallback? onManage;
@@ -49,33 +57,80 @@ class AndroidExplorePage extends StatelessWidget {
   static const _ribbonHeight = 48.0;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _build(context, constraints.maxWidth),
+  );
+
+  Widget _build(BuildContext context, double width) {
     final design = AppDesign.of(context);
     final source = this.source;
-    final inset = cinePageInset(context);
+    final inset =
+        cinePageInset(context) +
+        math.max(0, (width - AppLayoutWidth.wideGrid) / 2);
+    final compact = isCompactUi(context) || AppBreakpoints.isCompact(width);
     final tier = cinePageGlassTier(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final toolbar = math.max(_toolbarHeight, scaler.scale(16) * 1.22 + 16);
-    final ribbonHeight = math.max(_ribbonHeight, scaler.scale(12.5) * 1.3 + 18);
+    final toolbar = math.max(
+      !compact && source != null
+          ? CineSearchInput.heightOf(context)
+          : _toolbarHeight,
+      (scaler.scale(16) * 1.25).ceilToDouble() + 16,
+    );
+    final ribbonHeight = math.max(
+      _ribbonHeight,
+      (scaler.scale(12.5) * 1.35).ceilToDouble() + 18,
+    );
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +
         (source == null ? 0 : ribbonHeight);
-    final header = _SourceCapsule(
+    final capsule = _SourceCapsule(
       name: source?.name ?? tr('发现'),
       onTap: source == null ? null : onPickSource,
       onLongPress: onSourceActions,
     );
+    final header = compact || source == null
+        ? capsule
+        : Row(
+            spacing: CineSpace.spaceSM,
+            children: [
+              Flexible(child: capsule),
+              Expanded(
+                flex: 2,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: ListenableBuilder(
+                      listenable: store.searchListenable,
+                      builder: (context, _) => RecentSearchField(
+                        key: ValueKey(source.id),
+                        width: math.min(520, constraints.maxWidth),
+                        hint: tr('搜索剧名'),
+                        controller: searchController,
+                        recent: store.recentSearches,
+                        onSubmitted: onSearchSubmitted!,
+                        onForget: (query) =>
+                            store.forgetSearch(query).catchError((Object _) {}),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
     final ribbon = source == null
         ? null
-        : SizedBox(
-            height: ribbonHeight,
-            child: _CategoryRibbon(
-              key: ValueKey(source.id),
-              choices: categories,
-              selected: selected,
-              onSelect: onSelect,
-              horizontalInset: inset,
+        : PreferredSize(
+            preferredSize: Size.fromHeight(ribbonHeight),
+            child: SizedBox(
+              height: ribbonHeight,
+              child: _CategoryRibbon(
+                key: ValueKey(source.id),
+                choices: categories,
+                selected: selected,
+                onSelect: onSelect,
+                horizontalInset: inset,
+              ),
             ),
           );
     return Scaffold(
@@ -109,7 +164,8 @@ class AndroidExplorePage extends StatelessWidget {
                       haptic: CineHaptic.selection,
                       onPressed: blur.onToggle,
                     ),
-                  if (source != null && isAndroidPhoneUi(context))
+                  if (source != null &&
+                      AppScope.formFactorOf(context) == FormFactor.phone)
                     _layoutButton(source.id),
                   if (onOpenSearch != null)
                     CineRoundAction(
@@ -117,21 +173,22 @@ class AndroidExplorePage extends StatelessWidget {
                       label: tr('搜索'),
                       onPressed: onOpenSearch,
                     ),
+                  if (source != null && isDesktopUi(context))
+                    CineRoundAction(
+                      icon: Icons.refresh_rounded,
+                      label: tr('刷新'),
+                      onPressed: onRefresh,
+                    ),
                 ];
 
-                return ValueListenableBuilder<double>(
-                  valueListenable: scrollOffset,
-                  builder: (context, offset, _) => CineGlassAppBar(
-                    title: header,
-                    actions: actions,
-                    bottom: ribbon,
-                    horizontalPadding: inset,
-                    toolbarHeight: toolbar,
-                    scrollOffset: source == null
-                        ? 0
-                        : offset.clamp(0.0, 36.0).toDouble(),
-                    tierOverride: tier,
-                  ),
+                return CineGlassAppBar(
+                  title: header,
+                  actions: actions,
+                  bottom: ribbon,
+                  horizontalPadding: inset,
+                  toolbarHeight: toolbar,
+                  scrollOffsetListenable: source == null ? null : scrollOffset,
+                  tierOverride: tier,
                 );
               },
             ),
@@ -222,6 +279,7 @@ class _SourceCapsule extends StatelessWidget {
       alignment: AlignmentDirectional.centerStart,
       child: CinePressable(
         minHeight: 40,
+        borderRadius: cinePillRadius,
         onTap: onTap,
         onLongPress: onLongPress,
         semanticLabel: '${tr('切换站源')} · $name',
@@ -232,7 +290,7 @@ class _SourceCapsule extends StatelessWidget {
           decoration: BoxDecoration(
             color: design.surfaceElevated,
             border: Border.all(color: design.hairline),
-            borderRadius: BorderRadius.circular(CineRadius.radiusSM),
+            borderRadius: cinePillRadius,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

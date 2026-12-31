@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../models.dart';
-import '../../theme/app_design.dart';
-import '../../components/cine_pressable.dart';
+import '../../app_language.dart';
+import '../../models.dart';
+import '../components/cine_pressable.dart';
+import '../theme/app_design.dart';
 
-class AndroidPlayerEpisodeCell extends StatelessWidget {
-  const AndroidPlayerEpisodeCell({
+class PlayerEpisodeCell extends StatelessWidget {
+  const PlayerEpisodeCell({
     super.key,
     required this.episode,
     required this.named,

@@ -3,8 +3,9 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../app_language.dart';
 import '../../playback_session.dart';
-import '../android/player/android_player_chrome.dart';
+import '../app_scope.dart';
 import '../theme/app_design.dart';
+import 'player_chrome.dart';
 
 class SubtitleOverlay extends StatelessWidget {
   const SubtitleOverlay({
@@ -142,8 +143,8 @@ class PlaybackNoticeCapsule extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Align(
             alignment: const Alignment(0, -.42),
-            child: isAndroidUi(context)
-                ? AndroidPlayerHud(child: child)
+            child: AppScope.formFactorOf(context) != FormFactor.television
+                ? PlayerHud(child: child)
                 : Material(
                     color: Colors.black87,
                     borderRadius: BorderRadius.circular(22),

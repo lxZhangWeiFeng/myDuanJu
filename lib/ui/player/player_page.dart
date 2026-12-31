@@ -4,26 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
-import '../../local_store.dart';
 import '../../desktop_player_bindings.dart';
+import '../../local_store.dart';
 import '../../models.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
-import '../components/cine_cards.dart';
-import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_design.dart';
-import '../theme/app_theme.dart';
 import '../widgets/focus_ring.dart';
-import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'player_chrome.dart';
+import 'player_input.dart';
 import 'player_surface.dart';
 import 'portrait_player_page.dart' show EpisodeSheet, SeasonSheet;
-import 'player_input.dart';
 import 'window_fullscreen.dart';
 
 const _panelWidth = 360.0;
@@ -51,9 +48,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   final _focus = FocusNode(debugLabel: 'player');
   final _surfaceKey = GlobalKey();
   final _hint = ValueNotifier('');
-  final _selected = <int>{};
+  final _selection = EpisodeDownloadSelection();
+  Set<int> get _selected => _selection.indexes;
   Timer? _hintTimer;
-  late bool _wide = !_touch && widget.store.playerWide;
+  late bool _wide = widget.padFullscreen == null && widget.store.playerWide;
   bool _windowFullscreen = false;
   LogicalKeyboardKey? _seekKey;
   int? _seekEpisode;
@@ -63,12 +61,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     onFullscreen: () => unawaited(_toggleFullscreen()),
     onHint: _say,
   );
-  bool _selecting = false;
+  bool get _selecting => _selection.active;
 
   PlaybackSession get _playback => widget.handle.session;
   Drama get _drama => _playback.detail.drama;
   List<Episode> get _episodes => _playback.detail.episodes;
-  bool get _touch => widget.padFullscreen != null;
   bool get _fullscreen => widget.padFullscreen?.value ?? _windowFullscreen;
 
   @override
@@ -76,10 +73,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_key);
+    _playback.addListener(_catalogChanged);
   }
 
   @override
   void dispose() {
+    _playback.removeListener(_catalogChanged);
     HardwareKeyboard.instance.removeHandler(_key);
     _cancelSeekBoost();
     WidgetsBinding.instance.removeObserver(this);
@@ -96,7 +95,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _playback.setForeground(playerVisible(state));
-    if (state != AppLifecycleState.resumed) _cancelSeekBoost();
+    if (state != AppLifecycleState.resumed) {
+      _inputs.clearHeldKeys();
+      _cancelSeekBoost();
+    }
   }
 
   void _cancelSeekBoost() {
@@ -150,47 +152,44 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
   }
 
+  void _catalogChanged() {
+    if (_selection.invalidate(context, _playback.detail)) setState(() {});
+  }
+
   void _startSelection() {
-    setState(() {
-      _selecting = true;
-      _selected.clear();
-    });
+    setState(() => _selection.reset(_playback.detail));
     _focus.requestFocus();
   }
 
   void _endSelection() {
-    setState(() {
-      _selecting = false;
-      _selected.clear();
-    });
+    setState(() => _selection.reset());
     _focus.requestFocus();
   }
 
   void _download() {
-    final episodes = [
-      for (final index in _selected.toList()..sort()) _episodes[index],
-    ];
+    final detail = _playback.detail;
+    final episodes = _selection.resolve(context, detail);
     _endSelection();
-    unawaited(
-      downloadEpisodes(context, widget.store, _playback.detail, episodes),
-    );
+    if (episodes != null && episodes.isNotEmpty) {
+      unawaited(downloadEpisodes(context, widget.store, detail, episodes));
+    }
   }
 
-  Future<void> _openTabletEpisodes() => showPlayerSheet(
+  Future<void> _openEpisodes() => showPlayerSheet(
     context,
     (_) => EpisodeSheet(
       session: _playback,
-      onSeasons: () => unawaited(_openTabletSeasons()),
+      onSeasons: () => unawaited(_openSeasons()),
       canDownload: _canDownload,
-      onDownload: (indexes) => unawaited(
-        downloadEpisodes(context, widget.store, _playback.detail, [
-          for (final index in indexes) _episodes[index],
-        ]),
-      ),
+      onDownload: (detail, episodes) {
+        if (mounted) {
+          unawaited(downloadEpisodes(context, widget.store, detail, episodes));
+        }
+      },
     ),
   );
 
-  Future<void> _openTabletSeasons() async {
+  Future<void> _openSeasons() async {
     DramaSeason? selected;
     await showPlayerSheet(
       context,
@@ -208,7 +207,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         _say(tr('{0}切换失败，请稍后重试', [season.label]));
       }
     } else {
-      await _openTabletEpisodes();
+      await _openEpisodes();
     }
   }
 
@@ -244,9 +243,19 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _key(KeyEvent event) {
     if (!mounted) return false;
     final key = event.logicalKey;
+    if (PlayerKeyClaim.isClaimed(event) ||
+        PictureInPicture.instance.shown ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      if (event is KeyUpEvent) {
+        _inputs.releaseKey(event);
+        if (key == _seekKey) _cancelSeekBoost();
+      }
+      return false;
+    }
     final down = event is KeyDownEvent;
     final repeat = down || event is KeyRepeatEvent;
     if (key == _seekKey && event is KeyUpEvent) {
+      _inputs.releaseKey(event);
       _seekKey = null;
       final sameEpisode = _seekEpisode == _playback.index;
       _seekEpisode = null;
@@ -254,14 +263,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       PlayerKeyClaim.claim(event);
       return true;
     }
-    if (PlayerKeyClaim.isClaimed(event) ||
-        PictureInPicture.instance.shown ||
-        ModalRoute.of(context)?.isCurrent == false ||
-        focusedTextField() != null) {
-      return false;
-    }
     final keyboard = HardwareKeyboard.instance;
     if (key == LogicalKeyboardKey.escape &&
+        focusedTextField() == null &&
         !keyboard.isAltPressed &&
         !keyboard.isControlPressed &&
         !keyboard.isMetaPressed &&
@@ -270,7 +274,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       PlayerKeyClaim.claim(event);
       return true;
     }
-    final action = _inputs.bindings.resolveKey(event, PlayerInputScope.video);
+    final action = _inputs.keyAction(event, canvas: _focus);
     if (_playback.locked) {
       if (action == PlayerInputAction.fullscreen) {
         if (down) unawaited(_toggleFullscreen());
@@ -311,46 +315,27 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cine = isAndroidPadUi(context);
     final panel = _roomy && (!_wide || _selecting);
-    final dark = cine
-        ? androidPlayerTheme(context)
-        : theme.brightness == Brightness.dark
-        ? theme
-        : AppTheme.build(
-            theme.colorScheme.primary,
-            Brightness.dark,
-            television: false,
-          );
-    final surface = Theme(
-      data: dark,
-      child: ClipRRect(
-        key: _surfaceKey,
-        borderRadius: _filled
-            ? BorderRadius.zero
-            : cine
-            ? playerPanelRadius
-            : BorderRadius.circular(CineRadius.radiusCard),
-        child: ColoredBox(
-          color: Colors.black,
-          child: PlayerSurface(
-            handle: widget.handle,
-            hint: _hint,
-            touch: _touch,
-            fullscreen: _fullscreen,
-            wide: _wide,
-            onFullscreen: () => unawaited(_toggleFullscreen()),
-            onWide: _toggleWide,
-            onWheel: (event) => _inputs.wheel(event, context),
-            onPointerDown: (event) => _inputs.pointerDown(event, context),
-            onMiniWindow: widget.onMiniWindow,
-            onEpisodes: (_filled || !panel) && (cine || !_touch)
-                ? _openTabletEpisodes
-                : null,
-            onSurface: _focus.requestFocus,
-            onSay: _say,
-          ),
+    final dark = playerDarkTheme(context);
+    final surface = ClipRRect(
+      key: _surfaceKey,
+      borderRadius: _filled ? BorderRadius.zero : playerPanelRadius,
+      child: ColoredBox(
+        color: Colors.black,
+        child: PlayerSurface(
+          handle: widget.handle,
+          hint: _hint,
+          touch: isTouchPlatform(context),
+          fullscreen: _fullscreen,
+          wide: _wide,
+          onFullscreen: () => unawaited(_toggleFullscreen()),
+          onWide: _toggleWide,
+          onWheel: (event) => _inputs.wheel(event, context),
+          onPointerDown: (event) => _inputs.pointerDown(event, context),
+          onMiniWindow: widget.onMiniWindow,
+          onEpisodes: !_selecting && (_filled || !panel) ? _openEpisodes : null,
+          onSurface: _focus.requestFocus,
+          onSay: _say,
         ),
       ),
     );
@@ -362,216 +347,127 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       child: Focus(
         focusNode: _focus,
         autofocus: true,
-        child: Scaffold(
-          backgroundColor: _filled ? Colors.black : theme.colorScheme.surface,
-          body: _filled
-              ? SafeArea(child: surface)
-              : SafeArea(
-                  child: ListenableBuilder(
-                    listenable: _playback,
-                    builder: (context, _) => Column(
-                      children: [
-                        cine ? _androidHeader(dark, panel: panel) : _header(),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(child: surface),
-                                if (panel) ...[
-                                  const SizedBox(width: 16),
-                                  SizedBox(
-                                    width: _panelWidth,
-                                    child: cine
-                                        ? _androidPanel(dark)
-                                        : _panel(),
-                                  ),
+        child: Theme(
+          data: dark,
+          child: Scaffold(
+            backgroundColor: _filled ? Colors.black : dark.colorScheme.surface,
+            bottomNavigationBar: _selecting && (!panel || _filled)
+                ? SafeArea(top: false, child: _batchBar())
+                : null,
+            body: _filled
+                ? SafeArea(child: surface)
+                : SafeArea(
+                    child: ListenableBuilder(
+                      listenable: _playback,
+                      builder: (context, _) => Column(
+                        children: [
+                          _header(),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: surface),
+                                  if (panel) ...[
+                                    const SizedBox(width: 16),
+                                    SizedBox(
+                                      width: _panelWidth,
+                                      child: _panel(),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _androidHeader(ThemeData dark, {required bool panel}) => Padding(
+  Widget _header() => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-    child: Theme(
-      data: dark,
-      child: AndroidPlayerGlass(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          spacing: 6,
-          children: [
-            AndroidPlayerAction(
-              icon: Icons.arrow_back_rounded,
-              label: tr('返回'),
+    child: PlayerGlass(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Row(
+        spacing: 6,
+        children: [
+          PlayerAction(
+            icon: Icons.arrow_back_rounded,
+            label: tr('返回'),
+            glass: false,
+            onPressed: _back,
+          ),
+          Expanded(
+            child: PlayerTitle(
+              title: _drama.title,
+              episode: _playback.episode.label,
+            ),
+          ),
+          PlayerFollowAction(
+            store: widget.store,
+            drama: _drama,
+            onToggled: _focus.requestFocus,
+            glass: false,
+          ),
+          if (!_selecting && _canDownload && _roomy)
+            PlayerAction(
+              icon: Icons.download_rounded,
+              label: tr('下载选集'),
               glass: false,
-              onPressed: _back,
+              onPressed: _startSelection,
             ),
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  '${_drama.title} · ${_playback.episode.label}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.of(
-                    context,
-                  ).sectionTitle.copyWith(color: Colors.white),
-                ),
-              ),
-            ),
-            AndroidPlayerFollowAction(
-              store: widget.store,
-              drama: _drama,
-              onToggled: _focus.requestFocus,
-              glass: false,
-            ),
-            if (!_selecting && _canDownload && panel)
-              AndroidPlayerAction(
-                icon: Icons.download_rounded,
-                label: tr('下载选集'),
-                glass: false,
-                onPressed: _startSelection,
-              ),
-          ],
-        ),
+        ],
       ),
     ),
   );
 
-  Widget _androidPanel(ThemeData dark) {
+  Widget _batchBar() {
     final all = _selected.length == _episodes.length;
-    return CineGroupedCard(
-      padding: EdgeInsets.zero,
-      borderRadius: playerPanelRadius,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: CineSectionHeader(
-              title: _selecting ? tr('下载选集') : tr('选集'),
-              count: _episodes.length,
-            ),
-          ),
-          Expanded(child: _episodeList(cine: true)),
-          if (_selecting)
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Theme(
-                data: dark,
-                child: AndroidPlayerBatchBar(
-                  count: _selected.length,
-                  all: all,
-                  onCancel: _endSelection,
-                  onToggleAll: () => setState(() {
-                    all
-                        ? _selected.clear()
-                        : _selected.addAll(
-                            List.generate(_episodes.length, (i) => i),
-                          );
-                  }),
-                  onDownload: _selected.isEmpty ? null : _download,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _header() {
-    final colors = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 64,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 16, 0),
-        child: Row(
-          spacing: 8,
-          children: [
-            IconButton(
-              onPressed: _back,
-              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-              icon: const Icon(Icons.arrow_back_rounded),
-              style: IconButton.styleFrom(fixedSize: const Size.square(44)),
-            ),
-            Expanded(
-              child: Text(
-                '${_drama.title} · ${_playback.episode.label}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.of(context).sectionTitle,
-              ),
-            ),
-            if (_selecting) ...[
-              Text(
-                tr('已选 {0} 集', [_selected.length]),
-                style: AppDesign.of(
-                  context,
-                ).body.copyWith(color: colors.onSurfaceVariant),
-              ),
-              TextButton(onPressed: _endSelection, child: Text(tr('取消'))),
-              TextButton(
-                onPressed: () => setState(() {
-                  _selected.length == _episodes.length
-                      ? _selected.clear()
-                      : _selected.addAll(
-                          List.generate(_episodes.length, (index) => index),
-                        );
-                }),
-                child: Text(
-                  _selected.length == _episodes.length ? tr('取消全选') : tr('全选'),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: _selected.isEmpty ? null : _download,
-                icon: const Icon(Icons.download_rounded, size: CineIconSize.md),
-                label: Text(tr('下载')),
-              ),
-            ] else ...[
-              FollowPill(
-                store: widget.store,
-                drama: _drama,
-                radius: CineRadius.radiusSM,
-                onToggled: _focus.requestFocus,
-              ),
-              IconButton(
-                tooltip: tr('下载选集'),
-                onPressed: _canDownload && _roomy ? _startSelection : null,
-                icon: const Icon(Icons.download_rounded),
-                style: IconButton.styleFrom(fixedSize: const Size.square(44)),
-              ),
-            ],
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: PlayerBatchBar(
+        count: _selected.length,
+        all: all,
+        onCancel: _endSelection,
+        onToggleAll: () => setState(() {
+          all
+              ? _selected.clear()
+              : _selected.addAll(List.generate(_episodes.length, (i) => i));
+        }),
+        onDownload: _selected.isEmpty ? null : _download,
       ),
     );
   }
 
   Widget _panel() {
-    final colors = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
-      child: ColoredBox(
-        color: colors.surfaceContainerLow,
-        child: _episodeList(),
+    return PlayerGlass(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: PlayerHeader(
+              title: _selecting ? tr('下载选集') : tr('选集'),
+              subtitle: tr('共 {0} 集', [_episodes.length]),
+            ),
+          ),
+          Expanded(child: _episodeList()),
+          if (_selecting) _batchBar(),
+        ],
       ),
     );
   }
 
-  Widget _episodeList({bool cine = false}) => EpisodeGrid(
+  Widget _episodeList() => EpisodeGrid(
     episodes: _episodes,
-    cineGlass: cine,
-    touch: cine,
+    cineGlass: true,
+    touch: isTouchPlatform(context),
     current: _playback.index,
     selecting: _selecting,
     selected: _selected,

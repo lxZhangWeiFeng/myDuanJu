@@ -4,7 +4,7 @@ import '../app_language.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import '../models.dart';
-import 'android/pages/android_entry.dart';
+import 'components/cine_entry.dart';
 import 'app_scope.dart';
 import 'settings/settings_page.dart';
 import 'theme/app_design.dart';
@@ -146,10 +146,10 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
             ],
           )
         : Text(tr('{0}\n\n可以直接重试，或在网络设置中修改代理后重试。', [error]));
-    if (isAndroidUi(context)) {
+    if (useCineUi(context)) {
       return PopScope(
         canPop: false,
-        child: AndroidEntryDialog(
+        child: CineEntryDialog(
           icon: error == null
               ? Icons.devices_rounded
               : Icons.warning_amber_rounded,
@@ -159,7 +159,7 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
           actions: [
             if (error != null)
               OutlinedButton(
-                style: androidEntryButtonStyle,
+                style: cineEntryButtonStyle,
                 onPressed: _openProxy,
                 child: Text(tr('网络设置')),
               ),
@@ -168,7 +168,7 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
               ? null
               : FilledButton(
                   autofocus: true,
-                  style: androidEntryButtonStyle,
+                  style: cineEntryButtonStyle,
                   onPressed: _register,
                   child: Text(tr('重试')),
                 ),

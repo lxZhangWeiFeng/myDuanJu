@@ -25,6 +25,7 @@ class DataCard extends StatefulWidget {
 class _DataCardState extends State<DataCard> {
   int? _cacheBytes;
   bool _clearing = false;
+  bool _deleting = false;
   bool _loaded = false;
 
   @override
@@ -43,124 +44,151 @@ class _DataCardState extends State<DataCard> {
   }
 
   Future<void> _clearCache() async {
+    if (_clearing || _deleting) return;
     setState(() => _clearing = true);
-    final messenger = ScaffoldMessenger.of(context);
-    await saveSetting(context, () async {
-      await AppScope.of(context).repository.clearCache();
-      messenger.showSnackBar(SnackBar(content: Text(tr('缓存已清理'))));
-    });
-    if (!mounted) return;
-    setState(() => _clearing = false);
-    widget.onCleared();
-    await _measure();
+    try {
+      final repository = AppScope.of(context).repository;
+      final saved = await saveSetting(context, repository.clearCache);
+      if (!mounted || !saved) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('缓存已清理'))));
+      widget.onCleared();
+      if (mounted) await _measure();
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
   }
 
   Future<void> _deleteAll() async {
-    final title = tr('删除全部数据？');
-    final message = tr(
-      '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。',
-    );
-    final action = tr('删除');
-    final confirmed = await showCineConfirm(
-      context,
-      title: title,
-      message: message,
-      action: action,
-      danger: true,
-    );
-    if (!confirmed || !mounted) return;
+    if (_deleting || _clearing) return;
     final store = widget.store;
-    if (store.adminProtected &&
-        !await showPasswordDialog(
-          context,
-          title: tr('验证管理员'),
-          retryAfter: () => store.passwordRetryAfter,
-          onSubmit: store.verifyAdmin,
-        )) {
-      return;
-    }
-    if (!mounted) return;
-    final repository = AppScope.of(context).repository;
-    final closeWork = showSettingsWorkDialog(context, tr('正在删除，请保持应用运行…'));
-    List<String> leftover;
+    final epoch = store.profileEpoch;
+    bool authorized() =>
+        widget.store == store &&
+        store.profileEpoch == epoch &&
+        store.profile.admin &&
+        !store.locked;
+    if (!authorized()) return;
+    setState(() => _deleting = true);
     try {
-      leftover = await store.eraseAll(repository.deleteAllData);
-    } catch (failure) {
-      closeWork();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
+      final title = tr('删除全部数据？');
+      final message = Platform.isIOS
+          ? tr(
+              '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后请从后台划掉应用再重新打开。',
+            )
+          : tr('将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。');
+      final action = tr('删除');
+      final confirmed = await showCineConfirm(
+        context,
+        title: title,
+        message: message,
+        action: action,
+        danger: true,
+      );
+      if (!confirmed || !mounted || !authorized()) return;
+      if (store.adminProtected &&
+          !await showPasswordDialog(
+            context,
+            title: tr('验证管理员'),
+            retryAfter: () => store.passwordRetryAfter,
+            onSubmit: store.verifyAdmin,
+          )) {
+        return;
       }
-      return;
-    }
-    closeWork();
-    if (leftover.isEmpty && !Platform.isIOS) exit(0);
-    if (!mounted) return;
-    final resultTitle = tr('数据已删除');
-    final details = [
-      if (leftover.isNotEmpty)
-        tr('以下文件没能删除，请退出后手动删除：\n{0}', [leftover.join('\n')]),
-      if (Platform.isIOS) tr('请从后台划掉应用后重新打开。'),
-    ].join('\n\n');
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      animationStyle: cineDialogAnimation(context),
-      builder: (context) => PopScope(
-        canPop: false,
-        child: isAndroidUi(context)
-            ? CineDialogPanel(
-                title: resultTitle,
-                body: SelectableText(
-                  details,
-                  style: AppDesign.of(context).body,
+      if (!mounted || !authorized()) return;
+      final repository = AppScope.of(context).repository;
+      final closeWork = showSettingsWorkDialog(context, tr('正在删除，请保持应用运行…'));
+      List<String> leftover;
+      try {
+        leftover = await store.eraseAll(repository.deleteAllData);
+      } catch (failure) {
+        closeWork();
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$failure')));
+        }
+        return;
+      }
+      closeWork();
+      if (leftover.isEmpty && !Platform.isIOS) exit(0);
+      if (!mounted) return;
+      final resultTitle = tr('数据已删除');
+      final details = [
+        if (leftover.isNotEmpty)
+          tr('以下文件没能删除，请退出后手动删除：\n{0}', [leftover.join('\n')]),
+        if (Platform.isIOS) tr('请从后台划掉应用后重新打开。'),
+      ].join('\n\n');
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        animationStyle: cineDialogAnimation(context),
+        builder: (context) => PopScope(
+          canPop: false,
+          child: useCineUi(context)
+              ? CineDialogPanel(
+                  title: resultTitle,
+                  body: SelectableText(
+                    details,
+                    style: AppDesign.of(context).body,
+                  ),
+                  actions: [
+                    if (!Platform.isIOS)
+                      CineActionPill(
+                        label: tr('退出应用'),
+                        onPressed: () => exit(0),
+                      ),
+                  ],
+                )
+              : AlertDialog(
+                  title: Text(resultTitle),
+                  content: SelectableText(details),
+                  actions: [
+                    if (!Platform.isIOS)
+                      FilledButton(
+                        autofocus: true,
+                        onPressed: () => exit(0),
+                        child: Text(tr('退出应用')),
+                      ),
+                  ],
                 ),
-                actions: [
-                  CineActionPill(label: tr('退出应用'), onPressed: () => exit(0)),
-                ],
-              )
-            : AlertDialog(
-                title: Text(resultTitle),
-                content: SelectableText(details),
-                actions: [
-                  if (!Platform.isIOS)
-                    FilledButton(
-                      autofocus: true,
-                      onPressed: () => exit(0),
-                      child: Text(tr('退出应用')),
-                    ),
-                ],
-              ),
-      ),
-    );
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final admin = widget.store.profile.admin;
     final bytes = _cacheBytes;
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final cache = SettingsTile(
-      icon: android ? Icons.cleaning_services_outlined : null,
+      icon: cine ? Icons.cleaning_services_outlined : null,
       title: tr('清理缓存'),
-      subtitle: android && _clearing
+      subtitle: cine && _clearing
           ? tr('正在处理')
           : [
               if (bytes != null) tr('已用 {0}', [storageSize(bytes)]),
               tr('海报、目录和榜单会重新加载'),
             ].join(' · '),
-      enabled: !_clearing,
+      enabled: !_clearing && !_deleting,
       onTap: _clearCache,
     );
     final delete = SettingsTile(
-      icon: android ? Icons.delete_forever_outlined : null,
+      icon: cine ? Icons.delete_forever_outlined : null,
       title: tr('删除全部数据'),
-      subtitle: admin ? tr('删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用') : tr('需要管理员'),
-      enabled: admin,
+      subtitle: !admin
+          ? tr('需要管理员')
+          : Platform.isIOS
+          ? tr('删除用户、记录、设置、模块、缓存和已下载的视频，完成后请从后台划掉应用再重新打开')
+          : tr('删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用'),
+      enabled: admin && !_deleting && !_clearing,
       onTap: _deleteAll,
     );
-    if (!android) return SettingsCard(children: [cache, delete]);
+    if (!cine) return SettingsCard(children: [cache, delete]);
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

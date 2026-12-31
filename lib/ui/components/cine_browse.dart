@@ -1,7 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
-import '../shell/app_shell.dart' show ShellBars, ShellForeground;
+import '../shell/app_shell.dart' show ShellForeground;
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/search_field.dart' show clearSearchInput;
@@ -13,15 +15,14 @@ import 'glass_surface.dart';
 
 const cinePillRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
 
-const _searchRadius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
+const _searchRadius = BorderRadius.all(
+  Radius.circular(CineRadius.radiusControl),
+);
 
 GlassTier? cinePageGlassTier(BuildContext context) {
   final shell = ShellMetrics.maybeOf(context);
   final shellOwnsFrost =
-      shell != null &&
-      (shell.hasRail ||
-          shell.hasDockedBar ||
-          (shell.hasNavDock && ShellBars.shown(context)));
+      shell != null && (shell.hasDockedBar || shell.hasNavDock);
   return !ShellForeground.of(context) || shellOwnsFrost
       ? GlassTier.tintedGlass
       : null;
@@ -73,36 +74,28 @@ class CineRoundAction extends StatelessWidget {
         selected: selected,
         haptic: haptic,
         semanticLabel: label,
-        minWidth: kMinInteractiveDimension,
-        minHeight: kMinInteractiveDimension,
+        borderRadius: cinePillRadius,
         child: AnimatedContainer(
           duration: Motion.of(context, Motion.short),
-          width: compact ? 30 : 34,
-          height: compact ? 30 : 34,
+          width: compact ? 32 : 36,
+          height: compact ? 32 : 36,
           decoration: BoxDecoration(
             color: active
                 ? colors.primaryContainer
-                : Color.lerp(design.surfaceElevated, design.surfaceCard, .32),
-            gradient:
-                optical &&
-                    !active &&
-                    design.glassTier != GlassTier.accessibleSolid
-                ? LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [design.glassFillStrong, design.surfaceElevated],
-                  )
-                : null,
-            borderRadius: BorderRadius.circular(CineRadius.radiusSM),
+                : optical
+                ? design.surfaceCard
+                : design.surfaceElevated,
+            shape: BoxShape.circle,
             border: Border.all(
-              width: .75,
-              color: active ? colors.primary : design.hairline,
+              color: active
+                  ? colors.primary.withValues(alpha: .22)
+                  : design.hairline,
             ),
             boxShadow: [
               if (glow)
                 BoxShadow(
-                  color: colors.primary.withValues(alpha: .24),
-                  blurRadius: 9,
+                  color: colors.primary.withValues(alpha: .18),
+                  blurRadius: 14,
                 ),
             ],
           ),
@@ -136,7 +129,9 @@ class CineSearchInput extends StatelessWidget {
     required this.controller,
     required this.hint,
     required this.onChanged,
+    this.onPaste,
     this.onSubmitted,
+    this.borderRadius = _searchRadius,
     this.focusNode,
     this.autofocus = false,
     this.enabled = true,
@@ -145,10 +140,23 @@ class CineSearchInput extends StatelessWidget {
   final TextEditingController controller;
   final String hint;
   final ValueChanged<String> onChanged;
+  final VoidCallback? onPaste;
   final ValueChanged<String>? onSubmitted;
+  final BorderRadius borderRadius;
   final FocusNode? focusNode;
   final bool autofocus;
   final bool enabled;
+
+  static double heightOf(BuildContext context) {
+    final design = AppDesign.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineHeight(TextStyle style) =>
+        (scaler.scale(style.fontSize!) * style.height!).ceilToDouble();
+    return math.max(
+      kMinInteractiveDimension,
+      math.max(lineHeight(design.cardTitle), lineHeight(design.body)) + 20,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -179,13 +187,23 @@ class CineSearchInput extends StatelessWidget {
         ),
         suffixIcon: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
-          builder: (context, value, child) => Visibility(
-            visible: value.text.isNotEmpty,
-            maintainSize: true,
-            maintainState: true,
-            maintainAnimation: true,
-            child: child!,
-          ),
+          builder: (context, value, child) =>
+              value.text.isEmpty && onPaste != null
+              ? IconButton(
+                  tooltip: tr('粘贴'),
+                  icon: const Icon(
+                    Icons.content_paste_rounded,
+                    size: CineIconSize.md,
+                  ),
+                  onPressed: enabled ? onPaste : null,
+                )
+              : Visibility(
+                  visible: value.text.isNotEmpty,
+                  maintainSize: true,
+                  maintainState: true,
+                  maintainAnimation: true,
+                  child: child!,
+                ),
           child: IconButton(
             style: IconButton.styleFrom(splashFactory: NoSplash.splashFactory),
             constraints: const BoxConstraints.tightFor(
@@ -211,15 +229,15 @@ class CineSearchInput extends StatelessWidget {
           minHeight: kMinInteractiveDimension,
         ),
         border: OutlineInputBorder(
-          borderRadius: _searchRadius,
+          borderRadius: borderRadius,
           borderSide: BorderSide(color: design.hairline),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: _searchRadius,
+          borderRadius: borderRadius,
           borderSide: BorderSide(color: design.hairline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: _searchRadius,
+          borderRadius: borderRadius,
           borderSide: BorderSide(color: colors.primary, width: 1.5),
         ),
       ),
@@ -243,16 +261,21 @@ class CineNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final design = AppDesign.of(context);
-    final ink = warning ? colors.onErrorContainer : colors.onSecondaryContainer;
+    final tint = warning ? design.danger : colors.primary;
     return CineGroupedCard(
-      color: warning ? colors.errorContainer : colors.secondaryContainer,
+      color: Color.alphaBlend(tint.withValues(alpha: .08), design.surfaceCard),
       padding: const EdgeInsets.all(CineSpace.spaceSM),
       child: Row(
         spacing: CineSpace.spaceXS,
         children: [
-          ExcludeSemantics(child: Icon(icon, color: ink, size: 19)),
+          ExcludeSemantics(
+            child: Icon(icon, color: tint, size: CineIconSize.regular),
+          ),
           Expanded(
-            child: Text(message, style: design.meta.copyWith(color: ink)),
+            child: Text(
+              message,
+              style: design.meta.copyWith(color: design.textPrimary),
+            ),
           ),
         ],
       ),
@@ -280,8 +303,8 @@ Future<T?> showCineChoices<T>(
   builder: (panel) {
     final design = AppDesign.of(panel);
     final colors = Theme.of(panel).colorScheme;
-    final cellHeight = (MediaQuery.textScalerOf(panel).scale(13.5) * 2.64 + 8)
-        .clamp(44.0, double.infinity);
+    final cellHeight = (MediaQuery.textScalerOf(panel).scale(14) * 2.7 + 8)
+        .clamp(kMinInteractiveDimension, double.infinity);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Column(
@@ -337,7 +360,7 @@ Future<T?> showCineChoices<T>(
                       ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(
-                          CineRadius.radiusSM,
+                          CineRadius.radiusControl,
                         ),
                         border: Border.all(
                           color: active ? colors.primary : design.hairline,
@@ -387,11 +410,10 @@ class CineMenuItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final design = AppDesign.of(context);
-    final colors = Theme.of(context).colorScheme;
     final ink = onPressed == null
         ? design.textSecondary.withValues(alpha: .55)
         : destructive
-        ? colors.error
+        ? design.danger
         : design.textPrimary;
     return CinePressable(
       expand: true,
@@ -434,7 +456,7 @@ class CineMenuPanel extends StatelessWidget {
     container: true,
     explicitChildNodes: true,
     child: SingleChildScrollView(
-      padding: isCineMobileUi(context)
+      padding: isCompactUi(context)
           ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
           : EdgeInsets.zero,
       child: Column(

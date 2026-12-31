@@ -28,6 +28,7 @@ class CinePageFrame extends StatefulWidget {
     this.busy = false,
     this.footer,
     this.scrollKey,
+    this.maxContentWidth = AppLayoutWidth.wideGrid,
   });
 
   final String title;
@@ -48,6 +49,7 @@ class CinePageFrame extends StatefulWidget {
   final bool busy;
   final Widget? footer;
   final Object? scrollKey;
+  final double? maxContentWidth;
 
   @override
   State<CinePageFrame> createState() => _CinePageFrameState();
@@ -61,6 +63,7 @@ class _CinePageFrameState extends State<CinePageFrame> {
   @override
   void didUpdateWidget(CinePageFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.search == null) _searching = false;
     if (widget.scrollKey != oldWidget.scrollKey) {
       _offset.value = _offsets[widget.scrollKey] ?? 0;
     }
@@ -72,12 +75,16 @@ class _CinePageFrameState extends State<CinePageFrame> {
     super.dispose();
   }
 
+  bool get _searchOpen =>
+      _searching || (widget.search?.text.isNotEmpty ?? false);
+
   void _search() {
-    if (_searching) {
+    final close = _searchOpen;
+    if (close) {
       FocusManager.instance.primaryFocus?.unfocus();
       widget.search?.clear();
     }
-    setState(() => _searching = !_searching);
+    setState(() => _searching = !close);
   }
 
   void _sync(ScrollMetrics metrics) {
@@ -92,42 +99,79 @@ class _CinePageFrameState extends State<CinePageFrame> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: AppDesign.of(context).canvas,
-    extendBody: widget.footer != null,
-    bottomNavigationBar: widget.footer,
-    body: Builder(builder: _framedBody),
-  );
+  Widget build(BuildContext context) {
+    final clearance = ShellMetrics.bottomClearanceOf(context);
+    return Scaffold(
+      backgroundColor: AppDesign.of(context).canvas,
+      extendBody: widget.footer != null,
+      bottomNavigationBar: widget.footer,
+      body: LayoutBuilder(
+        builder: (context, constraints) =>
+            _framedBody(context, constraints, clearance),
+      ),
+    );
+  }
 
-  Widget _framedBody(BuildContext context) {
+  Widget _framedBody(
+    BuildContext context,
+    BoxConstraints constraints,
+    double clearance,
+  ) {
+    final inset = cinePageInset(context);
+    final maxContentWidth = widget.maxContentWidth;
+    final contentInset = maxContentWidth == null
+        ? inset
+        : math.max(inset, (constraints.maxWidth - maxContentWidth) / 2);
     final design = AppDesign.of(context);
     final scale = MediaQuery.textScalerOf(context);
-    final inset = cinePageInset(context);
-    final toolbar = math.max(
-      kMinInteractiveDimension,
-      scale.scale(design.pageTitle.fontSize!) * 1.25 + 12,
-    );
+    final compact =
+        isCompactUi(context) || AppBreakpoints.isCompact(constraints.maxWidth);
     final ribbon = widget.ribbon;
     final ribbonHeight = ribbon == null
         ? 0.0
-        : math.max(58.0, scale.scale(12.5) * 1.3 + 20);
+        : math.max(58.0, (scale.scale(12.5) * 1.35).ceilToDouble() + 22);
     final search = widget.search;
-    final searchHeight = !_searching || search == null
+    final toolCount = widget.actions.length + (widget.back ? 1 : 0);
+    final toolWidth =
+        toolCount * (kMinInteractiveDimension + CineSpace.spaceXXS);
+    final available =
+        constraints.maxWidth -
+        MediaQuery.paddingOf(context).horizontal -
+        contentInset * 2;
+    final inlineSearch =
+        search != null && !compact && available - toolWidth >= 280;
+    if (inlineSearch) {
+      _searching = false;
+    } else if (search != null && search.text.isNotEmpty) {
+      _searching = true;
+    }
+    final toolbar = math.max(
+      inlineSearch
+          ? CineSearchInput.heightOf(context)
+          : kMinInteractiveDimension,
+      (scale.scale(design.pageTitle.fontSize!) * design.pageTitle.height!)
+              .ceilToDouble() +
+          12,
+    );
+    final searchOpen = !inlineSearch && search != null && _searchOpen;
+    final searchHeight = searchOpen
+        ? CineSearchInput.heightOf(context) + 6
+        : 0.0;
+    final bottomHeight = ribbonHeight + searchHeight + (widget.busy ? 3 : 0);
+    final top = MediaQuery.paddingOf(context).top + toolbar + bottomHeight;
+    final footerHeight = widget.footer == null
         ? 0.0
-        : math.max(
-            kMinInteractiveDimension + 6,
-            scale.scale(design.cardTitle.fontSize!) * 1.35 + 26,
-          );
-    final top =
-        MediaQuery.paddingOf(context).top +
-        toolbar +
-        ribbonHeight +
-        searchHeight +
-        (widget.busy ? 3 : 0);
-    final clearance = ShellMetrics.bottomClearanceOf(context);
+        : MediaQuery.paddingOf(context).bottom;
+    final batchBottom = footerHeight > 0
+        ? footerHeight + CineDockSizes.betweenGap
+        : clearance;
     final batch = widget.batch;
-    final bottom =
-        clearance + (batch == null ? 0 : CineBatchBar.heightOf(context) + 10);
+    final batchSpace = batch == null
+        ? 0.0
+        : CineBatchBar.heightOf(context) + 10;
+    final listBottom =
+        (footerHeight > 0 ? footerHeight + CineSpace.spaceMD : clearance) +
+        batchSpace;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -144,7 +188,7 @@ class _CinePageFrameState extends State<CinePageFrame> {
                 _sync(event.metrics);
                 return false;
               },
-              child: widget.body(context, top, bottom, inset),
+              child: widget.body(context, top, listBottom, contentInset),
             ),
           ),
         ),
@@ -152,57 +196,74 @@ class _CinePageFrameState extends State<CinePageFrame> {
           top: 0,
           start: 0,
           end: 0,
-          child: ValueListenableBuilder<double>(
-            valueListenable: _offset,
-            builder: (context, offset, _) => CineGlassAppBar(
-              leading: widget.back ? const CineBackAction() : null,
-              title: Semantics(
-                header: true,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 6,
-                  children: [
+          child: CineGlassAppBar(
+            leading: widget.back ? const CineBackAction() : null,
+            title: Semantics(
+              header: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  Flexible(
+                    child: Text(
+                      widget.title,
+                      style: design.pageTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (widget.count case final count?)
                     Flexible(
-                      child: Text(
-                        widget.title,
-                        style: design.pageTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: CineBadge(
+                        label: '$count',
+                        semanticLabel: tr('数量：{0}', [count]),
                       ),
                     ),
-                    if (widget.count case final count?)
-                      Flexible(
-                        child: CineBadge(
-                          label: '$count',
-                          semanticLabel: tr('数量：{0}', [count]),
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
-              actions: [
-                if (search != null)
-                  CineRoundAction(
-                    icon: _searching
-                        ? Icons.close_rounded
-                        : Icons.search_rounded,
-                    label: _searching ? tr('收起搜索') : tr('搜索'),
-                    selected: _searching,
-                    onPressed: _search,
+            ),
+            actions: [
+              if (search != null && !inlineSearch)
+                CineRoundAction(
+                  icon: searchOpen ? Icons.close_rounded : Icons.search_rounded,
+                  label: searchOpen ? tr('收起搜索') : tr('搜索'),
+                  selected: searchOpen,
+                  onPressed: _search,
+                ),
+              if (inlineSearch)
+                SizedBox(
+                  width: (available - toolWidth - 112).clamp(128.0, 240.0),
+                  child: CineSearchInput(
+                    controller: search,
+                    borderRadius: cinePillRadius,
+                    hint: widget.searchHint ?? tr('搜索'),
+                    onChanged: (_) {},
                   ),
-                ...widget.actions,
-              ],
-              bottom: Column(
+                ),
+              ...widget.actions,
+            ],
+            bottom: PreferredSize(
+              preferredSize: Size.fromHeight(bottomHeight),
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (ribbon != null)
                     SizedBox(
                       height: ribbonHeight,
                       child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: inset),
+                        padding: EdgeInsets.symmetric(horizontal: contentInset),
                         child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ribbon,
+                          alignment: compact
+                              ? Alignment.topCenter
+                              : AlignmentDirectional.centerStart,
+                          child: !compact
+                              ? ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 460,
+                                  ),
+                                  child: ribbon,
+                                )
+                              : ribbon,
                         ),
                       ),
                     ),
@@ -210,7 +271,12 @@ class _CinePageFrameState extends State<CinePageFrame> {
                     SizedBox(
                       height: searchHeight,
                       child: Padding(
-                        padding: EdgeInsets.fromLTRB(inset, 2, inset, 4),
+                        padding: EdgeInsets.fromLTRB(
+                          contentInset,
+                          2,
+                          contentInset,
+                          4,
+                        ),
                         child: CineSearchInput(
                           controller: search!,
                           hint: widget.searchHint ?? tr('搜索'),
@@ -227,17 +293,17 @@ class _CinePageFrameState extends State<CinePageFrame> {
                     ),
                 ],
               ),
-              toolbarHeight: toolbar,
-              horizontalPadding: inset,
-              scrollOffset: offset,
-              tierOverride: cinePageGlassTier(context),
             ),
+            toolbarHeight: toolbar,
+            horizontalPadding: contentInset,
+            scrollOffsetListenable: _offset,
+            tierOverride: cinePageGlassTier(context),
           ),
         ),
         PositionedDirectional(
-          start: inset,
-          end: inset,
-          bottom: clearance,
+          start: contentInset,
+          end: contentInset,
+          bottom: batchBottom,
           child: AnimatedSwitcher(
             duration: Motion.of(context, Motion.medium),
             layoutBuilder: (current, previous) => Stack(
@@ -358,7 +424,7 @@ class CinePillRibbon extends StatelessWidget {
       scrollDirection: Axis.horizontal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 6,
+        spacing: CineSpace.spaceXS,
         children: children,
       ),
     ),
@@ -429,14 +495,12 @@ class CineActionPill extends StatelessWidget {
       focusNode: focusNode,
       focusColor: ink,
       semanticLabel: label,
-      minWidth: 36,
-      minHeight: 38,
-      borderRadius: const BorderRadius.all(Radius.circular(11)),
+      borderRadius: cinePillRadius,
       child: Container(
         constraints: const BoxConstraints(minHeight: 36),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(11),
+          borderRadius: cinePillRadius,
           color: !enabled
               ? colors.surfaceContainerHigh
               : danger
@@ -472,8 +536,8 @@ class CineBatchBar extends StatelessWidget {
 
   static double heightOf(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context);
-    return (scale.scale(11.5) * 1.3 +
-            math.max(38.0, scale.scale(13) * 1.32 + 12) +
+    return (scale.scale(12) * 1.35 +
+            math.max(kMinInteractiveDimension, scale.scale(13) * 1.35 + 14) +
             20)
         .ceilToDouble();
   }
@@ -481,11 +545,10 @@ class CineBatchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: heightOf(context),
-    child: GlassSurface(
+    child: CineGroupedCard(
       borderRadius: const BorderRadius.all(
-        Radius.circular(CineRadius.radiusLG),
+        Radius.circular(CineRadius.radiusPanel),
       ),
-      tierOverride: GlassTier.tintedGlass,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -569,7 +632,7 @@ InputDecoration cineFieldDecoration(
 }) {
   final design = AppDesign.of(context);
   final colors = Theme.of(context).colorScheme;
-  final radius = BorderRadius.circular(11);
+  final radius = BorderRadius.circular(CineRadius.radiusControl);
   OutlineInputBorder outline(Color color, [double width = 1]) =>
       OutlineInputBorder(
         borderRadius: radius,
@@ -582,6 +645,7 @@ InputDecoration cineFieldDecoration(
     labelStyle: design.meta,
     filled: true,
     fillColor: design.surfaceElevated,
+    hoverColor: design.surfaceHover,
     constraints: const BoxConstraints(minHeight: 48),
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     border: outline(design.hairline),

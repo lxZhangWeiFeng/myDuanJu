@@ -1,94 +1,40 @@
-part of '../../modules/modules_page.dart';
+part of 'modules_page.dart';
 
-extension _AndroidModulePresentation on _ModulesPageState {
-  Widget _androidModules(BuildContext context) => CinePageFrame(
-    title: tr('站源模块'),
-    back: true,
-    busy: _busy,
-    scrollKey: _activeTab,
-    actions: [
-      if (_activeTab == _ModulesTab.installed)
-        SourceHealthButton(ids: _healthIds, iconOnly: true),
-      if (_activeTab == _ModulesTab.online) ...[
-        CineRoundAction(
-          icon: Icons.rss_feed_rounded,
-          label: tr('订阅源'),
-          onPressed: _canInstall ? _manageRepositories : null,
-        ),
-        CineRoundAction(
-          icon: Icons.refresh_rounded,
-          label: tr('刷新'),
-          onPressed: _indexLoading ? null : () => _loadIndex(force: true),
-        ),
-      ],
-    ],
-    ribbon: CineSegmentedControl<int>(
-      value: _tabs.index,
-      semanticLabel: tr('站源模块'),
-      onChanged: (index) {
-        FocusManager.instance.primaryFocus?.unfocus();
-        _tabs.animateTo(index, duration: Motion.of(context, Motion.medium));
-      },
-      segments: [
-        for (final (index, tab) in _visibleTabs.indexed)
-          CineSegment(value: index, label: tab.label),
-      ],
-    ),
-    body: (context, top, bottom, inset) {
-      final padding = EdgeInsets.fromLTRB(inset, top + 8, inset, bottom);
-      return CineTabViewport(
-        controller: _tabs,
-        active: _tabs.index,
-        page: (index) => switch (_visibleTabs[index]) {
-          _ModulesTab.installed => _installedTab(androidPadding: padding),
-          _ModulesTab.online => _catalogTab(
-            bundled: false,
-            androidPadding: padding,
-          ),
-          _ModulesTab.bundled => _catalogTab(
-            bundled: true,
-            androidPadding: padding,
-          ),
-          _ModulesTab.manual => _androidManualTab(padding),
-        },
-      );
-    },
-  );
-
-  Widget _androidManualTab(EdgeInsets padding) {
+extension _ModuleCollection on _ModulesPageState {
+  Widget _cineManualTab(EdgeInsets padding) {
     final enabled = _canInstall;
     return _list(
       [
-        _AndroidModuleAction(
+        _CineModuleAction(
           icon: Icons.folder_open_rounded,
           title: tr('选择本地文件'),
           subtitle: tr('可多选单站源 ZIP，确认后批量安装'),
           onTap: enabled ? _installFile : null,
         ),
-        _AndroidModuleAction(
+        _CineModuleAction(
           icon: Icons.archive_outlined,
           title: tr('导入多源 ZIP'),
           subtitle: tr('可多选多源 ZIP，勾选要安装的站源'),
           onTap: enabled ? _installBundle : null,
         ),
-        _AndroidModuleAction(
+        _CineModuleAction(
           icon: Icons.link_rounded,
           title: tr('输入下载地址'),
           onTap: enabled ? _installAddress : null,
         ),
-        _AndroidModuleAction(
+        _CineModuleAction(
           icon: Icons.qr_code_rounded,
           title: tr('局域网传输安装'),
           subtitle: tr('同一局域网下扫码发送地址或上传 .zip 安装包'),
           onTap: enabled ? _installLan : null,
         ),
       ],
-      androidPadding: padding,
+      pagePadding: padding,
       tab: _ModulesTab.manual,
     );
   }
 
-  Widget _androidInstalledToolbar(
+  Widget _cineInstalledToolbar(
     bool sorting,
     bool canSort,
     VoidCallback toggleSort,
@@ -101,7 +47,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
             : CineSearchInput(
                 controller: _installedSearch,
                 hint: tr('搜索已安装站源（支持拼音首字母）'),
-                onChanged: (_) => _clearAndroidModuleMatches(),
+                onChanged: (_) => _clearModuleMatches(),
               ),
       ),
       if (canSort)
@@ -114,7 +60,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     ],
   );
 
-  Iterable<Widget> _androidModuleFilters(
+  Iterable<Widget> _cineModuleFilters(
     Map<_InstalledFilter, int> counts,
     List<ModuleIndexEntry> updates,
   ) sync* {
@@ -125,13 +71,13 @@ extension _AndroidModulePresentation on _ModulesPageState {
           CineFilterPill(
             label: entry.key.label(entry.value),
             selected: entry.key == _filter,
-            onPressed: () => _selectAndroidModuleFilter(entry.key),
+            onPressed: () => _selectModuleFilter(entry.key),
           ),
       ],
     );
     if (updates.isNotEmpty && _store.profile.admin && !_store.locked) {
       final colors = Theme.of(context).colorScheme;
-      yield _AndroidModuleAction(
+      yield _CineModuleAction(
         icon: Icons.system_update_alt_rounded,
         title: tr('全部更新 ({0})', [updates.length]),
         color: colors.primaryContainer,
@@ -141,7 +87,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     }
   }
 
-  Widget _androidRecoveryBanner(int count) {
+  Widget _cineRecoveryBanner(int count) {
     final colors = Theme.of(context).colorScheme;
     return CineGroupedCard(
       color: colors.secondaryContainer,
@@ -162,7 +108,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     );
   }
 
-  Widget _androidReorderItem(SourceModule module, int index) => Padding(
+  Widget _cineReorderItem(SourceModule module, int index) => Padding(
     key: ValueKey(module.id),
     padding: const EdgeInsets.only(bottom: 6),
     child: CineGroupedCard(
@@ -185,7 +131,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
             child: Tooltip(
               message: tr('拖动调整顺序'),
               child: const SizedBox.square(
-                dimension: 44,
+                dimension: 48,
                 child: Icon(Icons.drag_handle_rounded),
               ),
             ),
@@ -195,7 +141,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     ),
   );
 
-  Widget _androidModuleGroup(
+  Widget _cineModuleGroup(
     SourceSectionKey section,
     List<SourceModule> modules,
     bool collapsed,
@@ -259,14 +205,14 @@ extension _AndroidModulePresentation on _ModulesPageState {
               icon: Icons.more_horiz_rounded,
               label: tr('分组操作'),
               onPressed: () =>
-                  _androidGroupMenu(title, modules, canEnable, canDisable),
+                  _cineGroupMenu(title, modules, canEnable, canDisable),
             ),
         ],
       ),
     );
   }
 
-  Future<void> _androidGroupMenu(
+  Future<void> _cineGroupMenu(
     String title,
     List<SourceModule> modules,
     bool canEnable,
@@ -284,12 +230,12 @@ extension _AndroidModulePresentation on _ModulesPageState {
           spacing: 8,
           children: [
             CineSectionHeader(title: title, count: modules.length),
-            _AndroidModuleAction(
+            _CineModuleAction(
               icon: Icons.check_circle_outline_rounded,
               title: tr('整组启用'),
               onTap: canEnable ? () => Navigator.pop(context, true) : null,
             ),
-            _AndroidModuleAction(
+            _CineModuleAction(
               icon: Icons.block_rounded,
               title: tr('整组停用'),
               onTap: canDisable ? () => Navigator.pop(context, false) : null,
@@ -303,7 +249,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     }
   }
 
-  Widget _androidInstalledCard(
+  Widget _cineInstalledCard(
     SourceModule module,
     ModuleIndexEntry? update,
     Set<String> pins,
@@ -316,8 +262,8 @@ extension _AndroidModulePresentation on _ModulesPageState {
     final version = module.version.isEmpty
         ? tr('未标注')
         : tr('v{0}', [module.version]);
-    final canToggle = _toggleFor(module);
-    void open() => _androidModuleMenu(module, update);
+    final canToggle = _busy.value ? null : _toggleFor(module);
+    void open() => _cineModuleMenu(module, update);
     return CineGroupedCard(
       key: ValueKey(module.id),
       padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
@@ -404,7 +350,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
     );
   }
 
-  Future<void> _androidModuleMenu(
+  Future<void> _cineModuleMenu(
     SourceModule module,
     ModuleIndexEntry? update,
   ) async {
@@ -414,6 +360,7 @@ extension _AndroidModulePresentation on _ModulesPageState {
       constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
       builder: (context) => ListenableBuilder(
         listenable: Listenable.merge([
+          _busy,
           _store.sessionListenable,
           _store.sourceListenable,
         ]),
@@ -438,21 +385,25 @@ extension _AndroidModulePresentation on _ModulesPageState {
                     ),
                   ),
                 if (toggle != null)
-                  _AndroidModuleAction(
+                  _CineModuleAction(
                     icon: enabled
                         ? Icons.block_rounded
                         : Icons.check_circle_outline_rounded,
                     title: enabled ? tr('禁用') : tr('启用'),
-                    onTap: () => Navigator.pop<VoidCallback>(
-                      context,
-                      () => toggle(!enabled),
-                    ),
+                    onTap: _busy.value
+                        ? null
+                        : () => Navigator.pop<VoidCallback>(
+                            context,
+                            () => toggle(!enabled),
+                          ),
                   ),
                 for (final command in _commands(module, update, details: true))
-                  _AndroidModuleAction(
+                  _CineModuleAction(
                     icon: command.icon,
                     title: command.label,
-                    onTap: () => Navigator.pop(context, command.run),
+                    onTap: _busy.value
+                        ? null
+                        : () => Navigator.pop(context, command.run),
                   ),
               ],
             ),
@@ -466,15 +417,18 @@ extension _AndroidModulePresentation on _ModulesPageState {
 
 Widget _moduleNotice(
   String message, {
-  required bool android,
+  required bool cine,
   bool warning = false,
-}) => android ? CineNotice(message: message, warning: warning) : _Note(message);
+}) => cine ? CineNotice(message: message, warning: warning) : _Note(message);
 
-Widget _cineModuleClose(BuildContext context) =>
-    CineFilterPill(label: tr('关闭'), onPressed: () => Navigator.pop(context));
+Widget _cineModuleClose(BuildContext context) => CineFilterPill(
+  autofocus: true,
+  label: tr('关闭'),
+  onPressed: () => Navigator.pop(context),
+);
 
-class _AndroidModuleAction extends StatelessWidget {
-  const _AndroidModuleAction({
+class _CineModuleAction extends StatelessWidget {
+  const _CineModuleAction({
     required this.icon,
     required this.title,
     required this.onTap,
@@ -550,8 +504,8 @@ class _AndroidModuleAction extends StatelessWidget {
   }
 }
 
-class _AndroidModuleIndexCard extends StatelessWidget {
-  const _AndroidModuleIndexCard({
+class _CineModuleIndexCard extends StatelessWidget {
+  const _CineModuleIndexCard({
     required this.entry,
     required this.records,
     required this.onInstall,
@@ -573,17 +527,7 @@ class _AndroidModuleIndexCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          Row(
-            spacing: 8,
-            children: [
-              Expanded(child: Text(entry.name, style: design.sectionTitle)),
-              CineRoundAction(
-                icon: Icons.download_rounded,
-                label: tr('安装'),
-                onPressed: onInstall,
-              ),
-            ],
-          ),
+          Text(entry.name, style: design.sectionTitle),
           Wrap(
             spacing: 4,
             runSpacing: 4,
@@ -613,13 +557,21 @@ class _AndroidModuleIndexCard extends StatelessWidget {
               tr('待恢复：{0}', [records]),
               style: design.meta.copyWith(color: colors.primary),
             ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: CineActionPill(
+              icon: Icons.download_rounded,
+              label: tr('安装'),
+              onPressed: onInstall,
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-Widget _androidModuleFacts(
+Widget _cineModuleFacts(
   BuildContext context,
   SourceModule module,
   List<(String, String, int, bool, bool)> facts,

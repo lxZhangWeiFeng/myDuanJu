@@ -2,31 +2,34 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../drama_details.dart';
-import '../../../local_store.dart';
-import '../../../models.dart';
-import '../../detail/detail_copy_dialog.dart';
-import '../../detail/detail_landscape_hero.dart';
-import '../../detail/season_strip.dart';
-import '../../player/docked_playback_bar.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/cover_image.dart';
-import '../../widgets/follow_button.dart';
-import '../../widgets/pull_refresh.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/glass_surface.dart';
-import '../../shell/shell_metrics.dart';
-import 'android_detail_stage.dart';
-import 'android_episode_console.dart';
-import '../../components/cine_quick_sheets.dart';
+import '../../app_language.dart';
+import '../../drama_details.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../app_scope.dart';
+import '../cover_blur.dart';
+import '../detail/detail_copy_dialog.dart';
+import '../detail/detail_landscape_hero.dart';
+import '../detail/season_strip.dart';
+import '../player/docked_playback_bar.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../widgets/cover_image.dart';
+import '../widgets/follow_button.dart';
+import '../widgets/pull_refresh.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/glass_surface.dart';
+import '../shell/shell_metrics.dart';
+import 'detail_stage.dart';
+import 'episode_console.dart';
+import 'poster_glow.dart';
+import '../components/cine_quick_sheets.dart';
 
 enum _DetailAction { manageFollows, copyDetails, aggregate }
 
-class AndroidDetailPage extends StatefulWidget {
-  const AndroidDetailPage({
+class CinemaDetailView extends StatefulWidget {
+  const CinemaDetailView({
     super.key,
     required this.details,
     required this.store,
@@ -60,10 +63,10 @@ class AndroidDetailPage extends StatefulWidget {
   final VoidCallback? onLogin;
 
   @override
-  State<AndroidDetailPage> createState() => _AndroidDetailPageState();
+  State<CinemaDetailView> createState() => _CinemaDetailViewState();
 }
 
-class _AndroidDetailPageState extends State<AndroidDetailPage> {
+class _CinemaDetailViewState extends State<CinemaDetailView> {
   final _scroll = ScrollController();
   static const _toolbarHeight = 48.0;
 
@@ -74,7 +77,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
   }
 
   void _updateGlassScroll() {
-    final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+    final offset = _scroll.positions.length == 1 ? _scroll.offset : 0.0;
     final glass = offset.clamp(0.0, 36.0).toDouble();
     if (_glassOffset.value != glass) _glassOffset.value = glass;
     final titleProgress = ((offset - 36.0) / 80.0).clamp(0.0, 1.0).toDouble();
@@ -191,7 +194,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
         details.allowed &&
             DetailLandscapeLayout.supportsViewport(width, height) &&
             width - padding.horizontal - 2 * inset <
-                AndroidDetailStage.landscapeInlineWidth &&
+                DetailStage.landscapeInlineWidth &&
             CoverAspectCache.classify(ratio) == CoverOrientation.landscape
         ? DetailLandscapeLayout(
             width: width - padding.horizontal,
@@ -249,7 +252,6 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               leading: back,
               actions: actions,
               inset: inset,
-              android: true,
             ),
       extendBody: true,
       bottomNavigationBar: !good || inShell
@@ -265,7 +267,14 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
             bottom: false,
             child: Builder(
               builder: (context) => good
-                  ? _content(context, top, inset, ratio, immersive)
+                  ? _content(
+                      context,
+                      width - padding.horizontal,
+                      top,
+                      inset,
+                      ratio,
+                      immersive,
+                    )
                   : CustomScrollView(
                       slivers: [
                         SliverPadding(
@@ -291,42 +300,39 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               top: 0,
               start: 0,
               end: 0,
-              child: ListenableBuilder(
-                listenable: _glassOffset,
-                builder: (context, _) => CineGlassAppBar(
-                  title: good
-                      ? ValueListenableBuilder<double>(
-                          valueListenable: _titleProgress,
-                          builder: (context, progress, _) {
-                            final opacity = Motion.reduced(context)
-                                ? (progress > .5 ? 1.0 : 0.0)
-                                : Curves.easeOut.transform(progress);
-                            return ExcludeSemantics(
-                              excluding: opacity < .5,
-                              child: Opacity(
-                                opacity: opacity,
-                                child: Semantics(
-                                  header: true,
-                                  child: Text(
-                                    details.drama.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+              child: CineGlassAppBar(
+                title: good
+                    ? ValueListenableBuilder<double>(
+                        valueListenable: _titleProgress,
+                        builder: (context, progress, _) {
+                          final opacity = Motion.reduced(context)
+                              ? (progress > .5 ? 1.0 : 0.0)
+                              : Curves.easeOut.transform(progress);
+                          return ExcludeSemantics(
+                            excluding: opacity < .5,
+                            child: Opacity(
+                              opacity: opacity,
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  details.drama.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                            );
-                          },
-                        )
-                      : const SizedBox.shrink(),
-                  leading: back,
-                  actions: actions,
-                  scrollOffset: _glassOffset.value,
-                  tierOverride: good
-                      ? GlassTier.tintedGlass
-                      : cinePageGlassTier(context),
-                  toolbarHeight: toolbar,
-                  horizontalPadding: inset,
-                ),
+                            ),
+                          );
+                        },
+                      )
+                    : const SizedBox.shrink(),
+                leading: back,
+                actions: actions,
+                scrollOffsetListenable: _glassOffset,
+                tierOverride: good
+                    ? GlassTier.tintedGlass
+                    : cinePageGlassTier(context),
+                toolbarHeight: toolbar,
+                horizontalPadding: inset,
               ),
             ),
         ],
@@ -336,6 +342,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
 
   Widget _content(
     BuildContext context,
+    double width,
     double top,
     double inset,
     double ratio,
@@ -346,14 +353,23 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
     final bottom = ShellMetrics.bottomClearanceOf(context);
     final watch = details.watch;
     final reduce = Motion.reduced(context);
+    final showGlow =
+        !MediaQuery.highContrastOf(context) &&
+        AppDesign.of(context).glassTier != GlassTier.accessibleSolid &&
+        !(CoverBlurScope.of(context)?.blurs(drama, explore: false) ?? false);
     final safe = immersive == null
         ? EdgeInsets.zero
         : MediaQuery.paddingOf(context);
     final coverTag = 'cine-detail:${identityHashCode(this)}:${drama.id}';
+    final wide =
+        immersive == null &&
+        AppScope.formFactorOf(context) != FormFactor.phone &&
+        math.min(width, AppLayoutWidth.wideGrid) - inset * 2 >=
+            390 + CineSpace.spaceXL + 420;
     Widget block(Widget child) => SliverToBoxAdapter(
       child: _centered(inset, CineSpace.spaceXL, child, safe: safe),
     );
-    final stage = AndroidDetailStage(
+    final stage = DetailStage(
       drama: drama,
       count: details.episodes.isNotEmpty
           ? details.episodes.length
@@ -395,6 +411,16 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
       onFollow: () => toggleFollow(context, widget.store, drama),
       onSearchTag: widget.onSearchTag,
     );
+    if (wide) {
+      return _wideContent(
+        context,
+        top: top,
+        inset: inset,
+        stage: stage,
+        showGlow: showGlow,
+        reduce: reduce,
+      );
+    }
     return PullRefresh(
       onRefresh: widget.onRefresh,
       edgeOffset: top,
@@ -408,37 +434,47 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 : ClipRect(
                     child: Stack(
                       children: [
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: ExcludeSemantics(
-                              child: Align(
-                                alignment: Alignment.topCenter,
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  height: top + 330,
-                                  child: ListenableBuilder(
-                                    listenable: _scroll,
-                                    child: AndroidDetailAmbience(drama: drama),
-                                    builder: (context, child) {
-                                      final offset = _scroll.hasClients
-                                          ? _scroll.offset
-                                          : 0.0;
-                                      return Transform.translate(
-                                        offset: Offset(
-                                          0,
-                                          reduce
-                                              ? 0
-                                              : (offset * .12).clamp(0.0, 30.0),
-                                        ),
-                                        child: child,
-                                      );
-                                    },
+                        if (showGlow)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: ExcludeSemantics(
+                                child: Align(
+                                  alignment: Alignment.topCenter,
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    height: top + 330,
+                                    child: ListenableBuilder(
+                                      listenable: _scroll,
+                                      child: PosterGlow(
+                                        drama: drama,
+                                        background: AppDesign.of(
+                                          context,
+                                        ).canvas,
+                                      ),
+                                      builder: (context, child) {
+                                        final offset =
+                                            _scroll.positions.length == 1
+                                            ? _scroll.offset
+                                            : 0.0;
+                                        return Transform.translate(
+                                          offset: Offset(
+                                            0,
+                                            reduce
+                                                ? 0
+                                                : (offset * .12).clamp(
+                                                    0.0,
+                                                    30.0,
+                                                  ),
+                                          ),
+                                          child: child,
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
                         _centered(inset, top + 10, stage),
                       ],
                     ),
@@ -454,7 +490,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
             ),
           if (drama.description.trim().isNotEmpty)
             block(
-              AndroidSynopsisCard(
+              DetailSynopsis(
                 key: ValueKey(drama.id),
                 synopsis: drama.description,
               ),
@@ -470,14 +506,11 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 sectionSize: 17,
                 currentStatus: tr('正在浏览'),
                 collapsed: false,
-                cineGlass: true,
                 onSelected: widget.onSeason,
               ),
             ),
           if (details.episodes.isEmpty)
-            block(
-              details.loading ? const AndroidEpisodePlaceholder() : _error(),
-            )
+            block(details.loading ? const EpisodePlaceholder() : _error())
           else ...[
             if (details.error case final message?)
               block(
@@ -499,7 +532,7 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
                 ),
               ),
             block(
-              AndroidEpisodeConsole(
+              EpisodeConsole(
                 key: ValueKey(drama.id),
                 details: details,
                 group: details.group,
@@ -507,6 +540,142 @@ class _AndroidDetailPageState extends State<AndroidDetailPage> {
               ),
             ),
           ],
+          SliverToBoxAdapter(child: SizedBox(height: bottom)),
+        ],
+      ),
+    );
+  }
+
+  Widget _wideContent(
+    BuildContext context, {
+    required double top,
+    required double inset,
+    required Widget stage,
+    required bool showGlow,
+    required bool reduce,
+  }) {
+    final details = widget.details;
+    final drama = details.drama;
+    final bottom = ShellMetrics.bottomClearanceOf(context);
+    final design = AppDesign.of(context);
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: CineSpace.spaceLG,
+      children: [
+        stage,
+        if (details.warning.isNotEmpty)
+          CineNotice(
+            message: details.warning,
+            warning: true,
+            icon: Icons.warning_amber_rounded,
+          ),
+        if (drama.description.trim().isNotEmpty)
+          DetailSynopsis(key: ValueKey(drama.id), synopsis: drama.description),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: CineSpace.spaceLG,
+      children: [
+        if (details.seasons.isNotEmpty)
+          SeasonStrip(
+            seasons: details.seasons,
+            current: drama.id,
+            store: widget.store,
+            metaSize: 12,
+            tagSize: 12,
+            sectionSize: 17,
+            currentStatus: tr('正在浏览'),
+            collapsed: false,
+            onSelected: widget.onSeason,
+          ),
+        if (details.episodes.isEmpty)
+          details.loading ? const EpisodePlaceholder() : _error()
+        else ...[
+          if (details.error case final message?)
+            CineNotice(
+              message: message,
+              warning: true,
+              icon: Icons.warning_amber_rounded,
+            ),
+          if (widget.onLogin case final login?)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: CineFilterPill(
+                label: tr('去登录'),
+                icon: Icons.login_rounded,
+                onPressed: login,
+              ),
+            ),
+          EpisodeConsole(
+            key: ValueKey(drama.id),
+            details: details,
+            group: details.group,
+            onPlay: widget.onEpisode,
+          ),
+        ],
+      ],
+    );
+    final content = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppLayoutWidth.wideGrid),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(inset, top + 10, inset, 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: CineSpace.spaceXL,
+            children: [
+              SizedBox(width: 390, child: left),
+              Expanded(child: right),
+            ],
+          ),
+        ),
+      ),
+    );
+    return PullRefresh(
+      onRefresh: widget.onRefresh,
+      edgeOffset: top,
+      child: CustomScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Stack(
+              children: [
+                if (showGlow)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: top + 380,
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: ListenableBuilder(
+                          listenable: _scroll,
+                          child: PosterGlow(
+                            drama: drama,
+                            background: design.canvas,
+                          ),
+                          builder: (context, child) {
+                            final offset = _scroll.positions.length == 1
+                                ? _scroll.offset
+                                : 0.0;
+                            return Transform.translate(
+                              offset: Offset(
+                                0,
+                                reduce ? 0 : (offset * .12).clamp(0.0, 30.0),
+                              ),
+                              child: child,
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                content,
+              ],
+            ),
+          ),
           SliverToBoxAdapter(child: SizedBox(height: bottom)),
         ],
       ),

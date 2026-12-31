@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../boss_key.dart';
-import '../widgets/focus_ring.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 
@@ -14,6 +15,7 @@ class BossKeyTile extends StatelessWidget {
     if (!context.mounted) return resumeBossKey();
     final choice = await showDialog<({BossKey? key})>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (context) => const _BossKeyDialog(),
     );
     if (choice == null || !context.mounted) return resumeBossKey();
@@ -81,9 +83,9 @@ class _BossKeyDialogState extends State<_BossKeyDialog> {
     return Focus(
       autofocus: true,
       onKeyEvent: _onKey,
-      child: AlertDialog(
-        title: Text(tr('老板键')),
-        content: Text(
+      child: CineDialogPanel(
+        title: tr('老板键'),
+        body: Text(
           [
             tr('按下新的快捷键：字母、数字或 F1~F12，可搭配修饰键。'),
             if (current != null) tr('当前：{0}', [current.label]),
@@ -91,19 +93,13 @@ class _BossKeyDialogState extends State<_BossKeyDialog> {
         ),
         actions: [
           if (current != null)
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, (key: null)),
-                child: Text(tr('清除')),
-              ),
+            CineFilterPill(
+              label: tr('清除'),
+              onPressed: () => Navigator.pop(context, (key: null)),
             ),
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(tr('取消')),
-            ),
+          CineFilterPill(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
           ),
         ],
       ),

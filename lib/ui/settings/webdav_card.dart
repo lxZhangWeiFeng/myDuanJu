@@ -17,105 +17,147 @@ import 'lan_webdav_dialog.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
 
-class WebDavCard extends StatelessWidget {
+class WebDavCard extends StatefulWidget {
   const WebDavCard({super.key, required this.store});
 
   final LocalStore store;
 
-  Future<bool> _loadCredential(
+  @override
+  State<WebDavCard> createState() => _WebDavCardState();
+}
+
+class _WebDavCardState extends State<WebDavCard> {
+  var _opening = false;
+  var _overwriting = false;
+
+  bool _busy(WebDavSyncController controller) =>
+      controller.syncing || _opening || _overwriting;
+  bool _current(int epoch) =>
+      mounted && widget.store.profileEpoch == epoch && !widget.store.locked;
+
+  Future<void> _loadCredential(
     BuildContext context,
     WebDavSyncController controller,
   ) async {
     try {
       await controller.ensureCredentialLoaded();
-      return true;
     } catch (failure) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('读取原密码失败，请重新输入密码或清除配置：{0}', ['$failure']))),
         );
       }
-      return false;
     }
   }
 
   Future<void> _openEditor(
     BuildContext context,
     WebDavSyncController controller, {
-    WebDavConfig? draft,
     bool fromLan = false,
   }) async {
-    if (controller.configured) await _loadCredential(context, controller);
-    if (!context.mounted) return;
-    final result = await showDialog<_ConfigResult>(
-      context: context,
-      animationStyle: cineDialogAnimation(context),
-      builder: (_) => _WebDavConfigDialog(
-        controller: controller,
-        initial: draft ?? controller.config,
-        hasExisting: controller.configured,
-        fromLan: fromLan,
-      ),
-    );
-    if (result == null || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    if (_busy(controller) ||
+        !widget.store.profile.admin ||
+        widget.store.locked) {
+      return;
+    }
+    final epoch = widget.store.profileEpoch;
+    setState(() => _opening = true);
     try {
+      if (controller.configured) await _loadCredential(context, controller);
+      if (!context.mounted || !_current(epoch) || !widget.store.profile.admin) {
+        return;
+      }
+      WebDavConfig? draft;
+      if (fromLan) {
+        draft = await showLanWebDavDialog(context, initial: controller.config);
+        if (draft == null ||
+            !context.mounted ||
+            !_current(epoch) ||
+            !widget.store.profile.admin) {
+          return;
+        }
+      }
+      final result = await showDialog<_ConfigResult>(
+        context: context,
+        animationStyle: cineDialogAnimation(context),
+        builder: (_) => _WebDavConfigDialog(
+          controller: controller,
+          initial: draft ?? controller.config,
+          hasExisting: controller.configured,
+          fromLan: fromLan,
+        ),
+      );
+      if (result == null ||
+          !context.mounted ||
+          !_current(epoch) ||
+          !widget.store.profile.admin ||
+          controller.syncing) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
       if (result.cleared) {
         await controller.clearConfig();
+        if (!_current(epoch)) return;
         messenger.showSnackBar(SnackBar(content: Text(tr('已清除 WebDAV 配置'))));
         return;
       }
       final config = result.config!;
       await controller.saveConfig(config);
-      if (config.autoSync && context.mounted) {
+      if (config.autoSync && context.mounted && _current(epoch)) {
         try {
           final sync = await controller.syncNow();
-          if (context.mounted) {
+          if (context.mounted && _current(epoch)) {
             messenger.showSnackBar(SnackBar(content: Text(sync.message)));
           }
         } catch (failure) {
-          if (context.mounted) {
+          if (context.mounted && _current(epoch)) {
             messenger.showSnackBar(
               SnackBar(content: Text(tr('配置已保存，但首次同步失败：{0}', [failure]))),
             );
           }
         }
-      } else if (context.mounted) {
+      } else if (context.mounted && _current(epoch)) {
         messenger.showSnackBar(SnackBar(content: Text(tr('WebDAV 配置已保存'))));
       }
     } catch (failure) {
-      if (context.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('$failure')));
+      if (context.mounted && _current(epoch)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
-  Future<void> _openLanConfig(
-    BuildContext context,
-    WebDavSyncController controller,
-  ) async {
-    if (controller.configured) await _loadCredential(context, controller);
-    if (!context.mounted) return;
-    final received = await showLanWebDavDialog(
-      context,
-      initial: controller.config,
-    );
-    if (received == null || !context.mounted) return;
-    await _openEditor(context, controller, draft: received, fromLan: true);
+  Future<void> _setAutoSync(WebDavSyncController controller, bool value) async {
+    if (_busy(controller) ||
+        widget.store.locked ||
+        !widget.store.profile.admin) {
+      return;
+    }
+    setState(() => _opening = true);
+    try {
+      await saveSetting(context, () => controller.setAutoSync(value));
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
   }
 
   Future<void> _syncNow(
     BuildContext context,
     WebDavSyncController controller,
   ) async {
+    if (_busy(controller) || widget.store.locked) return;
+    final epoch = widget.store.profileEpoch;
     final messenger = ScaffoldMessenger.of(context);
     try {
       final result = await controller.syncNow();
-      if (context.mounted) {
+      if (context.mounted && _current(epoch)) {
         messenger.showSnackBar(SnackBar(content: Text(result.message)));
       }
     } catch (failure) {
-      if (context.mounted) {
+      if (context.mounted && _current(epoch)) {
         messenger.showSnackBar(SnackBar(content: Text('$failure')));
       }
     }
@@ -123,39 +165,63 @@ class WebDavCard extends StatelessWidget {
 
   Future<void> _overwrite(
     BuildContext context,
-    WebDavSyncController controller, {
-    required bool push,
-  }) async {
-    final title = push ? tr('用本机覆盖云端？') : tr('用云端覆盖本机？');
-    final message = push
-        ? tr('将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。')
-        : tr('将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。');
-    final action = push ? tr('覆盖云端') : tr('覆盖本机');
-    final confirmed = await showCineConfirm(
-      context,
-      title: title,
-      message: message,
-      action: action,
-      danger: true,
-    );
-    if (!confirmed || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    WebDavSyncController controller,
+  ) async {
+    if (_busy(controller) || widget.store.locked) return;
+    final epoch = widget.store.profileEpoch;
+    setState(() => _overwriting = true);
     try {
+      final choice = await showOptionDialog<String>(
+        context,
+        title: tr('选择覆盖方向'),
+        options: {'push': tr('用本机覆盖云端'), 'pull': tr('用云端覆盖本机')},
+        selected: null,
+      );
+      if (choice == null ||
+          !context.mounted ||
+          !_current(epoch) ||
+          controller.syncing) {
+        return;
+      }
+      final push = choice == 'push';
+      final title = push ? tr('用本机覆盖云端？') : tr('用云端覆盖本机？');
+      final message = push
+          ? tr('将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。')
+          : tr('将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。');
+      final action = push ? tr('覆盖云端') : tr('覆盖本机');
+      final confirmed = await showCineConfirm(
+        context,
+        title: title,
+        message: message,
+        action: action,
+        danger: true,
+      );
+      if (!confirmed ||
+          !context.mounted ||
+          !_current(epoch) ||
+          controller.syncing) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
       if (push) {
         await controller.pushOverwrite();
-        if (context.mounted) {
+        if (context.mounted && _current(epoch)) {
           messenger.showSnackBar(SnackBar(content: Text(tr('已用本机记录覆盖云端'))));
         }
       } else {
         await controller.pullOverwrite();
-        if (context.mounted) {
+        if (context.mounted && _current(epoch)) {
           messenger.showSnackBar(SnackBar(content: Text(tr('已用云端记录覆盖本机'))));
         }
       }
     } catch (failure) {
-      if (context.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('$failure')));
+      if (context.mounted && _current(epoch)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
+    } finally {
+      if (mounted) setState(() => _overwriting = false);
     }
   }
 
@@ -191,21 +257,21 @@ class WebDavCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context).webDavSync;
     if (controller == null) return const SizedBox.shrink();
-    final admin = store.profile.admin;
-    final android = isAndroidUi(context);
+    final admin = widget.store.profile.admin;
+    final cine = useCineUi(context);
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
         final configured = controller.configured;
-        final busy = controller.syncing;
+        final busy = _busy(controller);
         return SettingsCard(
           children: [
             SettingsTile(
               title: tr('WebDAV 云同步'),
-              icon: android ? Icons.cloud_sync_outlined : null,
+              icon: cine ? Icons.cloud_sync_outlined : null,
               subtitle: !admin
                   ? adminOnly
-                  : android && busy
+                  : cine && controller.syncing
                   ? tr('正在双向合并同步…')
                   : configured
                   ? controller.config.displayLocation
@@ -216,31 +282,28 @@ class WebDavCard extends StatelessWidget {
             ),
             SettingsTile(
               title: tr('局域网扫码配置'),
-              icon: android ? Icons.qr_code_rounded : null,
+              icon: cine ? Icons.qr_code_rounded : null,
               subtitle: !admin
                   ? adminOnly
-                  : android && busy
+                  : cine && controller.syncing
                   ? tr('正在双向合并同步…')
                   : tr('同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端'),
               enabled: admin && !busy,
-              onTap: () => _openLanConfig(context, controller),
+              onTap: () => _openEditor(context, controller, fromLan: true),
             ),
             if (configured) ...[
               SwitchTile(
                 title: tr('自动同步'),
                 subtitle: admin ? tr('启动、切回前台以及追剧和播放进度变化时自动双向合并') : adminOnly,
                 value: controller.config.autoSync,
-                onChanged: admin
-                    ? (value) => saveSetting(
-                        context,
-                        () => controller.setAutoSync(value),
-                      )
+                onChanged: admin && !busy
+                    ? (value) => _setAutoSync(controller, value)
                     : null,
               ),
               SettingsTile(
                 title: tr('立即同步'),
                 subtitle: _syncSubtitle(controller),
-                trailing: busy
+                trailing: controller.syncing
                     ? const SizedBox.square(
                         dimension: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -251,20 +314,11 @@ class WebDavCard extends StatelessWidget {
               ),
               SettingsTile(
                 title: tr('覆盖同步'),
-                subtitle: android && busy
+                subtitle: cine && controller.syncing
                     ? tr('正在双向合并同步…')
                     : tr('用本机直接覆盖云端，或用云端直接覆盖本机'),
                 enabled: !busy,
-                onTap: () async {
-                  final choice = await showOptionDialog<String>(
-                    context,
-                    title: tr('选择覆盖方向'),
-                    options: {'push': tr('用本机覆盖云端'), 'pull': tr('用云端覆盖本机')},
-                    selected: null,
-                  );
-                  if (choice == null || !context.mounted) return;
-                  await _overwrite(context, controller, push: choice == 'push');
-                },
+                onTap: () => _overwrite(context, controller),
               ),
             ],
           ],
@@ -337,6 +391,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
   );
 
   Future<void> _test() async {
+    if (_testing) return;
     final config = _draft();
     try {
       config.validate();
@@ -387,13 +442,13 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final title = widget.fromLan ? tr('确认局域网收到的配置') : tr('WebDAV 服务器配置');
     final test = _testing ? tr('测试中…') : tr('测试连接');
     final canClear = widget.hasExisting && !widget.fromLan;
     void cancel() => Navigator.pop(context);
     void clear() => Navigator.pop(context, const _ConfigResult(cleared: true));
-    InputDecoration field(String label, String hint) => android
+    InputDecoration field(String label, String hint) => cine
         ? cineFieldDecoration(context, label: label, hint: hint)
         : InputDecoration(labelText: label, hintText: hint);
     final body = Column(
@@ -459,7 +514,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
           contentPadding: EdgeInsets.zero,
         ),
         if (_status case final message?)
-          if (android)
+          if (cine)
             Semantics(
               liveRegion: true,
               child: CineNotice(message: message, warning: _statusError),
@@ -474,60 +529,74 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
             ),
       ],
     );
-    if (android) {
-      return CineDialogPanel(
-        title: title,
-        body: body,
-        scrollActions: true,
-        actions: [
-          if (canClear)
-            CineActionPill(
-              label: tr('清除'),
-              danger: true,
-              onPressed: _testing ? null : clear,
+    return PopScope(
+      canPop: !_testing,
+      child: cine
+          ? CineDialogPanel(
+              title: title,
+              body: body,
+              scrollActions: true,
+              actions: [
+                if (canClear)
+                  CineActionPill(
+                    label: tr('清除'),
+                    danger: true,
+                    onPressed: _testing ? null : clear,
+                  ),
+                CineFilterPill(label: test, onPressed: _testing ? null : _test),
+                CineFilterPill(
+                  label: tr('取消'),
+                  onPressed: _testing ? null : cancel,
+                ),
+                CineActionPill(
+                  autofocus: widget.fromLan,
+                  label: tr('保存'),
+                  onPressed: _testing ? null : _save,
+                ),
+              ],
+            )
+          : AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(child: body),
+              ),
+              actions: [
+                if (canClear)
+                  FocusRing(
+                    radius: 20,
+                    child: TextButton(
+                      onPressed: _testing ? null : clear,
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.error,
+                      ),
+                      child: Text(tr('清除')),
+                    ),
+                  ),
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    onPressed: _testing ? null : _test,
+                    child: Text(test),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    onPressed: _testing ? null : cancel,
+                    child: Text(tr('取消')),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: FilledButton(
+                    autofocus: widget.fromLan,
+                    onPressed: _testing ? null : _save,
+                    child: Text(tr('保存')),
+                  ),
+                ),
+              ],
             ),
-          CineFilterPill(label: test, onPressed: _testing ? null : _test),
-          CineFilterPill(label: tr('取消'), onPressed: _testing ? null : cancel),
-          CineActionPill(label: tr('保存'), onPressed: _testing ? null : _save),
-        ],
-      );
-    }
-    return AlertDialog(
-      title: Text(title),
-      content: SizedBox(width: 440, child: SingleChildScrollView(child: body)),
-      actions: [
-        if (canClear)
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              onPressed: _testing ? null : clear,
-              style: TextButton.styleFrom(foregroundColor: colors.error),
-              child: Text(tr('清除')),
-            ),
-          ),
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            onPressed: _testing ? null : _test,
-            child: Text(test),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            onPressed: _testing ? null : cancel,
-            child: Text(tr('取消')),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            autofocus: widget.fromLan,
-            onPressed: _testing ? null : _save,
-            child: Text(tr('保存')),
-          ),
-        ),
-      ],
     );
   }
 }

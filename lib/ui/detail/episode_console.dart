@@ -2,19 +2,19 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../drama_details.dart';
-import '../../../models.dart';
-import '../../detail/episode_group_strip.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/cine_poster_card.dart';
-import '../../components/cine_pressable.dart';
+import '../../app_language.dart';
+import '../../drama_details.dart';
+import '../../models.dart';
+import '../detail/episode_group_strip.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_poster_card.dart';
+import '../components/cine_pressable.dart';
 
-class AndroidEpisodeConsole extends StatefulWidget {
-  const AndroidEpisodeConsole({
+class EpisodeConsole extends StatefulWidget {
+  const EpisodeConsole({
     super.key,
     required this.details,
     required this.group,
@@ -26,10 +26,10 @@ class AndroidEpisodeConsole extends StatefulWidget {
   final ValueChanged<int> onPlay;
 
   @override
-  State<AndroidEpisodeConsole> createState() => _AndroidEpisodeConsoleState();
+  State<EpisodeConsole> createState() => _EpisodeConsoleState();
 }
 
-class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
+class _EpisodeConsoleState extends State<EpisodeConsole> {
   final _current = GlobalKey();
   late final _pages = PageController(
     initialPage: widget.group,
@@ -38,6 +38,10 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   bool _reversed = false;
   bool _jumping = false;
   bool _swiping = false;
+  bool _syncPending = false;
+  late int _groupCount;
+  bool get _pagerReady =>
+      _pages.positions.length == 1 && _pages.position.hasContentDimensions;
   static const _gap = 8.0;
 
   DramaDetails get _details => widget.details;
@@ -45,13 +49,17 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
   @override
   void initState() {
     super.initState();
+    _groupCount = _details.groupCount;
     _sync();
   }
 
   @override
-  void didUpdateWidget(covariant AndroidEpisodeConsole oldWidget) {
+  void didUpdateWidget(covariant EpisodeConsole oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.group != oldWidget.group) _sync();
+    final changed = _groupCount != _details.groupCount;
+    _groupCount = _details.groupCount;
+    if (changed) _swiping = false;
+    if (changed || widget.group != oldWidget.group) _sync();
   }
 
   @override
@@ -60,13 +68,18 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     super.dispose();
   }
 
-  void _sync() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted || !_details.allowed) return;
-    if (!_swiping) _jumpToGroup(_details.group);
-  });
+  void _sync() {
+    if (_syncPending) return;
+    _syncPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPending = false;
+      if (!mounted || !_details.allowed || _swiping) return;
+      _jumpToGroup(_details.group);
+    });
+  }
 
   void _jumpToGroup(int group) {
-    if (!_pages.hasClients || group < 0 || group >= _details.groupCount) return;
+    if (!_pagerReady || group < 0 || group >= _details.groupCount) return;
     final page = _details.pageOf(group, reversed: _reversed);
     if (((_pages.page ?? page) - page).abs() < .01) return;
     _jumping = true;
@@ -144,6 +157,7 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
       _swiping = true;
     } else if (notification is ScrollEndNotification && _swiping) {
       _swiping = false;
+      if (!_pagerReady) return false;
       final page = _pages.page?.round();
       if (page != null && page >= 0 && page < _details.groupCount) {
         final group = _details.groupAt(page, reversed: _reversed);
@@ -236,16 +250,15 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final pad = isCinePadLayout(context, width: width);
         final minWidth = math.max(48.0, scaler.scale(15) * 2.6);
         final availableCols = ((width + _gap) / (minWidth + _gap))
             .floor()
-            .clamp(1, 8);
+            .clamp(1, 10);
         final columns = named
             ? 1
             : math.min(
                 availableCols,
-                pad ? (width / 90).floor().clamp(6, 8) : 5,
+                isCompactUi(context) ? 5 : (width / 90).floor().clamp(6, 10),
               );
         if (_details.groupCount <= 1) {
           return _rows(0, columns, cellHeight, named);
@@ -265,7 +278,7 @@ class _AndroidEpisodeConsoleState extends State<AndroidEpisodeConsole> {
                 controller: _pages,
                 itemCount: _details.groupCount,
                 onPageChanged: (page) {
-                  if (!_swiping && !_jumping) {
+                  if (!_swiping && !_jumping && !_syncPending && _pagerReady) {
                     _details.selectGroup(
                       _details.groupAt(page, reversed: _reversed),
                     );
@@ -473,8 +486,8 @@ class _EpisodeTile extends StatelessWidget {
   }
 }
 
-class AndroidEpisodePlaceholder extends StatelessWidget {
-  const AndroidEpisodePlaceholder({super.key});
+class EpisodePlaceholder extends StatelessWidget {
+  const EpisodePlaceholder({super.key});
 
   @override
   Widget build(BuildContext context) {

@@ -15,13 +15,12 @@ import '../../search_clipboard.dart';
 import '../../source_catalog.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_collection.dart';
-import '../android/pages/android_search_page.dart';
+import 'cinema_search_view.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_quick_sheet.dart';
@@ -466,16 +465,9 @@ class _SearchPageState extends State<SearchPage> {
       ? tr('在 {0} 中搜索', [_access.current?.name ?? widget.source.name])
       : tr('聚合搜索剧名或关键词');
 
-  double _resultInset(BuildContext context) =>
-      switch (AppScope.formFactorOf(context)) {
-        FormFactor.television => televisionInset,
-        FormFactor.phone => 16,
-        _ => 24,
-      };
-
   Widget _scopeBar(BuildContext context) => FilterPills<_SearchScope>(
     groupLabel: tr('搜索范围'),
-    padding: EdgeInsets.symmetric(horizontal: _resultInset(context)),
+    padding: const EdgeInsets.symmetric(horizontal: televisionInset),
     values: _scopeOptions,
     selected: _scope,
     labelOf: (scope) => switch (scope) {
@@ -500,7 +492,7 @@ class _SearchPageState extends State<SearchPage> {
     _changed(text);
   }
 
-  Widget _androidPage() => AndroidSearchPage<_SearchScope>(
+  Widget _cinemaPage() => CinemaSearchView<_SearchScope>(
     key: ValueKey(_accessRevision),
     store: widget.store,
     source: _access.current ?? widget.source,
@@ -553,7 +545,7 @@ class _SearchPageState extends State<SearchPage> {
       BackdropGroup(child: Builder(builder: _buildPage));
 
   Widget _buildPage(BuildContext context) {
-    if (isAndroidUi(context)) return _androidPage();
+    if (useCineUi(context)) return _cinemaPage();
     final field = _targets.isEmpty
         ? Text(tr('搜索'))
         : SearchField(
@@ -576,48 +568,28 @@ class _SearchPageState extends State<SearchPage> {
                     );
                   },
           );
-    final television = AppScope.of(context).television;
     return Scaffold(
-      appBar: television
-          ? null
-          : AppBar(
-              toolbarHeight: AppScope.isMobilePhone(context)
-                  ? 64
-                  : kToolbarHeight,
-              titleSpacing: 0,
-              title: Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: field,
-              ),
-            ),
       body: SafeArea(
         top: false,
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final margin = desktopContentMargin(context, constraints.maxWidth);
             return Column(
               children: [
-                if (television)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      televisionInset,
-                      24,
-                      televisionInset,
-                      0,
-                    ),
-                    child: field,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    televisionInset,
+                    24,
+                    televisionInset,
+                    0,
                   ),
-                if (_scopeOptions.length > 1 &&
-                    (television || constraints.maxHeight >= 52))
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: margin),
-                    child: _scopeBar(context),
-                  ),
+                  child: field,
+                ),
+                if (_scopeOptions.length > 1) _scopeBar(context),
                 Expanded(
                   child: FadeSwitcher(
                     key: ValueKey((_accessRevision, _results, _submitted)),
-                    child: _body(context, margin),
+                    child: _body(context),
                   ),
                 ),
               ],
@@ -628,8 +600,7 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _body(BuildContext context, double margin) {
-    final television = AppScope.of(context).television;
+  Widget _body(BuildContext context) {
     if (_targets.isEmpty) {
       return StatusView(
         key: const ValueKey('unavailable'),
@@ -637,24 +608,19 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    final bottomPad = math.max(
-      television ? 27.0 : 16.0 + MediaQuery.paddingOf(context).bottom,
-      ShellMetrics.bottomClearanceOf(context),
-    );
+    final bottomPad = math.max(27.0, ShellMetrics.bottomClearanceOf(context));
     final editing = _controller.text.trim() != _submitted;
     if (_suggestions.isNotEmpty && editing) {
       final keyword = _controller.text.trim();
       return ListView(
         key: const ValueKey('suggest'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: television
-            ? EdgeInsets.fromLTRB(
-                televisionInset,
-                8,
-                televisionInset,
-                bottomPad,
-              )
-            : EdgeInsets.fromLTRB(margin, 8, margin, bottomPad),
+        padding: EdgeInsets.fromLTRB(
+          televisionInset,
+          8,
+          televisionInset,
+          bottomPad,
+        ),
         children: [
           for (final (index, item) in _suggestions.indexed)
             EnterOnce(
@@ -667,19 +633,6 @@ class _SearchPageState extends State<SearchPage> {
                   focusNode: focusNode,
                   leading: const Icon(Icons.search_rounded),
                   title: _highlightedSuggestion(context, item, keyword),
-                  trailing: television
-                      ? null
-                      : IconButton(
-                          tooltip: tr('填入搜索框'),
-                          icon: const Icon(
-                            Icons.north_west_rounded,
-                            size: CineIconSize.md,
-                          ),
-                          onPressed: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            _fill(item);
-                          },
-                        ),
                   onTap: () => _submit(item),
                 ),
               ),
@@ -700,21 +653,18 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     if (_aggregateProgress case final progress?) {
-      return _aggregateBody(context, progress, margin);
+      return _aggregateBody(context, progress);
     }
     final results = _results;
     if (results == null) {
-      return KeyedSubtree(
-        key: const ValueKey('recent'),
-        child: _recent(margin),
-      );
+      return KeyedSubtree(key: const ValueKey('recent'), child: _recent());
     }
-    final inset = _resultInset(context) + margin;
+    final inset = televisionInset;
     if (results.items.isEmpty) {
       if (results.loading) {
         return DramaGridSkeleton(
           key: const ValueKey('loading'),
-          padding: EdgeInsets.fromLTRB(inset, television ? 16 : 8, inset, 0),
+          padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
           phoneLayout: widget.store.phoneListLayout,
           sourceId: _targets.length == 1 ? _targets.first.id : null,
         );
@@ -752,18 +702,13 @@ class _SearchPageState extends State<SearchPage> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  television ? 16 : 8,
-                  inset,
-                  0,
-                ),
+                padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
                 sliver: DramaSliverGrid(
                   width: constraints.maxWidth - inset * 2,
                   phoneLayout: widget.store.phoneListLayout,
                   items: results.items,
                   watchedOf: (drama) => widget.store.watched(drama.id) != null,
-                  autofocus: television,
+                  autofocus: true,
                   onOpen: _open,
                   onMore: (drama) =>
                       showSearchDramaActions(context, widget.store, drama),
@@ -783,11 +728,8 @@ class _SearchPageState extends State<SearchPage> {
   Widget _aggregateBody(
     BuildContext context,
     AggregateSearchProgress progress,
-    double margin,
   ) {
-    final baseInset = _resultInset(context);
-    final inset = baseInset + margin;
-    final television = AppScope.of(context).television;
+    const inset = televisionInset;
     final items = progress.resultsFor(_grouped ? '' : _resultSource);
     final sources = progress.matches.keys.toList();
     final caption = progress.complete
@@ -798,10 +740,7 @@ class _SearchPageState extends State<SearchPage> {
           ]);
     final failed = progress.failedSources;
     final theme = Theme.of(context);
-    final bottomPad = math.max(
-      television ? 27.0 : 24.0 + MediaQuery.paddingOf(context).bottom,
-      ShellMetrics.bottomClearanceOf(context),
-    );
+    final bottomPad = math.max(27.0, ShellMetrics.bottomClearanceOf(context));
     return ListenableBuilder(
       key: ValueKey(('aggregate', _submitted)),
       listenable: Listenable.merge([
@@ -874,18 +813,15 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
               if (!_grouped && sources.length > 1)
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(horizontal: margin),
-                  sliver: SliverToBoxAdapter(
-                    child: FilterPills<String>(
-                      groupLabel: tr('按结果站源筛选'),
-                      padding: EdgeInsets.fromLTRB(baseInset, 0, baseInset, 8),
-                      values: ['', ...sources],
-                      selected: _resultSource,
-                      labelOf: (id) =>
-                          id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
-                      onSelect: (id) => setState(() => _resultSource = id),
-                    ),
+                SliverToBoxAdapter(
+                  child: FilterPills<String>(
+                    groupLabel: tr('按结果站源筛选'),
+                    padding: const EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                    values: ['', ...sources],
+                    selected: _resultSource,
+                    labelOf: (id) =>
+                        id.isEmpty ? tr('全部') : SourceSite.byId(id).name,
+                    onSelect: (id) => setState(() => _resultSource = id),
                   ),
                 ),
               if (items.isNotEmpty && _grouped)
@@ -907,7 +843,7 @@ class _SearchPageState extends State<SearchPage> {
                     watchedOf: (drama) =>
                         widget.store.watched(drama.id) != null,
                     exploreBlur: true,
-                    autofocus: television,
+                    autofocus: true,
                     onOpen: _open,
                     onMore: (drama) =>
                         showSearchDramaActions(context, widget.store, drama),
@@ -937,8 +873,8 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               SliverPadding(
                 padding: EdgeInsets.only(
-                  left: margin,
-                  right: margin,
+                  left: televisionInset,
+                  right: televisionInset,
                   bottom: bottomPad,
                 ),
                 sliver: SliverToBoxAdapter(
@@ -956,7 +892,7 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _recent(double margin) => ListenableBuilder(
+  Widget _recent() => ListenableBuilder(
     listenable: Listenable.merge([
       widget.store.sessionListenable,
       widget.store.searchListenable,
@@ -965,15 +901,11 @@ class _SearchPageState extends State<SearchPage> {
     ]),
     builder: (context, _) {
       final recent = widget.store.recentSearches;
-      return FadeSwitcher(child: _recentContent(context, recent, margin));
+      return FadeSwitcher(child: _recentContent(context, recent));
     },
   );
 
-  Widget _recentContent(
-    BuildContext context,
-    List<String> recent,
-    double margin,
-  ) {
+  Widget _recentContent(BuildContext context, List<String> recent) {
     final clipboard = clipboardSearchQuery(
       _clipboardQuery,
       current: _controller.text,
@@ -988,26 +920,15 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     final theme = Theme.of(context);
-    final television = AppScope.of(context).television;
     return ListView(
       key: const ValueKey('recent'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: television
-          ? EdgeInsets.fromLTRB(
-              televisionInset,
-              8,
-              televisionInset,
-              math.max(27, ShellMetrics.bottomClearanceOf(context)),
-            )
-          : EdgeInsets.fromLTRB(
-              margin + 16,
-              8,
-              margin + 16,
-              math.max(
-                24 + MediaQuery.paddingOf(context).bottom,
-                ShellMetrics.bottomClearanceOf(context),
-              ),
-            ),
+      padding: EdgeInsets.fromLTRB(
+        televisionInset,
+        8,
+        televisionInset,
+        math.max(27, ShellMetrics.bottomClearanceOf(context)),
+      ),
       children: [
         if (clipboard != null) ...[
           _clipboardChip(clipboard),
@@ -1055,7 +976,7 @@ class _SearchPageState extends State<SearchPage> {
                         ),
                         label: Text(query),
                         onPressed: () => _submit(query),
-                        onDeleted: television ? null : () => _forget(query),
+                        onDeleted: null,
                         deleteButtonTooltipMessage: tr('删除记录'),
                         deleteIcon: const Icon(
                           Icons.close_rounded,

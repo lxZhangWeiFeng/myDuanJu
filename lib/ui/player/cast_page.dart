@@ -10,14 +10,18 @@ import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
 import '../components/cine_pressable.dart';
-import '../android/player/android_player_chrome.dart';
 import '../theme/app_design.dart';
+import 'episode_grid.dart';
 import 'playback_sheets.dart';
+import 'player_chrome.dart';
+import 'player_progress.dart';
 import 'player_surface.dart' show formatClock;
 
 bool get castSupported => true;
 
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
+  final owner = ModalRoute.of(context);
+  final catalog = session.detail;
   session.pause();
   final navigator = Navigator.of(context);
   CastDevice? picked;
@@ -26,19 +30,33 @@ Future<void> startCast(BuildContext context, PlaybackSession session) async {
     (context) => _CastDevices(
       repository: session.repository,
       onPick: (device) {
+        final route = ModalRoute.of(context);
+        if (picked != null || route == null || !route.isCurrent) return;
         picked = device;
-        Navigator.pop(context);
+        route.navigator!.pop();
       },
     ),
   );
   final device = picked;
-  if (device == null || !navigator.mounted) return;
+  if (device == null ||
+      !navigator.mounted ||
+      owner?.isCurrent == false ||
+      !session.usable ||
+      !sameEpisodeCatalog(catalog, session.detail)) {
+    return;
+  }
   final result = await navigator.push<(int, double)>(
     MaterialPageRoute(
       builder: (_) => CastPage(session: session, device: device),
     ),
   );
-  if (result == null) return;
+  if (result == null ||
+      !navigator.mounted ||
+      owner?.isCurrent == false ||
+      !session.usable ||
+      !sameEpisodeCatalog(catalog, session.detail)) {
+    return;
+  }
   final (index, position) = result;
   if (index != session.index ||
       (position - session.currentPosition).abs() > 2) {
@@ -57,7 +75,9 @@ class _CastDevices extends StatefulWidget {
 
 class _CastDevicesState extends State<_CastDevices> {
   List<CastDevice> _devices = const [];
-  Timer? _pollTimer;
+  int _searchGeneration = 0;
+  int _manualGeneration = 0;
+  bool _connecting = false;
   bool _searching = false;
   String? _error;
 
@@ -69,6 +89,7 @@ class _CastDevicesState extends State<_CastDevices> {
 
   Future<void> _search() async {
     if (_searching) return;
+    final generation = ++_searchGeneration;
     setState(() {
       _searching = true;
       _devices = const [];
@@ -76,89 +97,101 @@ class _CastDevicesState extends State<_CastDevices> {
     });
     try {
       await widget.repository.castDiscoverStart();
-      if (!mounted) return;
-      _pollTimer?.cancel();
-      _pollTimer = Timer.periodic(
-        const Duration(milliseconds: 350),
-        (_) => unawaited(_poll()),
-      );
-      await _poll();
+      while (mounted && generation == _searchGeneration) {
+        final result = await widget.repository.castDiscoverPoll();
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() => _devices = result.items);
+        if (!result.searching) break;
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      }
     } catch (error) {
-      _pollTimer?.cancel();
-      _pollTimer = null;
-      if (mounted) {
-        setState(() {
-          _error = '$error';
-          _searching = false;
-        });
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _error = '$error');
+      }
+    } finally {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _searching = false);
       }
     }
   }
 
-  Future<void> _poll() async {
-    if (!mounted || !_searching) return;
-    try {
-      final result = await widget.repository.castDiscoverPoll();
-      if (!mounted) return;
-      setState(() {
-        _devices = result.items;
-        _searching = result.searching;
-      });
-      if (!result.searching) {
-        _pollTimer?.cancel();
-        _pollTimer = null;
-      }
-    } catch (error) {
-      _pollTimer?.cancel();
-      _pollTimer = null;
-      if (mounted) {
-        setState(() {
-          _error = '$error';
-          _searching = false;
-        });
-      }
-    }
+  void _close() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    _manualGeneration++;
+    _searchGeneration++;
+    route.navigator!.pop();
+  }
+
+  void _pick(CastDevice device) {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _manualGeneration++;
+    _searchGeneration++;
+    widget.onPick(device);
   }
 
   Future<void> _manual() async {
-    final controller = TextEditingController();
-    final address = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('手动输入设备')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(hintText: tr('输入电视 IP 或设备描述地址')),
-          onSubmitted: (value) => Navigator.pop(context, value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: Text(tr('连接')),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (!mounted || address == null || address.trim().isEmpty) return;
-    if (_error != null) setState(() => _error = null);
+    final route = ModalRoute.of(context);
+    if (_connecting || route == null || !route.isCurrent) return;
+    final generation = ++_manualGeneration;
+    setState(() => _connecting = true);
     try {
+      var input = '';
+      final address = await showPlayerDialog<String>(
+        context: context,
+        builder: (context) {
+          final dialog = ModalRoute.of(context)!;
+          void close([String? value]) {
+            if (dialog.isCurrent) dialog.navigator!.pop(value);
+          }
+
+          return playerDialog(
+            context,
+            title: tr('手动输入设备'),
+            content: TextField(
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(hintText: tr('输入电视 IP 或设备描述地址')),
+              onChanged: (value) => input = value,
+              onSubmitted: close,
+            ),
+            actions: [
+              TextButton(onPressed: close, child: Text(tr('取消'))),
+              FilledButton(
+                onPressed: () => close(input),
+                child: Text(tr('连接')),
+              ),
+            ],
+          );
+        },
+      );
+      if (!mounted ||
+          generation != _manualGeneration ||
+          !route.isCurrent ||
+          address == null ||
+          address.trim().isEmpty) {
+        return;
+      }
+      setState(() => _error = null);
       final device = await widget.repository.castAddDevice(address);
-      if (mounted) widget.onPick(device);
+      if (mounted && generation == _manualGeneration && route.isCurrent) {
+        _pick(device);
+      }
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted && generation == _manualGeneration && route.isCurrent) {
+        setState(() => _error = '$error');
+      }
+    } finally {
+      if (mounted && generation == _manualGeneration) {
+        setState(() => _connecting = false);
+      }
     }
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _manualGeneration++;
+    _searchGeneration++;
     super.dispose();
   }
 
@@ -171,56 +204,34 @@ class _CastDevicesState extends State<_CastDevices> {
 
   @override
   Widget build(BuildContext context) {
-    final cine = isAndroidUi(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (cine)
-          AndroidPlayerHeader(
-            title: tr('选择投屏设备'),
-            onClose: () => Navigator.pop(context),
-            actions: [
-              AndroidPlayerAction(
-                icon: Icons.refresh_rounded,
-                label: tr('重新搜索'),
-                glass: false,
-                onPressed: _searching ? null : _search,
-              ),
-            ],
-          )
-        else
-          SheetHeader(
-            children: [
-              Expanded(
-                child: Text(
-                  tr('选择投屏设备'),
-                  style: AppDesign.of(context).pageTitle,
-                ),
-              ),
-              IconButton(
-                onPressed: _searching ? null : _search,
-                icon: const Icon(Icons.refresh_rounded),
-                tooltip: tr('重新搜索'),
-              ),
-              IconButton(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded),
-                tooltip: tr('关闭'),
-              ),
-            ],
-          ),
-        SizedBox(
-          height: 48,
-          child: TextButton.icon(
-            onPressed: _manual,
-            icon: const Icon(Icons.dns_outlined),
-            label: Text(tr('手动输入设备')),
-          ),
+        PlayerHeader(
+          title: tr('选择投屏设备'),
+          onClose: _close,
+          actions: [
+            PlayerAction(
+              icon: Icons.refresh_rounded,
+              label: tr('重新搜索'),
+              glass: false,
+              onPressed: _searching || _connecting ? null : _search,
+            ),
+          ],
         ),
+        PlayerAction(
+          icon: Icons.dns_outlined,
+          text: tr('手动输入设备'),
+          label: tr('手动输入设备'),
+          glass: false,
+          onPressed: _connecting ? null : _manual,
+        ),
+        if (_connecting) const LinearProgressIndicator(minHeight: 2),
         if (Platform.isIOS)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Card(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
               child: ListTile(
                 leading: const Icon(Icons.airplay_rounded),
                 title: Text(tr('AirPlay 隔空播放')),
@@ -240,9 +251,7 @@ class _CastDevicesState extends State<_CastDevices> {
                   tr('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。'),
                 )
               : ListView(
-                  padding: cine
-                      ? const EdgeInsets.fromLTRB(12, 4, 12, 16)
-                      : null,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                   children: [
                     if (_searching) const LinearProgressIndicator(minHeight: 2),
                     if (_error case final error?)
@@ -259,42 +268,35 @@ class _CastDevicesState extends State<_CastDevices> {
                         ),
                       ),
                     for (final device in _devices)
-                      if (cine)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: CinePressable(
-                            expand: true,
-                            semanticLabel: device.name,
-                            haptic: CineHaptic.selection,
-                            borderRadius: playerPanelRadius,
-                            onTap: () => widget.onPick(device),
-                            child: AndroidPlayerGlass(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              child: Row(
-                                spacing: 10,
-                                children: [
-                                  const Icon(Icons.tv_rounded),
-                                  Expanded(
-                                    child: Text(
-                                      device.name,
-                                      style: playerStatusStyle,
-                                    ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: CinePressable(
+                          expand: true,
+                          semanticLabel: device.name,
+                          haptic: CineHaptic.selection,
+                          borderRadius: playerPanelRadius,
+                          onTap: _connecting ? null : () => _pick(device),
+                          child: PlayerGlass(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              spacing: 10,
+                              children: [
+                                const Icon(Icons.tv_rounded),
+                                Expanded(
+                                  child: Text(
+                                    device.name,
+                                    style: playerStatusStyle,
                                   ),
-                                  const Icon(Icons.chevron_right_rounded),
-                                ],
-                              ),
+                                ),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
                             ),
                           ),
-                        )
-                      else
-                        ListTile(
-                          leading: const Icon(Icons.tv_rounded),
-                          title: Text(device.name),
-                          onTap: () => widget.onPick(device),
                         ),
+                      ),
                   ],
                 ),
         ),
@@ -313,7 +315,9 @@ class CastPage extends StatefulWidget {
 }
 
 class _CastPageState extends State<CastPage> {
+  late final _catalog = widget.session.detail;
   late int _index = widget.session.index;
+  int _playGeneration = 0;
   Timer? _timer;
   Future<void> _pending = Future.value();
   String _state = 'loading';
@@ -337,7 +341,10 @@ class _CastPageState extends State<CastPage> {
   int? _pendingVolume;
 
   PlaybackSession get _session => widget.session;
-  List<Episode> get _episodes => _session.detail.episodes;
+  List<Episode> get _episodes => _catalog.episodes;
+
+  bool _current(int generation) =>
+      mounted && !_leaving && generation == _playGeneration;
 
   @override
   void initState() {
@@ -349,6 +356,7 @@ class _CastPageState extends State<CastPage> {
 
   @override
   void dispose() {
+    _playGeneration++;
     _timer?.cancel();
     _volumeTimer?.cancel();
     MediaControls.instance.release(this);
@@ -362,7 +370,11 @@ class _CastPageState extends State<CastPage> {
 
   void _play(int index, {double position = 0}) {
     if (_busy || _leaving) return;
+    final generation = ++_playGeneration;
     setState(() {
+      _ticks = 0;
+      _failures = 0;
+      _drag = null;
       _busy = true;
       _started = false;
       _played = false;
@@ -378,20 +390,19 @@ class _CastPageState extends State<CastPage> {
       try {
         await _session.repository.castPlay(
           widget.device,
-          _session.detail.drama,
+          _catalog.drama,
           _episodes[index],
           quality: _session.quality,
           position: position,
         );
+        if (!_current(generation)) return;
         _started = true;
       } catch (error) {
+        if (!_current(generation)) return;
         _error = '$error';
       }
-      _busy = false;
-      if (mounted) {
-        setState(() {});
-        _syncMedia();
-      }
+      setState(() => _busy = false);
+      _syncMedia();
     }();
   }
 
@@ -400,9 +411,9 @@ class _CastPageState extends State<CastPage> {
     MediaControls.instance.update(
       this,
       MediaState(
-        title: _session.detail.drama.title,
+        title: _catalog.drama.title,
         subtitle: '${episode.title} · ${widget.device.name}',
-        artwork: _session.repository.knownCover(_session.detail.drama) ?? '',
+        artwork: _session.repository.knownCover(_catalog.drama) ?? '',
         active: _intent && !_leaving && (_busy || _started),
         playing: !_busy && _state == 'playing',
         position: Duration(milliseconds: (_position * 1000).round()),
@@ -444,10 +455,12 @@ class _CastPageState extends State<CastPage> {
 
   Future<void> _poll() async {
     if (!_started || _busy || _polling || _leaving) return;
+    final generation = _playGeneration;
+    final episode = _episodes[_index];
     _polling = true;
     try {
       final status = await _session.repository.castStatus();
-      if (!mounted || _busy || _leaving) return;
+      if (!_current(generation)) return;
       _failures = 0;
       var ended = false;
       if (status.state == 'playing' || status.state == 'paused') {
@@ -467,12 +480,12 @@ class _CastPageState extends State<CastPage> {
         } else {
           _volumeKnown = false;
         }
-        if (++_ticks % 5 == 0) _save();
+        if (++_ticks % 5 == 0) _save(generation, episode);
       } else if (status.state == 'stopped' && _played) {
         _played = false;
         ended = _duration > 0 && _position >= _duration - 5;
         if (ended) _position = _duration;
-        _save();
+        _save(generation, episode);
       }
       setState(() {
         _state = status.state;
@@ -485,7 +498,7 @@ class _CastPageState extends State<CastPage> {
         _syncMedia();
       }
     } catch (error) {
-      if (mounted && !_busy && ++_failures >= 3) {
+      if (_current(generation) && ++_failures >= 3) {
         setState(() => _error = '$error');
       }
     } finally {
@@ -493,16 +506,20 @@ class _CastPageState extends State<CastPage> {
     }
   }
 
-  void _save() {
-    if (_position < .1) return;
+  void _save(int generation, Episode episode) {
+    if (!_current(generation) ||
+        _position < .1 ||
+        !_session.usable ||
+        !identical(episode, _episodes[_index]) ||
+        !sameEpisodeCatalog(_catalog, _session.detail)) {
+      return;
+    }
     unawaited(
       _session.store
           .saveWatch(
             WatchEntry(
-              drama: _session.repository.catalogUpdates.current(
-                _session.detail.drama,
-              ),
-              episode: _episodes[_index].number,
+              drama: _session.repository.catalogUpdates.current(_catalog.drama),
+              episode: episode.number,
               position: _position,
               duration: _duration,
               updatedAt: DateTime.now(),
@@ -514,10 +531,11 @@ class _CastPageState extends State<CastPage> {
   }
 
   Future<void> _control(String command, {double position = 0}) async {
+    final generation = _playGeneration;
     try {
       await _session.repository.castControl(command, position: position);
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (_current(generation)) setState(() => _error = '$error');
     }
   }
 
@@ -557,100 +575,113 @@ class _CastPageState extends State<CastPage> {
   }
 
   Future<void> _chooseEpisode() async {
-    if (_busy || _leaving) return;
-    final picked = await showModalBottomSheet<int>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: GridView.builder(
-            shrinkWrap: true,
-            itemCount: _episodes.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 5,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.5,
+    final route = ModalRoute.of(context);
+    if (_busy || _leaving || route == null || !route.isCurrent) return;
+    int? picked;
+    await showPlayerSheet(
+      context,
+      (context) => PlayerRemoteShortcuts(
+        child: Column(
+          children: [
+            PlayerHeader(
+              title: tr('选集'),
+              subtitle: tr('共 {0} 集', [_episodes.length]),
+              onClose: () {
+                if (ModalRoute.of(context)?.isCurrent == true) {
+                  Navigator.pop(context);
+                }
+              },
             ),
-            itemBuilder: (context, index) => OutlinedButton(
-              style: index == _index
-                  ? OutlinedButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                    )
-                  : null,
-              onPressed: () => Navigator.pop(context, index),
-              child: Text('${_episodes[index].number}'),
+            Expanded(
+              child: EpisodeGrid(
+                episodes: _episodes,
+                current: _index,
+                selecting: false,
+                selected: const {},
+                touch: isTouchPlatform(context),
+                cineGlass: true,
+                onSelectionChanged: () {},
+                onPick: (index) {
+                  if (ModalRoute.of(context)?.isCurrent != true) return;
+                  picked = index;
+                  Navigator.pop(context);
+                },
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
-    if (picked != null && mounted && picked != _index) _play(picked);
+    if (!mounted || !route.isCurrent) return;
+    if (picked case final index? when index != _index) _play(index);
   }
 
   Widget _volumeControls() {
     if (!_canVolume) return const SizedBox.shrink();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-        child: Row(
-          children: [
-            IconButton(
-              onPressed: () => unawaited(_setMute(!_muted)),
-              icon: Icon(
-                _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-              ),
-              tooltip: _muted ? tr('取消静音') : tr('静音'),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            ),
-            IconButton(
-              onPressed: _volumeKnown
-                  ? () => _queueVolume(_volume - 5, flush: true)
+    return PlayerGlass(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      child: Row(
+        children: [
+          PlayerAction(
+            icon: _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+            label: _muted ? tr('取消静音') : tr('静音'),
+            glass: false,
+            onPressed: () => unawaited(_setMute(!_muted)),
+          ),
+          PlayerAction(
+            icon: Icons.remove_rounded,
+            label: tr('降低音量'),
+            glass: false,
+            onPressed: _volumeKnown
+                ? () => _queueVolume(_volume - 5, flush: true)
+                : null,
+          ),
+          Expanded(
+            child: Slider(
+              value: _volume.toDouble(),
+              min: 0,
+              max: 100,
+              label: '$_volume',
+              onChanged: _volumeKnown
+                  ? (value) => _queueVolume(value.round())
                   : null,
-              icon: const Icon(Icons.remove_rounded),
-              tooltip: tr('降低音量'),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            ),
-            Expanded(
-              child: Slider(
-                value: _volume.toDouble(),
-                min: 0,
-                max: 100,
-                label: '$_volume',
-                onChanged: _volumeKnown
-                    ? (value) => _queueVolume(value.round())
-                    : null,
-                onChangeEnd: _volumeKnown
-                    ? (value) => _queueVolume(value.round(), flush: true)
-                    : null,
-              ),
-            ),
-            IconButton(
-              onPressed: _volumeKnown
-                  ? () => _queueVolume(_volume + 5, flush: true)
+              onChangeEnd: _volumeKnown
+                  ? (value) => _queueVolume(value.round(), flush: true)
                   : null,
-              icon: const Icon(Icons.add_rounded),
-              tooltip: tr('提高音量'),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             ),
-          ],
-        ),
+          ),
+          PlayerAction(
+            icon: Icons.add_rounded,
+            label: tr('提高音量'),
+            glass: false,
+            onPressed: _volumeKnown
+                ? () => _queueVolume(_volume + 5, flush: true)
+                : null,
+          ),
+        ],
       ),
     );
   }
 
   Future<void> _exit() async {
     if (_leaving) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    _save(_playGeneration, _episodes[_index]);
+    _playGeneration++;
     setState(() => _leaving = true);
     _timer?.cancel();
-    _save();
-    final navigator = Navigator.of(context);
+    _volumeTimer?.cancel();
     await _pending;
     try {
       await _session.repository.castControl('stop');
     } catch (_) {}
-    if (mounted) navigator.pop((_index, _position));
+    if (!mounted || !route.isActive) return;
+    if (route.isCurrent) {
+      route.navigator!.pop((_index, _position));
+    } else {
+      route.navigator!.removeRoute(route);
+    }
   }
 
   String get _label {
@@ -670,29 +701,20 @@ class _CastPageState extends State<CastPage> {
     data: playerTheme(context),
     child: Builder(
       builder: (context) {
-        final colors = Theme.of(context).colorScheme;
         final active = _started && !_busy && !_leaving;
         final seekable = active && _duration > 0;
         final max = _duration > 0 ? _duration : 1.0;
         final shown = (_drag ?? _position).clamp(0.0, max);
-        final muted = AppDesign.of(
-          context,
-        ).meta.copyWith(color: colors.onSurfaceVariant);
-        final cine = isAndroidUi(context);
-        final clock =
-            '${formatClock(Duration(milliseconds: (shown * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}';
-        final title =
-            '${_session.detail.drama.title} · ${_episodes[_index].title}';
+        final title = '${_catalog.drama.title} · ${_episodes[_index].title}';
         final guidance = Platform.isAndroid
             ? tr('投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。')
             : tr('投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。');
         final slider = Slider(
+          key: ValueKey(_playGeneration),
           value: shown,
           max: max,
-          semanticFormatterCallback: cine
-              ? (value) =>
-                    formatClock(Duration(milliseconds: (value * 1000).round()))
-              : null,
+          semanticFormatterCallback: (value) =>
+              formatClock(Duration(milliseconds: (value * 1000).round())),
           onChanged: seekable ? (value) => setState(() => _drag = value) : null,
           onChangeEnd: (value) {
             setState(() {
@@ -709,154 +731,41 @@ class _CastPageState extends State<CastPage> {
           },
           child: Scaffold(
             appBar: AppBar(
-              leading: cine
-                  ? AndroidPlayerAction(
-                      icon: Icons.arrow_back_rounded,
-                      label: tr('返回'),
-                      glass: false,
-                      onPressed: _exit,
-                    )
-                  : BackButton(onPressed: _exit),
+              leading: PlayerAction(
+                icon: Icons.arrow_back_rounded,
+                label: tr('返回'),
+                glass: false,
+                onPressed: _exit,
+              ),
               title: Text(tr('投屏')),
             ),
-            body: cine
-                ? _androidCastBody(
-                    context,
-                    active: active,
-                    title: title,
-                    clock: clock,
-                    slider: slider,
-                    guidance: guidance,
-                  )
-                : SafeArea(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: AppLayoutWidth.compactDialog,
-                          ),
-                          child: Column(
-                            spacing: 12,
-                            children: [
-                              Icon(
-                                Icons.cast_connected_rounded,
-                                size: 56,
-                                color: colors.primary,
-                              ),
-                              Text(
-                                widget.device.name,
-                                textAlign: TextAlign.center,
-                                style: AppDesign.of(context).pageTitle,
-                              ),
-                              Text(title, textAlign: TextAlign.center),
-                              SizedBox(
-                                height: 48,
-                                child: OutlinedButton.icon(
-                                  onPressed: _chooseEpisode,
-                                  icon: const Icon(Icons.list_rounded),
-                                  label: Text(tr('选集')),
-                                ),
-                              ),
-                              _volumeControls(),
-                              Text(_label, style: muted),
-                              if (_error case final error?)
-                                Text(
-                                  error,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: colors.error),
-                                ),
-                              slider,
-                              Text(
-                                clock,
-                                style: muted.copyWith(
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                spacing: 16,
-                                children: [
-                                  IconButton(
-                                    onPressed: !_busy && !_leaving && _index > 0
-                                        ? () => _play(_index - 1)
-                                        : null,
-                                    icon: const Icon(
-                                      Icons.skip_previous_rounded,
-                                    ),
-                                    iconSize: 32,
-                                    tooltip: tr('上一集'),
-                                  ),
-                                  if (_started || _busy)
-                                    IconButton.filled(
-                                      onPressed: active
-                                          ? () =>
-                                                _setPlaying(_state != 'playing')
-                                          : null,
-                                      icon: Icon(
-                                        _state == 'playing'
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                      ),
-                                      iconSize: 40,
-                                      tooltip: _state == 'playing'
-                                          ? tr('暂停')
-                                          : tr('播放'),
-                                    )
-                                  else
-                                    IconButton.filled(
-                                      onPressed: _leaving
-                                          ? null
-                                          : () => _play(
-                                              _index,
-                                              position: _position,
-                                            ),
-                                      icon: const Icon(Icons.refresh_rounded),
-                                      iconSize: 40,
-                                      tooltip: tr('重试'),
-                                    ),
-                                  IconButton(
-                                    onPressed:
-                                        !_busy &&
-                                            !_leaving &&
-                                            _index + 1 < _episodes.length
-                                        ? () => _play(_index + 1)
-                                        : null,
-                                    icon: const Icon(Icons.skip_next_rounded),
-                                    iconSize: 32,
-                                    tooltip: tr('下一集'),
-                                  ),
-                                ],
-                              ),
-                              FilledButton.tonal(
-                                onPressed: _leaving ? null : _exit,
-                                child: Text(tr('结束投屏')),
-                              ),
-                              Text(
-                                guidance,
-                                textAlign: TextAlign.center,
-                                style: muted,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+            body: _castBody(
+              context,
+              active: active,
+              title: title,
+              progress: PlayerProgress(
+                slider: slider,
+                elapsed: formatClock(
+                  Duration(milliseconds: (shown * 1000).round()),
+                ),
+                total: formatClock(
+                  Duration(milliseconds: (_duration * 1000).round()),
+                ),
+                dragging: _drag != null,
+              ),
+              guidance: guidance,
+            ),
           ),
         );
       },
     ),
   );
 
-  Widget _androidCastBody(
+  Widget _castBody(
     BuildContext context, {
     required bool active,
     required String title,
-    required String clock,
-    required Widget slider,
+    required Widget progress,
     required String guidance,
   }) {
     final colors = Theme.of(context).colorScheme;
@@ -881,13 +790,13 @@ class _CastPageState extends State<CastPage> {
             padding: const EdgeInsets.all(16),
             child: ConstrainedBox(
               constraints: const BoxConstraints(
-                maxWidth: AppLayoutWidth.compactDialog,
+                maxWidth: AppLayoutWidth.readable,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,
                 children: [
-                  AndroidPlayerGlass(
+                  PlayerGlass(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       spacing: 8,
@@ -901,7 +810,7 @@ class _CastPageState extends State<CastPage> {
                           header: true,
                           child: Text(
                             widget.device.name,
-                            style: design.pageTitle,
+                            style: design.sectionTitle,
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -910,13 +819,11 @@ class _CastPageState extends State<CastPage> {
                           style: design.body,
                           textAlign: TextAlign.center,
                         ),
-                        SizedBox(
-                          height: 48,
-                          child: OutlinedButton.icon(
-                            onPressed: _chooseEpisode,
-                            icon: const Icon(Icons.list_rounded),
-                            label: Text(tr('选集')),
-                          ),
+                        PlayerAction(
+                          icon: Icons.list_rounded,
+                          text: tr('选集'),
+                          label: tr('选集'),
+                          onPressed: _chooseEpisode,
                         ),
                         _volumeControls(),
                         Text(
@@ -935,18 +842,17 @@ class _CastPageState extends State<CastPage> {
                       ],
                     ),
                   ),
-                  AndroidPlayerGlass(
+                  PlayerGlass(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                     child: Column(
                       spacing: 8,
                       children: [
-                        SizedBox(height: 48, child: slider),
-                        Text(clock, style: playerStatusStyle),
+                        progress,
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           spacing: 10,
                           children: [
-                            AndroidPlayerAction(
+                            PlayerAction(
                               icon: Icons.skip_previous_rounded,
                               label: tr('上一集'),
                               iconSize: 22,
@@ -955,7 +861,7 @@ class _CastPageState extends State<CastPage> {
                                   : null,
                             ),
                             if (_started || _busy)
-                              AndroidPlayerAction(
+                              PlayerAction(
                                 icon: playing
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
@@ -968,7 +874,7 @@ class _CastPageState extends State<CastPage> {
                                     : null,
                               )
                             else
-                              AndroidPlayerAction(
+                              PlayerAction(
                                 icon: Icons.refresh_rounded,
                                 label: tr('重试'),
                                 size: 48,
@@ -978,7 +884,7 @@ class _CastPageState extends State<CastPage> {
                                     ? null
                                     : () => _play(_index, position: _position),
                               ),
-                            AndroidPlayerAction(
+                            PlayerAction(
                               icon: Icons.skip_next_rounded,
                               label: tr('下一集'),
                               iconSize: 22,
@@ -991,7 +897,7 @@ class _CastPageState extends State<CastPage> {
                             ),
                           ],
                         ),
-                        AndroidPlayerAction(
+                        PlayerAction(
                           icon: Icons.stop_circle_outlined,
                           label: tr('结束投屏'),
                           text: tr('结束投屏'),

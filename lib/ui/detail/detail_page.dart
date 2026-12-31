@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../drama_details.dart';
@@ -11,44 +8,26 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
 import '../../source_account.dart';
-import '../android/pages/android_detail_page.dart';
+import 'cinema_detail_view.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
-import '../player/docked_playback_bar.dart';
+import '../player/episode_grid.dart' show sameEpisodeCatalog;
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../player/playback_sheets.dart';
 import '../search/search_page.dart';
 import '../settings/source_account_view.dart';
 import '../shell/app_shell.dart';
-import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
-import '../widgets/copy_feedback.dart';
 import '../widgets/cover_image.dart';
-import '../widgets/cover_viewer.dart';
-import '../widgets/focus_ring.dart';
-import '../widgets/follow_button.dart';
-import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
-import '../widgets/translated_text.dart';
+import '../components/cine_poster_card.dart';
 import 'detail_copy_dialog.dart';
 import 'detail_dialogs.dart';
-import 'detail_episode_widgets.dart';
-import 'detail_landscape_hero.dart';
-import 'detail_metrics.dart';
-import 'episode_group_strip.dart';
-import 'season_strip.dart';
 import 'television_detail.dart';
-
-part 'detail_phone_layout.dart';
-part 'detail_wide_layout.dart';
-part 'detail_info_sections.dart';
-part 'detail_episodes_section.dart';
 
 class DetailPage extends StatefulWidget {
   const DetailPage({
@@ -74,18 +53,6 @@ class _DetailPageState extends State<DetailPage> {
   Timer? _preopenTimer;
   bool _watching = false;
   bool _confirmingVip = false;
-  var _currentEpisode = GlobalKey();
-  String _keyedDrama = '';
-  bool _expanded = false;
-  final _played = <Object>{};
-  PageController? _groupPager;
-  (String, bool)? _groupPagerKey;
-  int? _groupTarget;
-  bool _groupDragging = false;
-  final _phoneScroll = ScrollController();
-  final _phoneBarTitle = ValueNotifier(false);
-  bool _phoneBarResetPending = false;
-  bool _reverseEpisodes = false;
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
   PlaybackHandle? _watched;
@@ -94,8 +61,6 @@ class _DetailPageState extends State<DetailPage> {
       widget.store.playbackPreferences.directPlay;
   late bool _autoplayPending = widget.autoplay || _direct;
   late bool _curtain = widget.autoplay || _direct;
-
-  void _updateState(VoidCallback update) => setState(update);
 
   @override
   void didChangeDependencies() {
@@ -108,44 +73,10 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    _phoneScroll.addListener(_onPhoneScroll);
-  }
-
-  void _onPhoneScroll() {
-    final show = _phoneScroll.hasClients && _phoneScroll.offset > 110;
-    if (show != _phoneBarTitle.value) _phoneBarTitle.value = show;
-  }
-
-  bool get _usesPhoneLayout {
-    final form = AppScope.formFactorOf(context);
-    return !isAndroidUi(context) &&
-        form != FormFactor.television &&
-        (form == FormFactor.phone ||
-            !AppBreakpoints.isWide(AppBreakpoints.of(context)));
-  }
-
-  void _resetPhoneBarAfterLayout() {
-    if (_phoneBarResetPending || !_phoneBarTitle.value) return;
-    _phoneBarResetPending = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _phoneBarResetPending = false;
-      if (!mounted || _usesPhoneLayout) return;
-      _phoneBarTitle.value = false;
-    });
-  }
-
-  @override
   void dispose() {
     _cancelPreopen();
     _handle?.dispose();
     _details?.dispose();
-    _groupPager?.dispose();
-    _phoneScroll
-      ..removeListener(_onPhoneScroll)
-      ..dispose();
-    _phoneBarTitle.dispose();
     super.dispose();
   }
 
@@ -200,7 +131,18 @@ class _DetailPageState extends State<DetailPage> {
     television: AppScope.of(context).television,
   );
 
+  void _discardStalePreopen() {
+    final handle = _handle;
+    if (handle == null || sameEpisodeCatalog(handle.session.detail, _detail)) {
+      return;
+    }
+    _handle = null;
+    _preopenedDrama = null;
+    handle.dispose();
+  }
+
   void _detailsChanged() {
+    _discardStalePreopen();
     final seasons = _details!.seasons;
     _handle?.session.syncSeasons(seasons);
     _watched?.session.syncSeasons(seasons);
@@ -359,21 +301,30 @@ class _DetailPageState extends State<DetailPage> {
     _cancelPreopen();
     if (_watching || _confirmingVip) return false;
     final details = _details!;
+    if (index < 0 || index >= details.episodes.length) return false;
+    final catalog = _detail;
     final episode = details.episodes[index];
     if (episode.vip &&
         SourceSite.byId(details.drama.source).vipPrompt &&
         !await _confirmVip()) {
       return false;
     }
-    if (!mounted || !details.allowed) return false;
+    if (!mounted || !details.allowed || !sameEpisodeCatalog(catalog, _detail)) {
+      return false;
+    }
+    _discardStalePreopen();
     final position = positionOverride ?? _startAt(index, resume: resume);
     final background = AppScope.of(context).backgroundPlayback;
-    final docked = background?.takeMatching(
-      details.drama.id,
-      episodeCount: details.episodes.length,
-      index: index,
-      episodeNumber: episode.number,
-    );
+    final existing = background?.session;
+    final docked =
+        existing != null && sameEpisodeCatalog(existing.detail, catalog)
+        ? background?.takeMatching(
+            details.drama.id,
+            episodeCount: details.episodes.length,
+            index: index,
+            episodeNumber: episode.number,
+          )
+        : null;
     final PlaybackHandle handle;
     if (docked != null) {
       _handle?.dispose();
@@ -456,45 +407,6 @@ class _DetailPageState extends State<DetailPage> {
     builder: (_) => DetailOtherFollowsDialog(store: widget.store, drama: drama),
   );
 
-  void _toggleReverseEpisodes(DramaDetails details) {
-    HapticFeedback.selectionClick();
-    final next = !_reverseEpisodes;
-    setState(() => _reverseEpisodes = next);
-    details.selectGroup(details.groupAt(0, reversed: next));
-  }
-
-  void _locate(int index) {
-    HapticFeedback.selectionClick();
-    final details = _details!;
-    final group = index ~/ episodeGroupSize;
-    details.selectGroup(group);
-    final pager = _groupPager;
-    if (_pagerReady(pager)) {
-      _groupTarget = null;
-      pager!.jumpToPage(
-        details.pageOf(group, reversed: _groupPagerKey?.$2 ?? false),
-      );
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _currentEpisode.currentContext;
-      if (target == null || !target.mounted) return;
-      final box = target.findRenderObject();
-      final position = Scrollable.maybeOf(
-        target,
-        axis: Axis.vertical,
-      )?.position;
-      if (box == null || position == null) return;
-      unawaited(
-        position.ensureVisible(
-          box,
-          alignment: 0.3,
-          duration: Motion.of(target, Motion.short),
-          curve: Curves.easeOut,
-        ),
-      );
-    });
-  }
-
   @override
   Widget build(BuildContext context) => BackdropGroup(child: _buildPage());
 
@@ -502,11 +414,9 @@ class _DetailPageState extends State<DetailPage> {
     listenable: _details!,
     builder: (context, _) {
       final details = _details!;
-      _renewKeys(details.drama.id);
-      if (!_usesPhoneLayout) _resetPhoneBarAfterLayout();
-      if (isAndroidUi(context)) {
+      if (useCineUi(context)) {
         if (details.allowed && _curtain) return _transition(widget.drama);
-        return _androidPage(details);
+        return _cinemaPage(details);
       }
       if (!details.allowed) {
         return Scaffold(
@@ -519,19 +429,16 @@ class _DetailPageState extends State<DetailPage> {
         );
       }
       if (_curtain) return _transition(widget.drama);
-      final form = AppScope.formFactorOf(context);
-      if (form == FormFactor.television) return _televisionPage(details);
-      if (_usesPhoneLayout) return _phonePage(details);
-      return _widePage(details, desktop: form == FormFactor.window);
+      return _televisionPage(details);
     },
   );
 
-  Widget _androidPage(DramaDetails details) {
+  Widget _cinemaPage(DramaDetails details) {
     final drama = details.drama;
     final store = widget.store;
     final ready = details.allowed && _ready;
     final canDownload = _canDownload;
-    return AndroidDetailPage(
+    return CinemaDetailView(
       details: details,
       store: store,
       canDownload: canDownload,
@@ -561,6 +468,222 @@ class _DetailPageState extends State<DetailPage> {
               sourceAccountAvailable(drama.source)
           ? () => _loginForDetails(details)
           : null,
+    );
+  }
+
+  bool _canSearchTag(SourceSite source) =>
+      widget.store.canBrowse &&
+      source.available &&
+      widget.store.allowsSource(source.id);
+
+  void _searchTag(Drama drama, String tag) {
+    final source = SourceSite.byId(drama.source);
+    if (!_details!.allowed || !_canSearchTag(source)) return;
+    unawaited(
+      openPage<void>(
+        context,
+        (_) => SearchPage(store: widget.store, source: source, query: tag),
+      ),
+    );
+  }
+
+  bool _canSearchAcrossSources(DramaDetails details) =>
+      details.allowed &&
+      widget.store.canBrowse &&
+      widget.store.sources.length > 1 &&
+      details.drama.title.trim().isNotEmpty;
+
+  void _searchAcrossSources(DramaDetails details) {
+    if (_canSearchAcrossSources(details)) {
+      unawaited(
+        openAggregateSearchForDrama(context, widget.store, details.drama),
+      );
+    }
+  }
+
+  Future<void> _more(DramaDetails details) async {
+    if (!details.allowed) return;
+    if (!_canSearchAcrossSources(details)) {
+      return copySelectedDramaText(context, details);
+    }
+    final drama = details.drama;
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    final items = <ChoiceAction>[
+      (
+        label: tr('复制文案'),
+        icon: Icons.copy_rounded,
+        onPressed: () => copySelectedDramaText(context, details),
+      ),
+      (
+        label: tr('跨站源搜索此剧'),
+        icon: Icons.travel_explore_rounded,
+        onPressed: () => _searchAcrossSources(details),
+      ),
+    ];
+    final selected = await showDialog<VoidCallback>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('更多操作')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in items)
+                ListTile(
+                  autofocus: item == items.first,
+                  leading: Icon(item.icon),
+                  title: Text(item.label),
+                  onTap: () => Navigator.pop(dialog, item.onPressed),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted &&
+        details.allowed &&
+        details.drama.id == drama.id &&
+        store.profileEpoch == epoch) {
+      selected?.call();
+    }
+  }
+
+  Future<void> _selectSeason(DramaSeason season) async {
+    final details = _details!;
+    if (season.drama.id == details.drama.id) return;
+    _cancelPreopen();
+    _handle?.dispose();
+    _handle = null;
+    _preopenedDrama = null;
+    await details.selectSeason(season);
+  }
+
+  Widget _episodeStatus(DramaDetails details, {bool autofocus = false}) =>
+      FadeSwitcher(
+        child: details.loading
+            ? StatusView.loading(key: const ValueKey('loading'))
+            : _episodeError(details, autofocus),
+      );
+
+  Widget _episodeError(DramaDetails details, bool autofocus) {
+    final unavailable = details.errorCode == 'source_unavailable';
+    return StatusView(
+      key: const ValueKey('error'),
+      title: unavailable
+          ? tr('剧集已下架或不存在')
+          : details.error != null
+          ? tr('剧集信息暂时不可用')
+          : tr('暂时没有可播放的集数'),
+      message: unavailable
+          ? tr('该剧集可能已被下架或删除。')
+          : details.error ?? tr('可以更新剧集信息后重试。'),
+      icon: Icons.error_outline_rounded,
+      action: unavailable ? null : tr('重试'),
+      onAction: unavailable ? null : () => details.load(force: true),
+      autofocus: autofocus,
+    );
+  }
+
+  Widget _televisionPage(DramaDetails details) {
+    if (_ready && !_entered) {
+      _entered = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _televisionDetail.currentState?.focusPlay();
+      });
+    }
+    return Scaffold(
+      body: TelevisionDetail(
+        key: _televisionDetail,
+        onMore: () => _more(details),
+        details: details,
+        store: widget.store,
+        status: _episodeStatus(details, autofocus: true),
+        onResume: _ready
+            ? () => _play(details.resumeIndex, resume: true)
+            : null,
+        onEpisode: _play,
+        onSeason: (season) => unawaited(_selectSeason(season)),
+        onDescription: () => showDialog<void>(
+          context: context,
+          builder: (_) => DetailDescriptionDialog(drama: details.drama),
+        ),
+        onOtherFollows: widget.store.canManageOtherFollows
+            ? () => _manageOtherFollows(details.drama)
+            : null,
+      ),
+    );
+  }
+
+  Widget _transition(Drama drama) {
+    final design = AppDesign.of(context);
+    final brightness = Theme.of(context).brightness;
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).vertical;
+    final titleHeight =
+        MediaQuery.textScalerOf(context).scale(design.sectionTitle.fontSize!) *
+        2.8;
+    final posterHeight = (height - titleHeight - 96).clamp(96.0, 252.0);
+    return Scaffold(
+      backgroundColor: design.canvas,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          CoverBackdrop(
+            drama: drama,
+            sigma: 36,
+            opacity: brightness == Brightness.dark ? 0.55 : 0.45,
+            overlay: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [design.canvas.withValues(alpha: .2), design.canvas],
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 32,
+                  vertical: 12,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: posterHeight * 3 / 4.2,
+                      child: AspectRatio(
+                        aspectRatio: 3 / 4.2,
+                        child: CinePosterFrame(
+                          child: DramaCover(
+                            drama: drama,
+                            radius: 0,
+                            details: false,
+                            adaptiveDecode: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      drama.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: design.sectionTitle,
+                    ),
+                    const SizedBox(height: 20),
+                    const SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -613,66 +736,4 @@ class _DetailPageState extends State<DetailPage> {
       await _refresh();
     }
   }
-
-  PreferredSizeWidget _appBar(DramaDetails details, double height) {
-    final colors = Theme.of(context).colorScheme;
-    return AppBar(
-      toolbarHeight: height,
-      backgroundColor: WidgetStateColor.resolveWith(
-        (states) => states.contains(WidgetState.scrolledUnder)
-            ? colors.surfaceContainer
-            : Colors.transparent,
-      ),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.swap_horiz_rounded),
-          tooltip: tr('线路与换源'),
-          onPressed: details.allowed ? () => _routes(details) : null,
-        ),
-        IconButton(
-          tooltip: tr('更新剧集信息'),
-          onPressed: details.loading ? null : _refresh,
-          icon: const Icon(Icons.refresh_rounded),
-        ),
-        _moreButton(details),
-        const SizedBox(width: 4),
-      ],
-    );
-  }
-
-  Widget _withBackdrop(Drama drama, double height, Widget child) {
-    final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
-    return Stack(
-      children: [
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          height: height,
-          child: RepaintBoundary(
-            child: CoverBackdrop(
-              drama: drama,
-              sigma: 36,
-              opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-              overlay: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0, 0.92],
-                colors: [surface.withValues(alpha: 0), surface],
-              ),
-            ),
-          ),
-        ),
-        child,
-      ],
-    );
-  }
-
-  Widget _enter(int index, Widget child) => EnterOnce(
-    id: 'section-$index',
-    played: _played,
-    index: index,
-    child: child,
-  );
 }

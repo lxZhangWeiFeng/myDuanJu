@@ -12,6 +12,8 @@ import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../../subtitle_parser.dart';
 import '../../subtitle_translator.dart';
+import '../app_scope.dart';
+import 'player_chrome.dart';
 
 class PlaybackEnhancementSettings extends StatelessWidget {
   const PlaybackEnhancementSettings({
@@ -24,32 +26,41 @@ class PlaybackEnhancementSettings extends StatelessWidget {
   final VoidCallback onFailure;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      ExpansionTile(
-        leading: const Icon(Icons.skip_next_rounded),
-        title: Text(tr('片头片尾')),
-        children: [
-          SkipPlaybackSettings(session: session, onFailure: onFailure),
-        ],
-      ),
-      ExpansionTile(
-        leading: const Icon(Icons.subtitles_outlined),
-        title: Text(tr('音轨与字幕')),
-        children: [_TrackSettings(session: session, onFailure: onFailure)],
-      ),
-      ExpansionTile(
-        leading: const Icon(Icons.tune_rounded),
-        title: Text(tr('画质与音量增益')),
-        children: [_PictureSettings(session: session, onFailure: onFailure)],
-      ),
-      ExpansionTile(
-        leading: const Icon(Icons.repeat_rounded),
-        title: Text(tr('循环播放')),
-        children: [_LoopSettings(session: session, onFailure: onFailure)],
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final sections = Column(
+      children: [
+        ExpansionTile(
+          leading: const Icon(Icons.skip_next_rounded),
+          title: Text(tr('片头片尾')),
+          children: [
+            SkipPlaybackSettings(session: session, onFailure: onFailure),
+          ],
+        ),
+        ExpansionTile(
+          leading: const Icon(Icons.subtitles_outlined),
+          title: Text(tr('音轨与字幕')),
+          children: [_TrackSettings(session: session, onFailure: onFailure)],
+        ),
+        ExpansionTile(
+          leading: const Icon(Icons.tune_rounded),
+          title: Text(tr('画质与音量增益')),
+          children: [_PictureSettings(session: session, onFailure: onFailure)],
+        ),
+        ExpansionTile(
+          leading: const Icon(Icons.repeat_rounded),
+          title: Text(tr('循环播放')),
+          children: [_LoopSettings(session: session, onFailure: onFailure)],
+        ),
+      ],
+    );
+    if (AppScope.formFactorOf(context) == FormFactor.television) {
+      return sections;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: PlayerGlass(child: sections),
+    );
+  }
 }
 
 Future<void> _change(
@@ -245,16 +256,31 @@ class _StepSetting extends StatelessWidget {
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: tr('减少'),
-          onPressed: onMinus,
-          icon: const Icon(Icons.remove),
-        ),
-        IconButton(
-          tooltip: tr('增加'),
-          onPressed: onPlus,
-          icon: const Icon(Icons.add),
-        ),
+        if (AppScope.formFactorOf(context) == FormFactor.television) ...[
+          IconButton(
+            tooltip: tr('减少'),
+            onPressed: onMinus,
+            icon: const Icon(Icons.remove),
+          ),
+          IconButton(
+            tooltip: tr('增加'),
+            onPressed: onPlus,
+            icon: const Icon(Icons.add),
+          ),
+        ] else ...[
+          PlayerAction(
+            icon: Icons.remove_rounded,
+            label: tr('减少'),
+            onPressed: onMinus,
+            glass: false,
+          ),
+          PlayerAction(
+            icon: Icons.add_rounded,
+            label: tr('增加'),
+            onPressed: onPlus,
+            glass: false,
+          ),
+        ],
       ],
     ),
   );

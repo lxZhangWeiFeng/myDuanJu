@@ -4,7 +4,6 @@ import '../../app_language.dart';
 import '../../drama_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../app_scope.dart';
 import '../shell/app_shell.dart' show ShellForeground;
 import '../theme/app_design.dart';
 import '../widgets/cover_image.dart';
@@ -57,7 +56,8 @@ class CineDramaSliver extends StatelessWidget {
         final posterRatio = orientation == CoverOrientation.portrait
             ? CinePosterTile.aspectRatio
             : aspect;
-        final phone = AppScope.formFactorOf(context) == FormFactor.phone;
+        final phone = isCompactUi(context);
+        final desktop = isDesktopUi(context) && !phone;
         final layout = phoneLayoutForAspect(store.phoneListLayout, aspect);
         if (phone && layout == PhoneListLayout.cards && !gridOnly) {
           return SliverList.separated(
@@ -72,10 +72,17 @@ class CineDramaSliver extends StatelessWidget {
                 : _magazine(context, items[index]),
           );
         }
+        final baseWidth = wideArt
+            ? (desktop ? 224 : 180)
+            : (desktop ? 164 : 138);
         final columns = phone
             ? (layout == PhoneListLayout.threeColumns ? 3 : 2)
-            : (width / (wideArt ? 180 : 138)).floor().clamp(2, 8);
-        final gap = columns == 3 ? 10.0 : 12.0;
+            : (width / baseWidth).floor().clamp(2, 8);
+        final gap = desktop
+            ? CineSpace.spaceMD
+            : columns == 3
+            ? 10.0
+            : CineSpace.spaceSM;
         final tileWidth = (width - gap * (columns - 1)) / columns;
         return SliverGrid.builder(
           itemCount: loading ? columns * 3 : items.length,

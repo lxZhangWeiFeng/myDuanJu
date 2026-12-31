@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
-import '../app_scope.dart';
+import '../../search_clipboard.dart';
+import '../components/cine_browse.dart';
 import '../theme/app_design.dart';
 import 'bar_button.dart';
-import 'page_header.dart';
-import 'search_field.dart';
 
 class SourceBar extends StatelessWidget {
   const SourceBar({
@@ -13,28 +13,15 @@ class SourceBar extends StatelessWidget {
     required this.source,
     required this.onSwitchSource,
     required this.onOpenSearch,
-    required this.onSearchSubmitted,
-    this.searchController,
-    this.recentSearches = const [],
-    this.onForgetSearch,
-    this.televisionLeading,
-    this.leading = const [],
-    this.actions = const [],
+    required this.televisionLeading,
   });
-  final List<Widget> leading;
   final String source;
   final void Function(BuildContext anchor) onSwitchSource;
   final VoidCallback onOpenSearch;
-  final ValueChanged<String> onSearchSubmitted;
-  final TextEditingController? searchController;
-  final List<String> recentSearches;
-  final ValueChanged<String>? onForgetSearch;
-  final Widget? televisionLeading;
-  final List<Widget> actions;
+  final Widget televisionLeading;
 
   @override
   Widget build(BuildContext context) {
-    final form = AppScope.formFactorOf(context);
     final hint = tr('在 {0} 中搜索', [source]);
     final switcher = Builder(
       builder: (anchor) => BarButton(
@@ -48,143 +35,28 @@ class SourceBar extends StatelessWidget {
       tooltip: hint,
       onPressed: onOpenSearch,
     );
-    return switch (form) {
-      FormFactor.phone => _PhoneSourceHeader(
-        source: source,
-        onSwitchSource: onSwitchSource,
-        actions: [...leading, search, ...actions],
-      ),
-      FormFactor.pad => PageHeader(
-        title: source,
-        actions: [...leading, switcher, search, ...actions],
-      ),
-      FormFactor.window => PageHeader(
-        title: source,
-        actions: [
-          ...leading,
-          switcher,
-          const SizedBox(width: 4),
-          _RecentSearchField(
-            width: AppBreakpoints.isExpanded(AppBreakpoints.of(context))
-                ? 320
-                : 240,
-            hint: hint,
-            controller: searchController,
-            recent: recentSearches,
-            onSubmitted: onSearchSubmitted,
-            onForget: onForgetSearch,
+    return SizedBox(
+      height: 48,
+      child: Row(
+        spacing: 10,
+        children: [
+          televisionLeading,
+          const Spacer(),
+          Text(
+            source,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
-          const SizedBox(width: 4),
-          ...actions,
+          switcher,
+          search,
         ],
-      ),
-      FormFactor.television => SizedBox(
-        height: 48,
-        child: Row(
-          spacing: 10,
-          children: [
-            ?televisionLeading,
-            const Spacer(),
-            Text(
-              source,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            switcher,
-            search,
-            ...actions,
-          ],
-        ),
-      ),
-    };
-  }
-}
-
-class _PhoneSourceHeader extends StatelessWidget {
-  const _PhoneSourceHeader({
-    required this.source,
-    required this.onSwitchSource,
-    required this.actions,
-  });
-  final String source;
-  final void Function(BuildContext anchor) onSwitchSource;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 54),
-        child: Row(
-          children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Builder(
-                  builder: (anchor) => Tooltip(
-                    message: tr('切换站源'),
-                    child: Material(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(CineRadius.radiusMD),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => onSwitchSource(anchor),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    source,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.headlineMedium
-                                        ?.copyWith(
-                                          fontSize: 24,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: -0.3,
-                                        ),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceContainerHighest,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: CineIconSize.sm,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            ...actions,
-          ],
-        ),
       ),
     );
   }
 }
 
-class _RecentSearchField extends StatefulWidget {
-  const _RecentSearchField({
+class RecentSearchField extends StatefulWidget {
+  const RecentSearchField({
+    super.key,
     required this.width,
     required this.hint,
     required this.controller,
@@ -194,27 +66,24 @@ class _RecentSearchField extends StatefulWidget {
   });
   final double width;
   final String hint;
-  final TextEditingController? controller;
+  final TextEditingController controller;
   final List<String> recent;
   final ValueChanged<String> onSubmitted;
-  final ValueChanged<String>? onForget;
+  final ValueChanged<String> onForget;
 
   @override
-  State<_RecentSearchField> createState() => _RecentSearchFieldState();
+  State<RecentSearchField> createState() => _RecentSearchFieldState();
 }
 
-class _RecentSearchFieldState extends State<_RecentSearchField> {
-  final _ownController = TextEditingController();
+class _RecentSearchFieldState extends State<RecentSearchField> {
   final _focus = FocusNode();
   final _overlay = OverlayPortalController()..show();
   final _link = LayerLink();
   var _active = false;
-
-  TextEditingController get _controller => widget.controller ?? _ownController;
+  bool _readingClipboard = false;
 
   @override
   void dispose() {
-    _ownController.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -224,35 +93,83 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
     widget.onSubmitted(query);
   }
 
+  Future<void> _paste() async {
+    if (_readingClipboard) return;
+    _readingClipboard = true;
+    final controller = widget.controller;
+    ClipboardData? data;
+    var failed = false;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      failed = true;
+    } finally {
+      _readingClipboard = false;
+    }
+    if (!mounted ||
+        controller != widget.controller ||
+        controller.text.isNotEmpty ||
+        !_focus.canRequestFocus ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    final text = normalizeClipboardSearchText(data?.text);
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(failed ? tr('无法读取剪贴板') : tr('剪贴板为空'))),
+        );
+      return;
+    }
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+  }
+
   Widget _options(BuildContext context) => ListenableBuilder(
-    listenable: _controller,
+    listenable: widget.controller,
     builder: (context, _) {
-      if (!_active || _controller.text.isNotEmpty || widget.recent.isEmpty) {
+      if (!_active ||
+          widget.controller.text.isNotEmpty ||
+          widget.recent.isEmpty) {
         return const SizedBox.shrink();
       }
+      final direction = Directionality.of(context);
+      final design = AppDesign.of(context);
+      final start = AlignmentDirectional.topStart.resolve(direction);
       return CompositedTransformFollower(
         link: _link,
         showWhenUnlinked: false,
-        targetAnchor: Alignment.bottomLeft,
+        targetAnchor: AlignmentDirectional.bottomStart.resolve(direction),
+        followerAnchor: start,
         offset: const Offset(0, 4),
         child: Align(
-          alignment: Alignment.topLeft,
+          alignment: start,
           child: TextFieldTapRegion(
             child: SizedBox(
               width: widget.width,
               child: Material(
                 elevation: 3,
-                borderRadius: BorderRadius.circular(CineRadius.radiusControl),
+                color: design.surfaceCard,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(CineRadius.radiusControl),
+                  side: BorderSide(color: design.hairline),
+                ),
                 clipBehavior: Clip.antiAlias,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 360),
                   child: ListView(
+                    primary: false,
                     shrinkWrap: true,
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     children: [
                       for (final query in widget.recent)
                         GestureDetector(
-                          onSecondaryTap: () => widget.onForget?.call(query),
+                          onSecondaryTap: () => widget.onForget(query),
                           child: ListTile(
                             dense: true,
                             leading: const Icon(
@@ -265,7 +182,7 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             onTap: () => _pick(query),
-                            onLongPress: () => widget.onForget?.call(query),
+                            onLongPress: () => widget.onForget(query),
                           ),
                         ),
                     ],
@@ -289,13 +206,20 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
       child: OverlayPortal(
         controller: _overlay,
         overlayChildBuilder: _options,
-        child: SizedBox(
-          width: widget.width,
-          child: SearchField(
-            hint: widget.hint,
-            controller: _controller,
-            focusNode: _focus,
-            onSubmitted: widget.onSubmitted,
+        child: TextFieldTapRegion(
+          onTapOutside: (_) {
+            if (_active) FocusManager.instance.primaryFocus?.unfocus();
+          },
+          child: SizedBox(
+            width: widget.width,
+            child: CineSearchInput(
+              hint: widget.hint,
+              controller: widget.controller,
+              focusNode: _focus,
+              onPaste: _paste,
+              onChanged: (_) {},
+              onSubmitted: _pick,
+            ),
           ),
         ),
       ),

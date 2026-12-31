@@ -1377,6 +1377,8 @@ const englishTexts = <String, String>{
   '删除全部数据？': 'Delete all data?',
   '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。':
       'This deletes all users, follows, watch history, settings, installed modules, cache and downloaded videos, and can\'t be undone. Videos exported to the gallery are kept. The app will quit when done.',
+  '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后请从后台划掉应用再重新打开。':
+      'This permanently deletes all users, follows, watch history, settings, installed modules, cache and downloaded videos. Videos exported to Photos are kept. When done, swipe the app away in the app switcher, then reopen it.',
   '正在删除，请保持应用运行…': 'Deleting. Keep the app running…',
   '数据已删除': 'Data deleted',
   '以下文件没能删除，请退出后手动删除：\n{0}':
@@ -1389,6 +1391,8 @@ const englishTexts = <String, String>{
   '删除全部数据': 'Delete all data',
   '删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用':
       'Deletes users, records, settings, modules, cache and downloaded videos, then quits the app',
+  '删除用户、记录、设置、模块、缓存和已下载的视频，完成后请从后台划掉应用再重新打开':
+      'Deletes users, records, settings, modules, cache and downloaded videos. When done, swipe the app away in the app switcher, then reopen it.',
   '需要管理员': 'Admin required',
   '日记已复制': 'Logs copied',
   '复制全部': 'Copy all',
@@ -1989,4 +1993,18 @@ const englishTexts = <String, String>{
       'Offline translation model download failed. Check your network and try again',
   '离线模型不可用，请检查网络后重试':
       'Offline model unavailable. Check your network and try again',
+  '取消正在运行的合并任务？': 'Cancel the merge in progress?',
+  '当前合并进度将丢失，原下载文件会保留。':
+      'Merge progress will be lost. The original downloads will be kept.',
+  '仅重试失败': 'Retry failed items only',
+  '请在 我的 › 模块 中开启站源。': 'Enable a source in Mine › Modules.',
+  '请联系管理员开放站源权限。': 'Ask the admin for access to sources.',
+  '搜索剧名': 'Search by title',
+  '分集列表已更新，请重新选择下载集数':
+      'The episode list has changed. Please reselect the episodes to download.',
+  '提交关键词开始搜索': 'Submit a keyword to start searching',
+  '开启自动导出后删除 App 内副本？': 'Delete in-app copies after automatic export?',
+  '开启手动导出后删除 App 内副本？': 'Delete in-app copies after manual export?',
+  '导出成功后将删除 App 内的副本，无法再在 App 内离线播放。':
+      'After a successful export, the in-app copy will be deleted and offline playback in the app will no longer be available.',
 };

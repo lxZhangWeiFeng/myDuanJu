@@ -13,8 +13,9 @@ import '../../models.dart';
 Future<bool> enqueueMerges(
   BuildContext context,
   MergeQueue merges,
-  List<List<DownloadJob>> groups,
-) async {
+  List<List<DownloadJob>> groups, {
+  required bool Function() isCurrent,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   void say(String text) =>
       messenger.showSnackBar(SnackBar(content: Text(text)));
@@ -31,10 +32,10 @@ Future<bool> enqueueMerges(
   try {
     files = await _destinations(ready);
   } catch (error) {
-    say('$error');
+    if (isCurrent()) say('$error');
     return false;
   }
-  if (files == null) return false;
+  if (files == null || !isCurrent()) return false;
   for (final (index, jobs) in ready.indexed) {
     merges.add(jobs, file: files[index]);
   }

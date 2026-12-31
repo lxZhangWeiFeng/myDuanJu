@@ -1,19 +1,15 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
-import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
-import '../theme/app_design.dart';
+import 'player_chrome.dart';
 
 class PlayerHomeButton extends StatelessWidget {
-  const PlayerHomeButton({super.key, this.size = 48, this.glass = true});
-  final double size;
+  const PlayerHomeButton({super.key, this.glass = true});
   final bool glass;
 
   static bool available(BuildContext context) =>
-      defaultTargetPlatform == TargetPlatform.android &&
-      AppScope.formFactorOf(context) == FormFactor.phone;
+      AppScope.isMobilePhone(context);
 
   @override
   Widget build(BuildContext context) {
@@ -21,23 +17,11 @@ class PlayerHomeButton extends StatelessWidget {
       context,
       rootNavigator: true,
     ).popUntil((route) => route.isFirst);
-    if (isAndroidUi(context)) {
-      return AndroidPlayerAction(
-        icon: Icons.home_rounded,
-        label: tr('返回主页'),
-        glass: glass,
-        onPressed: home,
-      );
-    }
-    return IconButton(
+    return PlayerAction(
+      icon: Icons.home_rounded,
+      label: tr('返回主页'),
+      glass: glass,
       onPressed: home,
-      icon: const Icon(Icons.home_rounded),
-      color: Colors.white,
-      tooltip: tr('返回主页'),
-      style: IconButton.styleFrom(
-        fixedSize: Size.square(size),
-        padding: EdgeInsets.zero,
-      ),
     );
   }
 }

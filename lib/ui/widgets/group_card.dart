@@ -13,7 +13,6 @@ class GroupCard extends StatelessWidget {
   Widget build(BuildContext context) => useCineUi(context)
       ? CineGroupedCard(
           padding: EdgeInsets.zero,
-          borderRadius: BorderRadius.circular(CineRadius.radiusLG),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: children,
@@ -123,8 +122,8 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: padding,
-    child: SizedBox(
-      height: 40,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 40),
       child: Row(
         children: [
           Expanded(
@@ -132,10 +131,12 @@ class SectionHeader extends StatelessWidget {
               header: true,
               child: Text(
                 title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: useCineUi(context)
+                    ? AppDesign.of(context).sectionTitle
+                    : Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
               ),
             ),
           ),

@@ -16,7 +16,7 @@ import '../core_bridge.dart';
 import '../local_store.dart';
 import '../theme_color.dart';
 import '../webdav_sync.dart';
-import 'android/pages/android_entry.dart';
+import 'components/cine_entry.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
 import 'desktop_shortcut_guide.dart';
@@ -146,6 +146,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
 
   @override
   void didChangeLocales(List<Locale>? locales) => setState(() {});
+
+  @override
+  void didChangeAccessibilityFeatures() => setState(() {});
 
   void _rebuildAll() {
     void rebuild(Element element) {
@@ -320,7 +323,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       return true;
     }
     final shell = _shell?.currentState;
-    if (shell != null && shell.canPopCurrentTab) {
+    if (shell != null && shell.canHandleTabBack) {
       unawaited(shell.popCurrentTab());
       return true;
     }
@@ -436,7 +439,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final features =
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+    final highContrast =
+        MediaQuery.maybeHighContrastOf(context) ?? features.highContrast;
+    final reduced =
+        MediaQuery.maybeDisableAnimationsOf(context) ??
+        features.disableAnimations;
     final glassMode = store?.glassEffectMode ?? 'auto';
     final glassStyle = resolveGlassStyle(glassMode);
     GlassTier glassTierFor({required bool pureBlack}) => resolveGlassTier(
@@ -558,7 +567,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      themeAnimationDuration: Motion.of(context, Motion.long),
+      themeAnimationDuration: reduced
+          ? Duration.zero
+          : Motion.of(context, Motion.long),
       themeAnimationCurve: Motion.standard,
       home: switch (store) {
         null => _BootScreen(
@@ -582,8 +593,8 @@ class _BootScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? AndroidBootScreen(error: error, onRetry: onRetry)
+  Widget build(BuildContext context) => useCineUi(context)
+      ? CineBootScreen(error: error, onRetry: onRetry)
       : Scaffold(
           body: Center(
             child: Padding(

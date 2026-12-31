@@ -1,18 +1,17 @@
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../models.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/source_health_badge.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/cine_pressable.dart';
+import '../../app_language.dart';
+import '../../models.dart';
+import '../../source_organization.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../widgets/source_health_badge.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_pressable.dart';
 
-enum _SourceSection { pinned, custom, builtIn, regular, restricted }
-
-class AndroidSourcePicker extends StatelessWidget {
-  const AndroidSourcePicker({
+class CineSourcePicker extends StatelessWidget {
+  const CineSourcePicker({
     super.key,
     required this.sources,
     required this.healthIds,
@@ -31,6 +30,7 @@ class AndroidSourcePicker extends StatelessWidget {
     this.onOrganize,
     this.onQuickActions,
     required this.footer,
+    this.sheet = true,
   });
 
   final List<SourceSite> sources;
@@ -50,11 +50,11 @@ class AndroidSourcePicker extends StatelessWidget {
   final VoidCallback? onOrganize;
   final ValueChanged<SourceSite>? onQuickActions;
   final Widget footer;
+  final bool sheet;
 
   @override
-  Widget build(BuildContext context) => FractionallySizedBox(
-    heightFactor: .85,
-    child: Padding(
+  Widget build(BuildContext context) {
+    final content = Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -65,6 +65,7 @@ class AndroidSourcePicker extends StatelessWidget {
               280 + 6 * MediaQuery.textScalerOf(context).scale(14);
           final list = CustomScrollView(
             primary: false,
+            shrinkWrap: !sheet,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverToBoxAdapter(child: header),
@@ -74,15 +75,19 @@ class AndroidSourcePicker extends StatelessWidget {
           );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: sheet ? MainAxisSize.max : MainAxisSize.min,
             children: [
-              Expanded(child: list),
+              Flexible(fit: sheet ? FlexFit.tight : FlexFit.loose, child: list),
               if (organizing && !inline) footer,
             ],
           );
         },
       ),
-    ),
-  );
+    );
+    return sheet
+        ? FractionallySizedBox(heightFactor: .85, child: content)
+        : content;
+  }
 
   Widget _header(BuildContext context) {
     final design = AppDesign.of(context);
@@ -168,21 +173,14 @@ class AndroidSourcePicker extends StatelessWidget {
   }
 
   List<Widget> _grids(BuildContext context, double width) {
-    final sections = <(_SourceSection, String), List<SourceSite>>{};
-    for (final site in sources) {
-      final custom = groupOf(site.id).trim();
-      final builtIn = site.groupLabel.trim();
-      final key = pinned.contains(site.id)
-          ? (_SourceSection.pinned, '')
-          : custom.isNotEmpty
-          ? (_SourceSection.custom, custom)
-          : site.adult
-          ? (_SourceSection.restricted, '')
-          : builtIn.isNotEmpty
-          ? (_SourceSection.builtIn, builtIn)
-          : (_SourceSection.regular, '');
-      (sections[key] ??= []).add(site);
-    }
+    final sections = groupSourceItems(
+      sources,
+      idOf: (site) => site.id,
+      isAdult: (site) => site.adult,
+      pinned: pinned,
+      customGroupOf: groupOf,
+      builtInGroupOf: (id) => SourceSite.byId(id).groupLabel,
+    );
     final scaler = MediaQuery.textScalerOf(context);
     final columns = (width / (scaler.scale(13.5) > 22 ? 180 : 120))
         .floor()
@@ -202,48 +200,38 @@ class AndroidSourcePicker extends StatelessWidget {
             description: tr('换个关键词试试'),
           ),
         ),
-      for (final kind in _SourceSection.values)
-        for (final entry in sections.entries)
-          if (entry.key.$1 == kind) ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 10, bottom: 8),
-                child: CineSectionHeader(title: _title(entry.key)),
-              ),
-            ),
-            SliverGrid.builder(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisExtent: extent.clamp(42.0, double.infinity),
-                mainAxisSpacing: 6,
-                crossAxisSpacing: 8,
-              ),
-              itemCount: entry.value.length,
-              itemBuilder: (context, index) {
-                final site = entry.value[index];
-                return _SourceChip(
-                  key: ValueKey(site.id),
-                  site: site,
-                  current: current == site.id,
-                  checked: organizing ? selected.contains(site.id) : null,
-                  onSelect: busy ? null : () => onSelect(site),
-                  onMore: busy || onQuickActions == null || organizing
-                      ? null
-                      : () => onQuickActions!(site),
-                );
-              },
-            ),
-          ],
+      for (final entry in sections.entries) ...[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 8),
+            child: CineSectionHeader(title: sourceSectionTitle(entry.key)),
+          ),
+        ),
+        SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: extent.clamp(42.0, double.infinity),
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 8,
+          ),
+          itemCount: entry.value.length,
+          itemBuilder: (context, index) {
+            final site = entry.value[index];
+            return _SourceChip(
+              key: ValueKey(site.id),
+              site: site,
+              current: current == site.id,
+              checked: organizing ? selected.contains(site.id) : null,
+              onSelect: busy ? null : () => onSelect(site),
+              onMore: busy || onQuickActions == null || organizing
+                  ? null
+                  : () => onQuickActions!(site),
+            );
+          },
+        ),
+      ],
     ];
   }
-
-  String _title((_SourceSection, String) section) => switch (section) {
-    (_SourceSection.pinned, _) => tr('常用置顶'),
-    (_SourceSection.custom, final name) => tr('自定义分组：{0}', [name]),
-    (_SourceSection.builtIn, final name) => tr('内置分组：{0}', [name]),
-    (_SourceSection.regular, _) => tr('常规站源'),
-    (_SourceSection.restricted, _) => tr('限制级站源'),
-  };
 }
 
 class _SourceChip extends StatelessWidget {
@@ -267,7 +255,11 @@ class _SourceChip extends StatelessWidget {
     final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final active = checked ?? current;
-    final ink = active ? colors.onPrimaryContainer : design.textPrimary;
+    final ink = checked == true
+        ? colors.onErrorContainer
+        : active
+        ? colors.onPrimaryContainer
+        : design.textPrimary;
     final metadata = [
       site.name,
       if (site.adult) tr('限制级'),
@@ -289,12 +281,18 @@ class _SourceChip extends StatelessWidget {
         duration: Motion.of(context, Motion.short),
         padding: const EdgeInsets.symmetric(horizontal: 11),
         decoration: BoxDecoration(
-          color: active
+          color: checked == true
+              ? colors.errorContainer
+              : active
               ? Color.lerp(design.surfaceCard, colors.primaryContainer, .68)
               : design.surfaceCard,
           borderRadius: radius,
           border: Border.all(
-            color: current || active ? colors.primary : design.hairline,
+            color: checked == true
+                ? colors.error
+                : active
+                ? colors.primary
+                : design.hairline,
           ),
         ),
         child: Column(

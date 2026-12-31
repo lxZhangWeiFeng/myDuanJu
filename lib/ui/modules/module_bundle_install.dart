@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -242,8 +241,8 @@ class _BundleSelectionState extends State<_BundleSelection> {
     final modules = [for (final item in widget.items) ?item.module];
     final allSelected =
         modules.isNotEmpty && _selected.length == modules.length;
-    if (isAndroidUi(context)) {
-      return _androidBundle(context, modules, allSelected);
+    if (useCineUi(context)) {
+      return _cineBundle(context, modules, allSelected);
     }
     return Dialog(
       constraints: const BoxConstraints(
@@ -336,13 +335,11 @@ class _BundleSelectionState extends State<_BundleSelection> {
     );
   }
 
-  Widget _androidBundle(
+  Widget _cineBundle(
     BuildContext context,
     List<SourceModule> modules,
     bool all,
   ) {
-    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    final height = math.min(widget.items.length * 82.0 * scale, 390.0);
     return CineDialogPanel(
       title: tr('选择要安装的站源'),
       scrollable: false,
@@ -380,14 +377,15 @@ class _BundleSelectionState extends State<_BundleSelection> {
           ),
           if (widget.items.isNotEmpty)
             Flexible(
-              child: SizedBox(
-                height: height,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 390),
                 child: ListView.separated(
+                  shrinkWrap: true,
                   primary: false,
                   itemCount: widget.items.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (_, index) =>
-                      _androidBundleItem(context, widget.items[index]),
+                      _cineBundleItem(context, widget.items[index]),
                 ),
               ),
             ),
@@ -395,6 +393,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
       ),
       actions: [
         CineFilterPill(
+          autofocus: true,
           label: tr('取消'),
           onPressed: () => Navigator.pop(context),
         ),
@@ -412,7 +411,7 @@ class _BundleSelectionState extends State<_BundleSelection> {
     );
   }
 
-  Widget _androidBundleItem(BuildContext context, ModuleBundleItem item) {
+  Widget _cineBundleItem(BuildContext context, ModuleBundleItem item) {
     final module = item.module;
     final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;

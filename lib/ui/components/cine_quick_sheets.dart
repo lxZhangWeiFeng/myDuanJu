@@ -19,7 +19,7 @@ Future<T?> showCineQuickActions<T>({
   required WidgetBuilder televisionBuilder,
 }) {
   final television = form == FormFactor.television || !useCineUi(context);
-  if (!television && isCineMobileUi(context)) {
+  if (!television && isCompactUi(context)) {
     return showGlassBottomSheet<T>(
       context: context,
       useRootNavigator: true,
@@ -29,7 +29,7 @@ Future<T?> showCineQuickActions<T>({
   }
   return showDialog<T>(
     context: context,
-    useRootNavigator: television,
+    useRootNavigator: true,
     animationStyle: cineDialogAnimation(context),
     builder: (panel) {
       void cancel() => Navigator.pop(panel);
@@ -85,11 +85,11 @@ class CineDramaSheet extends StatelessWidget {
       children: [
         ExcludeSemantics(
           child: SizedBox(
-            width: 46,
-            height: 62,
+            width: 54,
+            height: 72,
             child: DramaCover(
               drama: drama,
-              radius: CineRadius.radiusXS,
+              radius: CineRadius.radiusBadge,
               details: false,
               exploreBlur: true,
               adaptiveDecode: true,
@@ -164,7 +164,7 @@ class _QuickHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 6,
+    spacing: CineSpace.spaceXS,
     children: [
       Semantics(
         header: true,

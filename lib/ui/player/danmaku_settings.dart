@@ -10,13 +10,15 @@ import '../../danmaku_filters.dart';
 import '../../danmaku_models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../app_scope.dart';
 import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../components/cine_pressable.dart';
-import '../android/player/android_player_chrome.dart';
 import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/slider_tile.dart';
+import 'player_chrome.dart';
 
 List<String> get _colorLabels => [
   tr('白色'),
@@ -194,10 +196,13 @@ class DanmakuSettings extends StatelessWidget {
   Future<void> _editServer(BuildContext context) async {
     final current = _preferences.danmakuServerUrl;
     final controller = TextEditingController(text: current);
-    final value = await showDialog<String>(
+    final value = await showPlayerDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('开放弹幕源地址')),
+      playerStyle: session != null,
+      builder: (context) => playerDialog(
+        context,
+        playerStyle: session != null,
+        title: tr('开放弹幕源地址'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -227,13 +232,16 @@ class DanmakuSettings extends StatelessWidget {
     final controller = TextEditingController(
       text: _preferences.danmakuBlockedRegexes.join('\n'),
     );
-    final value = await showDialog<String>(
+    final value = await showPlayerDialog<String>(
       context: context,
+      playerStyle: session != null,
       builder: (context) {
         var invalid = 0;
         return StatefulBuilder(
-          builder: (context, setState) => AlertDialog(
-            title: Text(tr('正则屏蔽规则')),
+          builder: (context, setState) => playerDialog(
+            context,
+            playerStyle: session != null,
+            title: tr('正则屏蔽规则'),
             content: TextField(
               controller: controller,
               autofocus: true,
@@ -283,7 +291,7 @@ class DanmakuSettings extends StatelessWidget {
     final current = session;
     if (current == null || current.danmaku.serverUrl.isEmpty) return;
     final controller = TextEditingController(text: current.detail.drama.title);
-    await showDialog<void>(
+    await showPlayerDialog<void>(
       context: context,
       builder: (context) =>
           _OpenDanmakuSearchDialog(session: current, controller: controller),
@@ -292,9 +300,12 @@ class DanmakuSettings extends StatelessWidget {
   }
 
   Future<void> _editWords(BuildContext context) async {
-    final playerStyle = session != null && isAndroidUi(context);
-    final words = await showDialog<List<String>>(
+    final playerStyle =
+        session != null &&
+        AppScope.formFactorOf(context) != FormFactor.television;
+    final words = await showPlayerDialog<List<String>>(
       context: context,
+      playerStyle: session != null,
       builder: (_) => _WordsDialog(
         initial: _preferences.danmakuWords,
         playerStyle: playerStyle,
@@ -313,7 +324,7 @@ class DanmakuSettings extends StatelessWidget {
     final label = AppDesign.of(
       context,
     ).meta.copyWith(height: 1.4, color: colors.onSurfaceVariant);
-    final cine = isAndroidUi(context);
+    final cine = AppScope.formFactorOf(context) != FormFactor.television;
     final groups = <(String, List<Widget>)>[
       (
         tr('外观'),
@@ -545,7 +556,7 @@ class DanmakuSettings extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: cine
                 ? session != null
-                      ? AndroidPlayerAction(
+                      ? PlayerAction(
                           icon: Icons.filter_alt_outlined,
                           label: tr('管理屏蔽词'),
                           text: tr('管理屏蔽词'),
@@ -576,7 +587,7 @@ class DanmakuSettings extends StatelessWidget {
       children: [
         for (final (title, items) in groups)
           if (cine)
-            _androidGroup(context, title, items)
+            _group(context, title, items)
           else ...[
             _section(context, title),
             ...items,
@@ -585,7 +596,7 @@ class DanmakuSettings extends StatelessWidget {
     );
   }
 
-  Widget _androidGroup(BuildContext context, String title, List<Widget> items) {
+  Widget _group(BuildContext context, String title, List<Widget> items) {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -601,10 +612,7 @@ class DanmakuSettings extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: session == null
           ? CineGroupedCard(child: content)
-          : AndroidPlayerGlass(
-              padding: const EdgeInsets.all(10),
-              child: content,
-            ),
+          : PlayerGlass(padding: const EdgeInsets.all(10), child: content),
     );
   }
 
@@ -645,18 +653,40 @@ class _StepOffsetTile extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            OutlinedButton(
-              onPressed: offset <= -600000 ? null : () => change(-1000),
-              child: Text(tr('-1 秒')),
-            ),
-            OutlinedButton(
-              onPressed: offset >= 600000 ? null : () => change(1000),
-              child: Text(tr('+1 秒')),
-            ),
-            TextButton(
-              onPressed: offset == 0 ? null : () => session.setDanmakuOffset(0),
-              child: Text(tr('复位')),
-            ),
+            if (AppScope.formFactorOf(context) == FormFactor.television) ...[
+              OutlinedButton(
+                onPressed: offset <= -600000 ? null : () => change(-1000),
+                child: Text(tr('-1 秒')),
+              ),
+              OutlinedButton(
+                onPressed: offset >= 600000 ? null : () => change(1000),
+                child: Text(tr('+1 秒')),
+              ),
+              TextButton(
+                onPressed: offset == 0
+                    ? null
+                    : () => session.setDanmakuOffset(0),
+                child: Text(tr('复位')),
+              ),
+            ] else ...[
+              PlayerAction(
+                label: tr('-1 秒'),
+                text: tr('-1 秒'),
+                onPressed: offset <= -600000 ? null : () => change(-1000),
+              ),
+              PlayerAction(
+                label: tr('+1 秒'),
+                text: tr('+1 秒'),
+                onPressed: offset >= 600000 ? null : () => change(1000),
+              ),
+              PlayerAction(
+                label: tr('复位'),
+                text: tr('复位'),
+                onPressed: offset == 0
+                    ? null
+                    : () => session.setDanmakuOffset(0),
+              ),
+            ],
           ],
         ),
       ],
@@ -728,8 +758,10 @@ class _OpenDanmakuSearchDialogState extends State<_OpenDanmakuSearchDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('搜索开放弹幕')),
+  Widget build(BuildContext context) => playerDialog(
+    context,
+    title: tr('搜索开放弹幕'),
+    scrollable: false,
     content: SizedBox(
       width: 520,
       height: 420,
@@ -825,7 +857,7 @@ class _DanmakuChoice extends StatelessWidget {
               border: Border.all(color: colors.outlineVariant),
             ),
           );
-    if (!isAndroidUi(context)) {
+    if (AppScope.formFactorOf(context) == FormFactor.television) {
       return ChoiceChip(
         avatar: avatar,
         label: Text(label),
@@ -937,163 +969,161 @@ class _WordsDialogState extends State<_WordsDialog> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final design = AppDesign.of(context);
-    final cine = isAndroidUi(context);
+    final cine = AppScope.formFactorOf(context) != FormFactor.television;
     final player = cine && widget.playerStyle;
+    final content = SingleChildScrollView(
+      child: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: FormTextField(
+                    controller: _controller,
+                    maxLength: danmakuWordLength,
+                    decoration: InputDecoration(
+                      hintText: tr('输入要屏蔽的词'),
+                      counterText: '',
+                    ),
+                    onSubmitted: (_) => _add(),
+                  ),
+                ),
+                if (player)
+                  PlayerAction(
+                    label: tr('添加'),
+                    text: tr('添加'),
+                    emphasized: true,
+                    onPressed: _add,
+                  )
+                else
+                  FilledButton(
+                    onPressed: _add,
+                    style: cine
+                        ? FilledButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                          )
+                        : null,
+                    child: Text(tr('添加')),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  error,
+                  style: AppDesign.of(
+                    context,
+                  ).meta.copyWith(color: colors.error),
+                ),
+              ),
+            if (_words.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  tr('还没有屏蔽词'),
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final word in _words)
+                        if (player)
+                          PlayerAction(
+                            label: '${tr('删除')} · $word',
+                            text: word,
+                            icon: Icons.close_rounded,
+                            onPressed: () => _remove(word),
+                          )
+                        else if (cine)
+                          CineFilterPill(
+                            label: word,
+                            trailingIcon: Icons.close_rounded,
+                            semanticLabel: '${tr('删除')} · $word',
+                            onPressed: () => _remove(word),
+                          )
+                        else
+                          InputChip(
+                            label: Text(word),
+                            onDeleted: () => _remove(word),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (player) {
+      return CineDialogPanel(
+        title: tr('弹幕屏蔽词'),
+        playerStyle: true,
+        scrollable: false,
+        body: content,
+        actions: [
+          PlayerAction(
+            label: tr('取消'),
+            text: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+          PlayerAction(
+            label: tr('保存'),
+            text: tr('保存'),
+            emphasized: true,
+            onPressed: () => Navigator.pop(context, _words),
+          ),
+        ],
+      );
+    }
     return AlertDialog(
       title: Text(tr('弹幕屏蔽词')),
+      content: content,
       shape: cine
           ? RoundedRectangleBorder(
               borderRadius: playerPanelRadius,
-              side: BorderSide(
-                color: player && !MediaQuery.highContrastOf(context)
-                    ? design.playerGlassRim
-                    : design.hairline,
-              ),
+              side: BorderSide(color: design.hairline),
             )
           : null,
-      backgroundColor: cine
-          ? player && !MediaQuery.highContrastOf(context)
-                ? design.playerGlassFill
-                : design.surfaceCard
-          : null,
+      backgroundColor: cine ? design.surfaceCard : null,
       surfaceTintColor: cine ? Colors.transparent : null,
       scrollable: cine,
       insetPadding: cine
           ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
           : null,
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: FormTextField(
-                      controller: _controller,
-                      maxLength: danmakuWordLength,
-                      decoration: InputDecoration(
-                        hintText: tr('输入要屏蔽的词'),
-                        counterText: '',
-                      ),
-                      onSubmitted: (_) => _add(),
-                    ),
-                  ),
-                  if (player)
-                    AndroidPlayerAction(
-                      label: tr('添加'),
-                      text: tr('添加'),
-                      emphasized: true,
-                      onPressed: _add,
-                    )
-                  else
-                    FilledButton(
-                      onPressed: _add,
-                      style: cine
-                          ? FilledButton.styleFrom(
-                              minimumSize: const Size.square(48),
-                            )
-                          : null,
-                      child: Text(tr('添加')),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (_error case final error?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    error,
-                    style: AppDesign.of(
-                      context,
-                    ).meta.copyWith(color: colors.error),
-                  ),
-                ),
-              if (_words.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text(
-                    tr('还没有屏蔽词'),
-                    style: TextStyle(color: colors.onSurfaceVariant),
-                  ),
-                )
-              else
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 220),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final word in _words)
-                          if (player)
-                            AndroidPlayerAction(
-                              label: '${tr('删除')} · $word',
-                              text: word,
-                              icon: Icons.close_rounded,
-                              onPressed: () => _remove(word),
-                            )
-                          else if (cine)
-                            CineFilterPill(
-                              label: word,
-                              trailingIcon: Icons.close_rounded,
-                              semanticLabel: '${tr('删除')} · $word',
-                              onPressed: () => _remove(word),
-                            )
-                          else
-                            InputChip(
-                              label: Text(word),
-                              onDeleted: () => _remove(word),
-                            ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+      actions: [
+        FocusRing(
+          radius: CineRadius.radiusPanel,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            style: cine
+                ? TextButton.styleFrom(minimumSize: const Size.square(48))
+                : null,
+            child: Text(tr('取消')),
           ),
         ),
-      ),
-      actions: player
-          ? [
-              AndroidPlayerAction(
-                label: tr('取消'),
-                text: tr('取消'),
-                onPressed: () => Navigator.pop(context),
-              ),
-              AndroidPlayerAction(
-                label: tr('保存'),
-                text: tr('保存'),
-                emphasized: true,
-                onPressed: () => Navigator.pop(context, _words),
-              ),
-            ]
-          : [
-              FocusRing(
-                radius: CineRadius.radiusPanel,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: cine
-                      ? TextButton.styleFrom(minimumSize: const Size.square(48))
-                      : null,
-                  child: Text(tr('取消')),
-                ),
-              ),
-              FocusRing(
-                radius: CineRadius.radiusPanel,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context, _words),
-                  style: cine
-                      ? FilledButton.styleFrom(
-                          minimumSize: const Size.square(48),
-                        )
-                      : null,
-                  child: Text(tr('保存')),
-                ),
-              ),
-            ],
+        FocusRing(
+          radius: CineRadius.radiusPanel,
+          child: FilledButton(
+            onPressed: () => Navigator.pop(context, _words),
+            style: cine
+                ? FilledButton.styleFrom(minimumSize: const Size.square(48))
+                : null,
+            child: Text(tr('保存')),
+          ),
+        ),
+      ],
     );
   }
 }

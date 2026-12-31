@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -11,7 +10,7 @@ import '../theme/motion.dart';
 const _sheetRadius = BorderRadius.vertical(
   top: Radius.circular(CineRadius.radiusXL),
 );
-const _dialogRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
+const _dialogRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPanel));
 
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
@@ -87,13 +86,7 @@ class GlassSurface extends StatelessWidget {
           };
     final dark = Theme.of(context).brightness == Brightness.dark;
     final sheen = Color.alphaBlend(
-      Color(
-        dark || playerStyle
-            ? 0x08FFFFFF
-            : frosted
-            ? 0x0CFFFFFF
-            : 0x2BFFFFFF,
-      ),
+      Color(dark || playerStyle ? 0x04FFFFFF : 0x14FFFFFF),
       fill,
     );
     Widget background = DecoratedBox(
@@ -111,27 +104,11 @@ class GlassSurface extends StatelessWidget {
     );
     if (frosted) {
       background = CustomPaint(
-        foregroundPainter: _FrostGrain((dark ? .042 : .032) * strength),
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                _shade(const Color(0x10FFFFFF)),
-                Colors.transparent,
-                _shade(const Color(0x0C9CAECB)),
-              ],
-            ),
-          ),
-          child: background,
-        ),
+        foregroundPainter: _FrostGrain((dark ? .026 : .018) * strength),
+        child: background,
       );
     }
-    final sigma =
-        (frosted ? math.max(blurSigma ?? 20.0, 16.0) : blurSigma ?? 15.0) *
-        strength;
+    final sigma = (blurSigma ?? (frosted ? 18.0 : 14.0)) * strength;
     if (!playerStyle && tier == GlassTier.fullFrost && sigma >= 0.5) {
       final filter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
       final blur = backdropKey == null && BackdropGroup.of(context) != null
@@ -152,7 +129,7 @@ class GlassSurface extends StatelessWidget {
     GlassTier tier,
   ) {
     final visible = strength > .01;
-    final shadow = CineShadow.card(Theme.of(context).brightness);
+    final shadow = CineShadow.floating(Theme.of(context).brightness);
     final solid = tier == GlassTier.accessibleSolid;
     final radius = borderRadius.resolve(Directionality.maybeOf(context));
     final rimTop = playerStyle
@@ -160,7 +137,9 @@ class GlassSurface extends StatelessWidget {
               ? const Color(0xFFB8C0D0)
               : design.playerGlassRim
         : solid
-        ? design.textSecondary
+        ? (MediaQuery.highContrastOf(context)
+              ? design.textSecondary
+              : design.hairline)
         : design.glassRimTop;
     final rimBottom = solid
         ? rimTop
@@ -183,11 +162,12 @@ class GlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: radius,
         boxShadow: [
-          if (!solid && visible) shadow.copyWith(color: _shade(shadow.color)),
+          if (!solid && visible && radius != BorderRadius.zero)
+            shadow.copyWith(color: _shade(shadow.color)),
         ],
       ),
       child: CustomPaint(
-        foregroundPainter: !visible
+        foregroundPainter: !visible || radius == BorderRadius.zero
             ? null
             : _GlassRim(
                 radius: radius,
@@ -401,7 +381,7 @@ Future<T?> showGlassBottomSheet<T>({
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (enableDrag)
-                  const _GlassSheetHandle()
+                  _GlassSheetHandle(playerStyle: playerStyle)
                 else
                   const SizedBox(height: 16),
                 Flexible(child: Builder(builder: builder)),
@@ -416,7 +396,8 @@ Future<T?> showGlassBottomSheet<T>({
 );
 
 class _GlassSheetHandle extends StatelessWidget {
-  const _GlassSheetHandle();
+  const _GlassSheetHandle({required this.playerStyle});
+  final bool playerStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -439,9 +420,11 @@ class _GlassSheetHandle extends StatelessWidget {
                 width: 34,
                 height: 3.5,
                 decoration: BoxDecoration(
-                  color: AppDesign.of(
-                    context,
-                  ).textSecondary.withValues(alpha: .36),
+                  color: playerStyle
+                      ? Colors.white.withValues(alpha: .55)
+                      : AppDesign.of(
+                          context,
+                        ).textSecondary.withValues(alpha: .36),
                   borderRadius: BorderRadius.circular(CineRadius.radiusPill),
                 ),
               ),
@@ -465,6 +448,7 @@ class GlassDialog extends StatelessWidget {
     this.tierOverride,
     this.playerStyle = false,
     this.semanticLabel,
+    this.constraints,
   });
 
   final Widget child;
@@ -473,6 +457,7 @@ class GlassDialog extends StatelessWidget {
   final GlassTier? tierOverride;
   final bool playerStyle;
   final String? semanticLabel;
+  final BoxConstraints? constraints;
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -481,10 +466,9 @@ class GlassDialog extends StatelessWidget {
     shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
     clipBehavior: Clip.none,
     elevation: 0,
-    constraints: const BoxConstraints(
-      minWidth: 280,
-      maxWidth: AppLayoutWidth.dialog,
-    ),
+    constraints:
+        constraints ??
+        const BoxConstraints(minWidth: 280, maxWidth: AppLayoutWidth.dialog),
     insetPadding: insetPadding,
     insetAnimationDuration: Motion.of(context, Motion.short),
     child: Semantics(

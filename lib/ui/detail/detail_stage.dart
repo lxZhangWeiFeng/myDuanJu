@@ -1,22 +1,22 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../models.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/copy_feedback.dart';
-import '../../widgets/cover_image.dart';
-import '../../widgets/cover_viewer.dart';
-import '../../widgets/translated_text.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/cine_pressable.dart';
+import '../../app_language.dart';
+import '../../models.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../widgets/copy_feedback.dart';
+import '../widgets/cover_image.dart';
+import '../widgets/cover_viewer.dart';
+import '../widgets/translated_text.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_poster_card.dart';
+import '../components/cine_pressable.dart';
 
-class AndroidDetailStage extends StatelessWidget {
-  const AndroidDetailStage({
+class DetailStage extends StatelessWidget {
+  const DetailStage({
     super.key,
     required this.drama,
     required this.count,
@@ -121,18 +121,15 @@ class AndroidDetailStage extends StatelessWidget {
           borderRadius: radius,
           semanticLabel: label,
           onTap: () => showCoverViewer(context, drama, heroTag: coverTag),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              boxShadow: [CineShadow.poster(Theme.of(context).brightness)],
-            ),
+          child: CinePosterFrame(
+            borderRadius: radius,
             child: Hero(
               tag: coverTag,
               child: AspectRatio(
                 aspectRatio: ratio,
                 child: DramaCover(
                   drama: drama,
-                  radius: CineRadius.radiusMD,
+                  radius: 0,
                   details: false,
                   smartFill: true,
                   adaptiveDecode: true,
@@ -255,6 +252,7 @@ class AndroidDetailStage extends StatelessWidget {
       style: FilledButton.styleFrom(
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        shape: const StadiumBorder(),
       ),
       child: Row(
         spacing: 8,
@@ -349,72 +347,16 @@ class AndroidDetailStage extends StatelessWidget {
   }
 }
 
-class AndroidDetailAmbience extends StatelessWidget {
-  const AndroidDetailAmbience({super.key, required this.drama});
-
-  final Drama drama;
-
-  @override
-  Widget build(BuildContext context) {
-    final design = AppDesign.of(context);
-    if (MediaQuery.highContrastOf(context)) {
-      return ColoredBox(color: design.canvas);
-    }
-    final colors = Theme.of(context).colorScheme;
-    final tint = Color.lerp(design.canvas, colors.primaryContainer, .22)!;
-    return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            bottom: CineSpace.spaceXXS,
-            child: ClipRect(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: 28,
-                  sigmaY: 28,
-                  tileMode: TileMode.clamp,
-                ),
-                child: DramaCover(
-                  drama: drama,
-                  radius: 0,
-                  details: false,
-                  adaptiveDecode: true,
-                ),
-              ),
-            ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  tint.withValues(alpha: .80),
-                  tint.withValues(alpha: .68),
-                  design.canvas.withValues(alpha: .9),
-                  design.canvas,
-                ],
-                stops: const [0, .28, .70, .90],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class AndroidSynopsisCard extends StatefulWidget {
-  const AndroidSynopsisCard({super.key, required this.synopsis});
+class DetailSynopsis extends StatefulWidget {
+  const DetailSynopsis({super.key, required this.synopsis});
 
   final String synopsis;
 
   @override
-  State<AndroidSynopsisCard> createState() => _AndroidSynopsisCardState();
+  State<DetailSynopsis> createState() => _DetailSynopsisState();
 }
 
-class _AndroidSynopsisCardState extends State<AndroidSynopsisCard> {
+class _DetailSynopsisState extends State<DetailSynopsis> {
   bool _expanded = false;
 
   @override

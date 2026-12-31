@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../desktop_player_bindings.dart';
 import '../../local_store.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
 import '../player/player_input.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -18,12 +20,19 @@ class PlayerBindingsSettings extends StatelessWidget {
   final LocalStore store;
 
   Future<void> _choose(BuildContext context, PlayerInputAction action) async {
+    final epoch = store.profileEpoch;
     final initial = store.playbackPreferences.desktopBindings;
     final choice = await showDialog<List<PlayerInputBinding?>>(
       context: context,
+      animationStyle: cineDialogAnimation(context),
       builder: (_) => _InputDialog(action: action, bindings: initial),
     );
-    if (choice == null || !context.mounted) return;
+    if (choice == null ||
+        !context.mounted ||
+        store.profileEpoch != epoch ||
+        store.locked) {
+      return;
+    }
     final preferences = store.playbackPreferences;
     final current = preferences.desktopBindings;
     for (var i = 0; i < 2; i++) {
@@ -230,84 +239,78 @@ class _InputDialogState extends State<_InputDialog> {
   Widget build(BuildContext context) {
     final slots = _draft.slots(widget.action);
     final colors = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(tr('设置{0}', [widget.action.label])),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return CineDialogPanel(
+      title: tr('设置{0}', [widget.action.label]),
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(tr('选择键位后，在下方录入区域按键、滚动鼠标或按鼠标中键/侧键，支持组合键。')),
+          const SizedBox(height: 12),
+          Row(
+            spacing: 8,
             children: [
-              Text(tr('选择键位后，在下方录入区域按键、滚动鼠标或按鼠标中键/侧键，支持组合键。')),
-              const SizedBox(height: 12),
-              Row(
-                spacing: 8,
-                children: [
-                  for (var i = 0; i < 2; i++)
-                    Expanded(
-                      child: _SlotCard(
-                        title: tr('键位 {0}', [i + 1]),
-                        label: slots[i]?.label ?? tr('未绑定'),
-                        selected: _active == i,
-                        onSelect: () => _selectSlot(i),
-                        onClear: slots[i] == null ? null : () => _clearSlot(i),
-                      ),
+              for (var i = 0; i < 2; i++)
+                Expanded(
+                  child: _SlotCard(
+                    title: tr('键位 {0}', [i + 1]),
+                    label: slots[i]?.label ?? tr('未绑定'),
+                    selected: _active == i,
+                    onSelect: () => _selectSlot(i),
+                    onClear: slots[i] == null ? null : () => _clearSlot(i),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          KeyboardControls(
+            child: Focus(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: _captureKey,
+              child: Listener(
+                key: const ValueKey('shortcut-input-capture'),
+                behavior: HitTestBehavior.opaque,
+                onPointerSignal: _captureWheel,
+                onPointerDown: _capturePointerDown,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _focus.requestFocus,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: colors.outline),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              KeyboardControls(
-                child: Focus(
-                  focusNode: _focus,
-                  autofocus: true,
-                  onKeyEvent: _captureKey,
-                  child: Listener(
-                    key: const ValueKey('shortcut-input-capture'),
-                    behavior: HitTestBehavior.opaque,
-                    onPointerSignal: _captureWheel,
-                    onPointerDown: _capturePointerDown,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _focus.requestFocus,
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: colors.outline),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _detected == null
-                              ? tr('正在录入键位 {0}：请按下按键、滚动鼠标或按鼠标侧键…', [
-                                  _active + 1,
-                                ])
-                              : tr('已检测（键位 {0}）：{1}', [_active + 1, _detected]),
-                        ),
-                      ),
+                    child: Text(
+                      _detected == null
+                          ? tr('正在录入键位 {0}：请按下按键、滚动鼠标或按鼠标侧键…', [_active + 1])
+                          : tr('已检测（键位 {0}）：{1}', [_active + 1, _detected]),
                     ),
                   ),
                 ),
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!, style: TextStyle(color: colors.error)),
-              ],
-            ],
+            ),
           ),
-        ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: TextStyle(color: colors.error)),
+          ],
+        ],
       ),
+      scrollActions: true,
       actions: [
-        TextButton(onPressed: _reset, child: Text(tr('恢复默认'))),
-        TextButton(
+        CineFilterPill(onPressed: _reset, label: tr('恢复默认')),
+        CineFilterPill(
           onPressed: () => Navigator.pop(context),
-          child: Text(tr('取消')),
+          label: tr('取消'),
         ),
-        FilledButton(
+        CineActionPill(
           onPressed: !_changed || _error != null
               ? null
               : () => Navigator.pop(context, _draft.slots(widget.action)),
-          child: Text(tr('保存')),
+          label: tr('保存'),
         ),
       ],
     );

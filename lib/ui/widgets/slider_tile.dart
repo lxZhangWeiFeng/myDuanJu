@@ -49,7 +49,7 @@ class _SliderTileState extends State<SliderTile> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final value = _draft ?? widget.value;
-    final cine = widget.cineSettings && isAndroidUi(context);
+    final cine = widget.cineSettings && useCineUi(context);
     final design = cine ? AppDesign.of(context) : null;
     final labelText = widget.label?.call(value) ?? '${(value * 100).round()}%';
     final label = Text(
@@ -120,7 +120,10 @@ class _SliderTileState extends State<SliderTile> {
                     label: widget.label?.call(value),
                     semanticFormatterCallback: widget.label,
                     onChangeStart: (_) => _dragging = true,
-                    onChanged: (next) => setState(() => _draft = next),
+                    onChanged: (next) {
+                      setState(() => _draft = next);
+                      if (!_dragging) widget.onChanged(next);
+                    },
                     onChangeEnd: (next) {
                       _dragging = false;
                       if (next == widget.value) {

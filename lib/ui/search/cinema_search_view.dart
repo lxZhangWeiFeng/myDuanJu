@@ -2,25 +2,26 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../aggregate_search.dart';
-import '../../../app_language.dart';
-import '../../../drama_feed.dart';
-import '../../../local_store.dart';
-import '../../../models.dart';
-import '../../../search_clipboard.dart';
-import '../../../source_health.dart';
-import '../../search/aggregate_results.dart';
-import '../../theme/app_design.dart';
-import '../../widgets/drama_grid.dart';
-import '../../components/cine_browse.dart';
-import '../../components/cine_cards.dart';
-import '../../components/cine_drama_sliver.dart';
-import '../../components/cine_pressable.dart';
-import '../../components/cine_poster_card.dart';
-import '../../shell/shell_metrics.dart';
+import '../../aggregate_search.dart';
+import '../../app_language.dart';
+import '../../drama_feed.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../../search_clipboard.dart';
+import '../../source_health.dart';
+import '../app_scope.dart' show desktopPlatform;
+import '../search/aggregate_results.dart';
+import '../theme/app_design.dart';
+import '../widgets/drama_grid.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_drama_sliver.dart';
+import '../components/cine_pressable.dart';
+import '../components/cine_poster_card.dart';
+import '../shell/shell_metrics.dart';
 
-class AndroidSearchPage<T> extends StatefulWidget {
-  const AndroidSearchPage({
+class CinemaSearchView<T> extends StatefulWidget {
+  const CinemaSearchView({
     super.key,
     required this.store,
     required this.source,
@@ -92,10 +93,10 @@ class AndroidSearchPage<T> extends StatefulWidget {
   final ValueChanged<Drama> onMore;
 
   @override
-  State<AndroidSearchPage<T>> createState() => _AndroidSearchPageState<T>();
+  State<CinemaSearchView<T>> createState() => _CinemaSearchViewState<T>();
 }
 
-class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
+class _CinemaSearchViewState<T> extends State<CinemaSearchView<T>> {
   final _scroll = ScrollController(keepScrollOffset: false);
   final _glassOffset = ValueNotifier<double>(0);
   late String _query;
@@ -143,7 +144,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
   }
 
   @override
-  void didUpdateWidget(covariant AndroidSearchPage<T> oldWidget) {
+  void didUpdateWidget(covariant CinemaSearchView<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_updateQuery);
@@ -154,6 +155,7 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         oldWidget.submitted != widget.submitted ||
         oldWidget.results != widget.results ||
         oldWidget.resultSource != widget.resultSource ||
+        oldWidget.grouped != widget.grouped ||
         oldWidget.suggestions.isNotEmpty != widget.suggestions.isNotEmpty) {
       _resetScroll();
     }
@@ -168,152 +170,173 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final design = AppDesign.of(context);
-    final inset = cinePageInset(context);
-    final bottom = ShellMetrics.bottomClearanceOf(context);
-    final toolbar = math.max(
-      kMinInteractiveDimension,
-      MediaQuery.textScalerOf(context).scale(design.cardTitle.fontSize!) *
-              1.35 +
-          26,
-    );
-    final top = MediaQuery.paddingOf(context).top + toolbar;
-    final title = widget.available
-        ? CineSearchInput(
-            controller: widget.controller,
-            focusNode: widget.focus,
-            autofocus: widget.autofocus,
-            hint: widget.hint,
-            onChanged: widget.onChanged,
-            onSubmitted: widget.onSubmit,
-          )
-        : Semantics(header: true, child: Text(tr('搜索')));
-    final back = CineRoundAction(
-      icon: Icons.arrow_back_rounded,
-      label: MaterialLocalizations.of(context).backButtonTooltip,
-      onPressed: () => Navigator.maybePop(context),
-    );
-    return Scaffold(
-      backgroundColor: design.canvas,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          SafeArea(
-            top: false,
-            bottom: false,
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                widget.store.appearanceListenable,
-                widget.store.sessionListenable,
-                widget.store.searchListenable,
-                widget.store.historyListenable,
-                widget.store.layoutListenable,
-                widget.store.preferencesListenable,
-                widget.health,
-              ]),
-              builder: (context, _) {
-                final query = _query;
-                final editing = query != widget.submitted;
-                final feed = editing ? null : widget.results;
-                final aggregate = editing ? null : widget.aggregate;
-                final clipboard = widget.available
-                    ? clipboardSearchQuery(
-                        widget.clipboard,
-                        current: query,
-                        submitted: widget.submitted,
-                      )
-                    : null;
-                final scroll = CineShimmerScope(
-                  animate: feed != null && feed.loading && feed.items.isEmpty,
-                  child: CustomScrollView(
-                    controller: _scroll,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    slivers: [
-                      SliverToBoxAdapter(child: SizedBox(height: top + 8)),
-                      if (widget.available && widget.scopes.length > 1)
-                        _block(
-                          inset,
-                          CineSegmentedControl<T>(
-                            segments: widget.scopes,
-                            value: widget.scope,
-                            semanticLabel: tr('搜索范围'),
-                            onChanged: widget.onScope,
-                          ),
-                        ),
-                      if (widget.available && widget.protectedScope)
-                        _block(
-                          inset,
-                          CineNotice(
-                            message: tr('当前仅搜索非限制级站源'),
-                            icon: Icons.shield_outlined,
-                          ),
-                        ),
-                      if (clipboard != null)
-                        _block(
-                          inset,
-                          _ClipboardSuggestion(
-                            query: clipboard,
-                            onSearch: () => widget.onSubmit(clipboard),
-                            onDismiss: widget.onDismissClipboard,
-                          ),
-                        ),
-                      if (!widget.available)
-                        _empty(
-                          inset,
-                          CineEmptyState(
-                            icon: Icons.search_off_rounded,
-                            title: widget.store.canBrowse
-                                ? tr('当前用户没有此站源权限')
-                                : tr('当前用户没有此操作权限'),
-                            description: tr('请返回剧库后重新选择。'),
-                          ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final design = AppDesign.of(context);
+      final inset = cinePageInset(context);
+      final wide = AppBreakpoints.isWide(constraints.maxWidth);
+      final centeredInset = math.max(
+        inset,
+        (constraints.maxWidth - AppLayoutWidth.wideGrid) / 2,
+      );
+      final bottom = ShellMetrics.bottomClearanceOf(context);
+      final toolbar = CineSearchInput.heightOf(context);
+      final top = MediaQuery.paddingOf(context).top + toolbar;
+      final title = widget.available
+          ? CineSearchInput(
+              controller: widget.controller,
+              focusNode: widget.focus,
+              autofocus: widget.autofocus,
+              hint: widget.hint,
+              onChanged: widget.onChanged,
+              onSubmitted: widget.onSubmit,
+            )
+          : Semantics(header: true, child: Text(tr('搜索')));
+      final back = CineRoundAction(
+        icon: Icons.arrow_back_rounded,
+        label: MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: () => Navigator.maybePop(context),
+      );
+      return Scaffold(
+        backgroundColor: design.canvas,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  widget.store.appearanceListenable,
+                  widget.store.sessionListenable,
+                  widget.store.searchListenable,
+                  widget.store.historyListenable,
+                  widget.store.layoutListenable,
+                  widget.store.preferencesListenable,
+                  widget.health,
+                ]),
+                builder: (context, _) {
+                  final query = _query;
+                  final editing = query != widget.submitted;
+                  final feed = editing ? null : widget.results;
+                  final aggregate = editing ? null : widget.aggregate;
+                  final clipboard = widget.available
+                      ? clipboardSearchQuery(
+                          widget.clipboard,
+                          current: query,
+                          submitted: widget.submitted,
                         )
-                      else if (editing && widget.suggestions.isNotEmpty)
-                        _block(inset, _suggestions(query))
-                      else if (aggregate != null)
-                        ..._aggregateSlivers(aggregate, inset)
-                      else if (feed != null)
-                        ..._resultSlivers(feed, inset)
-                      else
-                        ..._inputSlivers(
-                          inset,
-                          query: query,
-                          hasClipboard: clipboard != null,
-                        ),
-                      SliverToBoxAdapter(child: SizedBox(height: bottom)),
-                    ],
-                  ),
-                );
-                return AutoLoadMore(
-                  feed: feed,
-                  child: AggregatePaging(
-                    progress: aggregate,
-                    loadMore: widget.onLoadMore,
-                    child: scroll,
-                  ),
-                );
-              },
+                      : null;
+                  final scroll = CineShimmerScope(
+                    animate:
+                        (feed != null && feed.loading && feed.items.isEmpty) ||
+                        (aggregate != null &&
+                            !aggregate.complete &&
+                            aggregate.totalResults == 0),
+                    child: CustomScrollView(
+                      controller: _scroll,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      slivers: [
+                        SliverToBoxAdapter(child: SizedBox(height: top + 8)),
+                        if (widget.available && widget.scopes.length > 1)
+                          _block(
+                            centeredInset,
+                            wide
+                                ? Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 480,
+                                      ),
+                                      child: CineSegmentedControl<T>(
+                                        segments: widget.scopes,
+                                        value: widget.scope,
+                                        semanticLabel: tr('搜索范围'),
+                                        onChanged: widget.onScope,
+                                      ),
+                                    ),
+                                  )
+                                : CineSegmentedControl<T>(
+                                    segments: widget.scopes,
+                                    value: widget.scope,
+                                    semanticLabel: tr('搜索范围'),
+                                    onChanged: widget.onScope,
+                                  ),
+                          ),
+                        if (widget.available && widget.protectedScope)
+                          _block(
+                            centeredInset,
+                            CineNotice(
+                              message: tr('当前仅搜索非限制级站源'),
+                              icon: Icons.shield_outlined,
+                            ),
+                          ),
+                        if (clipboard != null)
+                          _block(
+                            centeredInset,
+                            _ClipboardSuggestion(
+                              query: clipboard,
+                              onSearch: () => widget.onSubmit(clipboard),
+                              onDismiss: widget.onDismissClipboard,
+                            ),
+                          ),
+                        if (!widget.available)
+                          _empty(
+                            centeredInset,
+                            CineEmptyState(
+                              icon: Icons.search_off_rounded,
+                              title: widget.store.canBrowse
+                                  ? tr('当前用户没有此站源权限')
+                                  : tr('当前用户没有此操作权限'),
+                              description: tr('请返回剧库后重新选择。'),
+                            ),
+                          )
+                        else if (editing && widget.suggestions.isNotEmpty)
+                          _block(centeredInset, _suggestions(query))
+                        else if (aggregate != null)
+                          ..._aggregateSlivers(aggregate, centeredInset)
+                        else if (feed != null)
+                          ..._resultSlivers(feed, centeredInset)
+                        else
+                          ..._inputSlivers(
+                            centeredInset,
+                            query: query,
+                            hasClipboard: clipboard != null,
+                          ),
+                        SliverToBoxAdapter(child: SizedBox(height: bottom)),
+                      ],
+                    ),
+                  );
+                  return AutoLoadMore(
+                    feed: feed,
+                    child: AggregatePaging(
+                      progress: aggregate,
+                      loadMore: widget.onLoadMore,
+                      child: scroll,
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-          PositionedDirectional(
-            top: 0,
-            start: 0,
-            end: 0,
-            child: CineGlassAppBar(
-              leading: back,
-              title: title,
-              scrollOffsetListenable: _glassOffset,
-              tierOverride: cinePageGlassTier(context),
-              toolbarHeight: toolbar,
-              horizontalPadding: inset,
+            PositionedDirectional(
+              top: 0,
+              start: 0,
+              end: 0,
+              child: CineGlassAppBar(
+                leading: back,
+                title: title,
+                scrollOffsetListenable: _glassOffset,
+                tierOverride: cinePageGlassTier(context),
+                toolbarHeight: toolbar,
+                horizontalPadding: centeredInset,
+              ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _block(double inset, Widget child) => SliverPadding(
     padding: EdgeInsets.fromLTRB(inset, 0, inset, CineSpace.spaceSM),
@@ -416,12 +439,28 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
                 runSpacing: 4,
                 children: [
                   for (final term in searches)
-                    CineFilterPill(
-                      label: term,
-                      icon: Icons.history_rounded,
-                      semanticHint: tr('长按删除记录'),
-                      onPressed: () => widget.onSubmit(term),
-                      onLongPress: () => widget.onForget(term),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: CineFilterPill(
+                            label: term,
+                            icon: Icons.history_rounded,
+                            semanticHint: tr('长按删除记录'),
+                            onPressed: () => widget.onSubmit(term),
+                            onLongPress: () => widget.onForget(term),
+                          ),
+                        ),
+                        if (desktopPlatform)
+                          IconButton(
+                            tooltip: '${tr('删除记录')} · $term',
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: CineIconSize.sm,
+                            ),
+                            onPressed: () => widget.onForget(term),
+                          ),
+                      ],
                     ),
                 ],
               ),
@@ -483,6 +522,22 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         ? widget.resultSource
         : '';
     final items = progress.resultsFor(current);
+    late final filters = [
+      CineFilterPill(
+        label: tr('{0}（{1}）', [tr('全部'), progress.totalResults]),
+        selected: current.isEmpty,
+        onPressed: () => widget.onFilter(''),
+      ),
+      for (final source in sources.entries)
+        CineFilterPill(
+          label: tr('{0}（{1}）', [
+            SourceSite.byId(source.key).name,
+            source.value.length,
+          ]),
+          selected: source.key == current,
+          onPressed: () => widget.onFilter(source.key),
+        ),
+    ];
     return [
       _block(
         inset,
@@ -496,30 +551,14 @@ class _AndroidSearchPageState<T> extends State<AndroidSearchPage<T>> {
         ),
       ),
       if (!widget.grouped && (sources.length > 1 || current.isNotEmpty))
-        SliverToBoxAdapter(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
-            child: Row(
-              spacing: 8,
-              children: [
-                CineFilterPill(
-                  label: tr('{0}（{1}）', [tr('全部'), progress.totalResults]),
-                  selected: current.isEmpty,
-                  onPressed: () => widget.onFilter(''),
+        _block(
+          inset,
+          desktopPlatform
+              ? Wrap(spacing: 8, runSpacing: 4, children: filters)
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(spacing: 8, children: filters),
                 ),
-                for (final source in sources.entries)
-                  CineFilterPill(
-                    label: tr('{0}（{1}）', [
-                      SourceSite.byId(source.key).name,
-                      source.value.length,
-                    ]),
-                    selected: source.key == current,
-                    onPressed: () => widget.onFilter(source.key),
-                  ),
-              ],
-            ),
-          ),
         ),
       if (items.isNotEmpty && widget.grouped)
         SliverPadding(

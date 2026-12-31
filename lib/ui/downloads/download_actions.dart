@@ -66,6 +66,7 @@ Future<bool> removeDownloads(
   BuildContext context,
   List<String> ids, {
   required String done,
+  required bool Function() isCurrent,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final result = await controlDownloadJobs(
@@ -73,6 +74,7 @@ Future<bool> removeDownloads(
     'remove',
     ids,
   );
+  if (!isCurrent()) return false;
   messenger.showSnackBar(
     SnackBar(
       content: Text(

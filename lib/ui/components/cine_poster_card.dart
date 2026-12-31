@@ -11,8 +11,12 @@ import '../widgets/translated_text.dart';
 import 'cine_cards.dart';
 import 'cine_pressable.dart';
 
-const _posterRadius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
-const _magazineRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
+const _posterRadius = BorderRadius.all(
+  Radius.circular(CineRadius.radiusPoster),
+);
+const _magazineRadius = BorderRadius.all(
+  Radius.circular(CineRadius.radiusCard),
+);
 
 String _episodeCaption(Drama drama, {bool preferBadge = true}) {
   final badge = drama.badge.trim();
@@ -28,8 +32,73 @@ String _episodeCaption(Drama drama, {bool preferBadge = true}) {
   ].join(' · ');
 }
 
-double _lineHeight(BuildContext context, TextStyle style) =>
-    MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+class CinePosterFrame extends StatefulWidget {
+  const CinePosterFrame({
+    super.key,
+    required this.child,
+    this.borderRadius = _posterRadius,
+    this.highlighted = false,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final bool highlighted;
+
+  @override
+  State<CinePosterFrame> createState() => _CinePosterFrameState();
+}
+
+class _CinePosterFrameState extends State<CinePosterFrame> {
+  bool _hovered = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!isDesktopUi(context)) _hovered = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final design = AppDesign.of(context);
+    final accent = theme.colorScheme.primary;
+    final radius = widget.borderRadius;
+    final rim = widget.highlighted
+        ? accent
+        : _hovered
+        ? Color.lerp(design.posterRim, theme.colorScheme.onSurface, .38)!
+        : design.posterRim;
+    final art = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          CineShadow.poster(theme.brightness),
+          if (widget.highlighted)
+            BoxShadow(color: accent.withValues(alpha: .25), blurRadius: 12),
+        ],
+      ),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: rim, width: widget.highlighted ? 2 : 1),
+        ),
+        child: ClipRRect(borderRadius: radius, child: widget.child),
+      ),
+    );
+    if (!isDesktopUi(context)) return art;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedScale(
+        scale: _hovered && !Motion.reduced(context) ? 1.02 : 1,
+        duration: Motion.of(context, Motion.short),
+        curve: Motion.standard,
+        child: art,
+      ),
+    );
+  }
+}
 
 class CinePosterTile extends StatelessWidget {
   const CinePosterTile({
@@ -70,9 +139,10 @@ class CinePosterTile extends StatelessWidget {
     final design = AppDesign.of(context);
     return (width / coverAspectRatio +
             CineSpace.spaceXS +
-            2 * _lineHeight(context, design.cardTitle) +
+            2 * CinePosterTextLine.heightOf(context, design.cardTitle) +
             (showMetadata
-                ? CineSpace.spaceXXS + _lineHeight(context, design.meta)
+                ? CineSpace.spaceXXS +
+                      CinePosterTextLine.heightOf(context, design.meta)
                 : 0))
         .ceilToDouble();
   }
@@ -82,10 +152,11 @@ class CinePosterTile extends StatelessWidget {
     final design = AppDesign.of(context);
     final meta = (subtitle ?? drama.category).trim();
     Widget metaLine(String label) =>
-        _PosterTextLine(text: label, style: design.meta);
+        CinePosterTextLine(text: label, style: design.meta);
     return CinePressable(
       onTap: onTap,
       onLongPress: onLongPress,
+      hoverColor: Colors.transparent,
       semanticHint: onLongPress == null ? null : tr('长按或右键查看更多操作'),
       borderRadius: _posterRadius,
       child: Column(
@@ -106,7 +177,7 @@ class CinePosterTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: CineSpace.spaceXS),
-          _PosterTextLine(
+          CinePosterTextLine(
             text: drama.title,
             style: tabular(design.cardTitle),
             lines: 2,
@@ -127,8 +198,9 @@ class CinePosterTile extends StatelessWidget {
   }
 }
 
-class _PosterTextLine extends StatelessWidget {
-  const _PosterTextLine({
+class CinePosterTextLine extends StatelessWidget {
+  const CinePosterTextLine({
+    super.key,
     required this.text,
     required this.style,
     this.lines = 1,
@@ -138,9 +210,13 @@ class _PosterTextLine extends StatelessWidget {
   final TextStyle style;
   final int lines;
 
+  static double heightOf(BuildContext context, TextStyle style) =>
+      (MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!)
+          .ceilToDouble();
+
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: _lineHeight(context, style) * lines,
+    height: heightOf(context, style) * lines,
     child: Text(
       text,
       style: style,
@@ -240,7 +316,7 @@ class CineMagazineCard extends StatelessWidget {
         padding: const EdgeInsets.all(CineSpace.spaceSM),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: CineSpace.spaceSM,
+          spacing: CineSpace.spaceMD,
           children: [
             SizedBox(width: math.min(effectiveWidth * 0.38, 200), child: cover),
             Expanded(child: info),
@@ -288,7 +364,7 @@ class CineMagazineCard extends StatelessWidget {
       if (drama.score.isNotEmpty)
         CineBadge(
           label: drama.score,
-          tone: CineBadgeTone.accent,
+          tone: CineBadgeTone.vip,
           icon: Icons.star_rounded,
           semanticLabel: tr('评分 {0}', [drama.score]),
         ),
@@ -385,14 +461,12 @@ class CineMagazineCard extends StatelessWidget {
   Widget _followButton(BuildContext context) {
     final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
-    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusSM));
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
     return Tooltip(
       message: following ? tr('取消追剧') : tr('追剧'),
       excludeFromSemantics: true,
       child: CinePressable(
         onTap: onToggleFollow,
-        minWidth: 40,
-        minHeight: 40,
         borderRadius: radius,
         selected: following,
         haptic: CineHaptic.selection,
@@ -400,8 +474,8 @@ class CineMagazineCard extends StatelessWidget {
             ? tr('取消追剧「{0}」', [drama.title])
             : tr('追剧「{0}」', [drama.title]),
         child: Container(
-          width: 34,
-          height: 34,
+          width: 38,
+          height: 38,
           decoration: BoxDecoration(
             color: following ? colors.primaryContainer : design.surfaceElevated,
             borderRadius: radius,
@@ -409,7 +483,7 @@ class CineMagazineCard extends StatelessWidget {
           child: Icon(
             following ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
             color: following ? colors.onPrimaryContainer : design.textPrimary,
-            size: 18.5,
+            size: CineIconSize.regular,
           ),
         ),
       ),
@@ -441,7 +515,7 @@ class _PosterArtwork extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final design = AppDesign.of(context);
-    return ClipRRect(
+    return CinePosterFrame(
       borderRadius: borderRadius,
       child: Stack(
         fit: StackFit.expand,
@@ -458,39 +532,56 @@ class _PosterArtwork extends StatelessWidget {
           if (rank != null || drama.vip || watched || sourceLabel != null)
             PositionedDirectional(
               top: CineSpace.spaceXS,
+              bottom: caption.isEmpty
+                  ? CineSpace.spaceXS
+                  : CinePosterTextLine.heightOf(context, design.meta) +
+                        CineSpace.spaceMD,
               start: CineSpace.spaceXS,
               end: CineSpace.spaceXS,
               child: IgnorePointer(
-                child: Wrap(
-                  spacing: CineSpace.spaceXXS,
-                  runSpacing: CineSpace.spaceXXS,
-                  children: [
-                    if (rank case final rank?)
-                      CineBadge(
-                        label: '$rank',
-                        semanticLabel: tr('第{0}名', [rank]),
-                        tone: switch (rank) {
-                          1 => CineBadgeTone.rankGold,
-                          2 => CineBadgeTone.rankSilver,
-                          3 => CineBadgeTone.rankBronze,
-                          _ => CineBadgeTone.neutral,
-                        },
+                child: LayoutBuilder(
+                  builder: (context, box) => FittedBox(
+                    alignment: AlignmentDirectional.topStart,
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox(
+                      width: box.maxWidth,
+                      child: Wrap(
+                        spacing: CineSpace.spaceXXS,
+                        runSpacing: CineSpace.spaceXXS,
+                        children: [
+                          if (rank case final rank?)
+                            CineBadge(
+                              label: '$rank',
+                              semanticLabel: tr('第{0}名', [rank]),
+                              tone: switch (rank) {
+                                1 => CineBadgeTone.rankGold,
+                                2 => CineBadgeTone.rankSilver,
+                                3 => CineBadgeTone.rankBronze,
+                                _ => CineBadgeTone.overlay,
+                              },
+                            ),
+                          if (drama.vip)
+                            CineBadge(
+                              label: 'VIP',
+                              tone: CineBadgeTone.vip,
+                              semanticLabel: tr('VIP 内容'),
+                            ),
+                          if (watched)
+                            CineBadge(
+                              label: tr('已看过'),
+                              tone: CineBadgeTone.overlay,
+                              icon: Icons.check_rounded,
+                            ),
+                          if (sourceLabel case final label?)
+                            CineBadge(
+                              label: label,
+                              tone: CineBadgeTone.overlay,
+                              semanticLabel: tr('站源：{0}', [label]),
+                            ),
+                        ],
                       ),
-                    if (drama.vip)
-                      CineBadge(
-                        label: 'VIP',
-                        tone: CineBadgeTone.vip,
-                        semanticLabel: tr('VIP 内容'),
-                      ),
-                    if (watched)
-                      CineBadge(label: tr('已看过'), icon: Icons.check_rounded),
-                    if (sourceLabel case final label?)
-                      CineBadge(
-                        label: label,
-                        tone: CineBadgeTone.source,
-                        semanticLabel: tr('站源：{0}', [label]),
-                      ),
-                  ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -500,45 +591,39 @@ class _PosterArtwork extends StatelessWidget {
               end: 0,
               bottom: 0,
               child: IgnorePointer(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      height: CineSpace.spaceLG,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0, 0.58, 1],
-                            colors: [
-                              Colors.transparent,
-                              design.scrimTop,
-                              design.scrimBottom,
-                            ],
-                          ),
-                        ),
-                      ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, .38, .72, 1],
+                      colors: [
+                        Colors.transparent,
+                        const Color(0x26000000),
+                        design.scrimTop,
+                        design.scrimBottom,
+                      ],
                     ),
-                    ColoredBox(
-                      color: design.scrimBottom,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          CineSpace.spaceXS,
-                          0,
-                          CineSpace.spaceXS,
-                          CineSpace.spaceXS,
-                        ),
-                        child: Text(
-                          caption,
-                          style: design.meta.copyWith(color: Colors.white),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      CineSpace.spaceXS,
+                      CineSpace.spaceXXXL,
+                      CineSpace.spaceXS,
+                      CineSpace.spaceXS,
                     ),
-                  ],
+                    child: Text(
+                      caption,
+                      style: design.meta.copyWith(
+                        color: Colors.white,
+                        shadows: const [
+                          Shadow(color: Colors.black54, blurRadius: 4),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -751,8 +836,8 @@ class CinePosterSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final design = AppDesign.of(context);
-    final titleLine = _lineHeight(context, design.cardTitle);
-    final metaLine = _lineHeight(context, design.meta);
+    final titleLine = CinePosterTextLine.heightOf(context, design.cardTitle);
+    final metaLine = CinePosterTextLine.heightOf(context, design.meta);
     Widget bar(double width, double height) => FractionallySizedBox(
       widthFactor: width,
       child: SizedBox(

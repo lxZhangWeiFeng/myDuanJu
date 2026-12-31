@@ -170,7 +170,6 @@ class DetailLandscapeToolbar extends StatelessWidget
     required this.leading,
     required this.actions,
     required this.inset,
-    this.android = false,
   });
 
   final DetailLandscapeLayout layout;
@@ -179,7 +178,6 @@ class DetailLandscapeToolbar extends StatelessWidget
   final Widget leading;
   final List<Widget> actions;
   final double inset;
-  final bool android;
 
   @override
   Size get preferredSize => Size.fromHeight(layout.toolbarHeight);
@@ -188,7 +186,7 @@ class DetailLandscapeToolbar extends StatelessWidget
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final design = android ? AppDesign.of(context) : null;
+    final design = AppDesign.of(context);
     return AppBar(
       toolbarHeight: layout.toolbarHeight,
       backgroundColor: colors.surface,
@@ -197,13 +195,13 @@ class DetailLandscapeToolbar extends StatelessWidget
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      leadingWidth: inset + (android ? 40 : 48),
+      leadingWidth: inset + 40,
       leading: Padding(
         padding: EdgeInsetsDirectional.only(start: inset),
         child: Center(child: leading),
       ),
-      titleSpacing: android ? CineSpace.spaceXXS : 8,
-      titleTextStyle: design?.pageTitle ?? theme.textTheme.titleMedium,
+      titleSpacing: CineSpace.spaceXXS,
+      titleTextStyle: design.pageTitle,
       title: _DetailScrollValue(
         scroll: scroll,
         project: layout.toolbarProgress,
@@ -222,7 +220,7 @@ class DetailLandscapeToolbar extends StatelessWidget
         ),
       ),
       actionsPadding: EdgeInsetsDirectional.only(end: inset),
-      actions: android && actions.isNotEmpty
+      actions: actions.isNotEmpty
           ? [
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -239,9 +237,7 @@ class DetailLandscapeToolbar extends StatelessWidget
           child: Divider(
             height: .75,
             thickness: .75,
-            color: progress == 0
-                ? Colors.transparent
-                : design?.hairline ?? colors.outlineVariant,
+            color: progress == 0 ? Colors.transparent : design.hairline,
           ),
         ),
       ),

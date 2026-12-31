@@ -11,8 +11,10 @@ import '../../models.dart';
 import '../../playback_session.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
+import '../components/cine_cards.dart';
 import '../theme/app_design.dart';
 import '../widgets/source_health_badge.dart';
+import 'player_chrome.dart';
 
 class SourceSwitchDrawer extends StatefulWidget {
   const SourceSwitchDrawer({
@@ -59,6 +61,7 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
   bool _started = false;
   bool _searching = false;
   bool _switching = false;
+  int _request = 0;
   int _failed = 0;
   int _next = 0;
   String? _failure;
@@ -132,8 +135,7 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
     if (!_authorized || !widget.store.allowsSource(drama.source)) return;
     final session = widget.session;
     if (session == null) {
-      Navigator.pop(context);
-      widget.onDrama?.call(drama);
+      if (_close()) widget.onDrama?.call(drama);
       return;
     }
     await _choose(() async {
@@ -148,15 +150,27 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
     });
   }
 
+  bool _close() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return false;
+    _request++;
+    route.navigator!.pop();
+    return true;
+  }
+
   Future<void> _choose(Future<String?> Function() action) async {
-    if (_switching) return;
+    final route = ModalRoute.of(context);
+    if (_switching || route == null || !route.isCurrent) return;
+    final request = ++_request;
     setState(() {
       _switching = true;
       _failure = null;
     });
     try {
       final notice = await action();
-      if (!mounted) return;
+      if (!mounted || request != _request || !route.isCurrent || !_authorized) {
+        return;
+      }
       if (notice == null) {
         setState(() => _failure = tr('切换未能完成，请重试'));
         return;
@@ -166,21 +180,22 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
           context,
         )?.showSnackBar(SnackBar(content: Text(notice)));
       }
-      Navigator.pop(context);
+      _close();
     } catch (error) {
-      if (mounted) {
+      if (mounted && request == _request && route.isCurrent) {
         setState(
           () =>
               _failure = error is AppFailure ? error.message : tr('切换未能完成，请重试'),
         );
       }
     } finally {
-      if (mounted) setState(() => _switching = false);
+      if (mounted && request == _request) setState(() => _switching = false);
     }
   }
 
   @override
   void dispose() {
+    _request++;
     _tabs.dispose();
     _search.cancel();
     unawaited(
@@ -199,17 +214,56 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: CineSpace.spaceMD),
-          child: Text(tr('线路与换源'), style: AppDesign.of(context).pageTitle),
-        ),
-        TabBar(
-          controller: _tabs,
-          tabs: [
-            Tab(text: tr('本源线路')),
-            Tab(text: tr('跨源换源')),
-          ],
-        ),
+        if (AppScope.formFactorOf(context) == FormFactor.television) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: CineSpace.spaceMD),
+            child: Text(tr('线路与换源'), style: AppDesign.of(context).pageTitle),
+          ),
+          TabBar(
+            controller: _tabs,
+            tabs: [
+              Tab(text: tr('本源线路')),
+              Tab(text: tr('跨源换源')),
+            ],
+          ),
+        ] else ...[
+          if (Theme.of(context).brightness == Brightness.light)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('线路与换源'),
+                      style: AppDesign.of(context).sectionTitle,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _close,
+                    tooltip: tr('关闭'),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            )
+          else
+            PlayerHeader(title: tr('线路与换源'), onClose: _close),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListenableBuilder(
+              listenable: _tabs,
+              builder: (context, _) => CineSegmentedControl<int>(
+                segments: [
+                  CineSegment(value: 0, label: tr('本源线路')),
+                  CineSegment(value: 1, label: tr('跨源换源')),
+                ],
+                value: _tabs.index,
+                onChanged: _tabs.animateTo,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         if (_switching) const LinearProgressIndicator(),
         if (_failure case final error?)
           Padding(
@@ -229,35 +283,48 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
     ),
   );
 
+  Widget _row(ListTile tile) {
+    if (AppScope.formFactorOf(context) == FormFactor.television) return tile;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Theme.of(context).brightness == Brightness.light
+          ? CineGroupedCard(padding: EdgeInsets.zero, child: tile)
+          : PlayerGlass(child: tile),
+    );
+  }
+
   Widget _routes() {
     final session = widget.session;
     return ListView(
       children: [
         if (session == null)
-          ListTile(
-            title: Text(tr('开始播放后可选择本源线路')),
-            leading: const Icon(Icons.play_arrow_rounded),
-            onTap: widget.onStart == null
-                ? null
-                : () {
-                    Navigator.pop(context);
-                    widget.onStart?.call();
-                  },
+          _row(
+            ListTile(
+              title: Text(tr('开始播放后可选择本源线路')),
+              leading: const Icon(Icons.play_arrow_rounded),
+              onTap: widget.onStart == null
+                  ? null
+                  : () {
+                      if (_close()) widget.onStart?.call();
+                    },
+            ),
           )
         else if (session.routeCount == 0)
           ListTile(title: Text(tr('暂无可切换的播放线路')))
         else
           for (var i = 0; i < session.routeCount; i++)
-            ListTile(
-              title: Text(tr('线路 {0}', [i + 1])),
-              leading: Icon(
-                i == session.routeIndex
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
+            _row(
+              ListTile(
+                title: Text(tr('线路 {0}', [i + 1])),
+                leading: Icon(
+                  i == session.routeIndex
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                ),
+                selected: i == session.routeIndex,
+                enabled: !_switching && !session.loading,
+                onTap: () => _chooseRoute(i),
               ),
-              selected: i == session.routeIndex,
-              enabled: !_switching && !session.loading,
-              onTap: () => _chooseRoute(i),
             ),
       ],
     );
@@ -273,18 +340,20 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
     return ListView(
       children: [
         for (final drama in results)
-          ListTile(
-            title: Text(SourceSite.byId(drama.source).name),
-            subtitle: Text(
-              '${tr('共 {0} 集', [drama.episodes])} · ${drama.releaseLabel}',
+          _row(
+            ListTile(
+              title: Text(SourceSite.byId(drama.source).name),
+              subtitle: Text(
+                '${tr('共 {0} 集', [drama.episodes])} · ${drama.releaseLabel}',
+              ),
+              trailing: SourceHealthBadge(
+                id: drama.source,
+                compact: true,
+                showUnknown: true,
+              ),
+              enabled: !_switching,
+              onTap: () => _chooseDrama(drama),
             ),
-            trailing: SourceHealthBadge(
-              id: drama.source,
-              compact: true,
-              showUnknown: true,
-            ),
-            enabled: !_switching,
-            onTap: () => _chooseDrama(drama),
           ),
         if (_searching)
           const Padding(
@@ -296,10 +365,12 @@ class _SourceSwitchDrawerState extends State<SourceSwitchDrawer>
         if (_failed > 0 && _authorized)
           ListTile(subtitle: Text(tr('{0} 个站源未能完成搜索', [_failed]))),
         if (_authorized && !_searching && _next < _targets.length)
-          ListTile(
-            leading: const Icon(Icons.search_rounded),
-            title: Text(tr('搜索更多站源')),
-            onTap: () => _searchBatch(all: true),
+          _row(
+            ListTile(
+              leading: const Icon(Icons.search_rounded),
+              title: Text(tr('搜索更多站源')),
+              onTap: () => _searchBatch(all: true),
+            ),
           ),
       ],
     );

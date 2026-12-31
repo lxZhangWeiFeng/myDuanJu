@@ -58,27 +58,29 @@ abstract final class CineIconSize {
 abstract final class CineShadow {
   static BoxShadow card(Brightness brightness) => BoxShadow(
     color: brightness == Brightness.dark
-        ? const Color(0x40000000)
-        : const Color(0x26000000),
-    blurRadius: 18,
-    spreadRadius: -4,
+        ? const Color(0x33000000)
+        : const Color(0x18111318),
+    blurRadius: 20,
+    spreadRadius: -6,
     offset: const Offset(0, 6),
   );
 
   static BoxShadow floating(Brightness brightness) => BoxShadow(
     color: brightness == Brightness.dark
-        ? const Color(0x73000000)
-        : const Color(0x40000000),
-    blurRadius: 32,
-    offset: const Offset(0, 12),
+        ? const Color(0x66000000)
+        : const Color(0x33111318),
+    blurRadius: 30,
+    spreadRadius: -6,
+    offset: const Offset(0, 10),
   );
 
   static BoxShadow poster(Brightness brightness) => BoxShadow(
     color: brightness == Brightness.dark
         ? const Color(0x59000000)
-        : const Color(0x40000000),
-    blurRadius: 22,
-    offset: const Offset(0, 8),
+        : const Color(0x30111318),
+    blurRadius: 20,
+    spreadRadius: -5,
+    offset: const Offset(0, 7),
   );
 }
 
@@ -97,6 +99,7 @@ abstract final class CineRadius {
   static const radiusXS = 6.0;
   static const radiusBadge = 8.0;
   static const radiusSM = 10.0;
+  static const radiusPoster = 12.0;
   static const radiusControl = 12.0;
   static const radiusMD = 14.0;
   static const radiusCard = 16.0;
@@ -113,6 +116,9 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
     required this.canvas,
     required this.surfaceCard,
     required this.surfaceElevated,
+    required this.surfaceHover,
+    required this.posterRim,
+    required this.hairline,
     required this.glassFill,
     required this.glassFillStrong,
     required this.glassRimTop,
@@ -155,33 +161,34 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
     return AppDesignExtension(
       glassTier: glassTier,
       glassStyle: glassStyle,
-      canvas: neutral(0xFFF4F6FA, 0xFF0B0D12, 0xFF000000),
-      surfaceCard: neutral(0xFFFFFFFF, 0xFF141821, 0xFF0C0E12),
-      surfaceElevated: neutral(0xFFECEFF5, 0xFF1B212E, 0xFF14171E),
+      canvas: neutral(0xFFF6F6F8, 0xFF0B0C10, 0xFF000000),
+      surfaceCard: neutral(0xFFFFFFFF, 0xFF14161D, 0xFF0D0E12),
+      surfaceElevated: neutral(0xFFEEEFF3, 0xFF1D202A, 0xFF171920),
+      surfaceHover: neutral(0xFFE6E8EE, 0xFF252936, 0xFF1F222C),
+      posterRim: neutral(0x10111318, 0x1AFFFFFF, 0x1FFFFFFF),
+      hairline: glassTier == GlassTier.accessibleSolid
+          ? (dark ? const Color(0x4DFFFFFF) : const Color(0x47111318))
+          : neutral(0x14111318, 0x14FFFFFF, 0x1AFFFFFF),
       glassFill: frosted
-          ? neutral(0xE6FAFBFD, 0xF4171C28, 0xF412151C)
-          : neutral(0xDEFFFFFF, 0xF4141926, 0xF4111319),
+          ? (dark ? const Color(0xEA161822) : const Color(0xEEFAFAFC))
+          : (dark ? const Color(0xDC14161E) : const Color(0xE2FFFFFF)),
       glassFillStrong: frosted
-          ? neutral(0xF0FAFBFD, 0xFA171C28, 0xFA12151C)
-          : neutral(0xF0FFFFFF, 0xFA181D29, 0xFA111319),
-      glassRimTop: frosted
-          ? neutral(0xCCFFFFFF, 0x28FFFFFF, 0x28FFFFFF)
-          : neutral(0xF2FFFFFF, 0x3DFFFFFF, 0x3DFFFFFF),
-      glassRimBottom: frosted
-          ? neutral(0x160F172A, 0x0AFFFFFF, 0x0AFFFFFF)
-          : neutral(0x140F172A, 0x0DFFFFFF, 0x0FFFFFFF),
+          ? (dark ? const Color(0xF5161822) : const Color(0xF6FAFAFC))
+          : (dark ? const Color(0xEF14161E) : const Color(0xF2FFFFFF)),
+      glassRimTop: dark ? const Color(0x22FFFFFF) : const Color(0xE6FFFFFF),
+      glassRimBottom: dark ? const Color(0x08FFFFFF) : const Color(0x10111318),
       playerGlassFill: oled ? const Color(0xD60A0C10) : const Color(0xC710131A),
       playerGlassRim: const Color(0x38FFFFFF),
-      textPrimary: neutral(0xFF0F172A, 0xFFF4F6FA, 0xFFF7F8FA),
-      textSecondary: neutral(0xFF475569, 0xFF9AA3B5, 0xFF9CA3AF),
-      textMuted: neutral(0xFF526176, 0xFF9AA3B5, 0xFF9CA3AF),
-      vipGold: dark ? const Color(0xFFF59E0B) : const Color(0xFFB45309),
-      updateGreen: dark ? const Color(0xFF22C55E) : const Color(0xFF15803D),
-      danger: dark ? const Color(0xFFEF4444) : const Color(0xFFDC2626),
+      textPrimary: neutral(0xFF111318, 0xFFF5F6F8, 0xFFF7F8FA),
+      textSecondary: dark ? const Color(0xFF9EA5B5) : const Color(0xFF5B6170),
+      textMuted: dark ? const Color(0xFF949BAA) : const Color(0xFF616876),
+      vipGold: dark ? const Color(0xFFF2B84B) : const Color(0xFFB87A14),
+      updateGreen: dark ? const Color(0xFF34D399) : const Color(0xFF0F9D6B),
+      danger: dark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
       scrimTop: const Color(0x73000000),
       scrimBottom: const Color(0xD1000000),
-      shimmerBase: neutral(0xFFE6EAF2, 0xFF1B212E, 0xFF14171E),
-      shimmerHighlight: neutral(0xFFF6F8FC, 0xFF2A3343, 0xFF252A35),
+      shimmerBase: neutral(0xFFE6E8EE, 0xFF1D202A, 0xFF171920),
+      shimmerHighlight: neutral(0xFFF6F6F8, 0xFF2C303E, 0xFF252936),
       rankGold: const Color(0xFFF4C766),
       rankSilver: const Color(0xFFD0DAE8),
       rankBronze: const Color(0xFFE0A17A),
@@ -193,6 +200,9 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
   final Color canvas;
   final Color surfaceCard;
   final Color surfaceElevated;
+  final Color surfaceHover;
+  final Color posterRim;
+  final Color hairline;
   final Color glassFill;
   final Color glassFillStrong;
   final Color glassRimTop;
@@ -224,10 +234,6 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
   Color get borderDefault => canvas.computeLuminance() > .5
       ? const Color(0xFF778398)
       : const Color(0xFF778195);
-
-  Color get hairline => glassTier == GlassTier.accessibleSolid
-      ? textSecondary
-      : textPrimary.withValues(alpha: 0.12);
 
   TextStyle get displayTitle => const TextStyle(
     fontSize: 24,
@@ -287,6 +293,9 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
     Color? canvas,
     Color? surfaceCard,
     Color? surfaceElevated,
+    Color? surfaceHover,
+    Color? posterRim,
+    Color? hairline,
     Color? glassFill,
     Color? glassFillStrong,
     Color? glassRimTop,
@@ -314,6 +323,9 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
     canvas: canvas ?? this.canvas,
     surfaceCard: surfaceCard ?? this.surfaceCard,
     surfaceElevated: surfaceElevated ?? this.surfaceElevated,
+    surfaceHover: surfaceHover ?? this.surfaceHover,
+    posterRim: posterRim ?? this.posterRim,
+    hairline: hairline ?? this.hairline,
     glassFill: glassFill ?? this.glassFill,
     glassFillStrong: glassFillStrong ?? this.glassFillStrong,
     glassRimTop: glassRimTop ?? this.glassRimTop,
@@ -347,6 +359,9 @@ class AppDesignExtension extends ThemeExtension<AppDesignExtension> {
       canvas: blend(canvas, other.canvas),
       surfaceCard: blend(surfaceCard, other.surfaceCard),
       surfaceElevated: blend(surfaceElevated, other.surfaceElevated),
+      surfaceHover: blend(surfaceHover, other.surfaceHover),
+      posterRim: blend(posterRim, other.posterRim),
+      hairline: blend(hairline, other.hairline),
       glassFill: blend(glassFill, other.glassFill),
       glassFillStrong: blend(glassFillStrong, other.glassFillStrong),
       glassRimTop: blend(glassRimTop, other.glassRimTop),
@@ -384,33 +399,24 @@ TextStyle tabular(TextStyle? style) {
 bool useCineUi(BuildContext context) =>
     !(AppScope.maybeOf(context)?.television ?? false);
 
-bool isAndroidUi(BuildContext context) =>
-    defaultTargetPlatform == TargetPlatform.android && useCineUi(context);
-
-bool isAndroidPhoneUi(BuildContext context) =>
-    isAndroidUi(context) && AppScope.formFactorOf(context) == FormFactor.phone;
-
-bool isAndroidPadUi(BuildContext context) =>
-    isAndroidUi(context) && AppScope.formFactorOf(context) == FormFactor.pad;
-
-bool isCineMobileUi(BuildContext context) =>
+bool isTouchPlatform(BuildContext context) =>
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS) &&
+    useCineUi(context);
+
+bool isCompactUi(BuildContext context) =>
     useCineUi(context) &&
-    switch (AppScope.formFactorOf(context)) {
-      FormFactor.phone || FormFactor.pad => true,
-      _ => false,
-    };
+    (AppScope.formFactorOf(context) == FormFactor.phone ||
+        AppBreakpoints.isCompact(AppBreakpoints.of(context)));
 
-bool isCinePadLayout(BuildContext context, {double? width}) =>
-    AppScope.formFactorOf(context) == FormFactor.pad &&
-    !AppBreakpoints.isCompact(width ?? AppBreakpoints.of(context));
+bool isDesktopUi(BuildContext context) =>
+    useCineUi(context) && AppScope.formFactorOf(context) == FormFactor.window;
 
-double cinePageInset(BuildContext context) =>
-    isCinePadLayout(context) ? CineSpace.spaceLG : CineSpace.spaceMD;
-
-typedef AndroidDesignExtension = AppDesignExtension;
-typedef AndroidDesign = AppDesign;
+double cinePageInset(BuildContext context) => isCompactUi(context)
+    ? CineSpace.spaceMD
+    : isDesktopUi(context)
+    ? CineSpace.spaceXL
+    : CineSpace.spaceLG;
 
 abstract final class AppDesign {
   static AppDesignExtension of(BuildContext context) {
@@ -427,14 +433,14 @@ abstract final class AppDesign {
 }
 
 abstract final class CineDockSizes {
-  static const navHeight = 56.0;
-  static const playerHeight = 52.0;
+  static const navHeight = 58.0;
+  static const playerHeight = 60.0;
   static const bottomGap = 8.0;
   static const betweenGap = 6.0;
 
   static double playerHeightOf(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
-    return (scaler.scale(14) * 1.35 + scaler.scale(12) * 1.35 + 8).clamp(
+    return (scaler.scale(14) * 1.35 + scaler.scale(12) * 1.35 + 14).clamp(
       playerHeight,
       double.infinity,
     );

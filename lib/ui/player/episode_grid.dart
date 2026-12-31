@@ -7,13 +7,63 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
-import '../android/player/android_player_episode_cell.dart';
 import '../theme/app_design.dart';
-import '../theme/motion.dart';
+import 'player_episode_cell.dart';
 
 const _baseCellHeight = 48.0;
 const _cellGap = 8.0;
 const _listTop = 14.0;
+
+bool sameEpisodeCatalog(DramaDetail a, DramaDetail b) {
+  if (a.drama.id != b.drama.id || a.drama.source != b.drama.source) {
+    return false;
+  }
+  if (identical(a.episodes, b.episodes)) return true;
+  if (a.episodes.length != b.episodes.length) return false;
+  for (final (index, episode) in a.episodes.indexed) {
+    final other = b.episodes[index];
+    if (episode.id != other.id || episode.number != other.number) return false;
+  }
+  return true;
+}
+
+class EpisodeDownloadSelection {
+  DramaDetail? _snapshot;
+  Set<int> _indexes = {};
+  Set<int> get indexes => _indexes;
+
+  bool get active => _snapshot != null;
+
+  void reset([DramaDetail? detail]) {
+    _indexes = {};
+    _snapshot = detail == null
+        ? null
+        : DramaDetail(detail.drama, List.of(detail.episodes));
+  }
+
+  bool invalidate(BuildContext context, DramaDetail detail) {
+    final snapshot = _snapshot;
+    if (snapshot == null || sameEpisodeCatalog(snapshot, detail)) return false;
+    reset();
+    _notify(context);
+    return true;
+  }
+
+  List<Episode>? resolve(BuildContext context, DramaDetail detail) {
+    if (invalidate(context, detail)) return null;
+    if (!active || indexes.any((i) => i < 0 || i >= detail.episodes.length)) {
+      _notify(context);
+      return null;
+    }
+    return [for (final i in indexes.toList()..sort()) detail.episodes[i]];
+  }
+
+  void _notify(BuildContext context) {
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(tr('分集列表已更新，请重新选择下载集数'))));
+  }
+}
 
 class EpisodeGrid extends StatefulWidget {
   const EpisodeGrid({
@@ -25,12 +75,13 @@ class EpisodeGrid extends StatefulWidget {
     required this.onSelectionChanged,
     required this.onPick,
     this.touch = false,
-    this.cineGlass = false,
+    this.cineGlass = true,
     this.header,
     this.downloaded = const {},
     this.downloading = const {},
     this.minCellWidth,
     this.inset = 16,
+    this.topPadding = 0,
     this.bottomPadding,
   });
   final List<Episode> episodes;
@@ -46,6 +97,7 @@ class EpisodeGrid extends StatefulWidget {
   final Set<int> downloading;
   final double? minCellWidth;
   final double inset;
+  final double topPadding;
   final double? bottomPadding;
 
   @override
@@ -56,6 +108,9 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   final _scroll = ScrollController();
   final _headerKey = GlobalKey();
   bool? _dragAdds;
+  int? _dragPointer;
+  bool _marked = false;
+  bool _swallowTap = false;
   int _dragAnchor = 0;
   Set<int> _dragBase = const {};
   Offset? _dragPoint;
@@ -77,7 +132,14 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.selecting) _dragEnd();
+    if (!widget.selecting ||
+        widget.touch != oldWidget.touch ||
+        !identical(widget.selected, oldWidget.selected) ||
+        !identical(widget.episodes, oldWidget.episodes) ||
+        widget.downloaded != oldWidget.downloaded ||
+        widget.downloading != oldWidget.downloading) {
+      _dragEnd();
+    }
   }
 
   @override
@@ -115,7 +177,8 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   void _mark(int index) {
     final adds = _dragAdds;
-    if (adds == null) return;
+    if (adds == null || _dragAnchor >= _episodes.length) return;
+    _marked = true;
     final first = index < _dragAnchor ? index : _dragAnchor;
     final last = index < _dragAnchor ? _dragAnchor : index;
     final range = [
@@ -135,7 +198,9 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   }
 
   void _toggle(int index) {
-    if (_locked(index)) return;
+    if (_swallowTap || _marked || index >= _episodes.length || _locked(index)) {
+      return;
+    }
     if (!_selected.remove(index)) _selected.add(index);
     unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     widget.onSelectionChanged();
@@ -143,20 +208,20 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   void _dragStart(Offset point) {
     final index = _hit(point, exact: true);
-    if (index == null) return;
+    if (index == null || _locked(index)) return;
     _dragAdds = !_selected.contains(index);
     _dragAnchor = index;
     _dragBase = Set.of(_selected);
     _dragPoint = point;
-    _mark(index);
+    if (widget.touch) _mark(index);
   }
 
   void _dragMove(Offset point) {
     if (_dragAdds == null) return;
     _dragPoint = point;
     final index = _hit(point);
-    if (index != null) _mark(index);
-    if (_edgeSpeed(point.dy) != 0) {
+    if (index != null && (_marked || index != _dragAnchor)) _mark(index);
+    if (_marked && _edgeSpeed(point.dy) != 0) {
       _autoScroll ??= Timer.periodic(
         const Duration(milliseconds: 16),
         (_) => _autoScrollTick(),
@@ -164,7 +229,15 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     }
   }
 
+  void _pointerUp() {
+    _swallowTap = _marked;
+    scheduleMicrotask(() => _swallowTap = false);
+    _dragEnd();
+  }
+
   void _dragEnd() {
+    _dragPointer = null;
+    _marked = false;
     _dragAdds = null;
     _dragPoint = null;
     _lastMarked = null;
@@ -174,11 +247,11 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   double _edgeSpeed(double y) {
     const zone = 64.0;
-    final bottomEdge = widget.bottomPadding == null
-        ? _gridHeight - zone
-        : max(zone, _gridHeight - widget.bottomPadding! - zone);
-    final depth = y < zone
-        ? y - zone
+    final topEdge = widget.topPadding + zone;
+    final bottomEdge = _gridHeight - (widget.bottomPadding ?? 0) - zone;
+    if (topEdge >= bottomEdge) return 0;
+    final depth = y < topEdge
+        ? y - topEdge
         : y > bottomEdge
         ? y - bottomEdge
         : 0.0;
@@ -243,15 +316,14 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       );
       final bottomInset = MediaQuery.paddingOf(context).bottom;
       final named = episodesNamed(_episodes);
-      final cineGlass = widget.cineGlass && isAndroidUi(context);
       final available = _gridWidth - widget.inset * 2;
-      _columns = switch (widget.minCellWidth ?? (cineGlass ? 52.0 : null)) {
-        _ when cineGlass && named => 1,
-        null when named => 1,
+      final minimum = widget.minCellWidth ?? (widget.cineGlass ? 52.0 : null);
+      _columns = switch (minimum) {
+        _ when named && (isCompactUi(context) || minimum == null) => 1,
         null => 5,
-        final minimum => max(
+        final width => max(
           1,
-          ((available + _cellGap) / ((named ? 280.0 : minimum) + _cellGap))
+          ((available + _cellGap) / ((named ? 280.0 : width) + _cellGap))
               .floor(),
         ),
       };
@@ -280,7 +352,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                 )
                   Expanded(
                     child: index < _episodes.length
-                        ? _cell(index, named: named, cineGlass: cineGlass)
+                        ? _cell(index, named: named)
                         : const SizedBox.shrink(),
                   ),
               ],
@@ -321,20 +393,34 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         );
       }
       return Listener(
-        onPointerDown: selecting
-            ? (event) => _dragStart(event.localPosition)
-            : null,
-        onPointerMove: selecting
-            ? (event) => _dragMove(event.localPosition)
-            : null,
-        onPointerUp: (_) => _dragEnd(),
-        onPointerCancel: (_) => _dragEnd(),
+        onPointerDown: (event) {
+          if (!selecting ||
+              _dragPointer != null ||
+              event.kind != PointerDeviceKind.mouse ||
+              event.buttons != kPrimaryMouseButton ||
+              event.localPosition.dx >= _gridWidth - 12) {
+            return;
+          }
+          _dragStart(event.localPosition);
+          if (_dragAdds != null) _dragPointer = event.pointer;
+        },
+        onPointerMove: (event) {
+          if (event.pointer != _dragPointer) return;
+          if (event.buttons != kPrimaryMouseButton) return _dragEnd();
+          _dragMove(event.localPosition);
+        },
+        onPointerUp: (event) {
+          if (event.pointer == _dragPointer) _pointerUp();
+        },
+        onPointerCancel: (event) {
+          if (event.pointer == _dragPointer) _dragEnd();
+        },
         child: list,
       );
     },
   );
 
-  Widget _cell(int index, {required bool named, required bool cineGlass}) {
+  Widget _cell(int index, {required bool named}) {
     final episode = _episodes[index];
     final current = index == widget.current;
     final selected = widget.selecting ? _selected.contains(index) : null;
@@ -347,184 +433,16 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         ? null
         : !widget.selecting
         ? () => widget.onPick(index)
-        : widget.touch
-        ? () => _toggle(index)
-        : null;
+        : () => _toggle(index);
     final watched = index < widget.current;
-    return cineGlass
-        ? AndroidPlayerEpisodeCell(
-            episode: episode,
-            named: named,
-            current: current,
-            watched: watched,
-            selected: selected,
-            marker: marker,
-            onPressed: onPressed,
-          )
-        : _EpisodeCell(
-            episode: episode,
-            named: named,
-            current: current,
-            watched: watched,
-            selected: selected,
-            marker: marker,
-            onPressed: onPressed,
-          );
-  }
-}
-
-class _EpisodeCell extends StatelessWidget {
-  const _EpisodeCell({
-    required this.episode,
-    required this.named,
-    required this.current,
-    required this.watched,
-    required this.selected,
-    required this.onPressed,
-    this.marker,
-  });
-  final Episode episode;
-  final bool named;
-  final bool current;
-  final bool watched;
-  final bool? selected;
-  final VoidCallback? onPressed;
-  final IconData? marker;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final design = AppDesign.of(context);
-    final foreground = current
-        ? colors.onPrimaryContainer
-        : watched || marker != null
-        ? colors.onSurfaceVariant
-        : colors.onSurface;
-    final radius = BorderRadius.circular(CineRadius.radiusControl);
-    final style = design.cardTitle.copyWith(
-      fontWeight: current ? FontWeight.w700 : FontWeight.w500,
-      color: foreground,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    return Semantics(
-      button: true,
-      selected: selected ?? current,
-      label: [
-        named ? episode.label : tr('第 {0} 集', [episode.number]),
-        if (episode.vip) 'VIP',
-        if (marker != null)
-          marker == Icons.check_rounded ? tr('已下载') : tr('下载中'),
-      ].join(tr('，')),
-      excludeSemantics: true,
-      child: AnimatedContainer(
-        duration: Motion.of(context, Motion.short),
-        curve: Motion.standard,
-        decoration: ShapeDecoration(
-          color: current
-              ? colors.primaryContainer
-              : marker != null
-              ? colors.surfaceContainerHigh
-              : theme.brightness == Brightness.dark
-              ? colors.surfaceContainerHigh
-              : colors.surfaceContainer,
-          shape: RoundedRectangleBorder(borderRadius: radius),
-        ),
-        foregroundDecoration: ShapeDecoration(
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: selected == true
-                  ? colors.primary
-                  : colors.primary.withValues(alpha: 0),
-              width: 2,
-            ),
-          ),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          shape: RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Padding(
-                  padding: named
-                      ? EdgeInsets.fromLTRB(
-                          marker == null ? 14 : 24,
-                          0,
-                          episode.vip ? 34 : 14,
-                          0,
-                        )
-                      : EdgeInsets.zero,
-                  child: Row(
-                    mainAxisAlignment: named
-                        ? MainAxisAlignment.start
-                        : MainAxisAlignment.center,
-                    spacing: 4,
-                    children: [
-                      if (current)
-                        Icon(
-                          Icons.equalizer_rounded,
-                          size: CineIconSize.xs,
-                          color: foreground,
-                        ),
-                      if (named)
-                        Expanded(
-                          child: Text(
-                            episode.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: style,
-                          ),
-                        )
-                      else
-                        Text('${episode.number}', style: style),
-                    ],
-                  ),
-                ),
-                if (marker case final marker?)
-                  Positioned(
-                    left: 6,
-                    top: 6,
-                    child: Icon(marker, size: 13, color: foreground),
-                  ),
-                if (episode.vip)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: design.vipGold,
-                        borderRadius: const BorderRadius.only(
-                          topRight: Radius.circular(CineRadius.radiusControl),
-                          bottomLeft: Radius.circular(CineRadius.radiusXS),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 1,
-                        ),
-                        child: Text(
-                          'VIP',
-                          style: TextStyle(
-                            fontSize: 9,
-                            height: 12 / 9,
-                            fontWeight: FontWeight.w800,
-                            color: design.onVipGold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return PlayerEpisodeCell(
+      episode: episode,
+      named: named,
+      current: current,
+      watched: watched,
+      selected: selected,
+      marker: marker,
+      onPressed: onPressed,
     );
   }
 }

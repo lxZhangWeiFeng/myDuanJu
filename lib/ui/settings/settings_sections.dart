@@ -64,7 +64,12 @@ enum SettingsGroup {
   };
 }
 
-typedef OpenSubpage = void Function(String title, WidgetBuilder body);
+typedef OpenSubpage =
+    void Function(
+      String title,
+      WidgetBuilder body, {
+      bool Function()? canClose,
+    });
 
 String get adminOnly => tr('需要管理员');
 String get _noDownload => tr('当前用户没有下载权限');
@@ -204,7 +209,7 @@ class _SettingsSectionState extends State<SettingsSection> {
 
   String? _resourceHint(BuildContext context, String? hint) {
     if (!store.profile.admin) return adminOnly;
-    if (!isAndroidUi(context)) return hint;
+    if (!useCineUi(context)) return hint;
     if (editor.saving) return tr('正在保存…');
     if (editor.error != null && editor.settings == null) {
       return tr('无法读取网络与下载设置');
@@ -840,7 +845,7 @@ class _SettingsSectionState extends State<SettingsSection> {
           for (final MapEntry(key: group, value: name) in groups.entries) ...[
             ValueTile<String>(
               title: name,
-              subtitle: isAndroidUi(context)
+              subtitle: useCineUi(context)
                   ? _resourceHint(context, null)
                   : null,
               options: _sourceProxyModes,
@@ -909,22 +914,21 @@ class _SettingsSectionState extends State<SettingsSection> {
   List<Widget> _about(BuildContext context) {
     final version = formatDisplayVersion(AppScope.of(context).version);
     final versionLabel = version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]);
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     return [
-      if (android)
+      if (cine)
         _AppIdentityCard(version: versionLabel)
       else
         SettingsCard(
           children: [SettingsTile(title: appName, value: versionLabel)],
         ),
-      if (android)
+      if (cine)
         SettingsCard(
           children: [
             SettingsTile(
               title: tr('使用条款'),
               icon: Icons.description_outlined,
-              onTap: () =>
-                  open(tr('使用条款'), (_) => const AndroidTermsDocument()),
+              onTap: () => open(tr('使用条款'), (_) => const CineTermsDocument()),
             ),
           ],
         ),
@@ -963,7 +967,7 @@ class _SettingsSectionState extends State<SettingsSection> {
       children: [
         SettingsTile(
           title: tr('播放调试日记'),
-          subtitle: isAndroidUi(context)
+          subtitle: useCineUi(context)
               ? tr('筛选、复制或导出应用与播放器日志')
               : tr('查看并复制应用运行与播放器的详细事件日志'),
           onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
@@ -1108,7 +1112,7 @@ class _RenderingTileState extends State<_RenderingTile> {
     final title = enabled ? tr('开启兼容渲染模式？') : tr('关闭兼容渲染模式？');
     final message = tr('需要重启应用才能生效，正在进行的下载会中断。');
     final action = tr('立即重启');
-    final accepted = isAndroidUi(context)
+    final accepted = useCineUi(context)
         ? await showCineConfirm(
             context,
             title: title,
@@ -1150,7 +1154,7 @@ class _RenderingTileState extends State<_RenderingTile> {
   @override
   Widget build(BuildContext context) => SwitchTile(
     title: tr('兼容渲染模式'),
-    subtitle: isAndroidUi(context) && _compatible == null
+    subtitle: useCineUi(context) && _compatible == null
         ? tr('正在加载…')
         : tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
     value: _compatible ?? false,
@@ -1200,7 +1204,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final title = tr('代理地址');
     const hint = 'http://127.0.0.1:7890';
     final support = tr('支持 HTTP、HTTPS、SOCKS5');
@@ -1209,7 +1213,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
       autofocus: true,
       url: true,
       onSubmitted: (_) => _submit(),
-      decoration: android
+      decoration: cine
           ? cineFieldDecoration(
               context,
               label: title,
@@ -1218,7 +1222,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
             )
           : InputDecoration(hintText: hint, helperText: support),
     );
-    if (android) {
+    if (cine) {
       return CineDialogPanel(
         title: title,
         scrollActions: true,

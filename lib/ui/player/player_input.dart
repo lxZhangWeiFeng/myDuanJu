@@ -40,6 +40,7 @@ class PlayerInputController {
   final VoidCallback? onFullscreen;
   final ValueChanged<String>? onHint;
   final int seekStep;
+  final _heldKeys = <PhysicalKeyboardKey, PlayerInputAction>{};
   final _wheelClock = Stopwatch()..start();
   Duration? _lastWheelEpisode;
 
@@ -55,6 +56,51 @@ class PlayerInputController {
   DesktopPlayerBindings get bindings => desktopPlatform
       ? session().preferences.desktopBindings
       : const DesktopPlayerBindings();
+
+  PlayerInputAction? releaseKey(KeyUpEvent event) =>
+      _heldKeys.remove(event.physicalKey);
+
+  void clearHeldKeys() => _heldKeys.clear();
+
+  PlayerInputAction? keyAction(KeyEvent event, {FocusNode? canvas}) {
+    final key = event.physicalKey;
+    if (event is KeyUpEvent) return releaseKey(event);
+    if (event is KeyRepeatEvent) return _heldKeys[key];
+    _heldKeys.remove(key);
+    final focus = FocusManager.instance.primaryFocus;
+    if (focusedTextField() != null || keyboardControlsFocused(event)) {
+      return null;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (focus != null &&
+        focus != canvas &&
+        focus is! FocusScopeNode &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed) {
+      final logical = event.logicalKey;
+      if (logical == LogicalKeyboardKey.enter ||
+          logical == LogicalKeyboardKey.numpadEnter ||
+          logical == LogicalKeyboardKey.space) {
+        return null;
+      }
+      if ((logical == LogicalKeyboardKey.arrowUp ||
+              logical == LogicalKeyboardKey.arrowDown ||
+              logical == LogicalKeyboardKey.arrowLeft ||
+              logical == LogicalKeyboardKey.arrowRight) &&
+          focus.context?.findAncestorWidgetOfExactType<Slider>() != null) {
+        return null;
+      }
+    }
+    final action = bindings.resolveKey(event, scope);
+    if (action != null &&
+        (!session().locked || action == PlayerInputAction.fullscreen)) {
+      _heldKeys[key] = action;
+      return action;
+    }
+    return null;
+  }
 
   void invoke(PlayerInputAction action) {
     final playback = session();
@@ -146,32 +192,38 @@ class DesktopPlayerShortcuts extends StatefulWidget {
   State<DesktopPlayerShortcuts> createState() => _DesktopPlayerShortcutsState();
 }
 
-class _DesktopPlayerShortcutsState extends State<DesktopPlayerShortcuts> {
+class _DesktopPlayerShortcutsState extends State<DesktopPlayerShortcuts>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) widget.controller.clearHeldKeys();
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.clearHeldKeys();
     super.dispose();
   }
 
   bool _onKey(KeyEvent event) {
-    if (!mounted ||
-        !desktopPlatform ||
+    if (!mounted) return false;
+    if (!desktopPlatform ||
         PlayerKeyClaim.isClaimed(event) ||
         PictureInPicture.instance.shown ||
-        ModalRoute.of(context)?.isCurrent == false ||
-        focusedTextField() != null) {
+        ModalRoute.of(context)?.isCurrent == false) {
+      if (event is KeyUpEvent) widget.controller.releaseKey(event);
       return false;
     }
-    final action = widget.controller.bindings.resolveKey(
-      event,
-      widget.controller.scope,
-    );
+    final action = widget.controller.keyAction(event);
     if (action == null) return false;
     final down = event is KeyDownEvent;
     final repeat =

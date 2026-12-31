@@ -18,16 +18,26 @@ bool settingsSplit(BuildContext context) =>
       FormFactor.window => AppBreakpoints.isWide(AppBreakpoints.of(context)),
     };
 
-Future<void> saveSetting(
+Future<bool> saveSetting(
   BuildContext context,
   Future<void> Function() change,
-) => change().catchError((Object failure) {
-  if (context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('$failure')));
+) async {
+  try {
+    await change();
+    return true;
+  } catch (failure) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$failure')));
+    }
+    return false;
   }
-});
+}
+
+Widget settingsDivider(BuildContext context) => useCineUi(context)
+    ? const Divider(height: 1, indent: 12, endIndent: 12)
+    : const Divider(indent: 16, endIndent: 16);
 
 Future<T?> showOptionDialog<T>(
   BuildContext context, {
@@ -36,90 +46,13 @@ Future<T?> showOptionDialog<T>(
   required T? selected,
   Map<T, String> subtitles = const {},
 }) {
-  if (isCineMobileUi(context)) {
+  if (useCineUi(context)) {
     return showCineOptions(
       context,
       title: title,
       options: options,
       selected: selected,
       subtitles: subtitles,
-    );
-  }
-  if (AppScope.formFactorOf(context) == FormFactor.phone) {
-    return showModalBottomSheet<T>(
-      context: context,
-      useRootNavigator: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) {
-        final theme = Theme.of(context);
-        final colors = theme.colorScheme;
-        final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
-        return SafeArea(
-          top: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const Divider(height: 1),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final option in options.entries)
-                          ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                            ),
-                            selected: option.key == selected,
-                            selectedColor: colors.primary,
-                            subtitle: subtitles.containsKey(option.key)
-                                ? Text(subtitles[option.key]!)
-                                : null,
-                            title: Text(
-                              option.value,
-                              style: option.key == selected
-                                  ? const TextStyle(fontWeight: FontWeight.w600)
-                                  : null,
-                            ),
-                            trailing: option.key == selected
-                                ? Icon(
-                                    Icons.check_rounded,
-                                    color: colors.primary,
-                                  )
-                                : null,
-                            onTap: () {
-                              unawaited(
-                                HapticFeedback.selectionClick().catchError(
-                                  (Object _) {},
-                                ),
-                              );
-                              Navigator.pop(context, option.key);
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
   return showDialog<T>(
@@ -157,11 +90,7 @@ class SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) => GroupCard(
     children: [
       for (final (index, child) in children.indexed) ...[
-        if (index > 0)
-          if (useCineUi(context))
-            const Divider(height: 1, indent: 12, endIndent: 12)
-          else
-            const Divider(indent: 16, endIndent: 16),
+        if (index > 0) settingsDivider(context),
         child,
       ],
     ],
@@ -292,7 +221,7 @@ class ValueTile<T> extends StatelessWidget {
     final label = options[value];
     final enabled = onChanged != null;
     final onTap = enabled ? () => _choose(context) : null;
-    if (isCineMobileUi(context) || !settingsSplit(context)) {
+    if (useCineUi(context)) {
       return SettingsTile(
         title: title,
         subtitle: subtitle,

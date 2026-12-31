@@ -1,19 +1,22 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../local_store.dart';
-import '../../../models.dart';
-import '../../../playback_session.dart';
-import '../../../source_account.dart';
-import '../../app_scope.dart';
-import '../../player/fade_presence.dart';
-import '../../player/player_status.dart';
-import '../../settings/source_account_view.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/follow_button.dart';
-import '../../components/cine_pressable.dart';
-import '../../components/glass_surface.dart';
+import '../../app_language.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../../playback_session.dart';
+import '../../source_account.dart';
+import '../app_scope.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_pressable.dart';
+import '../components/glass_surface.dart';
+import '../settings/source_account_view.dart';
+import '../theme/app_design.dart';
+import '../theme/app_theme.dart';
+import '../theme/motion.dart';
+import '../widgets/follow_button.dart';
+import 'fade_presence.dart';
+import 'player_status.dart';
 
 const playerPillRadius = BorderRadius.all(Radius.circular(11));
 const playerPanelRadius = BorderRadius.all(
@@ -28,25 +31,90 @@ const playerStatusStyle = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
-ThemeData androidPlayerTheme(BuildContext context) {
+ThemeData playerDarkTheme(BuildContext context) {
   final theme = Theme.of(context);
   return AppScope.maybeOf(context)?.darkTheme ??
-      (theme.brightness == Brightness.dark ? theme : ThemeData.dark());
+      (theme.brightness == Brightness.dark
+          ? theme
+          : AppTheme.build(
+              theme.colorScheme.primary,
+              Brightness.dark,
+              television: false,
+            ));
 }
 
-Future<T?> showAndroidPlayerSheet<T>({
+Future<T?> showPlayerDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool playerStyle = true,
+}) {
+  final theme = playerStyle ? playerDarkTheme(context) : Theme.of(context);
+  return showDialog<T>(
+    context: context,
+    builder: (_) => Theme(
+      data: theme,
+      child: Builder(builder: builder),
+    ),
+  );
+}
+
+Future<T?> showPlayerGlassSheet<T>({
+  bool dark = true,
   required BuildContext context,
   required WidgetBuilder builder,
   bool fitContent = false,
   Color? barrierColor,
 }) {
-  final screenHeight = MediaQuery.sizeOf(context).height;
+  final size = MediaQuery.sizeOf(context);
+  final theme = dark ? playerDarkTheme(context) : Theme.of(context);
+  final playerStyle = theme.brightness == Brightness.dark;
+  if (AppBreakpoints.isWide(size.width)) {
+    return showGeneralDialog<T>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: barrierColor ?? Colors.black54,
+      transitionDuration: Motion.of(context, Motion.long),
+      pageBuilder: (context, _, _) => Theme(
+        data: theme,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                width: 400,
+                height: fitContent ? null : double.infinity,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: GlassSurface(
+                    playerStyle: playerStyle,
+                    borderRadius: playerPanelRadius,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Builder(builder: builder),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (_, animation, _, child) => SlideTransition(
+        position: animation
+            .drive(CurveTween(curve: Motion.standard))
+            .drive(Tween(begin: const Offset(1, 0), end: Offset.zero)),
+        child: child,
+      ),
+    );
+  }
+  final screenHeight = size.height;
   final height = screenHeight * (screenHeight < 500 ? .9 : .6);
   return showGlassBottomSheet<T>(
     context: context,
     builder: builder,
-    theme: androidPlayerTheme(context),
-    playerStyle: true,
+    theme: theme,
+    playerStyle: playerStyle,
     useRootNavigator: true,
     barrierColor: barrierColor,
     constraints: BoxConstraints(
@@ -57,8 +125,28 @@ Future<T?> showAndroidPlayerSheet<T>({
   );
 }
 
-class AndroidPlayerGlass extends StatelessWidget {
-  const AndroidPlayerGlass({
+Widget playerDialog(
+  BuildContext context, {
+  required String title,
+  required Widget content,
+  required List<Widget> actions,
+  bool playerStyle = true,
+  bool scrollable = true,
+}) {
+  if (!playerStyle || AppScope.formFactorOf(context) == FormFactor.television) {
+    return AlertDialog(title: Text(title), content: content, actions: actions);
+  }
+  return CineDialogPanel(
+    title: title,
+    body: content,
+    actions: actions,
+    playerStyle: true,
+    scrollable: scrollable,
+  );
+}
+
+class PlayerGlass extends StatelessWidget {
+  const PlayerGlass({
     super.key,
     required this.child,
     this.padding = EdgeInsets.zero,
@@ -78,12 +166,8 @@ class AndroidPlayerGlass extends StatelessWidget {
   );
 }
 
-class AndroidPlayerTitle extends StatelessWidget {
-  const AndroidPlayerTitle({
-    super.key,
-    required this.title,
-    required this.episode,
-  });
+class PlayerTitle extends StatelessWidget {
+  const PlayerTitle({super.key, required this.title, required this.episode});
 
   final String title;
   final String episode;
@@ -127,8 +211,8 @@ class AndroidPlayerTitle extends StatelessWidget {
   );
 }
 
-class AndroidPlayerPauseMark extends StatelessWidget {
-  const AndroidPlayerPauseMark({super.key});
+class PlayerPauseMark extends StatelessWidget {
+  const PlayerPauseMark({super.key});
 
   @override
   Widget build(BuildContext context) => const SizedBox.square(
@@ -150,8 +234,8 @@ class AndroidPlayerPauseMark extends StatelessWidget {
   );
 }
 
-class AndroidPlayerAction extends StatelessWidget {
-  const AndroidPlayerAction({
+class PlayerAction extends StatelessWidget {
+  const PlayerAction({
     super.key,
     required this.label,
     required this.onPressed,
@@ -190,7 +274,7 @@ class AndroidPlayerAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final active = selected == true;
-    final filled = glass && emphasized;
+    final filled = glass && !compactFace && emphasized;
     final color = onPressed == null
         ? playerMuted
         : filled
@@ -267,7 +351,7 @@ class AndroidPlayerAction extends StatelessWidget {
         ),
         child: content,
       ),
-      (true, false, false, _) => AndroidPlayerGlass(
+      (true, false, false, _) => PlayerGlass(
         radius: radius,
         child: active
             ? DecoratedBox(
@@ -289,6 +373,7 @@ class AndroidPlayerAction extends StatelessWidget {
       selected: selected,
       focusNode: focusNode,
       haptic: haptic,
+      focusColor: colors.primaryFixedDim,
       borderRadius: radius,
       child: text != null || caption != null
           ? MediaQuery.withClampedTextScaling(maxScaleFactor: 2.0, child: face)
@@ -300,13 +385,13 @@ class AndroidPlayerAction extends StatelessWidget {
   }
 }
 
-class AndroidPlayerRouteAction extends StatelessWidget {
-  const AndroidPlayerRouteAction({super.key, required this.onPressed});
+class PlayerRouteAction extends StatelessWidget {
+  const PlayerRouteAction({super.key, required this.onPressed});
 
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => AndroidPlayerAction(
+  Widget build(BuildContext context) => PlayerAction(
     icon: Icons.swap_horiz_rounded,
     label: tr('线路与换源'),
     glass: false,
@@ -314,8 +399,8 @@ class AndroidPlayerRouteAction extends StatelessWidget {
   );
 }
 
-class AndroidPlayerFollowAction extends StatelessWidget {
-  const AndroidPlayerFollowAction({
+class PlayerFollowAction extends StatelessWidget {
+  const PlayerFollowAction({
     super.key,
     required this.store,
     required this.drama,
@@ -339,7 +424,7 @@ class AndroidPlayerFollowAction extends StatelessWidget {
     ]),
     builder: (context, _) {
       final followed = store.isFavorite(drama.id);
-      return AndroidPlayerAction(
+      return PlayerAction(
         key: const ValueKey('follow-toggle'),
         icon: followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
         label: followed ? tr('已追剧，轻点取消') : tr('追剧'),
@@ -356,8 +441,8 @@ class AndroidPlayerFollowAction extends StatelessWidget {
   );
 }
 
-class AndroidPlayerBatchBar extends StatelessWidget {
-  const AndroidPlayerBatchBar({
+class PlayerBatchBar extends StatelessWidget {
+  const PlayerBatchBar({
     super.key,
     required this.count,
     required this.all,
@@ -373,7 +458,7 @@ class AndroidPlayerBatchBar extends StatelessWidget {
   final VoidCallback? onDownload;
 
   @override
-  Widget build(BuildContext context) => AndroidPlayerGlass(
+  Widget build(BuildContext context) => PlayerGlass(
     padding: const EdgeInsets.all(8),
     child: Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -385,20 +470,20 @@ class AndroidPlayerBatchBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(tr('已选 {0} 集', [count]), style: playerStatusStyle),
         ),
-        AndroidPlayerAction(
+        PlayerAction(
           label: tr('取消'),
           text: tr('取消'),
           glass: false,
           onPressed: onCancel,
         ),
-        AndroidPlayerAction(
+        PlayerAction(
           label: all ? tr('取消全选') : tr('全选'),
           text: all ? tr('取消全选') : tr('全选'),
           glass: false,
           haptic: CineHaptic.selection,
           onPressed: onToggleAll,
         ),
-        AndroidPlayerAction(
+        PlayerAction(
           icon: Icons.download_rounded,
           label: tr('下载'),
           text: tr('下载'),
@@ -410,8 +495,8 @@ class AndroidPlayerBatchBar extends StatelessWidget {
   );
 }
 
-class AndroidPlayerHeader extends StatelessWidget {
-  const AndroidPlayerHeader({
+class PlayerHeader extends StatelessWidget {
+  const PlayerHeader({
     super.key,
     required this.title,
     this.subtitle,
@@ -460,7 +545,7 @@ class AndroidPlayerHeader extends StatelessWidget {
           ),
           ...actions,
           if (onClose case final onClose?)
-            AndroidPlayerAction(
+            PlayerAction(
               icon: Icons.close_rounded,
               label: tr('关闭'),
               onPressed: onClose,
@@ -472,8 +557,8 @@ class AndroidPlayerHeader extends StatelessWidget {
   );
 }
 
-class AndroidPlayerChoices<T> extends StatelessWidget {
-  const AndroidPlayerChoices({
+class PlayerChoices<T> extends StatelessWidget {
+  const PlayerChoices({
     super.key,
     required this.values,
     required this.selected,
@@ -487,27 +572,31 @@ class AndroidPlayerChoices<T> extends StatelessWidget {
   final ValueChanged<T> onSelected;
 
   @override
-  Widget build(BuildContext context) => ListView.separated(
+  Widget build(BuildContext context) => SingleChildScrollView(
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-    itemCount: values.length,
-    separatorBuilder: (_, _) => const SizedBox(height: 4),
-    itemBuilder: (context, index) {
-      final value = values[index];
-      final title = label(value);
-      return AndroidPlayerAction(
-        label: title,
-        text: title,
-        selected: value == selected,
-        glass: value == selected,
-        haptic: CineHaptic.selection,
-        onPressed: () => onSelected(value),
-      );
-    },
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 4,
+      children: [for (final value in values) _choice(value)],
+    ),
   );
+
+  Widget _choice(T value) {
+    final title = label(value);
+    return PlayerAction(
+      label: title,
+      text: title,
+      selected: value == selected,
+      glass: value == selected,
+      haptic: CineHaptic.selection,
+      onPressed: () => onSelected(value),
+    );
+  }
 }
 
-class AndroidPlayerTransportDock extends StatelessWidget {
-  const AndroidPlayerTransportDock({
+class PlayerTransportDock extends StatelessWidget {
+  const PlayerTransportDock({
     super.key,
     required this.progress,
     required this.leading,
@@ -534,15 +623,43 @@ class AndroidPlayerTransportDock extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, box) => SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: box.maxWidth),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(mainAxisSize: MainAxisSize.min, children: leading),
-                      Row(mainAxisSize: MainAxisSize.min, children: trailing),
-                    ],
+                child: Builder(
+                  builder: (context) => Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerSignal: (event) {
+                      if (event is! PointerScrollEvent ||
+                          event.scrollDelta.dy == 0 ||
+                          event.scrollDelta.dx != 0) {
+                        return;
+                      }
+                      final position = Scrollable.of(context).position;
+                      if (position.maxScrollExtent <= 0) return;
+                      GestureBinding.instance.pointerSignalResolver.register(
+                        event,
+                        (_) {
+                          if (context.mounted) {
+                            position.pointerScroll(event.scrollDelta.dy);
+                          }
+                        },
+                      );
+                    },
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: box.maxWidth),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: leading,
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: trailing,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -555,8 +672,8 @@ class AndroidPlayerTransportDock extends StatelessWidget {
   );
 }
 
-class AndroidPlayerDrawer extends StatelessWidget {
-  const AndroidPlayerDrawer({
+class PlayerDrawer extends StatelessWidget {
+  const PlayerDrawer({
     super.key,
     required this.child,
     required this.onClose,
@@ -599,7 +716,7 @@ class AndroidPlayerDrawer extends StatelessWidget {
                       : BlockSemantics(
                           child: Listener(
                             behavior: HitTestBehavior.opaque,
-                            child: AndroidPlayerGlass(child: content),
+                            child: PlayerGlass(child: content),
                           ),
                         ),
                 ),
@@ -612,15 +729,15 @@ class AndroidPlayerDrawer extends StatelessWidget {
   }
 }
 
-class AndroidPlayerHud extends StatelessWidget {
-  const AndroidPlayerHud({super.key, required this.child});
+class PlayerHud extends StatelessWidget {
+  const PlayerHud({super.key, required this.child});
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12),
-    child: AndroidPlayerGlass(
+    child: PlayerGlass(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       radius: const BorderRadius.all(Radius.circular(CineRadius.radiusMD)),
       child: DefaultTextStyle.merge(
@@ -632,22 +749,83 @@ class AndroidPlayerHud extends StatelessWidget {
   );
 }
 
-class AndroidPlayerShade extends StatelessWidget {
-  const AndroidPlayerShade({super.key, this.top = false});
+class PlayerBoostBadge extends StatelessWidget {
+  const PlayerBoostBadge({
+    super.key,
+    required this.session,
+    required this.holding,
+    required this.onSay,
+  });
+  final PlaybackSession session;
+  final bool holding;
+  final ValueChanged<String> onSay;
+
+  @override
+  Widget build(BuildContext context) {
+    final boost = session.store.playbackPreferences.boostLabel;
+    if (!holding && session.boostLocked) {
+      final label = tr('{0} 已锁定 · 点击取消', [boost]);
+      return PlayerAction(
+        icon: Icons.lock_rounded,
+        label: label,
+        text: label,
+        haptic: CineHaptic.selection,
+        onPressed: () {
+          session.setBoostLocked(false);
+          onSay(tr('已恢复原倍速'));
+        },
+      );
+    }
+    return IgnorePointer(
+      child: PlayerHud(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            const Icon(
+              Icons.fast_forward_rounded,
+              size: CineIconSize.sm,
+              color: Colors.white,
+            ),
+            Flexible(
+              child: Text(
+                tr('{0}播放中', [boost]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PlayerShade extends StatelessWidget {
+  const PlayerShade({super.key, this.top = false});
 
   final bool top;
 
   @override
   Widget build(BuildContext context) {
-    final design = AppDesign.of(context);
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
-            begin: top ? Alignment.bottomCenter : Alignment.topCenter,
-            end: top ? Alignment.topCenter : Alignment.bottomCenter,
-            stops: top ? const [0, .45, .82] : const [0, .4, .72],
-            colors: [Colors.transparent, design.scrimTop, design.scrimBottom],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, .5, 1],
+            colors: top
+                ? const [
+                    Color(0xA3000000),
+                    Color(0x3D000000),
+                    Colors.transparent,
+                  ]
+                : const [
+                    Colors.transparent,
+                    Color(0x4D000000),
+                    Color(0xC7000000),
+                  ],
           ),
         ),
       ),
@@ -655,8 +833,8 @@ class AndroidPlayerShade extends StatelessWidget {
   }
 }
 
-class AndroidPlayerSaveWarning extends StatelessWidget {
-  const AndroidPlayerSaveWarning({
+class PlayerSaveWarning extends StatelessWidget {
+  const PlayerSaveWarning({
     super.key,
     required this.message,
     required this.retry,
@@ -666,7 +844,7 @@ class AndroidPlayerSaveWarning extends StatelessWidget {
   final VoidCallback retry;
 
   @override
-  Widget build(BuildContext context) => AndroidPlayerGlass(
+  Widget build(BuildContext context) => PlayerGlass(
     padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 4),
     child: Row(
       spacing: 8,
@@ -676,7 +854,7 @@ class AndroidPlayerSaveWarning extends StatelessWidget {
           color: Theme.of(context).colorScheme.error,
         ),
         Expanded(child: Text(message, style: playerStatusStyle)),
-        AndroidPlayerAction(
+        PlayerAction(
           label: tr('重试保存'),
           text: tr('重试保存'),
           glass: false,
@@ -687,8 +865,8 @@ class AndroidPlayerSaveWarning extends StatelessWidget {
   );
 }
 
-class AndroidPlayerLoading extends StatelessWidget {
-  const AndroidPlayerLoading({
+class PlayerLoading extends StatelessWidget {
+  const PlayerLoading({
     super.key,
     required this.session,
     this.title,
@@ -708,7 +886,7 @@ class AndroidPlayerLoading extends StatelessWidget {
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(12),
-          child: AndroidPlayerGlass(
+          child: PlayerGlass(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -742,17 +920,21 @@ class AndroidPlayerLoading extends StatelessWidget {
   );
 }
 
-class AndroidPlayerFailure extends StatelessWidget {
-  const AndroidPlayerFailure({
+class PlayerFailure extends StatelessWidget {
+  const PlayerFailure({
     super.key,
     required this.session,
     required this.error,
     this.retryFocus,
+    this.padding = EdgeInsets.zero,
+    this.backgroundColor = const Color(0xE6090B10),
   });
 
   final PlaybackSession session;
   final String error;
   final FocusNode? retryFocus;
+  final EdgeInsetsGeometry padding;
+  final Color backgroundColor;
 
   @override
   Widget build(BuildContext context) {
@@ -766,83 +948,87 @@ class AndroidPlayerFailure extends StatelessWidget {
         ? tr('重试本地播放')
         : tr('重试');
     return ColoredBox(
-      color: const Color(0xE6090B10),
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayoutWidth.compactDialog,
-            ),
-            child: AndroidPlayerGlass(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 8,
-                children: [
-                  Icon(
-                    Icons.play_disabled_rounded,
-                    size: 28,
-                    color: colors.primary,
-                  ),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      tr('暂时无法播放'),
-                      style: AppDesign.of(
-                        context,
-                      ).sectionTitle.copyWith(color: Colors.white),
-                      textAlign: TextAlign.center,
+      color: backgroundColor,
+      child: Padding(
+        padding: padding,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.compactDialog,
+              ),
+              child: PlayerGlass(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      Icons.play_disabled_rounded,
+                      size: 28,
+                      color: colors.primary,
                     ),
-                  ),
-                  Text(
-                    error,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: playerMuted,
-                      fontSize: 14,
-                      height: 1.4,
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      AndroidPlayerAction(
-                        label: retry,
-                        text: retry,
-                        emphasized: true,
-                        focusNode: retryFocus,
-                        onPressed: () async {
-                          if (!login ||
-                              await showSourceAccountLogin(
-                                    context,
-                                    source: session.detail.drama.source,
-                                    playerTheme: androidPlayerTheme(context),
-                                  ) !=
-                                  null) {
-                            await session.retry();
-                          }
-                        },
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        tr('暂时无法播放'),
+                        style: AppDesign.of(
+                          context,
+                        ).sectionTitle.copyWith(color: Colors.white),
+                        textAlign: TextAlign.center,
                       ),
-                      if (!session.loginRequired && session.currentPosition > 0)
-                        AndroidPlayerAction(
-                          label: tr('从头播放'),
-                          text: tr('从头播放'),
-                          glass: false,
-                          onPressed: session.retryFromStart,
+                    ),
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: playerMuted,
+                        fontSize: 14,
+                        height: 1.4,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        PlayerAction(
+                          label: retry,
+                          text: retry,
+                          emphasized: true,
+                          focusNode: retryFocus,
+                          onPressed: () async {
+                            if (!login ||
+                                await showSourceAccountLogin(
+                                      context,
+                                      source: session.detail.drama.source,
+                                      playerTheme: playerDarkTheme(context),
+                                    ) !=
+                                    null) {
+                              if (session.usable) await session.retry();
+                            }
+                          },
                         ),
-                      if (session.localFailure)
-                        AndroidPlayerAction(
-                          label: tr('改为在线播放'),
-                          text: tr('改为在线播放'),
-                          glass: false,
-                          onPressed: session.switchOnline,
-                        ),
-                    ],
-                  ),
-                ],
+                        if (!session.loginRequired &&
+                            session.currentPosition > 0)
+                          PlayerAction(
+                            label: tr('从头播放'),
+                            text: tr('从头播放'),
+                            glass: false,
+                            onPressed: session.retryFromStart,
+                          ),
+                        if (session.localFailure)
+                          PlayerAction(
+                            label: tr('改为在线播放'),
+                            text: tr('改为在线播放'),
+                            glass: false,
+                            onPressed: session.switchOnline,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

@@ -23,6 +23,7 @@ import '../components/cine_browse.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_collection.dart';
 import '../components/cine_pressable.dart';
+import '../components/cine_poster_card.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -31,16 +32,11 @@ import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
 import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
-import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/status_view.dart';
 import 'download_actions.dart';
 import 'merge_actions.dart';
-
-part '../android/pages/android_downloaded_drama_page.dart';
 
 class DownloadedDramaPage extends StatefulWidget {
   const DownloadedDramaPage({
@@ -82,8 +78,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     super.dispose();
   }
 
-  void _setAndroidSelection(Set<String>? ids) =>
-      setState(() => _selection = ids);
+  void _setSelection(Set<String>? ids) => setState(() => _selection = ids);
 
   Future<void> _fill(Drama drama) async {
     final updater = _updater!;
@@ -96,7 +91,8 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     if (plan == null || !mounted) return;
     await updater.fill(plan);
     if (!mounted) return;
-    showMessage(context, updater.error ?? updater.status);
+    final message = updater.error ?? updater.status;
+    if (message.trim().isNotEmpty) showMessage(context, message);
     await widget.downloads.refresh();
   }
 
@@ -128,7 +124,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         context,
         ids.toList(),
         done: tr('已删除'),
+        isCurrent: () => _downloadOperationCurrent(epoch),
       );
+      if (!_downloadOperationCurrent(epoch)) return;
       await widget.downloads.refresh();
       if (!_downloadOperationCurrent(epoch) || !mounted) return;
       if (removed &&
@@ -157,7 +155,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
           for (final job in item.episodes)
             if (ids.contains(job.id)) job,
         ],
-      ]);
+      ], isCurrent: () => _downloadOperationCurrent(epoch));
       if (_downloadOperationCurrent(epoch) && queued) {
         setState(() => _selection = null);
       }
@@ -289,7 +287,11 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         total: jobs.length,
         label: (count) => tr('已处理 {0} / {1} 集', [count, jobs.length]),
         actions: [
-          TextButton(onPressed: generator.cancel, child: Text(tr('停止'))),
+          CineFilterPill(
+            onPressed: generator.cancel,
+            label: tr('停止'),
+            icon: Icons.stop_rounded,
+          ),
         ],
       ),
     );
@@ -407,16 +409,11 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                         stopped = true;
                         stopping.value = true;
                       };
-                return isAndroidUi(context)
-                    ? CineFilterPill(
-                        label: label,
-                        icon: Icons.stop_rounded,
-                        onPressed: stop,
-                      )
-                    : FocusRing(
-                        radius: CineRadius.radiusPanel,
-                        child: TextButton(onPressed: stop, child: Text(label)),
-                      );
+                return CineFilterPill(
+                  label: label,
+                  icon: Icons.stop_rounded,
+                  onPressed: stop,
+                );
               },
             ),
           ],
@@ -472,51 +469,54 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   }
 
   Future<void> _play(DownloadedDrama item, int index) async {
-    if (_playing) return;
+    if (_playing || _busy || !widget.store.canDownload) return;
     _playing = true;
-    final episode = item.episodes[index].episode;
-    final watch = widget.store.watched(item.drama.id);
-    final position = watch?.episode == episode.number && !watch!.finished
-        ? watch.position
-        : 0.0;
-    final background = AppScope.of(context).backgroundPlayback;
-    final docked = background?.takeMatching(
-      item.drama.id,
-      episodeCount: item.episodes.length,
-      index: index,
-      episodeNumber: episode.number,
-    );
-    final PlaybackHandle handle;
-    if (docked != null) {
-      handle = docked;
-      if (index != handle.session.index) {
-        handle.session.start(index, position: position);
-      } else if (handle.session.paused) {
-        handle.session.setPlaying(true);
-      }
-    } else {
-      background?.stop();
-      handle = PlaybackHandle(
-        repository: AppScope.of(context).repository,
-        store: widget.store,
-        detail: DramaDetail(item.drama, [
-          for (final job in item.episodes) job.episode,
-        ]),
+    try {
+      final episode = item.episodes[index].episode;
+      final watch = widget.store.watched(item.drama.id);
+      final position = watch?.episode == episode.number && !watch!.finished
+          ? watch.position
+          : 0.0;
+      final background = AppScope.of(context).backgroundPlayback;
+      final docked = background?.takeMatching(
+        item.drama.id,
+        episodeCount: item.episodes.length,
         index: index,
-        position: position,
-        preopen: widget.store.playbackPreferences.preopens(
-          television: AppScope.of(context).television,
-        ),
-        television: AppScope.of(context).television,
+        episodeNumber: episode.number,
       );
-      handle.session.start(index, position: position);
+      final PlaybackHandle handle;
+      if (docked != null) {
+        handle = docked;
+        if (index != handle.session.index) {
+          handle.session.start(index, position: position);
+        } else if (handle.session.paused) {
+          handle.session.setPlaying(true);
+        }
+      } else {
+        background?.stop();
+        handle = PlaybackHandle(
+          repository: AppScope.of(context).repository,
+          store: widget.store,
+          detail: DramaDetail(item.drama, [
+            for (final job in item.episodes) job.episode,
+          ]),
+          index: index,
+          position: position,
+          preopen: widget.store.playbackPreferences.preopens(
+            television: AppScope.of(context).television,
+          ),
+          television: AppScope.of(context).television,
+        );
+        handle.session.start(index, position: position);
+      }
+      await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlaybackPage(store: widget.store, handle: handle),
+        ),
+      );
+    } finally {
+      _playing = false;
     }
-    await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlaybackPage(store: widget.store, handle: handle),
-      ),
-    );
-    _playing = false;
   }
 
   @override
@@ -535,37 +535,14 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
       final selection = item == null
           ? null
           : _selection?.intersection({for (final job in item.episodes) job.id});
-      final phone = AppScope.formFactorOf(context) == FormFactor.phone;
       return PopScope(
         canPop: _selection == null,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) setState(() => _selection = null);
         },
-        child: isAndroidUi(context)
-            ? _androidOfflineDrama(context, item, selection)
-            : phone
-            ? _phone(context, item, selection)
-            : _wide(context, item, selection),
+        child: _offlineDrama(context, item, selection),
       );
     },
-  );
-
-  Widget _textButton(String label, VoidCallback? onPressed, {IconData? icon}) =>
-      FocusRing(
-        radius: CineRadius.radiusPanel,
-        child: icon == null
-            ? TextButton(onPressed: onPressed, child: Text(label))
-            : TextButton.icon(
-                onPressed: onPressed,
-                icon: Icon(icon, size: CineIconSize.md),
-                label: Text(label),
-              ),
-      );
-
-  Widget _fillButton(Drama drama, {bool icon = true}) => _textButton(
-    tr('补齐缺集'),
-    _updater!.busy || _busy ? null : () => _fill(drama),
-    icon: icon ? Icons.refresh_rounded : null,
   );
 
   void _openDetail(Drama drama) => openPage<void>(
@@ -573,491 +550,352 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     (_) => DetailPage(store: widget.store, drama: drama),
   );
 
-  Widget _editButton(DownloadedDrama? item, {bool icon = true}) => _textButton(
-    tr('编辑'),
-    item == null ? null : () => setState(() => _selection = {}),
-    icon: icon ? Icons.check_box_outlined : null,
-  );
-
-  Widget _selectAll(DownloadedDrama item, Set<String> selection) {
-    final all = {for (final job in item.episodes) job.id};
-    final everything = selection.length == all.length;
-    return _textButton(
-      everything ? tr('取消全选') : tr('全选'),
-      () => setState(() => _selection = everything ? {} : all),
-    );
-  }
-
-  Widget _mergeButton(
-    DownloadedDrama item,
-    Set<String> selection, {
-    bool compact = false,
-  }) => FocusRing(
-    radius: CineRadius.radiusPanel,
-    child: FilledButton.tonalIcon(
-      style: compact
-          ? FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            )
-          : null,
-      onPressed: selection.length < 2 || _busy
-          ? null
-          : () => _merge(item, selection),
-      icon: Icon(Icons.merge_rounded, size: compact ? 16 : 18),
-      label: Text(tr('合并'), maxLines: 1, softWrap: false),
-    ),
-  );
-
-  Widget _danmakuButton(
-    DownloadedDrama item,
-    Set<String> selection, {
-    bool compact = false,
-  }) => FocusRing(
-    radius: CineRadius.radiusPanel,
-    child: FilledButton.tonalIcon(
-      style: compact
-          ? FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            )
-          : null,
-      onPressed: selection.isEmpty || _busy
-          ? null
-          : () => _cacheSelectedDanmaku(item, selection),
-      icon: Icon(Icons.subtitles_outlined, size: compact ? 16 : 18),
-      label: Text(tr('弹幕'), maxLines: 1, softWrap: false),
-    ),
-  );
-
-  Widget _exportButton(
-    DownloadedDrama item,
-    Set<String> selection, {
-    bool compact = false,
-  }) => FocusRing(
-    radius: CineRadius.radiusPanel,
-    child: FilledButton.tonalIcon(
-      style: compact
-          ? FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            )
-          : null,
-      onPressed: selection.isEmpty || _busy
-          ? null
-          : () => _export(item, selection),
-      icon: Icon(Icons.drive_folder_upload_outlined, size: compact ? 16 : 18),
-      label: Text(tr('导出'), maxLines: 1, softWrap: false),
-    ),
-  );
-
-  Widget _deleteButton(
-    DownloadedDrama item,
-    Set<String> selection, {
-    bool compact = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    return FocusRing(
-      radius: CineRadius.radiusPanel,
-      child: FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: colors.error,
-          foregroundColor: colors.onError,
-          padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : null,
-        ),
-        onPressed: selection.isEmpty || _busy
-            ? null
-            : () => _remove(item, selection),
-        icon: Icon(Icons.delete_outline_rounded, size: compact ? 16 : 18),
-        label: Text(tr('删除'), maxLines: 1, softWrap: false),
-      ),
-    );
-  }
-
-  Widget _phone(
+  Widget _offlineDrama(
     BuildContext context,
     DownloadedDrama? item,
     Set<String>? selection,
   ) {
     final drama = item?.drama ?? widget.drama;
-    final colors = Theme.of(context).colorScheme;
-    final phoneActions = selection == null || item == null
-        ? const <Widget>[]
-        : [
-            _phoneBarAction(
-              icon: Icons.merge_rounded,
-              label: tr('合并'),
-              enabled: selection.length >= 2 && !_busy,
-              onPressed: () => _merge(item, selection),
-            ),
-            _phoneBarAction(
-              icon: Icons.view_comfy_rounded,
-              label: tr('预览图'),
-              enabled: selection.isNotEmpty && !_busy,
-              onPressed: () => _generatePreviews(item, selection),
-            ),
-            if (SourceSite.byId(item.drama.source).danmaku)
-              _phoneBarAction(
-                icon: Icons.subtitles_outlined,
-                label: tr('弹幕'),
-                enabled: selection.isNotEmpty && !_busy,
-                onPressed: () => _cacheSelectedDanmaku(item, selection),
-              ),
-            if (Platform.isAndroid)
-              _phoneBarAction(
-                icon: Icons.drive_folder_upload_outlined,
-                label: tr('导出'),
-                enabled: selection.isNotEmpty && !_busy,
-                onPressed: () => _export(item, selection),
-              ),
-            _phoneBarAction(
-              icon: Icons.delete_outline_rounded,
-              label: tr('删除'),
-              enabled: selection.isNotEmpty && !_busy,
-              destructive: true,
-              onPressed: () => _remove(item, selection),
-            ),
-          ];
-    return Scaffold(
-      appBar: selection == null || item == null
-          ? AppBar(
-              title: Text(drama.title),
-              actions: [
-                _fillButton(drama, icon: false),
-                _textButton(tr('详情'), () => _openDetail(drama)),
-                _editButton(item, icon: false),
-                const SizedBox(width: 8),
-              ],
-            )
-          : AppBar(
-              leading: IconButton(
-                tooltip: tr('退出编辑'),
-                onPressed: () => setState(() => _selection = null),
-                icon: const Icon(Icons.close_rounded),
-              ),
-              title: Text(tr('已选择 {0} 集', [selection.length])),
-              actions: [_selectAll(item, selection), const SizedBox(width: 8)],
-            ),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: _content(context, item, selection, inset: 16),
-      ),
-      bottomNavigationBar: selection == null || item == null
-          ? DockedPlaybackBar(store: widget.store, bottomInset: true)
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DockedPlaybackBar(store: widget.store),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    border: Border(
-                      top: BorderSide(
-                        color: colors.outlineVariant.withValues(alpha: 0.45),
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                      child: Row(
-                        children: [
-                          for (final action in phoneActions)
-                            Expanded(child: action),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _phoneBarAction({
-    required IconData icon,
-    required String label,
-    required bool enabled,
-    required VoidCallback onPressed,
-    bool destructive = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    final foreground = !enabled
-        ? colors.onSurface.withValues(alpha: 0.38)
-        : destructive
-        ? colors.error
-        : colors.onSurface;
-    return Material(
-      type: MaterialType.transparency,
-      borderRadius: BorderRadius.circular(CineRadius.radiusControl),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: enabled
-            ? () {
-                unawaited(HapticFeedback.selectionClick());
-                onPressed();
-              }
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 2,
-            children: [
-              Icon(icon, size: 22, color: foreground),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.of(
-                  context,
-                ).meta.copyWith(fontWeight: FontWeight.w600, color: foreground),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _wide(
-    BuildContext context,
-    DownloadedDrama? item,
-    Set<String>? selection,
-  ) {
-    final drama = item?.drama ?? widget.drama;
-    final editing = selection != null && item != null;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final margin = desktopContentMargin(context, constraints.maxWidth);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(margin + 12, 8, margin + 24, 8),
-                  child: SizedBox(
-                    height: 48,
-                    child: Row(
-                      spacing: 8,
-                      children: [
-                        ToggleIconSwitcher(
-                          child: editing
-                              ? IconButton(
-                                  key: const ValueKey('close'),
-                                  tooltip: tr('退出编辑'),
-                                  onPressed: () =>
-                                      setState(() => _selection = null),
-                                  icon: const Icon(Icons.close_rounded),
-                                )
-                              : const BackButton(key: ValueKey('back')),
-                        ),
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: FadeSwitcher(
-                              duration: Motion.short,
-                              alignment: AlignmentDirectional.centerStart,
-                              child: Text(
-                                editing
-                                    ? tr('已选择 {0} 集', [selection.length])
-                                    : drama.title,
-                                key: ValueKey(editing),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .headlineMedium
-                                    ?.copyWith(fontWeight: FontWeight.w800),
-                              ),
-                            ),
-                          ),
-                        ),
-                        FadeSwitcher(
-                          duration: Motion.short,
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: editing
-                              ? Row(
-                                  key: const ValueKey('editing'),
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 8,
-                                  children: [
-                                    _fillButton(drama),
-                                    _selectAll(item, selection),
-                                    _mergeButton(item, selection),
-                                    IconButton(
-                                      tooltip: tr('生成进度条预览图'),
-                                      icon: const Icon(
-                                        Icons.view_comfy_rounded,
-                                      ),
-                                      onPressed: selection.isEmpty || _busy
-                                          ? null
-                                          : () => _generatePreviews(
-                                              item,
-                                              selection,
-                                            ),
-                                    ),
-                                    if (SourceSite.byId(
-                                      item.drama.source,
-                                    ).danmaku)
-                                      _danmakuButton(item, selection),
-                                    if (Platform.isAndroid)
-                                      _exportButton(item, selection),
-                                    _deleteButton(item, selection),
-                                    _textButton(
-                                      tr('完成'),
-                                      () => setState(() => _selection = null),
-                                    ),
-                                  ],
-                                )
-                              : Row(
-                                  key: const ValueKey('normal'),
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 8,
-                                  children: [
-                                    _textButton(
-                                      tr('详情'),
-                                      () => _openDetail(drama),
-                                      icon: Icons.info_outline_rounded,
-                                    ),
-                                    _editButton(item),
-                                  ],
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: _content(
-                    context,
-                    item,
-                    selection,
-                    inset: margin + 24,
-                    lead: margin + 68,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _content(
-    BuildContext context,
-    DownloadedDrama? item,
-    Set<String>? selection, {
-    required double inset,
-    double? lead,
-  }) {
-    final colors = Theme.of(context).colorScheme;
     final updater = _updater!;
-    final danmakuSupported =
-        item != null && SourceSite.byId(item.drama.source).danmaku;
-    final danmakuCached = item == null
-        ? 0
-        : item.episodes.where((job) => job.danmakuCached).length;
-    final header = <Widget>[
-      if (item != null)
-        Padding(
-          padding: EdgeInsets.fromLTRB(lead ?? inset, 4, inset, 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SourceTag(item.drama.source),
-              Text(
-                [
-                  tr('已下载 {0} 集', [item.episodes.length]),
-                  formatBytes(item.bytes),
-                  if (danmakuSupported)
-                    tr('弹幕 {0}/{1}', [danmakuCached, item.episodes.length]),
-                  if (item.pending > 0) tr('另有 {0} 集在下载中', [item.pending]),
-                ].join(' · '),
-                style: AppDesign.of(
-                  context,
-                ).meta.copyWith(color: colors.onSurfaceVariant),
-              ),
-            ],
+    final danmaku = SourceSite.byId(drama.source).danmaku;
+    final ids = {
+      for (final job in item?.episodes ?? const <DownloadJob>[]) job.id,
+    };
+    final all = selection != null && selection.length == ids.length;
+    final canAct = selection?.isNotEmpty == true && !_busy;
+    return CinePageFrame(
+      title: drama.title,
+      maxContentWidth: AppLayoutWidth.wideContent,
+      back: true,
+      actions: [
+        if (selection == null) ...[
+          CineRoundAction(
+            icon: Icons.playlist_add_rounded,
+            label: tr('补齐缺集'),
+            onPressed: updater.busy || _busy ? null : () => _fill(drama),
           ),
-        ),
-      if (updater.busy)
-        Padding(
-          padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
-          child: Material(
-            color: colors.secondaryContainer,
-            borderRadius: BorderRadius.circular(CineRadius.radiusControl),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-              child: Row(
-                spacing: 12,
-                children: [
-                  Expanded(
-                    child: Text(
-                      updater.status,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppDesign.of(
-                        context,
-                      ).meta.copyWith(color: colors.onSecondaryContainer),
-                    ),
-                  ),
-                  _textButton(tr('停止'), updater.cancel),
-                ],
-              ),
-            ),
+          CineRoundAction(
+            icon: Icons.info_outline_rounded,
+            label: tr('查看详情'),
+            onPressed: () => _openDetail(drama),
           ),
-        ),
-    ];
-    return FadeSwitcher(
-      scale: true,
-      child: KeyedSubtree(
-        key: ValueKey(item == null),
-        child: _contentBody(context, item, selection, header, inset),
-      ),
-    );
-  }
-
-  Widget _contentBody(
-    BuildContext context,
-    DownloadedDrama? item,
-    Set<String>? selection,
-    List<Widget> header,
-    double inset,
-  ) {
-    if (item == null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ...header,
-          Expanded(
-            child: StatusView(
-              title: tr('没有已下载的剧集'),
-              icon: Icons.download_done_rounded,
-            ),
+          CineRoundAction(
+            icon: Icons.check_box_outlined,
+            label: tr('编辑'),
+            onPressed: item == null || _busy ? null : () => _setSelection({}),
+          ),
+        ] else ...[
+          CineRoundAction(
+            icon: all ? Icons.deselect_rounded : Icons.select_all_rounded,
+            label: all ? tr('取消全选') : tr('全选'),
+            selected: all,
+            onPressed: _busy || ids.isEmpty
+                ? null
+                : () => _setSelection(all ? {} : ids),
+          ),
+          CineRoundAction(
+            icon: Icons.done_rounded,
+            label: tr('完成'),
+            onPressed: () => _setSelection(null),
           ),
         ],
-      );
-    }
-    return _EpisodeList(
-      header: header,
-      episodes: item.episodes,
-      watched: widget.store.watched(item.drama.id)?.episode,
-      selection: selection,
-      inset: inset,
-      touch: AppScope.formFactorOf(context) != FormFactor.window,
-      onSelect: (selection) => setState(() => _selection = selection),
-      onPlay: (index) => _play(item, index),
+      ],
+      batch: selection == null || item == null
+          ? null
+          : CineBatchBar(
+              label: tr('已选择 {0} 集', [selection.length]),
+              actions: [
+                CineFilterPill(
+                  icon: Icons.merge_rounded,
+                  label: tr('合并'),
+                  onPressed: canAct && selection.length >= 2
+                      ? () => _merge(item, selection)
+                      : null,
+                ),
+                CineFilterPill(
+                  icon: Icons.view_comfy_rounded,
+                  label: tr('生成预览图'),
+                  onPressed: canAct
+                      ? () => _generatePreviews(item, selection)
+                      : null,
+                ),
+                if (danmaku)
+                  CineFilterPill(
+                    icon: Icons.subtitles_outlined,
+                    label: tr('缓存弹幕'),
+                    onPressed: canAct
+                        ? () => _cacheSelectedDanmaku(item, selection)
+                        : null,
+                  ),
+                if (Platform.isAndroid)
+                  CineFilterPill(
+                    icon: Icons.drive_folder_upload_outlined,
+                    label: tr('导出到 Movies'),
+                    onPressed: canAct ? () => _export(item, selection) : null,
+                  ),
+                CineActionPill(
+                  icon: Icons.delete_outline_rounded,
+                  label: tr('删除'),
+                  danger: true,
+                  onPressed: canAct ? () => _remove(item, selection) : null,
+                ),
+              ],
+            ),
+      footer: ShellMetrics.maybeOf(context) == null
+          ? DockedPlaybackBar(store: widget.store, bottomInset: true)
+          : null,
+      body: (context, top, bottom, inset) {
+        final waiting = updater.busy
+            ? Padding(
+                padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                child: CineGroupedCard(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  padding: const EdgeInsets.all(8),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          updater.status,
+                          style: AppDesign.of(context).meta.copyWith(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                      CineFilterPill(
+                        label: tr('停止'),
+                        onPressed: updater.cancel,
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : null;
+        if (item == null) {
+          return CineCollectionScroll(
+            top: top,
+            bottom: bottom,
+            slivers: [
+              if (waiting != null) SliverToBoxAdapter(child: waiting),
+              SliverToBoxAdapter(
+                child: CineEmptyState(
+                  title: tr('没有已下载的剧集'),
+                  description: '',
+                  icon: Icons.download_done_rounded,
+                ),
+              ),
+            ],
+          );
+        }
+        return _EpisodeList(
+          header: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(inset, top + 8, inset, 8),
+              child: _OfflineDramaSummary(item: item, danmaku: danmaku),
+            ),
+            ?waiting,
+          ],
+          episodes: item.episodes,
+          watched: widget.store.watched(drama.id)?.episode,
+          selection: selection,
+          inset: inset,
+          topPadding: top,
+          bottomPadding: bottom,
+          touch: isTouchPlatform(context),
+          onSelect: _setSelection,
+          onPlay: (index) => _play(item, index),
+        );
+      },
     );
   }
 }
 
-const _cardHeight = 64.0;
+class _OfflineDramaSummary extends StatelessWidget {
+  const _OfflineDramaSummary({required this.item, required this.danmaku});
+  final DownloadedDrama item;
+  final bool danmaku;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final cached = item.episodes.where((job) => job.danmakuCached).length;
+    return CineGroupedCard(
+      borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        spacing: 12,
+        children: [
+          SizedBox(
+            width: 72,
+            height: 100,
+            child: CinePosterFrame(
+              borderRadius: BorderRadius.circular(10),
+              child: DramaCover(
+                drama: item.drama,
+                radius: 0,
+                details: false,
+                adaptiveDecode: true,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                CineBadge(
+                  label: SourceSite.byId(item.drama.source).name,
+                  tone: CineBadgeTone.source,
+                ),
+                Text(
+                  item.drama.title,
+                  style: design.sectionTitle,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  tr('{0} 集 · {1}', [
+                    item.episodes.length,
+                    formatBytes(item.bytes),
+                  ]),
+                  style: design.meta,
+                ),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    if (danmaku)
+                      CineBadge(
+                        label: tr('弹幕 {0}/{1}', [cached, item.episodes.length]),
+                        icon: Icons.subtitles_outlined,
+                      ),
+                    if (item.pending > 0)
+                      CineBadge(
+                        label: tr('另有 {0} 集在下载中', [item.pending]),
+                        icon: Icons.download_rounded,
+                        tone: CineBadgeTone.accent,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OfflineEpisodeCard extends StatelessWidget {
+  const _OfflineEpisodeCard({
+    super.key,
+    required this.job,
+    required this.watching,
+    required this.selected,
+    required this.onTap,
+    required this.onSelect,
+    required this.touch,
+  });
+  final DownloadJob job;
+  final bool watching;
+  final bool? selected;
+  final VoidCallback onTap;
+  final VoidCallback onSelect;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final episode = job.episode;
+    final title = episode.label;
+    final meta = [
+      if (watching) tr('看到这里'),
+      if (job.actualQuality > 0) '${job.actualQuality}P',
+      formatBytes(job.bytes),
+      if (job.danmakuCached)
+        job.danmakuCount > 0 ? tr('弹幕 {0}', [job.danmakuCount]) : tr('无弹幕'),
+    ];
+    return Semantics(
+      onLongPress: touch ? onSelect : null,
+      child: CinePressable(
+        expand: true,
+        checked: selected,
+        haptic: selected == null ? CineHaptic.light : CineHaptic.selection,
+        semanticLabel: [title, if (episode.vip) 'VIP', ...meta].join(tr('，')),
+        borderRadius: BorderRadius.circular(CineRadius.radiusMD),
+        onTap: onTap,
+        onLongPress: !touch && selected == null ? onSelect : null,
+        child: CineGroupedCard(
+          padding: const EdgeInsets.all(8),
+          color: watching || selected == true ? colors.primaryContainer : null,
+          borderColor: selected == true ? colors.primary : null,
+          child: Row(
+            spacing: 6,
+            children: [
+              Icon(
+                selected == null
+                    ? Icons.play_circle_outline_rounded
+                    : selected == true
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: watching || selected == true
+                    ? colors.onPrimaryContainer
+                    : design.textSecondary,
+                size: 23,
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Row(
+                      spacing: 4,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            style: tabular(design.cardTitle).copyWith(
+                              color: watching || selected == true
+                                  ? colors.onPrimaryContainer
+                                  : design.textPrimary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (episode.vip)
+                          const CineBadge(
+                            label: 'VIP',
+                            tone: CineBadgeTone.vip,
+                          ),
+                      ],
+                    ),
+                    Text(
+                      meta.join(' · '),
+                      style: design.meta.copyWith(
+                        color: watching || selected == true
+                            ? colors.onPrimaryContainer
+                            : design.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const _cardHeight = 72.0;
 const _cardGap = 12.0;
 const _gridTop = 12.0;
 
@@ -1071,8 +909,8 @@ class _EpisodeList extends StatefulWidget {
     required this.touch,
     required this.onSelect,
     required this.onPlay,
-    this.cineGlass = false,
-    this.bottomPadding,
+    required this.topPadding,
+    required this.bottomPadding,
   });
   final List<Widget> header;
   final List<DownloadJob> episodes;
@@ -1082,8 +920,8 @@ class _EpisodeList extends StatefulWidget {
   final bool touch;
   final ValueChanged<Set<String>> onSelect;
   final ValueChanged<int> onPlay;
-  final bool cineGlass;
-  final double? bottomPadding;
+  final double topPadding;
+  final double bottomPadding;
 
   @override
   State<_EpisodeList> createState() => _EpisodeListState();
@@ -1093,6 +931,7 @@ class _EpisodeListState extends State<_EpisodeList> {
   final _scroll = ScrollController();
   final _headerKey = GlobalKey();
   bool? _dragAdds;
+  int? _dragPointer;
   bool _marked = false;
   bool _swallowTap = false;
   int _dragAnchor = 0;
@@ -1111,7 +950,14 @@ class _EpisodeListState extends State<_EpisodeList> {
   @override
   void didUpdateWidget(_EpisodeList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.selection == null) _dragEnd();
+    if (widget.selection == null ||
+        widget.touch != oldWidget.touch ||
+        _episodes.length != oldWidget.episodes.length ||
+        _episodes.indexed.any(
+          (entry) => entry.$2.id != oldWidget.episodes[entry.$1].id,
+        )) {
+      _dragEnd();
+    }
   }
 
   @override
@@ -1149,7 +995,7 @@ class _EpisodeListState extends State<_EpisodeList> {
 
   void _mark(int index) {
     final adds = _dragAdds;
-    if (adds == null) return;
+    if (adds == null || _dragAnchor >= _episodes.length) return;
     _marked = true;
     final range = {
       for (
@@ -1165,7 +1011,7 @@ class _EpisodeListState extends State<_EpisodeList> {
   }
 
   void _toggle(int index) {
-    if (_swallowTap) return;
+    if (_swallowTap || _marked || index >= _episodes.length) return;
     final selection = {...?widget.selection};
     final id = _episodes[index].id;
     if (!selection.remove(id)) selection.add(id);
@@ -1215,6 +1061,7 @@ class _EpisodeListState extends State<_EpisodeList> {
   }
 
   void _dragEnd() {
+    _dragPointer = null;
     _dragAdds = null;
     _dragPoint = null;
     _marked = false;
@@ -1224,11 +1071,11 @@ class _EpisodeListState extends State<_EpisodeList> {
 
   double _edgeSpeed(double y) {
     const zone = 64.0;
-    final bottomEdge = widget.bottomPadding == null
-        ? _height - zone
-        : max(zone, _height - widget.bottomPadding! - zone);
-    final depth = y < zone
-        ? y - zone
+    final topEdge = widget.topPadding + zone;
+    final bottomEdge = _height - widget.bottomPadding - zone;
+    if (topEdge >= bottomEdge) return 0;
+    final depth = y < topEdge
+        ? y - topEdge
         : y > bottomEdge
         ? y - bottomEdge
         : 0.0;
@@ -1261,15 +1108,15 @@ class _EpisodeListState extends State<_EpisodeList> {
     builder: (context, constraints) {
       _width = constraints.maxWidth;
       _height = constraints.maxHeight;
-      final cineGlass = widget.cineGlass && isAndroidUi(context);
-      final scaledText = MediaQuery.textScalerOf(context).scale(1.0);
-      _itemHeight = ((cineGlass ? 72 : _cardHeight) * max(1.0, scaledText))
-          .ceilToDouble();
-      _columns =
-          ((_width - widget.inset * 2 + _cardGap) /
-                  ((widget.inset == 16 ? 160 : 220) + _cardGap))
-              .floor()
-              .clamp(1, 99);
+      final fontSize = AppDesign.of(context).cardTitle.fontSize!;
+      final scaledText =
+          MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
+      _itemHeight = (_cardHeight * max(1.0, scaledText)).ceilToDouble();
+      final minimum = isCompactUi(context) ? 160.0 : 220.0;
+      _columns = max(
+        1,
+        ((_width - widget.inset * 2 + _cardGap) / (minimum + _cardGap)).floor(),
+      );
       final selection = widget.selection;
       final selecting = selection != null;
       final list = CustomScrollView(
@@ -1289,11 +1136,7 @@ class _EpisodeListState extends State<_EpisodeList> {
               widget.inset,
               _gridTop,
               widget.inset,
-              max(
-                widget.bottomPadding ??
-                    (32 + MediaQuery.paddingOf(context).bottom),
-                ShellMetrics.bottomClearanceOf(context),
-              ),
+              widget.bottomPadding,
             ),
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1305,30 +1148,16 @@ class _EpisodeListState extends State<_EpisodeList> {
               itemCount: _episodes.length,
               itemBuilder: (context, index) {
                 final job = _episodes[index];
-                if (cineGlass) {
-                  return _AndroidOfflineEpisodeCard(
-                    key: ValueKey(job.id),
-                    job: job,
-                    watching:
-                        !selecting && job.episode.number == widget.watched,
-                    selected: selection?.contains(job.id),
-                    onTap: selecting
-                        ? () => _toggle(index)
-                        : () => widget.onPlay(index),
-                    onSelect: () => _toggle(index),
-                  );
-                }
-                return _EpisodeCard(
+                return _OfflineEpisodeCard(
                   key: ValueKey(job.id),
                   job: job,
                   watching: !selecting && job.episode.number == widget.watched,
                   selected: selection?.contains(job.id),
+                  touch: widget.touch,
                   onTap: selecting
                       ? () => _toggle(index)
                       : () => widget.onPlay(index),
-                  onLongPress: widget.touch || selecting
-                      ? null
-                      : () => widget.onSelect({job.id}),
+                  onSelect: () => _toggle(index),
                 );
               },
             ),
@@ -1354,14 +1183,28 @@ class _EpisodeListState extends State<_EpisodeList> {
         );
       }
       return Listener(
-        onPointerDown: selecting
-            ? (event) => _dragStart(event.localPosition)
-            : null,
-        onPointerMove: selecting
-            ? (event) => _dragMove(event.localPosition)
-            : null,
-        onPointerUp: (_) => _pointerUp(),
-        onPointerCancel: (_) => _dragEnd(),
+        onPointerDown: (event) {
+          if (!selecting ||
+              _dragPointer != null ||
+              event.kind != PointerDeviceKind.mouse ||
+              event.buttons != kPrimaryMouseButton ||
+              event.localPosition.dx >= _width - 12) {
+            return;
+          }
+          _dragStart(event.localPosition);
+          if (_dragAdds != null) _dragPointer = event.pointer;
+        },
+        onPointerMove: (event) {
+          if (event.pointer != _dragPointer) return;
+          if (event.buttons != kPrimaryMouseButton) return _dragEnd();
+          _dragMove(event.localPosition);
+        },
+        onPointerUp: (event) {
+          if (event.pointer == _dragPointer) _pointerUp();
+        },
+        onPointerCancel: (event) {
+          if (event.pointer == _dragPointer) _dragEnd();
+        },
         child: list,
       );
     },
@@ -1378,25 +1221,10 @@ class _FillDialog extends StatelessWidget {
     DownloadFill? result,
     bool primary = false,
   }) {
-    if (isAndroidUi(context)) {
-      void close() => Navigator.pop(context, result);
-      return primary
-          ? CineActionPill(label: label, onPressed: close)
-          : CineFilterPill(label: label, onPressed: close);
-    }
-    return FocusRing(
-      radius: CineRadius.radiusPanel,
-      child: primary
-          ? FilledButton(
-              onPressed: () => Navigator.pop(context, result),
-              child: Text(label),
-            )
-          : TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, result),
-              child: Text(label),
-            ),
-    );
+    void close() => Navigator.pop(context, result);
+    return primary
+        ? CineActionPill(label: label, onPressed: close)
+        : CineFilterPill(autofocus: true, label: label, onPressed: close);
   }
 
   @override
@@ -1404,7 +1232,6 @@ class _FillDialog extends StatelessWidget {
     future: inspection,
     builder: (context, snapshot) {
       final plan = snapshot.data;
-      final android = isAndroidUi(context);
       final Widget content;
       final List<Widget> actions;
       if (snapshot.hasError) {
@@ -1418,10 +1245,7 @@ class _FillDialog extends StatelessWidget {
               dimension: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            if (android)
-              Flexible(child: Text(tr('正在读取最新分集…')))
-            else
-              Text(tr('正在读取最新分集…')),
+            Flexible(child: Text(tr('正在读取最新分集…'))),
           ],
         );
         actions = [_button(context, tr('取消'))];
@@ -1458,128 +1282,33 @@ class _FillDialog extends StatelessWidget {
           child: KeyedSubtree(key: ValueKey(state), child: content),
         ),
       );
-      return android
-          ? CineDialogPanel(title: title, body: body, actions: actions)
-          : AlertDialog(title: Text(title), content: body, actions: actions);
+      return CineDialogPanel(title: title, body: body, actions: actions);
     },
   );
 }
 
-class _EpisodeCard extends StatelessWidget {
-  const _EpisodeCard({
-    super.key,
-    required this.job,
-    required this.watching,
-    required this.selected,
-    required this.onTap,
-    this.onLongPress,
-  });
-  final DownloadJob job;
-  final bool watching;
-  final bool? selected;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final episode = job.episode;
-    final meta = [
-      if (job.actualQuality > 0) '${job.actualQuality}P',
-      formatBytes(job.bytes),
-      if (job.danmakuCached)
-        job.danmakuCount > 0 ? tr('弹幕 {0}', [job.danmakuCount]) : tr('无弹幕'),
-    ].join(' · ');
-    return Semantics(
-      button: true,
-      checked: selected,
-      label: [
-        tr('第 {0} 集', [episode.number]),
-        if (episode.vip) 'VIP',
-        if (watching) tr('看到这里'),
-        meta,
-      ].join(tr('，')),
-      excludeSemantics: true,
-      child: FocusRing(
-        radius: CineRadius.radiusMD,
-        child: Material(
-          color: colors.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(CineRadius.radiusMD),
-            side: selected == true
-                ? BorderSide(color: colors.primary, width: 2)
-                : BorderSide.none,
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(selected == null ? 16 : 8, 8, 12, 8),
-              child: Row(
-                spacing: 8,
-                children: [
-                  if (selected case final selected?)
-                    Checkbox(value: selected, onChanged: (_) => onTap()),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Row(
-                          spacing: 6,
-                          children: [
-                            Text(
-                              tr('第 {0} 集', [episode.number]),
-                              style: AppDesign.of(context).cardTitle,
-                            ),
-                            if (episode.vip) const VipBadge(),
-                            if (watching)
-                              Flexible(
-                                child: Text(
-                                  tr('看到这里'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppDesign.of(context).meta.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.primary,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppDesign.of(
-                            context,
-                          ).meta.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (selected == null)
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        size: CineIconSize.regular,
-                        color: colors.onSurface,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+Widget _downloadProgressDialog(
+  BuildContext context, {
+  required String title,
+  required ValueListenable<int> count,
+  required int total,
+  required String Function(int count) label,
+  List<Widget> actions = const [],
+}) {
+  final body = ValueListenableBuilder<int>(
+    valueListenable: count,
+    builder: (context, value, _) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 16,
+      children: [
+        Text(label(value), style: tabular(AppDesign.of(context).body)),
+        LinearProgressIndicator(value: value / total),
+      ],
+    ),
+  );
+  return PopScope(
+    canPop: false,
+    child: CineDialogPanel(title: title, body: body, actions: actions),
+  );
 }

@@ -8,11 +8,11 @@ import 'package:flutter/services.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../playback_session.dart';
-import '../android/player/android_player_chrome.dart';
 import '../theme/app_design.dart';
 import 'fade_presence.dart';
-import 'seek_preview.dart';
+import 'player_chrome.dart';
 import 'player_surface.dart';
+import 'seek_preview.dart';
 
 const _seekSpan = 120000;
 const _seekCancelDistance = 60.0;
@@ -30,7 +30,6 @@ class SwipeControls extends StatefulWidget {
     this.levels = false,
     this.episodes = false,
     this.edgeGuard = true,
-    this.cineGlass = false,
     required this.child,
   });
   final PlaybackSession session;
@@ -38,7 +37,6 @@ class SwipeControls extends StatefulWidget {
   final bool levels;
   final bool episodes;
   final bool edgeGuard;
-  final bool cineGlass;
   final Widget child;
 
   @override
@@ -356,16 +354,7 @@ class _SwipeControlsState extends State<SwipeControls> {
   Widget _badge(Widget child) => IgnorePointer(
     child: Align(
       alignment: const Alignment(0, -.4),
-      child: widget.cineGlass && isAndroidUi(context)
-          ? AndroidPlayerHud(child: child)
-          : Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: .5),
-                borderRadius: BorderRadius.circular(CineRadius.radiusControl),
-              ),
-              child: child,
-            ),
+      child: PlayerHud(child: child),
     ),
   );
 

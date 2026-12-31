@@ -2,6 +2,7 @@ import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/detail/detail_landscape_hero.dart';
+import 'package:duanju_app/ui/theme/app_design.dart';
 import 'package:duanju_app/ui/widgets/cover_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +38,8 @@ void main() {
             valueListenable: ratio,
             builder: (context, value, _) {
               const width = 420.0;
+              final titleStyle = AppDesign.of(context).displayTitle;
+              final inset = cinePageInset(context);
               final layout = DetailLandscapeLayout(
                 width: width,
                 screenHeight: 720,
@@ -46,9 +49,9 @@ void main() {
                 titleHeight: DetailLandscapeLayout.measureTitleHeight(
                   context,
                   item.title,
-                  const TextStyle(),
-                  width: width,
-                  maxLines: 1,
+                  titleStyle,
+                  width: width - 2 * inset,
+                  maxLines: 5,
                 ),
               );
               return Scaffold(
@@ -62,7 +65,7 @@ void main() {
                     icon: Icon(Icons.arrow_back),
                   ),
                   actions: const [],
-                  inset: 12,
+                  inset: inset,
                 ),
                 body: SingleChildScrollView(
                   controller: scroll,
@@ -75,7 +78,7 @@ void main() {
                         scroll: scroll,
                         canvas: Colors.white,
                         heroTag: 'cover',
-                        title: Text(item.title, maxLines: 1),
+                        title: Text(item.title, style: titleStyle, maxLines: 5),
                       ),
                       const SizedBox(height: 1000),
                     ],

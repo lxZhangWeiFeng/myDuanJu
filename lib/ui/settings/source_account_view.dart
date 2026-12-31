@@ -34,7 +34,7 @@ Future<SourceAccount?> showSourceAccountLogin(
   barrierDismissible: false,
   animationStyle: cineDialogAnimation(context),
   builder: (_) {
-    final theme = isAndroidUi(context) ? playerTheme : null;
+    final theme = useCineUi(context) ? playerTheme : null;
     final dialog = _SourceLoginDialog(
       repository: AppScope.of(context).repository,
       source: source,
@@ -89,6 +89,7 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final source = widget.source;
     final account = await _repository
         .sourceAccount(source)
@@ -97,14 +98,20 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
   }
 
   Future<void> _login() async {
+    if (_busy) return;
     final source = widget.source;
-    final account = await showSourceAccountLogin(
-      context,
-      source: source,
-      sourceName: widget.sourceName,
-    );
-    if (account != null && mounted && widget.source == source) {
-      setState(() => _account = account);
+    setState(() => _busy = true);
+    try {
+      final account = await showSourceAccountLogin(
+        context,
+        source: source,
+        sourceName: widget.sourceName,
+      );
+      if (account != null && mounted && widget.source == source) {
+        setState(() => _account = account);
+      }
+    } finally {
+      if (mounted && widget.source == source) setState(() => _busy = false);
     }
   }
 
@@ -141,7 +148,7 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
     final onPressed = widget.admin && _account != null && !_busy
         ? _toggle
         : null;
-    if (isAndroidUi(context) && widget.style == null) {
+    if (useCineUi(context) && widget.style == null) {
       return CineFilterPill(label: label, icon: icon, onPressed: onPressed);
     }
     return FocusRing(
@@ -392,7 +399,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
 
   Widget _loadingBody() {
     if (_loadError case final error?) {
-      if (isAndroidUi(context)) {
+      if (useCineUi(context)) {
         return CineNotice(message: error, warning: true);
       }
       return Text(
@@ -407,7 +414,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
   }
 
   Widget _form(SourceAccount config) {
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final colors = Theme.of(context).colorScheme;
     final registerUrl = validAccountRegisterUrl(config.registerUrl)
         ? config.registerUrl
@@ -417,7 +424,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        if (config.hint.isNotEmpty && android)
+        if (config.hint.isNotEmpty && cine)
           CineNotice(message: config.hint)
         else if (config.hint.isNotEmpty)
           Text(
@@ -445,7 +452,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
                       _next();
                     }
                   },
-            decoration: android
+            decoration: cine
                 ? cineFieldDecoration(
                     context,
                     label: _fields[i].label,
@@ -462,11 +469,11 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
                   ),
           ),
         if (_error case final error?)
-          if (android)
+          if (cine)
             CineNotice(message: error, warning: true)
           else
             Text(error, style: TextStyle(color: colors.error)),
-        if (registerUrl.isNotEmpty && android)
+        if (registerUrl.isNotEmpty && cine)
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: CineFilterPill(
@@ -525,7 +532,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
             onTrack: _submitSlider,
           ),
         if (error != null)
-          if (isAndroidUi(context))
+          if (useCineUi(context))
             CineNotice(message: error, warning: true)
           else
             Text(
@@ -539,7 +546,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
   @override
   Widget build(BuildContext context) {
     final config = _config;
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final title = _verifying ? tr('安全验证') : tr('登录{0}', [widget.sourceName]);
     final body = config == null
         ? _loadingBody()
@@ -551,7 +558,7 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
       VoidCallback? onPressed, {
       bool primary = false,
     }) {
-      if (android) {
+      if (cine) {
         return primary
             ? CineActionPill(label: label, onPressed: onPressed)
             : CineFilterPill(label: label, onPressed: onPressed);
@@ -594,21 +601,24 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
           primary: true,
         ),
     ];
-    return android
-        ? CineDialogPanel(
-            title: title,
-            body: body,
-            actions: actions,
-            playerStyle: widget.playerStyle,
-          )
-        : AlertDialog(
-            title: Text(title),
-            content: SizedBox(
-              width: 352,
-              child: SingleChildScrollView(child: body),
+    return PopScope(
+      canPop: !_busy,
+      child: cine
+          ? CineDialogPanel(
+              title: title,
+              body: body,
+              actions: actions,
+              playerStyle: widget.playerStyle,
+            )
+          : AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: 352,
+                child: SingleChildScrollView(child: body),
+              ),
+              actions: actions,
             ),
-            actions: actions,
-          );
+    );
   }
 }
 
@@ -781,13 +791,13 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
       );
       final limit = width - template.width;
       final colors = Theme.of(context).colorScheme;
-      final android = isAndroidUi(context);
-      final design = android ? AppDesign.of(context) : null;
-      final trackHeight = android ? 48.0 : 44.0;
-      final knobWidth = android
+      final cine = useCineUi(context);
+      final design = cine ? AppDesign.of(context) : null;
+      final trackHeight = cine ? 48.0 : 44.0;
+      final knobWidth = cine
           ? math.min(width, math.max(48.0, template.width))
           : template.width;
-      final knobLeft = android ? math.min(_offset, width - knobWidth) : _offset;
+      final knobLeft = cine ? math.min(_offset, width - knobWidth) : _offset;
       final trackRadius = BorderRadius.circular(trackHeight / 2);
       final content = FocusRing(
         radius: 12,
@@ -802,7 +812,7 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(
-                  android ? CineRadius.radiusSM : 8,
+                  cine ? CineRadius.radiusSM : 8,
                 ),
                 child: SizedBox.fromSize(
                   size: background,
@@ -900,7 +910,7 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
           ),
         ),
       );
-      return android
+      return cine
           ? Semantics(
               slider: true,
               enabled: widget.enabled,

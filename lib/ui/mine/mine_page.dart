@@ -7,8 +7,13 @@ import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/pages/android_mine_page.dart';
-import '../shell/shell_metrics.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_collection.dart';
+import '../components/cine_library_poster.dart';
+import '../components/cine_pressable.dart';
+import '../downloads/download_actions.dart';
+import '../settings/appearance_settings.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
@@ -17,11 +22,8 @@ import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
-import '../widgets/page_header.dart';
-import '../widgets/group_card.dart';
 
 class MinePage extends StatelessWidget {
   const MinePage({
@@ -41,41 +43,19 @@ class MinePage extends StatelessWidget {
   final VoidCallback onExitUp;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? AndroidMinePage(
-          store: store,
-          downloads: downloads,
-          converter: converter,
-          merges: merges,
-          onUsers: () => openUsers(context, store),
-          onHistory: () => _openHistory(context),
-          onDownloads: () => _openDownloads(context),
-          onModules: () => _openModules(context),
-          onSettings: () => _openSettings(context),
-          onDrama: (drama) => openPage<void>(
-            context,
-            (_) => DetailPage(store: store, drama: drama),
-          ),
-        )
-      : Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                store.appearanceListenable,
-                store.sessionListenable,
-                store.historyListenable,
-                store.sourceListenable,
-                store.preferencesListenable,
-              ]),
-              builder: (context, _) => switch (AppScope.formFactorOf(context)) {
-                FormFactor.phone => _phone(context),
-                FormFactor.pad || FormFactor.window => _wide(context),
-                FormFactor.television => _television(context),
-              },
-            ),
-          ),
-        );
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      store.appearanceListenable,
+      store.sessionListenable,
+      store.historyListenable,
+      store.sourceListenable,
+      store.preferencesListenable,
+    ]),
+    builder: (context, _) =>
+        AppScope.formFactorOf(context) == FormFactor.television
+        ? Scaffold(body: SafeArea(bottom: false, child: _television(context)))
+        : CinePageFrame(title: tr('我的'), body: _collection),
+  );
 
   void _openHistory(BuildContext context) =>
       openPage<void>(context, (_) => HistoryPage(store: store));
@@ -90,39 +70,346 @@ class MinePage extends StatelessWidget {
     ),
   );
 
-  Widget _userCard(BuildContext context) =>
-      _UserCard(store: store, onTap: () => openUsers(context, store));
-
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
   void _openSettings(BuildContext context) =>
       openPage<void>(context, (_) => SettingsPage(store: store));
 
-  Widget _entries(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 12,
-    children: [
-      if (store.canDownload)
-        _Entry(
-          icon: Icons.download_rounded,
-          title: tr('下载'),
-          badge: _DownloadBadge(downloads: downloads, merges: merges),
-          onTap: () => _openDownloads(context),
+  Widget _collection(
+    BuildContext context,
+    double top,
+    double bottom,
+    double inset,
+  ) {
+    final profile = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [_profile(context), _dashboard(context)],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (!AppBreakpoints.isWide(box.maxWidth)) {
+          return CineCollectionScroll(
+            primary: true,
+            top: top,
+            bottom: bottom,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 4, inset, 12),
+                sliver: SliverList.list(
+                  children: [
+                    profile,
+                    const SizedBox(height: 20),
+                    CineSectionHeader(
+                      title: tr('最近观看'),
+                      count: store.history.length,
+                      actionLabel: tr('全部'),
+                      onAction: () => _openHistory(context),
+                    ),
+                  ],
+                ),
+              ),
+              if (desktopPlatform && store.history.isNotEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: _historyGrid(store.history.take(24).toList()),
+                )
+              else
+                SliverToBoxAdapter(child: _filmstrip(context, inset)),
+            ],
+          );
+        }
+        final history = store.history.take(24).toList();
+        final profileWidth = (box.maxWidth - 2 * inset - 264).clamp(
+          300.0,
+          390.0,
+        );
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: inset),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 24,
+            children: [
+              SizedBox(
+                width: profileWidth,
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) => true,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (_) => true,
+                    child: CineCollectionScroll(
+                      key: const PageStorageKey('mine-profile'),
+                      primary: false,
+                      top: top,
+                      bottom: bottom,
+                      slivers: [SliverToBoxAdapter(child: profile)],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: CineCollectionScroll(
+                  key: const PageStorageKey('mine-recent'),
+                  primary: true,
+                  top: top,
+                  bottom: bottom,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: CineSectionHeader(
+                        title: tr('最近观看'),
+                        count: store.history.length,
+                        actionLabel: tr('全部'),
+                        onAction: () => _openHistory(context),
+                      ),
+                    ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                    if (history.isEmpty)
+                      SliverToBoxAdapter(child: _emptyRecent())
+                    else
+                      _historyGrid(history),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _historyGrid(List<WatchEntry> history) => SliverLayoutBuilder(
+    builder: (context, constraints) => SliverGrid.builder(
+      gridDelegate: CineLibraryPoster.gridDelegate(
+        context,
+        constraints.crossAxisExtent,
+        minColumns: 2,
+      ),
+      itemCount: history.length,
+      itemBuilder: (context, index) =>
+          _recentPoster(context, history[index], showSource: true),
+    ),
+  );
+
+  Widget _emptyRecent() =>
+      CineNotice(message: tr('还没有观看记录'), icon: Icons.history_rounded);
+
+  Widget _recentPoster(
+    BuildContext context,
+    WatchEntry watch, {
+    bool showSource = false,
+  }) => CineLibraryPoster(
+    key: ValueKey(watch.drama.id),
+    drama: watch.drama,
+    caption: cineWatchCaption(watch),
+    meta: showSource ? SourceSite.byId(watch.drama.source).name : null,
+    progress: cineWatchProgress(watch),
+    onTap: () => openPage<void>(
+      context,
+      (_) => DetailPage(store: store, drama: watch.drama),
+    ),
+  );
+
+  Widget _profile(BuildContext context) {
+    final profile = store.profile;
+    final name = profile.name.trim();
+    final colors = Theme.of(context).colorScheme;
+    final design = AppDesign.of(context);
+    return CineGroupedCard(
+      padding: EdgeInsets.zero,
+      borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              colors.primaryContainer.withValues(alpha: .64),
+              design.surfaceCard,
+            ],
+          ),
         ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            spacing: 10,
+            children: [
+              CircleAvatar(
+                radius: 25,
+                backgroundColor: colors.primary,
+                foregroundColor: colors.onPrimary,
+                child: name.isEmpty
+                    ? const Icon(Icons.person_rounded)
+                    : Text(
+                        name.characters.first,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 20,
+                        ),
+                      ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 5,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        profile.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: design.pageTitle,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        CineBadge(
+                          label: profile.admin ? tr('管理员') : tr('普通用户'),
+                          tone: CineBadgeTone.accent,
+                        ),
+                        if (store.incognitoBrowse != 'off')
+                          CineBadge(
+                            label: tr('无痕浏览'),
+                            icon: Icons.visibility_off_outlined,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: CineFilterPill(
+                  label: tr('切换用户'),
+                  onPressed: () => openUsers(context, store),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dashboard(BuildContext context) {
+    final theme = themeModes[store.themeMode] ?? themeModes['system']!;
+    final glass = glassEffectLabel(store);
+    final cards = [
+      if (store.canDownload)
+        ListenableBuilder(
+          listenable: Listenable.merge([downloads, converter, merges]),
+          builder: (context, _) {
+            final active = downloads.jobs
+                .where(
+                  (job) =>
+                      job.active ||
+                      job.converting ||
+                      converter.progressOf(job.id) != null,
+                )
+                .length;
+            return _MineEntry(
+              icon: Icons.download_rounded,
+              title: tr('下载中心'),
+              value: tr('下载中 {0} · 已完成 {1}', [active, downloads.completed]),
+              detail: formatBytes(downloads.completedBytes),
+              badge: active + merges.active > 0
+                  ? '${active + merges.active}'
+                  : null,
+              onTap: () => _openDownloads(context),
+            );
+          },
+        ),
+      _MineEntry(
+        icon: Icons.history_rounded,
+        title: tr('观看记录'),
+        value: tr('{0} 条观看记录', [store.history.length]),
+        onTap: () => _openHistory(context),
+      ),
       if (store.profile.admin)
-        _Entry(
-          icon: Icons.extension_outlined,
-          title: tr('模块'),
+        _MineEntry(
+          icon: Icons.extension_rounded,
+          title: tr('站源模块'),
+          value: tr('已启用 {0} 个站源', [
+            SourceSite.values
+                .where((site) => store.sourceEnabled(site.id))
+                .length,
+          ]),
           onTap: () => _openModules(context),
         ),
-      _Entry(
-        icon: Icons.settings_outlined,
-        title: tr('设置'),
+      _MineEntry(
+        icon: Icons.settings_rounded,
+        title: tr('应用设置'),
+        value: theme,
+        detail: tr('玻璃效果：{0}', [glass]),
         onTap: () => _openSettings(context),
       ),
-    ],
-  );
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = (box.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final card in cards) SizedBox(width: width, child: card),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _filmstrip(BuildContext context, double inset) {
+    final history = store.history.take(20).toList();
+    if (history.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: inset),
+        child: _emptyRecent(),
+      );
+    }
+    final width = isCompactUi(context) ? 108.0 : 128.0;
+    return SizedBox(
+      height: CineLibraryPoster.extentFor(context, width),
+      child: ListView.separated(
+        padding: EdgeInsets.symmetric(horizontal: inset),
+        scrollDirection: Axis.horizontal,
+        itemCount: history.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          if (index == history.length) {
+            return SizedBox(
+              width: width,
+              child: CinePressable(
+                expand: true,
+                onTap: () => _openHistory(context),
+                child: CineGroupedCard(
+                  padding: const EdgeInsets.all(8),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        const Icon(Icons.arrow_forward_rounded),
+                        Text(
+                          tr('查看全部'),
+                          textAlign: TextAlign.center,
+                          style: AppDesign.of(context).cardTitle,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          return SizedBox(
+            width: width,
+            child: _recentPoster(context, history[index]),
+          );
+        },
+      ),
+    );
+  }
 
   Widget _poster(
     BuildContext context,
@@ -134,7 +421,6 @@ class MinePage extends StatelessWidget {
     final total = drama.episodes;
     return ProgressPoster(
       drama: drama,
-      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: total > 0 ? entry.episode / total : 0,
@@ -146,125 +432,6 @@ class MinePage extends StatelessWidget {
         context,
         (_) => DetailPage(store: store, drama: drama),
       ),
-    );
-  }
-
-  Widget _phone(BuildContext context) {
-    const width = 100.0;
-    final history = store.history.take(20).toList();
-    return ListView(
-      padding: EdgeInsets.only(
-        bottom:
-            ShellMetrics.maybeOf(context)?.bottomClearance ??
-            24 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        PageHeader(title: tr('我的')),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _userCard(context),
-        ),
-        SectionHeader(
-          title: tr('最近观看'),
-          action: history.isEmpty ? null : tr('全部'),
-          onAction: history.isEmpty ? null : () => _openHistory(context),
-        ),
-        const SizedBox(height: 6),
-        if (history.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: _EmptyHistory(height: 150),
-          )
-        else
-          SizedBox(
-            height: ProgressPoster.extentFor(context, width),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: history.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
-              itemBuilder: (context, index) =>
-                  _poster(context, history[index], width),
-            ),
-          ),
-        const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _entries(context),
-        ),
-      ],
-    );
-  }
-
-  Widget _wide(BuildContext context) {
-    final desktop = AppScope.formFactorOf(context) == FormFactor.window;
-    final side = desktop ? 360.0 : 340.0;
-    final gap = desktop ? 32.0 : 28.0;
-    const sectionPadding = EdgeInsets.fromLTRB(4, 12, 0, 0);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final margin = desktopContentMargin(
-          context,
-          constraints.maxWidth,
-          maxWidth: side + gap + 48 + AppLayoutWidth.wideContent,
-        );
-        final width = constraints.maxWidth - margin * 2 - 48;
-          final split = width >= side + gap + 400;
-          final summary = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _userCard(context),
-              const SizedBox(height: 16),
-              _entries(context),
-            ],
-          );
-          final recent = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SectionHeader(
-                title: tr('最近观看'),
-                action: tr('全部'),
-                onAction: () => _openHistory(context),
-                padding: split
-                    ? const EdgeInsets.only(left: 4)
-                    : sectionPadding,
-              ),
-              const SizedBox(height: 10),
-              _historyGrid(
-                context,
-                split ? width - side - gap : width,
-                desktop: desktop,
-              ),
-            ],
-          );
-          return ListView(
-            padding: EdgeInsets.only(
-              left: margin,
-              right: margin,
-              bottom: ShellMetrics.maybeOf(context)?.bottomClearance ?? 32,
-            ),
-            children: [
-              PageHeader(title: tr('我的')),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                child: split
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: gap,
-                        children: [
-                          SizedBox(width: side, child: summary),
-                          Expanded(child: recent),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 12,
-                        children: [summary, recent],
-                      ),
-              ),
-            ],
-          );
-      },
     );
   }
 
@@ -386,247 +553,6 @@ class MinePage extends StatelessWidget {
           child: page,
         );
       },
-    );
-  }
-
-  Widget _historyGrid(
-    BuildContext context,
-    double width, {
-    required bool desktop,
-  }) {
-    final minimum = desktop ? 140.0 : 120.0;
-    final columnGap = desktop ? 18.0 : 16.0;
-    final rowGap = desktop ? 22.0 : 20.0;
-    final columns = ((width + columnGap) / (minimum + columnGap)).floor().clamp(
-      1,
-      99,
-    );
-    final tile = (width - columnGap * (columns - 1)) / columns;
-    final history = store.history.take(columns * 2).toList();
-    if (history.isEmpty) return const _EmptyHistory(height: 240);
-    return Column(
-      spacing: rowGap,
-      children: [
-        for (var start = 0; start < history.length; start += columns)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: columnGap,
-            children: [
-              for (var index = start; index < start + columns; index++)
-                Expanded(
-                  child: index < history.length
-                      ? _poster(context, history[index], tile)
-                      : const SizedBox.shrink(),
-                ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-class _UserCard extends StatelessWidget {
-  const _UserCard({required this.store, required this.onTap});
-  final LocalStore store;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final profile = store.profile;
-    return FocusRing(
-      radius: CineRadius.radiusPanel,
-      child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              spacing: 14,
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.person_rounded,
-                    size: 26,
-                    color: colors.onPrimaryContainer,
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
-                    children: [
-                      Text(
-                        profile.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppDesign.of(context).sectionTitle,
-                      ),
-                      Text(
-                        tr('{0} · 轻点切换用户', [
-                          profile.admin ? tr('管理员') : tr('普通用户'),
-                        ]),
-                        style: AppDesign.of(
-                          context,
-                        ).meta.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: colors.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-const _entryGap = 14.0;
-
-class _DownloadBadge extends StatefulWidget {
-  const _DownloadBadge({required this.downloads, required this.merges});
-
-  final DownloadOverview downloads;
-  final MergeQueue merges;
-
-  @override
-  State<_DownloadBadge> createState() => _DownloadBadgeState();
-}
-
-class _DownloadBadgeState extends State<_DownloadBadge> {
-  late Listenable _tasks;
-  late int _count;
-
-  int get _activeCount => widget.downloads.active + widget.merges.active;
-
-  @override
-  void initState() {
-    super.initState();
-    _subscribe();
-  }
-
-  @override
-  void didUpdateWidget(covariant _DownloadBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.downloads == widget.downloads &&
-        oldWidget.merges == widget.merges) {
-      return;
-    }
-    _tasks.removeListener(_updateCount);
-    _subscribe();
-  }
-
-  @override
-  void dispose() {
-    _tasks.removeListener(_updateCount);
-    super.dispose();
-  }
-
-  void _subscribe() {
-    _tasks = Listenable.merge([widget.downloads, widget.merges]);
-    _count = _activeCount;
-    _tasks.addListener(_updateCount);
-  }
-
-  void _updateCount() {
-    final count = _activeCount;
-    if (count != _count) setState(() => _count = count);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_count == 0) return const SizedBox.shrink();
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: _entryGap),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: colors.primaryContainer,
-          borderRadius: BorderRadius.circular(CineRadius.radiusPill),
-        ),
-        child: Text(
-          tr('{0} 个进行中', [_count]),
-          style: AppDesign.of(context).meta.copyWith(
-            fontWeight: FontWeight.w600,
-            color: colors.onPrimaryContainer,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Entry extends StatelessWidget {
-  const _Entry({
-    required this.icon,
-    required this.title,
-    this.badge,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String title;
-  final Widget? badge;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final chevron = Icon(
-      Icons.chevron_right_rounded,
-      color: colors.onSurfaceVariant,
-    );
-    return FocusRing(
-      radius: CineRadius.radiusPanel,
-      child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 60),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(
-                spacing: _entryGap,
-                children: [
-                  Icon(icon, size: 22, color: colors.onSurfaceVariant),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: AppDesign.of(
-                        context,
-                      ).sectionTitle.copyWith(fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                  if (badge case final badge?)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [badge, chevron],
-                    )
-                  else
-                    chevron,
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -794,6 +720,91 @@ class _EmptyHistory extends StatelessWidget {
             ).body.copyWith(color: colors.onSurfaceVariant),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MineEntry extends StatelessWidget {
+  const _MineEntry({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.onTap,
+    this.detail,
+    this.badge,
+  });
+  final IconData icon;
+  final String title;
+  final String value;
+  final String? detail;
+  final String? badge;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return CinePressable(
+      expand: true,
+      borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+      semanticLabel: [
+        title,
+        value,
+        ?detail,
+        if (badge case final badge?) tr('{0} 个进行中', [badge]),
+      ].join(tr('，')),
+      onTap: onTap,
+      child: CineGroupedCard(
+        padding: const EdgeInsets.all(10),
+        borderRadius: BorderRadius.circular(CineRadius.radiusLG),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 103),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 5,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: colors.secondaryContainer,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: CineIconSize.md,
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                  if (badge case final badge?)
+                    Flexible(
+                      child: CineBadge(
+                        label: badge,
+                        tone: CineBadgeTone.update,
+                      ),
+                    ),
+                ],
+              ),
+              Text(
+                title,
+                style: design.cardTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                [value, ?detail].join(' · '),
+                style: design.meta,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

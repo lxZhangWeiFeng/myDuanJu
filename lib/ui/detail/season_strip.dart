@@ -1,15 +1,17 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../android/pages/android_season_strip.dart';
+import '../components/cine_browse.dart';
+import '../components/cine_library_poster.dart';
+import '../components/cine_pressable.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/choice_panel.dart';
-import '../widgets/focus_ring.dart';
 
 class SeasonStrip extends StatefulWidget {
   const SeasonStrip({
@@ -23,10 +25,8 @@ class SeasonStrip extends StatefulWidget {
     required this.currentStatus,
     required this.collapsed,
     required this.onSelected,
-    this.cineGlass = false,
   });
   final bool collapsed;
-  final bool cineGlass;
   final List<DramaSeason> seasons;
   final String current;
   final LocalStore store;
@@ -39,7 +39,38 @@ class SeasonStrip extends StatefulWidget {
 }
 
 class _SeasonStripState extends State<SeasonStrip> {
-  static const _cardWidth = 116.0;
+  static const _padding = 10.0;
+  static const _spacing = 4.0;
+  static const _progressHeight = 3.0;
+  double get _cardWidth => math.max(
+    132,
+    MediaQuery.textScalerOf(
+              context,
+            ).scale(math.max(widget.metaSize, widget.tagSize)) *
+            8 +
+        2 * _padding +
+        _spacing,
+  );
+
+  double get _cardHeight {
+    final design = AppDesign.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final metaLines = widget.seasons.any((season) => season.onlineLabel != null)
+        ? 3
+        : 2;
+    final title = math.max(
+      CineIconSize.xs,
+      (scaler.scale(widget.metaSize) * design.cardTitle.height!).ceilToDouble(),
+    );
+    final meta = (scaler.scale(widget.tagSize) * design.meta.height!)
+        .ceilToDouble();
+    return 2 * (_padding + 1) +
+        title +
+        metaLines * (meta + _spacing) +
+        _spacing +
+        _progressHeight;
+  }
+
   static const _gap = 8.0;
   final _scroll = ScrollController();
 
@@ -52,7 +83,11 @@ class _SeasonStripState extends State<SeasonStrip> {
   @override
   void didUpdateWidget(SeasonStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.current != widget.current) _reveal(animate: true);
+    if (oldWidget.current != widget.current ||
+        oldWidget.seasons != widget.seasons ||
+        oldWidget.collapsed != widget.collapsed) {
+      _reveal(animate: true);
+    }
   }
 
   @override
@@ -61,42 +96,33 @@ class _SeasonStripState extends State<SeasonStrip> {
     super.dispose();
   }
 
-  void _reveal({required bool animate}) {
-    final index = widget.seasons.indexWhere(
-      (season) => season.drama.id == widget.current,
-    );
-    if (index <= 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      final offset = (index * (_cardWidth + _gap) - _cardWidth / 2).clamp(
-        0.0,
-        _scroll.position.maxScrollExtent,
-      );
-      if (animate) {
-        _scroll.animateTo(
-          offset,
-          duration: Motion.medium,
-          curve: Curves.easeOut,
+  void _reveal({required bool animate}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients) return;
+        final index = widget.seasons.indexWhere(
+          (season) => season.drama.id == widget.current,
         );
-      } else {
-        _scroll.jumpTo(offset);
-      }
-    });
-  }
-
-  String _status(DramaSeason season, bool selected) {
-    if (selected) return widget.currentStatus;
-    final watched = widget.store.watched(season.drama.id);
-    if (watched != null && !watched.finished) {
-      return tr('看至第{0}集', [watched.episode]);
-    }
-    if (season.upcoming) return tr('待上线');
-    return season.drama.episodes > 0
-        ? tr('共 {0} 集', [season.drama.episodes])
-        : '';
-  }
+        if (index < 0) return;
+        final position = _scroll.position;
+        final extent = _cardWidth + _gap;
+        final offset =
+            (index * extent - (position.viewportDimension - extent) / 2).clamp(
+              0.0,
+              position.maxScrollExtent,
+            );
+        final duration = animate
+            ? Motion.of(context, Motion.medium)
+            : Duration.zero;
+        if (duration == Duration.zero) {
+          _scroll.jumpTo(offset);
+        } else {
+          _scroll.animateTo(offset, duration: duration, curve: Motion.standard);
+        }
+      });
 
   void _openMenu() {
+    final width = _cardWidth;
+    final height = _cardHeight;
     unawaited(
       showAnchoredPanel<void>(
         context: context,
@@ -105,9 +131,9 @@ class _SeasonStripState extends State<SeasonStrip> {
           shrinkWrap: true,
           padding: const EdgeInsets.all(12),
           itemCount: widget.seasons.length,
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 150,
-            mainAxisExtent: 82,
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: width,
+            mainAxisExtent: height,
             mainAxisSpacing: _gap,
             crossAxisSpacing: _gap,
           ),
@@ -123,14 +149,6 @@ class _SeasonStripState extends State<SeasonStrip> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.cineGlass && isAndroidUi(context)) {
-      return AndroidSeasonStrip(
-        seasons: widget.seasons,
-        current: widget.current,
-        store: widget.store,
-        onSelected: widget.onSelected,
-      );
-    }
     final colors = Theme.of(context).colorScheme;
     final background = colors.surfaceContainerHighest.withValues(alpha: .55);
     final currentLabel = widget.seasons
@@ -144,72 +162,99 @@ class _SeasonStripState extends State<SeasonStrip> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            spacing: 8,
             children: [
-              Icon(
-                Icons.layers_rounded,
-                size: CineIconSize.sm,
-                color: colors.primary,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                tr('系列多季'),
-                style: TextStyle(
-                  fontSize: widget.sectionSize,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: .16),
-                  borderRadius: BorderRadius.circular(CineRadius.radiusPill),
-                ),
-                child: Text(
-                  tr('共 {0} 季', [widget.seasons.length]),
-                  style: TextStyle(
-                    fontSize: widget.tagSize,
-                    color: colors.primary,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              if (widget.collapsed) ...[
-                if (currentLabel != null)
-                  Text(
-                    currentLabel,
-                    style: TextStyle(
-                      fontSize: widget.tagSize,
-                      color: colors.onSurfaceVariant,
+              Flexible(
+                flex: 5,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.layers_rounded,
+                      size: CineIconSize.sm,
+                      color: colors.primary,
                     ),
-                  ),
-                Icon(
-                  Icons.expand_more_rounded,
-                  size: CineIconSize.regular,
-                  color: colors.onSurfaceVariant,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      flex: 3,
+                      child: Text(
+                        tr('系列多季'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppDesign.of(
+                          context,
+                        ).sectionTitle.copyWith(fontSize: widget.sectionSize),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      flex: 2,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.primary.withValues(alpha: .16),
+                          borderRadius: cinePillRadius,
+                        ),
+                        child: Text(
+                          tr('共 {0} 季', [widget.seasons.length]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: widget.tagSize,
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ] else
-                Text(
-                  tr('左右滑动切换'),
-                  style: TextStyle(
-                    fontSize: widget.tagSize,
-                    color: colors.onSurfaceVariant,
-                  ),
+              ),
+              Flexible(
+                flex: 3,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.collapsed ? currentLabel ?? '' : tr('左右滑动切换'),
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: widget.tagSize,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (widget.collapsed)
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: CineIconSize.regular,
+                        color: colors.onSurfaceVariant,
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
         ),
         if (!widget.collapsed)
           SizedBox(
-            height: 90,
-            child: ListView.separated(
+            height: _cardHeight + 8,
+            child: ListView.builder(
+              itemExtent: _cardWidth + _gap,
               controller: _scroll,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               itemCount: widget.seasons.length,
-              separatorBuilder: (_, _) => const SizedBox(width: _gap),
-              itemBuilder: (context, index) =>
-                  _card(context, widget.seasons[index], widget.onSelected),
+              itemBuilder: (context, index) => Padding(
+                padding: const EdgeInsetsDirectional.only(end: _gap),
+                child: _card(context, widget.seasons[index], widget.onSelected),
+              ),
             ),
           ),
       ],
@@ -243,89 +288,109 @@ class _SeasonStripState extends State<SeasonStrip> {
     DramaSeason season,
     ValueChanged<DramaSeason> onSelected,
   ) {
+    final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
-    final selected = season.drama.id == widget.current;
-    final foreground = selected ? colors.onPrimaryContainer : colors.onSurface;
-    final muted = selected
-        ? colors.onPrimaryContainer.withValues(alpha: .8)
-        : colors.onSurfaceVariant;
-    final status = _status(season, selected);
+    final active = season.drama.id == widget.current;
     final online = season.onlineLabel;
-    return FocusRing(
-      radius: CineRadius.radiusControl,
-      child: Material(
-        color: selected ? colors.primaryContainer : colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(CineRadius.radiusControl),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
-          onTap: selected ? null : () => onSelected(season),
-          child: Container(
-            width: _cardWidth,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 3,
+    final ink = active ? colors.onPrimaryContainer : design.textPrimary;
+    final entry = widget.store.watched(season.drama.id);
+    final count = season.drama.episodes;
+    final status = active
+        ? widget.currentStatus
+        : entry != null
+        ? entry.finished && count > 0 && entry.episode >= count
+              ? tr('已看完')
+              : tr('看至第{0}集', [entry.episode])
+        : season.upcoming
+        ? online ?? tr('待上线')
+        : count > 0
+        ? tr('共 {0} 集', [count])
+        : '';
+    final progress = entry != null && count > 0
+        ? cineWatchProgress(entry, episodes: count)
+        : null;
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
+    return CinePressable(
+      key: ValueKey(season.drama.id),
+      expand: true,
+      selected: active,
+      haptic: CineHaptic.selection,
+      semanticLabel: [
+        season.label,
+        season.drama.title,
+        if (status.isNotEmpty) status,
+        if (online != null && online != status) online,
+      ].join(' · '),
+      onTap: active ? null : () => onSelected(season),
+      borderRadius: radius,
+      child: AnimatedContainer(
+        duration: Motion.of(context, Motion.short),
+        padding: const EdgeInsets.all(_padding),
+        decoration: BoxDecoration(
+          color: active ? colors.primaryContainer : design.surfaceCard,
+          borderRadius: radius,
+          border: Border.all(color: active ? colors.primary : design.hairline),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: _spacing,
+          children: [
+            Row(
+              spacing: _spacing,
               children: [
-                Row(
-                  spacing: 4,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        season.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: widget.metaSize,
-                          fontWeight: FontWeight.w700,
-                          color: foreground,
-                        ),
-                      ),
+                Expanded(
+                  child: Text(
+                    season.label,
+                    style: design.cardTitle.copyWith(
+                      color: ink,
+                      fontSize: widget.metaSize,
                     ),
-                    if (selected)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.onPrimaryContainer.withValues(
-                            alpha: .14,
-                          ),
-                          borderRadius: BorderRadius.circular(
-                            CineRadius.radiusPill,
-                          ),
-                        ),
-                        child: Text(
-                          tr('当前'),
-                          style: TextStyle(
-                            fontSize: widget.tagSize * .85,
-                            color: colors.onPrimaryContainer,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                if (status.isNotEmpty)
-                  Text(
-                    status,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: widget.tagSize, color: muted),
                   ),
-                if (online != null)
-                  Text(
-                    online,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: widget.tagSize * .85,
-                      color: muted.withValues(alpha: .7),
-                    ),
+                ),
+                if (active)
+                  Icon(
+                    Icons.radio_button_checked_rounded,
+                    color: ink,
+                    size: CineIconSize.xs,
                   ),
               ],
             ),
-          ),
+            Text(
+              season.drama.title,
+              style: design.meta.copyWith(color: ink, fontSize: widget.tagSize),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (status.isNotEmpty)
+              Text(
+                status,
+                style: design.meta.copyWith(
+                  fontSize: widget.tagSize,
+                  color: active ? ink : design.textSecondary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (online != null && online != status)
+              Text(
+                online,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: design.meta.copyWith(
+                  fontSize: widget.tagSize,
+                  color: active ? ink : design.textSecondary,
+                ),
+              ),
+            if (progress != null)
+              LinearProgressIndicator(
+                value: progress,
+                minHeight: _progressHeight,
+                stopIndicatorColor: Colors.transparent,
+                borderRadius: cinePillRadius,
+              ),
+          ],
         ),
       ),
     );

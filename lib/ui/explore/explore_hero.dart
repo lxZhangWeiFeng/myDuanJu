@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../components/cine_cards.dart';
+import '../components/cine_poster_card.dart';
+import '../components/cine_pressable.dart';
+import '../cover_blur.dart';
+import '../detail/poster_glow.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_design.dart';
 import '../widgets/cover_backdrop.dart';
@@ -128,20 +133,187 @@ class ExploreHero extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) => CoverAspectBuilder(
-    drama: drama,
-    builder: (context, _) => LayoutBuilder(
-      builder: (context, constraints) {
-        final base = _metrics(context);
-        final k = math.max(
-          1.0,
-          dramaTileWidth(context, constraints.maxWidth) /
-              dramaTileWidth(context, base.design),
+  Widget build(BuildContext context) => useCineUi(context)
+      ? _cinema(context)
+      : CoverAspectBuilder(
+          drama: drama,
+          builder: (context, _) => LayoutBuilder(
+            builder: (context, constraints) {
+              final base = _metrics(context);
+              final k = math.max(
+                1.0,
+                dramaTileWidth(context, constraints.maxWidth) /
+                    dramaTileWidth(context, base.design),
+              );
+              return _hero(context, _scale(base, k), k, constraints.maxWidth);
+            },
+          ),
         );
-        return _hero(context, _scale(base, k), k, constraints.maxWidth);
-      },
-    ),
-  );
+
+  Widget _cinema(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final blurred =
+        CoverBlurScope.of(context)?.blurs(drama, explore: true) ?? false;
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusXL));
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: design.hairline),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ColoredBox(
+                color: design.surfaceCard,
+                child: blurred || design.glassTier == GlassTier.accessibleSolid
+                    ? null
+                    : PosterGlow(drama: drama, background: design.surfaceCard),
+              ),
+            ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final compact =
+                    isCompactUi(context) || AppBreakpoints.isCompact(width);
+                final stacked =
+                    width < 320 ||
+                    (compact &&
+                        MediaQuery.textScalerOf(context).scale(14) >= 24);
+                final inset = compact ? CineSpace.spaceSM : CineSpace.spaceXL;
+                final poster = CinePressable(
+                  semanticLabel: tr('查看详情'),
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(CineRadius.radiusMD),
+                  ),
+                  onTap: onDetail,
+                  child: CoverAspectBuilder(
+                    drama: drama,
+                    builder: (context, ratio) {
+                      final landscape =
+                          CoverAspectCache.classify(ratio) ==
+                          CoverOrientation.landscape;
+                      final available = math.max(0.0, width - inset * 2);
+                      final limit = landscape
+                          ? (compact ? 146.0 : 240.0)
+                          : (compact ? 100.0 : 156.0);
+                      return SizedBox(
+                        width: math.min(
+                          limit,
+                          stacked ? available : available * .45,
+                        ),
+                        child: AspectRatio(
+                          aspectRatio: ratio.clamp(2 / 3, 16 / 9),
+                          child: CinePosterFrame(
+                            child: DramaCover(
+                              drama: drama,
+                              details: false,
+                              adaptiveDecode: true,
+                              radius: 0,
+                              exploreBlur: true,
+                              smartFill: true,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+                final details = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: CineSpace.spaceXS,
+                  children: [
+                    CineBadge(label: kicker, tone: CineBadgeTone.accent),
+                    Text(
+                      drama.title,
+                      style: compact ? design.pageTitle : design.displayTitle,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    TranslatedText(
+                      drama.title,
+                      style: design.meta,
+                      maxLines: 2,
+                    ),
+                    Wrap(
+                      spacing: CineSpace.spaceXXS,
+                      runSpacing: CineSpace.spaceXXS,
+                      children: [
+                        CineBadge(
+                          label: SourceSite.byId(drama.source).name,
+                          tone: CineBadgeTone.source,
+                        ),
+                        if (drama.category.trim().isNotEmpty)
+                          CineBadge(label: drama.category),
+                      ],
+                    ),
+                    if (meta.isNotEmpty) Text(meta, style: design.meta),
+                    if (progress case final value?)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: LinearProgressIndicator(
+                          value: value.clamp(0.0, 1.0),
+                          borderRadius: BorderRadius.circular(
+                            CineRadius.radiusPill,
+                          ),
+                          backgroundColor: colors.primary.withValues(
+                            alpha: .16,
+                          ),
+                          stopIndicatorColor: Colors.transparent,
+                          semanticsLabel: tr('观看进度'),
+                        ),
+                      ),
+                  ],
+                );
+                final info = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: CineSpace.spaceXS,
+                  children: [
+                    CinePressable(
+                      expand: true,
+                      semanticLabel: tr('查看详情'),
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(CineRadius.radiusMD),
+                      ),
+                      onTap: onDetail,
+                      child: details,
+                    ),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: onPlay,
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(action),
+                    ),
+                  ],
+                );
+                return Padding(
+                  padding: EdgeInsets.all(inset),
+                  child: stacked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: inset,
+                          children: [poster, info],
+                        )
+                      : Row(
+                          spacing: inset,
+                          children: [
+                            poster,
+                            Expanded(child: info),
+                          ],
+                        ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _title(
     String title,

@@ -19,13 +19,15 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   final messenger = ScaffoldMessenger.maybeOf(anchor);
   final epoch = store.profileEpoch;
   final form = AppScope.formFactorOf(anchor);
+  final sheet = isCompactUi(anchor);
   Widget panel(BuildContext _) => SourcePickerPanel(
     store: store,
     form: form,
+    sheet: sheet,
     messenger: messenger,
     onManage: () => openSourceManager(anchor, store),
   );
-  final value = isCineMobileUi(anchor)
+  final value = sheet
       ? await showGlassBottomSheet<String>(
           context: anchor,
           useRootNavigator: true,
@@ -33,10 +35,23 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
           constraints: const BoxConstraints(maxWidth: AppLayoutWidth.readable),
           builder: panel,
         )
-      : await showChoiceModal<String>(
+      : form == FormFactor.television
+      ? await showChoiceModal<String>(
           context: anchor,
           grid: ChoiceGrid.sources,
           builder: panel,
+        )
+      : await showDialog<String>(
+          context: anchor,
+          builder: (dialog) => GlassDialog(
+            padding: const EdgeInsets.only(top: 16),
+            constraints: BoxConstraints(
+              minWidth: 280,
+              maxWidth: AppLayoutWidth.readable,
+              maxHeight: MediaQuery.sizeOf(dialog).height * .78,
+            ),
+            child: panel(dialog),
+          ),
         );
   if (value == null ||
       value == store.source ||

@@ -6,7 +6,6 @@ import '../../source_modules.dart';
 import '../../source_organization.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_collection.dart';
-import '../app_scope.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
@@ -29,9 +28,7 @@ class InstalledModuleCard extends StatelessWidget {
     required this.pinned,
     required this.group,
     required this.enabled,
-    required this.onToggle,
     required this.onDetails,
-    required this.actions,
   });
 
   final SourceModule module;
@@ -39,15 +36,12 @@ class InstalledModuleCard extends StatelessWidget {
   final bool pinned;
   final String group;
   final bool enabled;
-  final ValueChanged<bool>? onToggle;
   final VoidCallback onDetails;
-  final List<ModuleCardAction> actions;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final television = AppScope.of(context).television;
     final error = module.error;
     final summary = error.isEmpty ? module.description : error;
     return GroupCard(
@@ -113,8 +107,7 @@ class InstalledModuleCard extends StatelessWidget {
                                 color: colors.onTertiaryContainer,
                                 background: colors.tertiaryContainer,
                               ),
-                            if (television && !enabled)
-                              ModuleBadge(label: tr('已停用')),
+                            if (!enabled) ModuleBadge(label: tr('已停用')),
                           ],
                         ),
                         if (summary.isNotEmpty)
@@ -134,41 +127,6 @@ class InstalledModuleCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (!television) ...[
-              FocusRing(
-                radius: 20,
-                child: Tooltip(
-                  message: tr('切换 {0} 的启停状态', [module.name]),
-                  child: Switch(
-                    value: enabled,
-                    onChanged: onToggle,
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                  ),
-                ),
-              ),
-              FocusRing(
-                radius: 20,
-                child: PopupMenuButton<ModuleCardAction>(
-                  tooltip: tr('更多操作'),
-                  style: _moduleMenuStyle,
-                  icon: const Icon(Icons.more_vert_rounded),
-                  onSelected: (action) => action.run(),
-                  itemBuilder: (_) => [
-                    for (final action in actions)
-                      PopupMenuItem<ModuleCardAction>(
-                        value: action,
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Icon(action.icon, size: CineIconSize.regular),
-                            Flexible(child: Text(action.label)),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
           ],
         ),
       ],
@@ -351,7 +309,7 @@ class _SourceGroupDialogState extends State<SourceGroupDialog> {
 
   void _save() => Navigator.pop(context, _controller.text.trim());
 
-  Widget _androidGroupDialog(BuildContext context) => CineDialogPanel(
+  Widget _cineGroupDialog(BuildContext context) => CineDialogPanel(
     title: tr('设置分组'),
     body: Column(
       mainAxisSize: MainAxisSize.min,
@@ -389,8 +347,8 @@ class _SourceGroupDialogState extends State<SourceGroupDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? _androidGroupDialog(context)
+  Widget build(BuildContext context) => useCineUi(context)
+      ? _cineGroupDialog(context)
       : AlertDialog(
           title: Text(tr('设置分组')),
           content: SingleChildScrollView(

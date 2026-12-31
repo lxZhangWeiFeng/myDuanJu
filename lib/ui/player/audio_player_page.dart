@@ -11,29 +11,28 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
+import '../components/cine_pressable.dart';
 import '../downloads/download_actions.dart';
 import '../downloads/download_picker_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
-import '../widgets/choice_panel.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
-import '../widgets/follow_button.dart';
 import 'cast_page.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'player_chrome.dart';
 import 'player_home_button.dart';
-import 'player_save_warning.dart';
+import 'player_input.dart';
+import 'player_progress.dart';
 import 'player_status.dart';
 import 'player_surface.dart';
 import 'portrait_player_page.dart';
-import 'player_input.dart';
 
 const _seekStep = Duration(seconds: 10);
 
@@ -61,19 +60,17 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Player? _bound;
+  int? _boundGeneration;
   bool _dragging = false;
   double? _seekValue;
   double? _seekTarget;
   Timer? _seekTimer;
-  bool _showPlaylist = true;
 
   PlaybackSession get _session => widget.handle.session;
 
   bool get _canDownload =>
       AppScope.of(context).repository.supportsDownloads &&
       widget.store.canDownload;
-
-  bool get _touch => AppScope.formFactorOf(context) != FormFactor.window;
 
   @override
   void initState() {
@@ -99,6 +96,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       _session.setForeground(playerVisible(state));
 
   void _bind() {
+    if (_boundGeneration != _session.videoGeneration) {
+      _boundGeneration = _session.videoGeneration;
+      _dragging = false;
+      _endSeek();
+    }
     final player = _session.player;
     if (identical(player, _bound)) return;
     _bound = player;
@@ -156,37 +158,14 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     }
   }
 
-  Future<void> _openSettings({BuildContext? anchor}) {
-    if (anchor != null) {
-      final theme = playerTheme(context);
-      return showAnchoredPanel<void>(
-        context: anchor,
-        width: 340,
-        theme: theme,
-        builder: (context) => ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 460),
-          child: PlaybackSettings(
-            session: _session,
-            onFailure: _saveFailed,
-            onMiniWindow: widget.onMiniWindow == null
-                ? null
-                : () {
-                    Navigator.pop(context);
-                    widget.onMiniWindow!();
-                  },
-          ),
-        ),
-      );
-    }
-    return showPlayerSheet(
-      context,
-      (_) => PlaybackSettings(
-        session: _session,
-        onFailure: _saveFailed,
-        onMiniWindow: widget.onMiniWindow,
-      ),
-    );
-  }
+  Future<void> _openSettings() => showPlayerSheet(
+    context,
+    (_) => PlaybackSettings(
+      session: _session,
+      onFailure: _saveFailed,
+      onMiniWindow: widget.onMiniWindow,
+    ),
+  );
 
   Future<void> _openEpisodes() => showPlayerSheet(
     context,
@@ -194,11 +173,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       session: _session,
       onSeasons: () => unawaited(_openSeasons()),
       canDownload: _canDownload,
-      onDownload: (indexes) => unawaited(
-        downloadEpisodes(context, widget.store, _session.detail, [
-          for (final index in indexes) _session.detail.episodes[index],
-        ]),
-      ),
+      onDownload: (detail, episodes) {
+        if (mounted) {
+          unawaited(downloadEpisodes(context, widget.store, detail, episodes));
+        }
+      },
     ),
   );
 
@@ -218,51 +197,6 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     }
   }
 
-  Future<void> _openSeasonsMenu(BuildContext anchor) async {
-    final seasons = _session.detail.seasons;
-    final current = _session.detail.drama.id;
-    final picked = await showAnchoredPanel<DramaSeason>(
-      context: anchor,
-      width: 280,
-      theme: playerTheme(context),
-      builder: (context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SheetHeader(
-            children: [
-              Expanded(
-                child: Text(
-                  tr('切换分季'),
-                  style: AppDesign.of(context).sectionTitle,
-                ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final season in seasons)
-                  ChoiceChip(
-                    label: Text(season.label),
-                    selected: season.drama.id == current,
-                    showCheckmark: false,
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => Navigator.pop(context, season),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || picked == null) return;
-    await _switchSeason(picked);
-  }
-
   Future<void> _switchSeason(DramaSeason season) async {
     if (_session.switchingSeason ||
         season.drama.id == _session.detail.drama.id) {
@@ -275,8 +209,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     }
   }
 
-  Future<void> _openSpeed({BuildContext? anchor}) => _choices(
-    anchor: anchor,
+  Future<void> _openSpeed() => _choices(
     title: tr('倍速'),
     choices: [
       for (final speed in playbackSpeeds)
@@ -288,8 +221,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     ],
   );
 
-  Future<void> _openSleep({BuildContext? anchor}) => _choices(
-    anchor: anchor,
+  Future<void> _openSleep() => _choices(
     title: sleepTimerLabel(_session),
     choices: [
       for (final choice in sleepChoices)
@@ -302,98 +234,28 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   );
 
   Future<void> _choices({
-    BuildContext? anchor,
     required String title,
     required List<({String label, bool selected, VoidCallback apply})> choices,
   }) {
-    if (isAndroidUi(context)) {
-      return showPlayerSheet(
-        context,
-        (context) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AndroidPlayerHeader(
-              title: title,
-              onClose: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: AndroidPlayerChoices<int>(
-                values: List.generate(choices.length, (index) => index),
-                selected: choices.indexWhere((choice) => choice.selected),
-                label: (index) => choices[index].label,
-                onSelected: (index) {
-                  Navigator.pop(context);
-                  choices[index].apply();
-                },
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    Widget body(BuildContext context, {bool compact = false}) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetHeader(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: compact
-                    ? AppDesign.of(context).sectionTitle
-                    : AppDesign.of(context).pageTitle,
-              ),
-            ),
-            if (!compact)
-              IconButton(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded),
-                tooltip: tr('关闭'),
-              ),
-          ],
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            4,
-            16,
-            compact ? 16 : 24 + MediaQuery.paddingOf(context).bottom,
-          ),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final choice in choices)
-                ChoiceChip(
-                  label: Text(choice.label),
-                  selected: choice.selected,
-                  showCheckmark: false,
-                  shape: const StadiumBorder(),
-                  onSelected: (_) {
-                    Navigator.pop(context);
-                    choice.apply();
-                  },
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-    if (anchor != null) {
-      return showAnchoredPanel<void>(
-        context: anchor,
-        width: 300,
-        theme: playerTheme(context),
-        builder: (context) => body(context, compact: true),
-      );
-    }
     return showPlayerSheet(
       context,
-      fitContent: true,
-      (context) => body(context),
+      (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PlayerHeader(title: title, onClose: () => Navigator.pop(context)),
+          Expanded(
+            child: PlayerChoices<int>(
+              values: List.generate(choices.length, (index) => index),
+              selected: choices.indexWhere((choice) => choice.selected),
+              label: (index) => choices[index].label,
+              onSelected: (index) {
+                Navigator.pop(context);
+                choices[index].apply();
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -404,7 +266,6 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final cine = isAndroidUi(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppTheme.systemBars(Brightness.dark),
       child: Theme(
@@ -423,36 +284,18 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                     drama: _session.detail.drama,
                     sigma: 48,
                     opacity: 1,
-                    overlay: cine
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0x880B0D12),
-                              Color(0xAB0B0D12),
-                              Color(0xF40B0D12),
-                            ],
-                            stops: [0, .45, .84],
-                          )
-                        : const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59000000), Color(0xB3000000)],
-                          ),
+                    overlay: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x880B0D12),
+                        Color(0xAB0B0D12),
+                        Color(0xF40B0D12),
+                      ],
+                      stops: [0, .45, .84],
+                    ),
                   ),
-                  LayoutBuilder(
-                    builder: (context, box) {
-                      if (cine) return _androidLayout();
-                      if (box.maxWidth >= 820) {
-                        return SafeArea(child: _desktopWide(box));
-                      }
-                      if (box.maxWidth > box.maxHeight &&
-                          !AppBreakpoints.isCompact(box.maxWidth)) {
-                        return SafeArea(child: _compactWide(box));
-                      }
-                      return _narrow();
-                    },
-                  ),
+                  _layout(),
                 ],
               ),
             ),
@@ -462,83 +305,92 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
-  Widget _androidLayout() => SafeArea(
+  Widget _layout() => SafeArea(
     child: LayoutBuilder(
       builder: (context, box) {
-        final pad = isCinePadLayout(context, width: box.maxWidth);
-        final inset = pad ? 20.0 : 12.0;
+        final wide = box.maxWidth >= 820;
+        final inset = wide ? 20.0 : 12.0;
         final session = _session;
         final drama = session.detail.drama;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(inset, 6, inset, pad ? 16 : 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: [
-              AndroidPlayerGlass(
-                radius: playerPillRadius,
-                child: Row(
-                  spacing: 4,
-                  children: [
-                    AndroidPlayerAction(
-                      icon: Icons.keyboard_arrow_down_rounded,
-                      label: tr('返回'),
-                      glass: false,
-                      onPressed: () => unawaited(Navigator.maybePop(context)),
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppLayoutWidth.wideGrid,
+            ),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(inset, 6, inset, wide ? 16 : 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: [
+                  PlayerGlass(
+                    radius: playerPillRadius,
+                    child: Row(
+                      spacing: 4,
+                      children: [
+                        PlayerAction(
+                          icon: Icons.keyboard_arrow_down_rounded,
+                          label: tr('返回'),
+                          glass: false,
+                          onPressed: () =>
+                              unawaited(Navigator.maybePop(context)),
+                        ),
+                        if (PlayerHomeButton.available(context))
+                          const PlayerHomeButton(glass: false),
+                        Expanded(
+                          child: Text(
+                            SourceSite.byId(drama.source).name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: playerStatusStyle,
+                          ),
+                        ),
+                        if (widget.onMiniWindow case final mini?)
+                          PlayerAction(
+                            icon: Icons.picture_in_picture_alt_rounded,
+                            label: tr('小窗播放'),
+                            glass: false,
+                            onPressed: mini,
+                          ),
+                      ],
                     ),
-                    if (PlayerHomeButton.available(context))
-                      const PlayerHomeButton(),
-                    Expanded(
-                      child: Text(
-                        SourceSite.byId(drama.source).name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: playerStatusStyle,
-                      ),
+                  ),
+                  if (session.saveWarning case final warning?)
+                    PlayerSaveWarning(
+                      message: warning,
+                      retry: session.saveProgress,
                     ),
-                    if (widget.onMiniWindow case final mini?)
-                      AndroidPlayerAction(
-                        icon: Icons.picture_in_picture_alt_rounded,
-                        label: tr('小窗播放'),
-                        glass: false,
-                        onPressed: mini,
-                      ),
-                  ],
-                ),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 12,
+                      children: [
+                        Expanded(child: _stage(wide: wide)),
+                        if (wide)
+                          SizedBox(
+                            width: (box.maxWidth * .35).clamp(288.0, 400.0),
+                            child: _playlist(),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              if (session.saveWarning case final warning?)
-                AndroidPlayerSaveWarning(
-                  message: warning,
-                  retry: session.saveProgress,
-                ),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    Expanded(child: _androidStage(pad: pad)),
-                    if (pad && _showPlaylist)
-                      SizedBox(
-                        width: (box.maxWidth * .36).clamp(216.0, 400.0),
-                        child: _androidPlaylist(),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         );
       },
     ),
   );
 
-  Widget _androidStage({required bool pad}) => LayoutBuilder(
+  Widget _stage({required bool wide}) => LayoutBuilder(
     builder: (context, box) {
       final session = _session;
       final drama = session.detail.drama;
       final error = session.error;
       final design = AppDesign.of(context);
-      final artHeight = (box.maxHeight * (pad ? .49 : .52)).clamp(156.0, 320.0);
+      final artHeight = (box.maxHeight - (isTouchPlatform(context) ? 310 : 368))
+          .clamp(144.0, wide ? 360.0 : 320.0);
       return SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Center(
@@ -552,16 +404,17 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   child: error != null
                       ? SizedBox(
                           height: math.max(200.0, artHeight),
-                          child: AndroidPlayerFailure(
+                          child: PlayerFailure(
                             session: session,
                             error: error,
+                            backgroundColor: Colors.transparent,
                           ),
                         )
                       : SizedBox(
                           height: artHeight,
                           child: AspectRatio(
                             aspectRatio: 3 / 4,
-                            child: AndroidPlayerGlass(
+                            child: PlayerGlass(
                               padding: const EdgeInsets.all(1),
                               child: DramaCover(
                                 drama: drama,
@@ -572,7 +425,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                           ),
                         ),
                 ),
-                AndroidPlayerGlass(
+                PlayerGlass(
                   padding: const EdgeInsets.all(12),
                   child: Column(
                     spacing: 10,
@@ -607,7 +460,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                               ],
                             ),
                           ),
-                          AndroidPlayerFollowAction(
+                          PlayerFollowAction(
                             store: widget.store,
                             drama: drama,
                             glass: false,
@@ -616,13 +469,14 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                       ),
                       PlaybackProgressBuilder(
                         player: session.player,
-                        builder: (context) => _progress(),
+                        builder: _progress,
                       ),
-                      _androidTransport(),
+                      _transport(context),
+                      if (!isTouchPlatform(context)) _volumeBar(),
                     ],
                   ),
                 ),
-                _androidToolDock(pad: pad),
+                _toolDock(wide: wide),
               ],
             ),
           ),
@@ -631,7 +485,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     },
   );
 
-  Widget _androidTransport() {
+  Widget _transport(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primaryFixedDim;
     final session = _session;
     final busy = session.loading || session.ready && session.stalled;
     return Column(
@@ -641,7 +496,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: 12,
           children: [
-            AndroidPlayerAction(
+            PlayerAction(
               icon: Icons.skip_previous_rounded,
               label: tr('上一集'),
               iconSize: 22,
@@ -649,32 +504,48 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   ? () => unawaited(session.previous())
                   : null,
             ),
-            if (busy)
-              const SizedBox.square(
-                dimension: 48,
-                child: Center(
-                  child: SizedBox.square(
-                    dimension: 38,
-                    child: AndroidPlayerGlass(
-                      radius: playerPillRadius,
-                      padding: EdgeInsets.all(9),
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+            CinePressable(
+              semanticLabel: session.paused ? tr('播放') : tr('暂停'),
+              onTap: busy ? null : session.togglePlayback,
+              borderRadius: BorderRadius.circular(32),
+              focusColor: accent,
+              child: Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: accent.withValues(alpha: .34)),
+                  gradient: RadialGradient(
+                    colors: [
+                      accent,
+                      accent,
+                      const Color(0xFF12151D),
+                      const Color(0xFF353844),
+                      const Color(0xFF12151D),
+                    ],
+                    stops: const [0, .67, .71, .83, 1],
                   ),
                 ),
-              )
-            else
-              AndroidPlayerAction(
-                icon: session.paused
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
-                label: session.paused ? tr('播放') : tr('暂停'),
-                size: 48,
-                iconSize: 26,
-                emphasized: true,
-                onPressed: session.togglePlayback,
+                child: Center(
+                  child: busy
+                      ? const SizedBox.square(
+                          dimension: 22,
+                          child: CircularProgressIndicator(
+                            color: Colors.black,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Icon(
+                          session.paused
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
+                          color: Colors.black,
+                          size: 30,
+                        ),
+                ),
               ),
-            AndroidPlayerAction(
+            ),
+            PlayerAction(
               icon: Icons.skip_next_rounded,
               label: tr('下一集'),
               iconSize: 22,
@@ -690,37 +561,30 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
-  Widget _androidToolDock({required bool pad}) {
+  Widget _toolDock({required bool wide}) {
     final session = _session;
-    final playlist = pad
-        ? _showPlaylist
-              ? tr('收起选集')
-              : tr('展开选集')
-        : tr('选集');
     final sleeping = session.sleepAtEpisodeEnd || session.sleepAt != null;
-    return AndroidPlayerGlass(
+    return PlayerGlass(
       padding: const EdgeInsets.all(4),
       child: Wrap(
         alignment: WrapAlignment.center,
         spacing: 4,
         runSpacing: 4,
         children: [
-          AndroidPlayerAction(
+          PlayerAction(
             label: tr('倍速'),
             text: '${session.speed}x',
             glass: false,
             onPressed: session.ready ? _openSpeed : null,
           ),
-          AndroidPlayerAction(
-            icon: Icons.queue_music_rounded,
-            label: playlist,
-            selected: pad ? _showPlaylist : null,
-            glass: false,
-            onPressed: pad
-                ? () => setState(() => _showPlaylist = !_showPlaylist)
-                : _openEpisodes,
-          ),
-          AndroidPlayerAction(
+          if (!wide)
+            PlayerAction(
+              icon: Icons.queue_music_rounded,
+              label: tr('选集'),
+              glass: false,
+              onPressed: _openEpisodes,
+            ),
+          PlayerAction(
             icon: sleeping ? Icons.bedtime_rounded : Icons.bedtime_outlined,
             label: sleepTimerLabel(session),
             selected: sleeping,
@@ -728,20 +592,20 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             onPressed: _openSleep,
           ),
           if (_canDownload)
-            AndroidPlayerAction(
+            PlayerAction(
               icon: Icons.download_rounded,
               label: tr('下载选集'),
               glass: false,
               onPressed: _openDownloads,
             ),
           if (castSupported)
-            AndroidPlayerAction(
+            PlayerAction(
               icon: Icons.cast_rounded,
               label: tr('投屏'),
               glass: false,
               onPressed: () => unawaited(startCast(context, session)),
             ),
-          AndroidPlayerAction(
+          PlayerAction(
             icon: Icons.settings_rounded,
             label: tr('播放设置'),
             glass: false,
@@ -752,19 +616,19 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
-  Widget _androidPlaylist() {
+  Widget _playlist() {
     final session = _session;
     final episodes = session.detail.episodes;
-    return AndroidPlayerGlass(
+    return PlayerGlass(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AndroidPlayerHeader(
+          PlayerHeader(
             title: tr('选集'),
             subtitle: '${session.index + 1} / ${episodes.length}',
             actions: [
               if (session.detail.seasons.isNotEmpty)
-                AndroidPlayerAction(
+                PlayerAction(
                   icon: Icons.layers_rounded,
                   label: tr('选择季'),
                   glass: false,
@@ -778,7 +642,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               current: session.index,
               selecting: false,
               selected: const {},
-              touch: true,
+              touch: isTouchPlatform(context),
               cineGlass: true,
               inset: 12,
               onSelectionChanged: () {},
@@ -792,434 +656,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
-  Widget _narrow() {
-    final padding = MediaQuery.paddingOf(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _artwork(fade: true),
-              Positioned(
-                left: padding.left,
-                right: padding.right,
-                top: padding.top,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [_header(wide: false), ?_saveWarning()],
-                ),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            24 + padding.left,
-            8,
-            24 + padding.right,
-            12 + padding.bottom,
-          ),
-          child: _panel(wide: false),
-        ),
-      ],
-    );
-  }
-
-  Widget _compactWide(BoxConstraints box) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _header(wide: true),
-      ?_saveWarning(),
-      Expanded(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 8, 32, 24),
-          child: Row(
-            spacing: 40,
-            children: [
-              Expanded(
-                child: _artwork(
-                  fade: false,
-                  maxHeight: math.min(340, box.maxHeight * .62),
-                ),
-              ),
-              Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: AppLayoutWidth.compactDialog,
-                    ),
-                    child: SingleChildScrollView(child: _panel(wide: true)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ],
-  );
-
-  Widget _desktopWide(BoxConstraints box) {
-    final panelWidth = (box.maxWidth * .33).clamp(320.0, 420.0);
-    final stage = Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: AppLayoutWidth.compactDialog,
-        ),
-        child: LayoutBuilder(
-          builder: (context, stageBox) {
-            final artHeight = math.min(
-              320.0,
-              math.max(150.0, stageBox.maxHeight - 290),
-            );
-            return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _artwork(fade: false, maxHeight: artHeight),
-                  const SizedBox(height: 24),
-                  _panel(
-                    wide: true,
-                    hasSidebar: true,
-                    sidebarOpen: _showPlaylist,
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _header(wide: true),
-        ?_saveWarning(),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 24, 24),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: stage),
-                if (_showPlaylist) ...[
-                  const SizedBox(width: 16),
-                  SizedBox(width: panelWidth, child: _playlistCard()),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _playlistCard() {
-    final session = _session;
-    final episodes = session.detail.episodes;
-    final seasons = session.detail.seasons;
-    final currentSeason = seasons
-        .where((season) => season.drama.id == session.detail.drama.id)
-        .firstOrNull;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
-      child: ColoredBox(
-        color: Colors.black.withValues(alpha: .36),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
-            border: Border.all(color: Colors.white.withValues(alpha: .1)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 12, 4),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Text(
-                      tr('选集'),
-                      style: AppDesign.of(
-                        context,
-                      ).sectionTitle.copyWith(color: Colors.white),
-                    ),
-                    Expanded(
-                      child: Text(
-                        '${session.index + 1} / ${episodes.length}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppDesign.of(context).meta.copyWith(
-                          color: Colors.white.withValues(alpha: .62),
-                        ),
-                      ),
-                    ),
-                    if (seasons.isNotEmpty)
-                      Builder(
-                        builder: (anchor) => TextButton.icon(
-                          onPressed: () => unawaited(_openSeasonsMenu(anchor)),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white.withValues(alpha: .9),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            minimumSize: const Size(0, 34),
-                          ),
-                          icon: const Icon(
-                            Icons.layers_rounded,
-                            size: CineIconSize.sm,
-                          ),
-                          label: Text(currentSeason?.label ?? tr('分季')),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: EpisodeGrid(
-                    episodes: episodes,
-                    current: session.index,
-                    selecting: false,
-                    selected: const {},
-                    touch: _touch,
-                    inset: 12,
-                    onSelectionChanged: () {},
-                    onPick: (index) {
-                      if (index != session.index) {
-                        unawaited(session.play(index));
-                      }
-                    },
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _header({required bool wide}) {
-    final home = PlayerHomeButton.available(context);
-    final drama = _session.detail.drama;
-    final source = SourceSite.byId(drama.source).name;
-    if (wide) {
-      return SizedBox(
-        height: 56,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            spacing: 8,
-            children: [
-              IconButton(
-                onPressed: () => unawaited(Navigator.maybePop(context)),
-                icon: const Icon(Icons.arrow_back_rounded),
-                color: Colors.white,
-                tooltip: tr('返回'),
-              ),
-              if (home) const PlayerHomeButton(),
-              Expanded(
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        drama.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppDesign.of(context).sectionTitle.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    if (source.isNotEmpty)
-                      Text(
-                        '· $source',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppDesign.of(context).meta.copyWith(
-                          color: Colors.white.withValues(alpha: .65),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (widget.onMiniWindow case final mini?)
-                IconButton(
-                  onPressed: mini,
-                  icon: const Icon(Icons.picture_in_picture_alt_rounded),
-                  color: Colors.white.withValues(alpha: .85),
-                  tooltip: tr('小窗播放'),
-                ),
-            ],
-          ),
-        ),
-      );
-    }
-    return SizedBox(
-      height: 56,
-      child: Row(
-        children: [
-          const SizedBox(width: 4),
-          IconButton(
-            onPressed: () => unawaited(Navigator.maybePop(context)),
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-            color: Colors.white,
-            tooltip: tr('返回'),
-          ),
-          if (home) const PlayerHomeButton(),
-          Expanded(
-            child: Text(
-              source,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppDesign.of(context).sectionTitle.copyWith(
-                color: Colors.white.withValues(alpha: .85),
-                fontWeight: FontWeight.w400,
-              ),
-            ),
-          ),
-          SizedBox(width: home ? 100 : 52),
-        ],
-      ),
-    );
-  }
-
-  Widget? _saveWarning() {
-    final warning = _session.saveWarning;
-    if (warning == null) return null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: PlayerSaveWarning(message: warning, retry: _session.saveProgress),
-    );
-  }
-
-  Widget _artwork({required bool fade, double? maxHeight}) {
-    return PlayerPointerRegion(
-      controller: _inputs,
-      child: _artworkBody(fade: fade, maxHeight: maxHeight),
-    );
-  }
-
-  Widget _artworkBody({required bool fade, double? maxHeight}) {
-    if (_session.error case final error?) {
-      return PlaybackFailure(session: _session, error: error);
-    }
-    final drama = _session.detail.drama;
-    if (fade) {
-      return ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) => const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            Colors.white,
-            Colors.white,
-            Colors.transparent,
-          ],
-          stops: [0, .22, .72, 1],
-        ).createShader(bounds),
-        child: DramaCover(drama: drama, radius: 0, details: false),
-      );
-    }
-    final cover = AspectRatio(
-      aspectRatio: 3 / 4,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(CineRadius.radiusLG),
-          boxShadow: [CineShadow.floating(Theme.of(context).brightness)],
-        ),
-        child: DramaCover(
-          drama: drama,
-          radius: CineRadius.radiusLG,
-          details: false,
-        ),
-      ),
-    );
-    return Center(
-      child: maxHeight != null
-          ? ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: maxHeight,
-                maxWidth: maxHeight * 3 / 4,
-              ),
-              child: cover,
-            )
-          : cover,
-    );
-  }
-
-  Widget _panel({
-    required bool wide,
-    bool hasSidebar = false,
-    bool sidebarOpen = false,
-  }) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _info(),
-      const SizedBox(height: 18),
-      PlaybackProgressBuilder(
-        player: _session.player,
-        builder: (context) => _progress(),
-      ),
-      const SizedBox(height: 14),
-      _transport(wide: wide, hasSidebar: hasSidebar, sidebarOpen: sidebarOpen),
-      if (wide && !_touch) ...[const SizedBox(height: 14), _volumeBar()],
-      const SizedBox(height: 16),
-      _actions(wide: wide),
-    ],
-  );
-
-  Widget _info() {
-    final drama = _session.detail.drama;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 6,
-            children: [
-              Text(
-                _session.episode.label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.of(
-                  context,
-                ).pageTitle.copyWith(color: Colors.white, height: 1.3),
-              ),
-              Text(
-                drama.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.of(
-                  context,
-                ).body.copyWith(color: Colors.white.withValues(alpha: .7)),
-              ),
-            ],
-          ),
-        ),
-        FollowIcon(
-          store: widget.store,
-          drama: drama,
-          color: Colors.white,
-          activeColor: Theme.of(context).colorScheme.primaryFixedDim,
-          size: 28,
-        ),
-      ],
-    );
-  }
-
   String get _status {
     if (_session.loading) return _session.loadingMessage;
-    if (isAndroidUi(context) && _session.ready && _session.stalled) {
+    if (_session.ready && _session.stalled) {
       return tr('正在缓冲');
     }
     if (_session.sleepAtEpisodeEnd || _session.sleepAt != null) {
@@ -1228,7 +667,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     return '';
   }
 
-  Widget _progress() {
+  Widget _progress(BuildContext context) {
     final session = _session;
     final state = session.player.state;
     final duration = state.duration;
@@ -1238,104 +677,73 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
-    final dragging = _dragging;
-    final cine = isAndroidUi(context);
-    final trackColor = cine
-        ? Theme.of(context).colorScheme.primary
-        : Colors.white;
-    final faint = cine ? playerMuted : Colors.white.withValues(alpha: .6);
-    final caption = AppDesign.of(context).meta.copyWith(color: faint);
+    final status = _status;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 4,
       children: [
-        SizedBox(
-          height: cine ? 48 : 36,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: dragging ? 4 : 2.5,
-              padding: EdgeInsets.zero,
-              activeTrackColor: trackColor.withValues(alpha: .9),
-              thumbColor: trackColor,
-              inactiveTrackColor: Colors.white.withValues(alpha: .2),
-              secondaryActiveTrackColor: Colors.white.withValues(alpha: .35),
-              thumbShape: RoundSliderThumbShape(
-                enabledThumbRadius: dragging ? 9 : 6,
-              ),
-              overlayShape: SliderComponentShape.noOverlay,
-              trackShape: const RoundedRectSliderTrackShape(),
+        PlayerProgress(
+          elapsed: formatClock(Duration(milliseconds: position.round())),
+          total: formatClock(duration),
+          dragging: _dragging,
+          slider: Slider(
+            key: ValueKey(session.videoGeneration),
+            value: position,
+            max: max,
+            secondaryTrackValue: state.buffer.inMilliseconds.toDouble().clamp(
+              0.0,
+              max,
             ),
-            child: ContainedSlider(
-              slider: Slider(
-                value: position,
-                max: max,
-                secondaryTrackValue: state.buffer.inMilliseconds
-                    .toDouble()
-                    .clamp(0.0, max),
-                semanticFormatterCallback: (value) =>
-                    formatClock(Duration(milliseconds: value.round())),
-                onChangeStart: seekable
-                    ? (value) {
-                        _seekTimer?.cancel();
-                        _seekTarget = null;
-                        unawaited(
-                          HapticFeedback.selectionClick().catchError(
-                            (Object _) {},
-                          ),
-                        );
-                        setState(() {
-                          _dragging = true;
-                          _seekValue = value;
-                        });
-                      }
-                    : null,
-                onChanged: seekable
-                    ? (value) => setState(() => _seekValue = value)
-                    : null,
-                onChangeEnd: (value) {
-                  _dragging = false;
-                  if (seekable) {
-                    _seekTarget = value;
+            semanticFormatterCallback: (value) =>
+                formatClock(Duration(milliseconds: value.round())),
+            onChangeStart: seekable
+                ? (value) {
                     _seekTimer?.cancel();
-                    _seekTimer = Timer(const Duration(seconds: 2), () {
-                      if (mounted) setState(_endSeek);
-                    });
+                    _seekTarget = null;
                     unawaited(
-                      session.seekTo(Duration(milliseconds: value.round())),
+                      HapticFeedback.selectionClick().catchError((Object _) {}),
                     );
-                    setState(() {});
-                  } else {
-                    setState(_endSeek);
+                    setState(() {
+                      _dragging = true;
+                      _seekValue = value;
+                    });
                   }
-                },
-              ),
-            ),
+                : null,
+            onChanged: seekable
+                ? (value) => setState(() => _seekValue = value)
+                : null,
+            onChangeEnd: (value) {
+              _dragging = false;
+              if (seekable) {
+                _seekTarget = value;
+                _seekTimer?.cancel();
+                _seekTimer = Timer(const Duration(seconds: 2), () {
+                  if (mounted) setState(_endSeek);
+                });
+                unawaited(
+                  session.seekTo(Duration(milliseconds: value.round())),
+                );
+                setState(() {});
+              } else {
+                setState(_endSeek);
+              }
+            },
           ),
         ),
-        Row(
-          children: [
-            Text(
-              formatClock(Duration(milliseconds: position.round())),
-              style: caption,
-            ),
-            Expanded(
-              child: Text(
-                _status,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: caption,
-              ),
-            ),
-            Text(formatClock(duration), style: caption),
-          ],
-        ),
+        if (status.isNotEmpty)
+          Text(
+            status,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppDesign.of(context).meta.copyWith(color: playerMuted),
+          ),
       ],
     );
   }
 
   Widget _volumeBar() {
-    final volume = _session.player.state.volume.clamp(0.0, 100.0);
+    final volume = _session.player.state.volume.clamp(
+      0.0,
+      _session.volumeLimit,
+    );
     final icon = volume == 0
         ? Icons.volume_off_rounded
         : volume < 50
@@ -1344,12 +752,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     return Row(
       spacing: 8,
       children: [
-        IconButton(
+        PlayerAction(
+          icon: icon,
+          label: volume == 0 ? tr('取消静音') : tr('静音'),
+          glass: false,
           onPressed: _session.toggleMute,
-          icon: Icon(icon, size: CineIconSize.regular),
-          color: Colors.white.withValues(alpha: .78),
-          tooltip: volume == 0 ? tr('取消静音') : tr('静音'),
-          visualDensity: VisualDensity.compact,
         ),
         Expanded(
           child: SliderTheme(
@@ -1366,7 +773,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             child: ContainedSlider(
               slider: Slider(
                 value: volume,
-                max: 100,
+                max: _session.volumeLimit,
                 semanticFormatterCallback: (value) =>
                     tr('音量 {0}%', [value.round()]),
                 onChanged: _session.setVolume,
@@ -1375,142 +782,13 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           ),
         ),
         SizedBox(
-          width: 34,
+          width: 40,
           child: Text(
             '${volume.round()}%',
             textAlign: TextAlign.right,
             style: AppDesign.of(
               context,
             ).meta.copyWith(color: Colors.white.withValues(alpha: .6)),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _transport({
-    required bool wide,
-    required bool hasSidebar,
-    required bool sidebarOpen,
-  }) {
-    final session = _session;
-    final busy = session.loading || session.ready && session.stalled;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Builder(
-          builder: (anchor) => SizedBox.square(
-            dimension: 48,
-            child: TextButton(
-              onPressed: session.ready
-                  ? () => unawaited(_openSpeed(anchor: wide ? anchor : null))
-                  : null,
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white,
-                disabledForegroundColor: Colors.white38,
-                padding: EdgeInsets.zero,
-                shape: const CircleBorder(),
-                textStyle: AppDesign.of(
-                  context,
-                ).cardTitle.copyWith(fontWeight: FontWeight.w700),
-              ),
-              child: Text('${session.speed}x'),
-            ),
-          ),
-        ),
-        IconButton(
-          onPressed: session.hasPrevious
-              ? () => unawaited(session.previous())
-              : null,
-          icon: const Icon(Icons.skip_previous_rounded, size: 40),
-          color: Colors.white,
-          disabledColor: Colors.white38,
-          tooltip: tr('上一集'),
-        ),
-        SizedBox.square(
-          dimension: 72,
-          child: busy
-              ? const Padding(
-                  padding: EdgeInsets.all(18),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 3,
-                    color: Colors.white,
-                  ),
-                )
-              : IconButton(
-                  onPressed: session.togglePlayback,
-                  icon: Icon(
-                    session.paused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
-                    size: 60,
-                  ),
-                  color: Colors.white,
-                  tooltip: session.paused ? tr('播放') : tr('暂停'),
-                ),
-        ),
-        IconButton(
-          onPressed: session.hasNext ? () => unawaited(session.next()) : null,
-          icon: const Icon(Icons.skip_next_rounded, size: 40),
-          color: Colors.white,
-          disabledColor: Colors.white38,
-          tooltip: tr('下一集'),
-        ),
-        IconButton(
-          onPressed: hasSidebar
-              ? () => setState(() => _showPlaylist = !_showPlaylist)
-              : () => unawaited(_openEpisodes()),
-          icon: const Icon(Icons.queue_music_rounded, size: 28),
-          color: sidebarOpen
-              ? Theme.of(context).colorScheme.primary
-              : Colors.white,
-          tooltip: hasSidebar
-              ? (sidebarOpen ? tr('收起选集') : tr('展开选集'))
-              : tr('选集'),
-        ),
-      ],
-    );
-  }
-
-  Widget _actions({required bool wide}) {
-    final session = _session;
-    final sleeping = session.sleepAtEpisodeEnd || session.sleepAt != null;
-    final idle = Colors.white.withValues(alpha: .75);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        Builder(
-          builder: (anchor) => IconButton(
-            onPressed: () =>
-                unawaited(_openSleep(anchor: wide ? anchor : null)),
-            icon: Icon(
-              sleeping ? Icons.bedtime_rounded : Icons.bedtime_outlined,
-            ),
-            color: sleeping ? Theme.of(context).colorScheme.primary : idle,
-            tooltip: sleepTimerLabel(session),
-          ),
-        ),
-        if (_canDownload)
-          IconButton(
-            onPressed: _openDownloads,
-            icon: const Icon(Icons.download_rounded),
-            color: idle,
-            tooltip: tr('下载选集'),
-          ),
-        if (castSupported)
-          IconButton(
-            onPressed: () => unawaited(startCast(context, session)),
-            icon: const Icon(Icons.cast_rounded),
-            color: idle,
-            tooltip: tr('投屏'),
-          ),
-        Builder(
-          builder: (anchor) => IconButton(
-            onPressed: () =>
-                unawaited(_openSettings(anchor: wide ? anchor : null)),
-            icon: const Icon(Icons.more_horiz_rounded),
-            color: idle,
-            tooltip: tr('播放设置'),
           ),
         ),
       ],

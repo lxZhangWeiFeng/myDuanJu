@@ -15,20 +15,15 @@ import '../components/cine_library_poster.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
-import '../shell/shell_metrics.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/filter_pills.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
-
-part '../android/pages/android_follow_page.dart';
 
 typedef _View = ({
   List<Drama> follows,
@@ -97,11 +92,9 @@ class _FollowPageState extends State<FollowPage> {
     _selection = selection;
   });
 
-  void _setAndroidSelection(Set<String> ids) =>
-      setState(() => _selection = ids);
-  void _setAndroidSource(String id) => setState(() => _source = id);
-  void _setAndroidStatus(FollowStatus status) =>
-      setState(() => _status = status);
+  void _setSelection(Set<String> ids) => setState(() => _selection = ids);
+  void _setSource(String id) => setState(() => _source = id);
+  void _setStatus(FollowStatus status) => setState(() => _status = status);
 
   void _open(FollowEntry entry) {
     if (entry.hasUpdates) {
@@ -127,6 +120,7 @@ class _FollowPageState extends State<FollowPage> {
         : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
     final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
 
+    final epoch = widget.store.profileEpoch;
     final confirmed = await showCineConfirm(
       context,
       title: title,
@@ -134,9 +128,13 @@ class _FollowPageState extends State<FollowPage> {
       action: tr('取消追剧'),
       danger: true,
     );
-    if (!confirmed || !mounted) return;
-    await saveSetting(context, () => widget.store.removeFavorites(ids));
-    if (!mounted) return;
+    if (!confirmed || !mounted || widget.store.profileEpoch != epoch) return;
+    final saved = await saveSetting(
+      context,
+      () => widget.store.removeFavorites(ids),
+    );
+    if (!mounted || !saved || widget.store.profileEpoch != epoch) return;
+    if (widget.store.favorites.isEmpty) _query.clear();
     setState(() => _selection = null);
     _keepFocus(widget.entryFocus);
   }
@@ -167,33 +165,232 @@ class _FollowPageState extends State<FollowPage> {
         query: _query.text,
       ).toList();
       final shown = matches.where(_status.matches).toList();
+      _selection = _selection?.intersection({
+        for (final entry in shown) entry.key,
+      });
       final view = (
         follows: follows,
         sources: sources,
         source: source,
         updateCount: matches.where(FollowStatus.updated.matches).length,
         shown: shown,
-        selection: _selection?.intersection({
-          for (final entry in shown) entry.key,
-        }),
+        selection: _selection,
       );
       return PopScope(
         canPop: _selection == null,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _finishEditing();
         },
-        child: isAndroidUi(context)
-            ? _androidFollow(context, view)
-            : switch (AppScope.formFactorOf(context)) {
-                FormFactor.phone => _phone(context, view),
-                FormFactor.pad || FormFactor.window => _wide(context, view),
-                FormFactor.television => _television(context, view),
-              },
+        child: AppScope.formFactorOf(context) == FormFactor.television
+            ? _television(context, view)
+            : _collection(context, view),
       );
     },
   );
 
   Set<String> _ids(_View view) => {for (final entry in view.shown) entry.key};
+
+  Widget _collection(BuildContext context, _View view) {
+    final selection = view.selection;
+    final ids = _ids(view);
+    final all =
+        selection != null && ids.isNotEmpty && ids.length == selection.length;
+    final updated = view.shown.where((entry) => entry.hasUpdates).toList();
+    final rest = view.shown.where((entry) => !entry.hasUpdates).toList();
+    final missing = missingSourceHint(
+      widget.store.missingSourceRecords().follows,
+      tr('部追剧'),
+    );
+    return CinePageFrame(
+      title: tr('追剧'),
+      count: view.follows.length,
+      search: view.follows.isEmpty ? null : _query,
+      searchHint: tr('搜索追剧'),
+      actions: [
+        if (selection != null)
+          CineRoundAction(
+            icon: Icons.done_rounded,
+            label: tr('完成'),
+            onPressed: _finishEditing,
+          )
+        else if (view.follows.isNotEmpty)
+          CineRoundAction(
+            icon: Icons.check_box_outlined,
+            label: tr('编辑'),
+            onPressed: view.shown.isEmpty ? null : _startEditing,
+          ),
+      ],
+      batch: selection == null
+          ? null
+          : CineBatchBar(
+              label: tr('已选择 {0} 部', [selection.length]),
+              actions: [
+                CineFilterPill(
+                  label: all ? tr('取消全选') : tr('全选'),
+                  onPressed: ids.isEmpty
+                      ? null
+                      : () => _setSelection(all ? {} : ids),
+                ),
+                CineActionPill(
+                  label: tr('取消追剧'),
+                  icon: Icons.bookmark_remove_outlined,
+                  danger: true,
+                  onPressed: selection.isEmpty
+                      ? null
+                      : () => _unfollow(
+                          view.shown
+                              .where((entry) => selection.contains(entry.key))
+                              .toList(),
+                        ),
+                ),
+              ],
+            ),
+      body: (context, top, bottom, inset) => LayoutBuilder(
+        builder: (context, box) {
+          final colors = Theme.of(context).colorScheme;
+          final design = AppDesign.of(context);
+          final width = box.maxWidth - inset * 2;
+          final grid = CineLibraryPoster.gridDelegate(context, width);
+          Widget block(Widget child, {double top = 0, double bottom = 8}) =>
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(inset, top, inset, bottom),
+                  child: child,
+                ),
+              );
+          return CineCollectionScroll(
+            primary: true,
+            top: top,
+            bottom: bottom,
+            slivers: [
+              if (view.sources.length >= 2)
+                block(
+                  CineSourcePills(
+                    sources: view.sources,
+                    selected: view.source,
+                    onSelect: _setSource,
+                  ),
+                ),
+              if (view.follows.isNotEmpty)
+                block(
+                  CinePillRibbon(
+                    label: tr('追剧状态'),
+                    children: [
+                      for (final status in FollowStatus.values)
+                        CineFilterPill(
+                          label: switch (status) {
+                            FollowStatus.all => tr('全部'),
+                            FollowStatus.updated => tr('有更新 ({0})', [
+                              view.updateCount,
+                            ]),
+                            FollowStatus.unfinished => tr('未看完'),
+                            FollowStatus.finished => tr('已看完'),
+                          },
+                          selected: _status == status,
+                          onPressed: () => _setStatus(status),
+                        ),
+                    ],
+                  ),
+                ),
+              if (missing != null && view.follows.isNotEmpty)
+                block(CineNotice(message: missing)),
+              if (view.shown.isEmpty)
+                block(
+                  CineEmptyState(
+                    title: view.follows.isEmpty ? tr('还没有追剧') : tr('没有匹配的追剧'),
+                    icon: view.follows.isEmpty
+                        ? Icons.bookmark_border_rounded
+                        : Icons.search_off_rounded,
+                    description: view.follows.isEmpty
+                        ? missing ??
+                              (widget.store.canBrowse
+                                  ? ''
+                                  : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。'))
+                        : '',
+                  ),
+                ),
+              for (final (label, entries, highlighted) in [
+                (tr('有更新'), updated, true),
+                (tr('其他追剧'), rest, false),
+              ])
+                if (entries.isNotEmpty) ...[
+                  if (highlighted || updated.isNotEmpty)
+                    block(
+                      highlighted
+                          ? DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  CineRadius.radiusCard,
+                                ),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color.alphaBlend(
+                                      colors.primary.withValues(alpha: .16),
+                                      design.surfaceCard,
+                                    ),
+                                    colors.primary.withValues(alpha: .02),
+                                  ],
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: CineSectionHeader(
+                                  title: label,
+                                  count: entries.length,
+                                ),
+                              ),
+                            )
+                          : CineSectionHeader(
+                              title: label,
+                              count: entries.length,
+                            ),
+                      top: 8,
+                    ),
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: grid,
+                      itemCount: entries.length,
+                      itemBuilder: (context, index) {
+                        final entry = entries[index];
+                        final drama = entry.displayDrama;
+                        final watch = widget.store.watched(drama.id);
+                        return CineLibraryPoster(
+                          key: ValueKey(entry.key),
+                          drama: drama,
+                          caption: entry.isSeries
+                              ? [
+                                  tr('共{0}季', [entry.seasonCount]),
+                                  if (entry.watchingSeason case final season?)
+                                    tr('在看第{0}季', [season]),
+                                ].join(' · ')
+                              : entry.finished
+                              ? tr('已看完')
+                              : watch == null
+                              ? tr('未观看')
+                              : cineWatchCaption(watch),
+                          meta: SourceSite.byId(drama.source).name,
+                          badge: entry.updateBadge,
+                          progress: cineWatchProgress(watch),
+                          highlighted: highlighted,
+                          selected: selection?.contains(entry.key),
+                          onTap: selection == null
+                              ? () => _open(entry)
+                              : () => _toggle(entry.key),
+                          onLongPress: selection == null
+                              ? () => _toggle(entry.key)
+                              : null,
+                        );
+                      },
+                    ),
+                  ),
+                ],
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   Widget _search({FocusNode? focusNode}) => SearchField(
     hint: tr('搜索追剧'),
@@ -235,10 +432,10 @@ class _FollowPageState extends State<FollowPage> {
           ),
   );
 
-  Widget _editButtonFor(_View view, {bool icon = true}) => _textButton(
+  Widget _editButtonFor(_View view) => _textButton(
     tr('编辑'),
     view.shown.isEmpty ? null : _startEditing,
-    icon: icon ? Icons.check_box_outlined : null,
+    icon: Icons.check_box_outlined,
     focusNode: _editButton,
   );
 
@@ -304,19 +501,12 @@ class _FollowPageState extends State<FollowPage> {
     ),
   );
 
-  Widget? _sources(_View view, {required double inset, bool scroll = false}) {
+  Widget? _sources(_View view, {required double inset}) {
     if (view.sources.length < 2) return null;
     final chips = [
       _sourceChip('', tr('全部'), view),
       for (final site in view.sources) _sourceChip(site.id, site.name, view),
     ];
-    if (scroll) {
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-        child: Row(spacing: 8, children: chips),
-      );
-    }
     return Padding(
       padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
       child: Wrap(spacing: 8, runSpacing: 8, children: chips),
@@ -335,139 +525,6 @@ class _FollowPageState extends State<FollowPage> {
       FollowStatus.finished => tr('已看完'),
     },
     onSelect: (status) => setState(() => _status = status),
-  );
-
-  Widget _phone(BuildContext context, _View view) {
-    final selection = view.selection;
-    final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: selection == null
-          ? null
-          : AppBar(
-              leading: IconButton(
-                tooltip: tr('退出编辑'),
-                onPressed: _finishEditing,
-                icon: const Icon(Icons.close_rounded),
-              ),
-              title: Text(tr('已选择 {0} 部', [selection.length])),
-              actions: [
-                _selectAll(view),
-                _textButton(tr('完成'), _finishEditing),
-                const SizedBox(width: 8),
-              ],
-            ),
-      body: SafeArea(
-        top: selection == null,
-        bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 16,
-          header: [
-            if (selection == null)
-              PageHeader(
-                title: tr('追剧'),
-                actions: [
-                  if (view.follows.isNotEmpty)
-                    _editButtonFor(view, icon: false),
-                ],
-              ),
-            if (view.follows.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  selection == null ? 0 : 4,
-                  16,
-                  8,
-                ),
-                child: _search(),
-              ),
-            ?_sources(view, inset: 16, scroll: true),
-          ],
-        ),
-      ),
-      bottomNavigationBar: selection == null
-          ? null
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                border: Border(
-                  top: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.45),
-                    width: 0.5,
-                  ),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: SizedBox(height: 48, child: _unfollowButton(view)),
-                ),
-              ),
-            ),
-    );
-  }
-
-  Widget _wide(BuildContext context, _View view) => Scaffold(
-    body: SafeArea(
-      bottom: false,
-      child: _content(
-          context,
-          view,
-          inset: 24,
-          header: [
-            LayoutBuilder(
-              builder: (context, constraints) => Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-                child: SizedBox(
-                  height: 48,
-                  child: FadeSwitcher(
-                    child: view.selection == null
-                        ? Padding(
-                            key: const ValueKey(false),
-                            padding: const EdgeInsets.only(left: 12),
-                            child: Row(
-                              spacing: 8,
-                              children: [
-                                Expanded(child: _title(tr('追剧'), 28)),
-                                SizedBox(
-                                  width: (constraints.maxWidth - 400).clamp(
-                                    160.0,
-                                    280.0,
-                                  ),
-                                  child: _search(),
-                                ),
-                                _editButtonFor(view),
-                              ],
-                            ),
-                          )
-                        : Row(
-                            key: const ValueKey(true),
-                            spacing: 8,
-                            children: [
-                              IconButton(
-                                tooltip: tr('退出编辑'),
-                                onPressed: _finishEditing,
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                              Expanded(
-                                child: _title(
-                                  tr('已选择 {0} 部', [view.selection!.length]),
-                                  28,
-                                ),
-                              ),
-                              ..._editActions(view),
-                            ],
-                          ),
-                  ),
-                ),
-              ),
-            ),
-            ?_sources(view, inset: 24),
-          ],
-      ),
-    ),
   );
 
   Widget _television(BuildContext context, _View view) => Focus(
@@ -540,21 +597,6 @@ class _FollowPageState extends State<FollowPage> {
     ),
   );
 
-  (int, double, double) _grid(BuildContext context, double width) {
-    switch (AppScope.formFactorOf(context)) {
-      case FormFactor.phone:
-        return (3, 10, 20);
-      case FormFactor.television:
-        return (6, 20, 24);
-      case FormFactor.pad || FormFactor.window:
-        final desktop = AppScope.formFactorOf(context) == FormFactor.window;
-        final minimum = desktop ? 140.0 : 120.0;
-        final gap = desktop ? 18.0 : 16.0;
-        final columns = ((width + gap) / (minimum + gap)).floor().clamp(1, 99);
-        return (columns, gap, desktop ? 22 : 20);
-    }
-  }
-
   Widget _content(
     BuildContext context,
     _View view, {
@@ -563,10 +605,11 @@ class _FollowPageState extends State<FollowPage> {
     required List<Widget> header,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      final margin = desktopContentMargin(context, constraints.maxWidth);
-      final gridInset = inset + margin;
+      final gridInset = inset;
       final width = constraints.maxWidth - gridInset * 2;
-      final (columns, gap, runGap) = _grid(context, width);
+      const columns = 6;
+      const gap = 20.0;
+      const runGap = 24.0;
       final tile = (width - gap * (columns - 1)) / columns;
       final updated = [
         for (final entry in view.shown)
@@ -587,7 +630,7 @@ class _FollowPageState extends State<FollowPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.only(left: margin, top: top, right: margin),
+            padding: EdgeInsets.only(top: top),
             sliver: SliverList.list(
               children: [
                 ...header,
@@ -622,7 +665,12 @@ class _FollowPageState extends State<FollowPage> {
             for (final (label, dramas) in sections) ...[
               if (label != null)
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(gridInset + 4, 12, gridInset, 10),
+                  padding: EdgeInsets.fromLTRB(
+                    gridInset + 4,
+                    12,
+                    gridInset,
+                    10,
+                  ),
                   sliver: SliverToBoxAdapter(
                     child: Semantics(
                       header: true,
@@ -690,14 +738,7 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             ],
-            SliverPadding(
-              padding: EdgeInsets.only(
-                bottom: AppScope.of(context).television
-                    ? 27
-                    : ShellMetrics.maybeOf(context)?.bottomClearance ??
-                          32 + MediaQuery.paddingOf(context).bottom,
-              ),
-            ),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 27)),
           ],
         ],
       );
@@ -735,7 +776,6 @@ class _FollowPageState extends State<FollowPage> {
         : null;
     return ProgressPoster(
       drama: drama,
-      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: watch != null && total > 0 ? watch.episode / total : 0,

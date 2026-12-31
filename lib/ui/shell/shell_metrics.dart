@@ -31,5 +31,3 @@ class ShellMetrics extends InheritedWidget {
       hasDockedBar != oldWidget.hasDockedBar ||
       hasRail != oldWidget.hasRail;
 }
-
-typedef AndroidShellMetrics = ShellMetrics;

@@ -8,13 +8,12 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_organization.dart';
-import '../android/pages/android_source_picker.dart';
+import 'source_picker_content.dart';
 import '../app_scope.dart';
 import '../theme/app_design.dart';
 import '../modules/module_uninstall.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/focus_ring.dart';
-import '../widgets/search_field.dart';
 import '../widgets/source_health_badge.dart';
 import 'source_quick_sheet.dart';
 
@@ -23,12 +22,14 @@ class SourcePickerPanel extends StatefulWidget {
     super.key,
     required this.store,
     required this.form,
+    required this.sheet,
     required this.messenger,
     required this.onManage,
   });
 
   final LocalStore store;
   final FormFactor form;
+  final bool sheet;
   final ScaffoldMessengerState? messenger;
   final VoidCallback onManage;
 
@@ -172,9 +173,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
 
   List<Widget> _grids(List<SourceSite> sources, Set<String> visibleIds) {
     final store = widget.store;
-    final form = widget.form;
-    final television = form == FormFactor.television;
-    final spacing = television ? 12.0 : 8.0;
+    const spacing = 12.0;
     final sections = groupSourceItems(
       sources,
       idOf: (site) => site.id,
@@ -198,12 +197,8 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
               if (visibleIds.contains(source.id)) source,
           ],
     };
-    final padding = television
-        ? const EdgeInsets.all(12)
-        : form == FormFactor.phone
-        ? const EdgeInsets.symmetric(vertical: 6)
-        : const EdgeInsets.all(6);
-    final title = _SourceCell.titleStyle(form);
+    const padding = EdgeInsets.all(12);
+    final title = _SourceCell.titleStyle();
     final scaler = MediaQuery.textScalerOf(context);
     final titleHeight = scaler.scale(title.fontSize!) * title.height!;
     final badgeHeight = _organizing
@@ -211,17 +206,10 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
         : SourceHealthBadge.compactHeight(context);
     final extent = 2 + titleHeight.ceilToDouble() + badgeHeight;
     final delegate = SliverGridDelegateWithFixedCrossAxisCount(
-      crossAxisCount: switch (form) {
-        FormFactor.phone => ChoiceGrid.sources.phone,
-        FormFactor.pad || FormFactor.window => ChoiceGrid.sources.wide,
-        FormFactor.television => ChoiceGrid.sources.television,
-      },
+      crossAxisCount: ChoiceGrid.sources.television,
       mainAxisSpacing: spacing,
       crossAxisSpacing: spacing,
-      mainAxisExtent: math.max(
-        form == FormFactor.phone || television ? 48.0 : 36.0,
-        extent,
-      ),
+      mainAxisExtent: math.max(48.0, extent),
     );
     return [
       for (final section in visibleSections.entries) ...[
@@ -248,7 +236,6 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
               return _SourceCell(
                 key: ValueKey(source.id),
                 source: source,
-                form: form,
                 current: source.id == store.source,
                 organizing: _organizing,
                 checked: _selected.contains(source.id),
@@ -270,8 +257,6 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
 
   Widget _header(int count) {
     final theme = Theme.of(context);
-    final television = widget.form == FormFactor.television;
-    final phone = widget.form == FormFactor.phone;
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -281,14 +266,9 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
             _organizing ? tr('整理站源') : tr('全部站源'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style:
-                (television
-                        ? theme.textTheme.headlineSmall
-                        : theme.textTheme.titleLarge)
-                    ?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontSize: television || phone ? null : 17,
-                    ),
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
         Semantics(
@@ -301,11 +281,9 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
                 : tr('{0} 个', [count]),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style:
-                (television
-                        ? theme.textTheme.bodyMedium
-                        : theme.textTheme.bodySmall)
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ],
@@ -345,37 +323,19 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
         icon: const Icon(Icons.close_rounded),
       ),
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (phone && constraints.maxWidth < 340 && actions.isNotEmpty) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: title),
-                  if (phone) close,
-                ],
-              ),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: title),
-            ...actions,
-            if (phone) close,
-          ],
-        );
-      },
+    return Row(
+      children: [
+        Expanded(child: title),
+        ...actions,
+        close,
+      ],
     );
   }
 
   Widget _footer({bool includeManage = true}) {
     final colors = Theme.of(context).colorScheme;
-    final cineMobile = isCineMobileUi(context);
-    final buttonSize = cineMobile ? const Size(44, 36) : const Size(48, 48);
+    final cinema = useCineUi(context);
+    final buttonSize = cinema ? const Size(44, 36) : const Size(48, 48);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -402,7 +362,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
             overflowSpacing: 4,
             children: [
               FocusRing(
-                radius: cineMobile ? 11 : 999,
+                radius: cinema ? 11 : 999,
                 child: TextButton(
                   style: TextButton.styleFrom(minimumSize: buttonSize),
                   onPressed: _busy || _selected.isEmpty
@@ -412,7 +372,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
                 ),
               ),
               FocusRing(
-                radius: cineMobile ? 11 : 999,
+                radius: cinema ? 11 : 999,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     minimumSize: buttonSize,
@@ -453,14 +413,6 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
   }
 
   Widget _layout(List<SourceSite> sources) {
-    final form = widget.form;
-    final phone = form == FormFactor.phone;
-    final bottomInset = phone
-        ? math.max(
-            _searchable ? MediaQuery.viewInsetsOf(context).bottom : 0.0,
-            MediaQuery.paddingOf(context).bottom,
-          )
-        : 0.0;
     final query = _query.text.trim();
     final filtered = query.isEmpty
         ? sources
@@ -477,8 +429,9 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
               ))
                 source,
           ];
-    if (isCineMobileUi(context)) {
-      return AndroidSourcePicker(
+    if (useCineUi(context)) {
+      return CineSourcePicker(
+        sheet: widget.sheet,
         sources: filtered,
         healthIds: sources.map((site) => site.id).toList(),
         current: widget.store.source,
@@ -486,7 +439,7 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
         pinned: widget.store.pinnedSources,
         groupOf: widget.store.sourceGroupOf,
         query: _query,
-        searchable: sources.length >= 8,
+        searchable: sources.length >= 8 || _query.text.isNotEmpty,
         organizing: _organizing,
         busy: _busy,
         onQueryChanged: (_) => setState(() {}),
@@ -500,71 +453,22 @@ class _SourcePickerPanelState extends State<SourcePickerPanel> {
     }
     final header = _header(filtered.length);
     final footer = _footer();
-    final search = _searchable
-        ? Padding(
-            padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
-            child: ExcludeFocus(
-              excluding: _busy,
-              child: AbsorbPointer(
-                absorbing: _busy,
-                child: SearchField(
-                  controller: _query,
-                  hint: tr('搜索站源（支持拼音）'),
-                  onSubmitted: (_) {},
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-            ),
-          )
-        : SizedBox(height: form == FormFactor.television ? 20 : 12);
     final grids = _grids(sources, filtered.map((source) => source.id).toSet());
-    Widget scroll({bool nested = false}) => CustomScrollView(
+    final scroll = CustomScrollView(
       primary: false,
-      shrinkWrap: true,
-      physics: nested ? const NeverScrollableScrollPhysics() : null,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: grids,
     );
     return Padding(
-      padding: switch (form) {
-        FormFactor.phone => EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
-        FormFactor.pad ||
-        FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
-      },
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          final stackedHeader =
-              phone && constraints.maxWidth < 340 && _canManage;
-          final minimumHeight =
-              56.0 * textScale +
-              (stackedHeader ? 48 : 0) +
-              (_searchable ? (desktopPlatform ? 60 : 68) : 20) +
-              (_organizing ? 64 * textScale : 0) +
-              (!_searchable && _canManage ? 48 * textScale : 0) +
-              48;
-          if (constraints.maxHeight < minimumHeight) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [header, search, scroll(nested: true), footer],
-              ),
-            );
-          }
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              header,
-              search,
-              Flexible(child: scroll()),
-              footer,
-            ],
-          );
-        },
+      padding: const EdgeInsets.fromLTRB(32, 36, 48, 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          const SizedBox(height: 20),
+          Expanded(child: scroll),
+          footer,
+        ],
       ),
     );
   }
@@ -599,7 +503,6 @@ class _SourceCell extends StatefulWidget {
   const _SourceCell({
     super.key,
     required this.source,
-    required this.form,
     required this.current,
     required this.organizing,
     required this.checked,
@@ -608,17 +511,13 @@ class _SourceCell extends StatefulWidget {
   });
 
   final SourceSite source;
-  final FormFactor form;
   final bool current;
   final bool organizing;
   final bool checked;
   final VoidCallback? onTap;
   final VoidCallback? onMore;
 
-  static TextStyle titleStyle(FormFactor form) => TextStyle(
-    fontSize: form == FormFactor.television ? 15 : 14,
-    height: 1.25,
-  );
+  static TextStyle titleStyle() => const TextStyle(fontSize: 15, height: 1.25);
 
   @override
   State<_SourceCell> createState() => _SourceCellState();
@@ -657,14 +556,13 @@ class _SourceCellState extends State<_SourceCell> {
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (widget.form != FormFactor.television ||
-        !{
-          LogicalKeyboardKey.enter,
-          LogicalKeyboardKey.numpadEnter,
-          LogicalKeyboardKey.select,
-          LogicalKeyboardKey.space,
-          LogicalKeyboardKey.gameButtonA,
-        }.contains(event.logicalKey)) {
+    if (!{
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.numpadEnter,
+      LogicalKeyboardKey.select,
+      LogicalKeyboardKey.space,
+      LogicalKeyboardKey.gameButtonA,
+    }.contains(event.logicalKey)) {
       return KeyEventResult.ignored;
     }
     if (event is KeyDownEvent && _heldKey == null) {
@@ -689,11 +587,7 @@ class _SourceCellState extends State<_SourceCell> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final selected = widget.organizing ? widget.checked : widget.current;
-    final radius = switch (widget.form) {
-      FormFactor.phone => 12.0,
-      FormFactor.pad || FormFactor.window => 10.0,
-      FormFactor.television => 14.0,
-    };
+    const radius = 14.0;
     final foreground = selected
         ? widget.organizing
               ? colors.onErrorContainer
@@ -761,13 +655,12 @@ class _SourceCellState extends State<_SourceCell> {
                               widget.source.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: _SourceCell.titleStyle(widget.form)
-                                  .copyWith(
-                                    fontWeight: selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: foreground,
-                                  ),
+                              style: _SourceCell.titleStyle().copyWith(
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: foreground,
+                              ),
                             ),
                             if (!widget.organizing)
                               SourceHealthBadge(

@@ -13,24 +13,20 @@ import '../components/cine_cards.dart';
 import '../components/cine_collection.dart';
 import '../components/cine_library_poster.dart';
 import '../components/cine_pressable.dart';
+import '../components/cine_poster_card.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
-import '../shell/shell_metrics.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_design.dart';
-import '../widgets/desktop_content.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
-
-part '../android/pages/android_history_page.dart';
 
 typedef _View = ({
   List<WatchEntry> history,
@@ -102,9 +98,8 @@ class _HistoryPageState extends State<HistoryPage> {
     _selection = selection;
   });
 
-  void _setAndroidSelection(Set<String> ids) =>
-      setState(() => _selection = ids);
-  void _setAndroidSource(String id) => setState(() => _source = id);
+  void _setSelection(Set<String> ids) => setState(() => _selection = ids);
+  void _setSource(String id) => setState(() => _source = id);
 
   Future<void> _remove(Set<String> ids, {required bool clear}) async {
     if (ids.isEmpty) return;
@@ -113,6 +108,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final message = clear
         ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
         : tr('追剧不受影响。');
+    final epoch = widget.store.profileEpoch;
     final confirmed = await showCineConfirm(
       context,
       title: title,
@@ -120,9 +116,13 @@ class _HistoryPageState extends State<HistoryPage> {
       action: clear ? tr('清空') : tr('删除'),
       danger: true,
     );
-    if (!confirmed || !mounted) return;
-    await saveSetting(context, () => widget.store.removeHistory(ids));
-    if (!mounted) return;
+    if (!confirmed || !mounted || widget.store.profileEpoch != epoch) return;
+    final saved = await saveSetting(
+      context,
+      () => widget.store.removeHistory(ids),
+    );
+    if (!mounted || !saved || widget.store.profileEpoch != epoch) return;
+    if (widget.store.history.isEmpty) _query.clear();
     setState(() => _selection = null);
     _keepFocus(_firstPoster, _searchField);
   }
@@ -147,27 +147,24 @@ class _HistoryPageState extends State<HistoryPage> {
               matchesWatchTitle(entry, _query.text))
             entry,
       ];
+      _selection = _selection?.intersection({
+        for (final entry in shown) entry.drama.id,
+      });
       final view = (
         history: history,
         sources: sources,
         source: source,
         shown: shown,
-        selection: _selection?.intersection({
-          for (final entry in shown) entry.drama.id,
-        }),
+        selection: _selection,
       );
       return PopScope(
         canPop: _selection == null,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _finishEditing();
         },
-        child: isAndroidUi(context)
-            ? _androidHistory(context, view)
-            : switch (AppScope.formFactorOf(context)) {
-                FormFactor.phone => _phone(context, view),
-                FormFactor.pad || FormFactor.window => _wide(context, view),
-                FormFactor.television => _television(context, view),
-              },
+        child: AppScope.formFactorOf(context) == FormFactor.television
+            ? _television(context, view)
+            : _collection(context, view),
       );
     },
   );
@@ -175,6 +172,177 @@ class _HistoryPageState extends State<HistoryPage> {
   Set<String> _ids(_View view) => {
     for (final entry in view.shown) entry.drama.id,
   };
+
+  Widget _collection(BuildContext context, _View view) {
+    final selection = view.selection;
+    final ids = _ids(view);
+    final all =
+        selection != null && ids.isNotEmpty && selection.length == ids.length;
+    final periods = groupWatchHistory(view.shown, now: DateTime.now());
+    final missing = missingSourceHint(
+      widget.store.missingSourceRecords().history,
+      tr('条观看记录'),
+    );
+    return CinePageFrame(
+      title: tr('观看记录'),
+      count: view.history.length,
+      back: !widget.root,
+      search: view.history.isEmpty ? null : _query,
+      searchHint: tr('搜索观看记录'),
+      actions: [
+        if (selection != null)
+          CineRoundAction(
+            icon: Icons.done_rounded,
+            label: tr('完成'),
+            onPressed: _finishEditing,
+          )
+        else if (view.history.isNotEmpty) ...[
+          CineRoundAction(
+            icon: Icons.check_box_outlined,
+            label: tr('编辑'),
+            onPressed: ids.isEmpty ? null : _startEditing,
+          ),
+          CineRoundAction(
+            icon: Icons.delete_outline_rounded,
+            label: tr('清空'),
+            onPressed: ids.isEmpty ? null : () => _remove(ids, clear: true),
+          ),
+        ],
+      ],
+      batch: selection == null
+          ? null
+          : CineBatchBar(
+              label: tr('已选 {0} 条', [selection.length]),
+              actions: [
+                CineFilterPill(
+                  label: all ? tr('取消全选') : tr('全选'),
+                  onPressed: ids.isEmpty
+                      ? null
+                      : () => _setSelection(all ? {} : ids),
+                ),
+                if (selection.isNotEmpty && !all)
+                  CineFilterPill(
+                    label: tr('反选'),
+                    onPressed: () => _setSelection(ids.difference(selection)),
+                  ),
+                CineActionPill(
+                  label: tr('删除'),
+                  icon: Icons.delete_outline_rounded,
+                  danger: true,
+                  onPressed: selection.isEmpty
+                      ? null
+                      : () => _remove(selection, clear: false),
+                ),
+              ],
+            ),
+      body: (context, top, bottom, inset) => LayoutBuilder(
+        builder: (context, box) {
+          final availableWidth = box.maxWidth - inset * 2;
+          final columns = isCompactUi(context)
+              ? 1
+              : ((availableWidth + 12) / (340 + 12)).floor().clamp(1, 3);
+          final design = AppDesign.of(context);
+          double line(TextStyle style) =>
+              CinePosterTextLine.heightOf(context, style);
+          final cardHeight =
+              56 +
+              2 * line(design.cardTitle) +
+              line(design.micro) +
+              line(design.meta);
+          Widget block(Widget child) => SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+              child: child,
+            ),
+          );
+          Widget card(WatchEntry entry) {
+            final id = entry.drama.id;
+            return _HistoryPosterCard(
+              key: ValueKey(id),
+              entry: entry,
+              selected: selection?.contains(id),
+              onLongPress: selection == null ? () => _toggle(id) : null,
+              onTap: selection != null
+                  ? () => _toggle(id)
+                  : () => openPage<void>(
+                      context,
+                      (_) =>
+                          DetailPage(store: widget.store, drama: entry.drama),
+                    ),
+            );
+          }
+
+          return CineCollectionScroll(
+            primary: true,
+            top: top,
+            bottom: bottom,
+            slivers: [
+              if (widget.store.incognitoBrowse != 'off')
+                block(
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: CineBadge(
+                      label: tr('无痕浏览'),
+                      icon: Icons.visibility_off_outlined,
+                      tone: CineBadgeTone.accent,
+                    ),
+                  ),
+                ),
+              if (view.sources.length >= 2)
+                block(
+                  CineSourcePills(
+                    sources: view.sources,
+                    selected: view.source,
+                    onSelect: _setSource,
+                  ),
+                ),
+              if (missing != null && view.history.isNotEmpty)
+                block(CineNotice(message: missing)),
+              if (view.shown.isEmpty)
+                block(
+                  CineEmptyState(
+                    title: view.history.isEmpty ? tr('还没有观看记录') : tr('没有匹配的记录'),
+                    icon: view.history.isEmpty
+                        ? Icons.history_rounded
+                        : Icons.search_off_rounded,
+                    description: view.history.isEmpty ? missing ?? '' : '',
+                  ),
+                ),
+              for (final MapEntry(key: period, value: entries)
+                  in periods.entries) ...[
+                block(
+                  CineSectionHeader(title: period.label, count: entries.length),
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(inset, 0, inset, 14),
+                  sliver: columns > 1
+                      ? SliverGrid.builder(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                mainAxisExtent: cardHeight.clamp(
+                                  112.0,
+                                  double.infinity,
+                                ),
+                              ),
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) => card(entries[index]),
+                        )
+                      : SliverList.separated(
+                          itemCount: entries.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) => card(entries[index]),
+                        ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   Widget _search({FocusNode? focusNode}) => SearchField(
     hint: tr('搜索观看记录'),
@@ -209,17 +377,17 @@ class _HistoryPageState extends State<HistoryPage> {
           ),
   );
 
-  List<Widget> _browseActions(_View view, {bool icons = true}) => [
+  List<Widget> _browseActions(_View view) => [
     _textButton(
       tr('编辑'),
       view.shown.isEmpty ? null : _startEditing,
-      icon: icons ? Icons.check_box_outlined : null,
+      icon: Icons.check_box_outlined,
       focusNode: _editButton,
     ),
     _textButton(
       tr('清空'),
       view.shown.isEmpty ? null : () => _remove(_ids(view), clear: true),
-      icon: icons ? Icons.delete_outline_rounded : null,
+      icon: Icons.delete_outline_rounded,
     ),
   ];
 
@@ -302,170 +470,17 @@ class _HistoryPageState extends State<HistoryPage> {
     ),
   );
 
-  Widget? _sources(_View view, {required double inset, bool scroll = false}) {
+  Widget? _sources(_View view, {required double inset}) {
     if (view.sources.length < 2) return null;
     final chips = [
       _sourceChip('', tr('全部'), view),
       for (final site in view.sources) _sourceChip(site.id, site.name, view),
     ];
-    if (scroll) {
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-        child: Row(spacing: 8, children: chips),
-      );
-    }
     return Padding(
       padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
       child: Wrap(spacing: 8, runSpacing: 8, children: chips),
     );
   }
-
-  Widget _phone(BuildContext context, _View view) {
-    final selection = view.selection;
-    final root = widget.root;
-    final colors = Theme.of(context).colorScheme;
-    final showAppBar = !root || selection != null;
-    return Scaffold(
-      appBar: showAppBar
-          ? AppBar(
-              leading: selection == null
-                  ? null
-                  : IconButton(
-                      tooltip: tr('退出编辑'),
-                      onPressed: _finishEditing,
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-              title: FadeSwitcher(
-                duration: Motion.short,
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  key: ValueKey(selection == null),
-                  selection == null
-                      ? tr('观看记录')
-                      : tr('已选择 {0} 部', [selection.length]),
-                ),
-              ),
-              actions: [
-                FadeSwitcher(
-                  duration: Motion.short,
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Row(
-                    key: ValueKey(selection == null),
-                    mainAxisSize: MainAxisSize.min,
-                    children: selection == null
-                        ? (view.history.isEmpty
-                              ? const []
-                              : _browseActions(view, icons: false))
-                        : [
-                            _selectAll(view),
-                            if (root) _textButton(tr('完成'), _finishEditing),
-                          ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-            )
-          : null,
-      body: SafeArea(
-        top: !showAppBar,
-        bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 16,
-          header: [
-            if (!showAppBar)
-              PageHeader(
-                title: tr('观看记录'),
-                actions: view.history.isEmpty
-                    ? const []
-                    : _browseActions(view, icons: false),
-              ),
-            if (view.history.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, showAppBar ? 4 : 0, 16, 8),
-                child: _search(),
-              ),
-            ?_sources(view, inset: 16, scroll: true),
-          ],
-        ),
-      ),
-      bottomNavigationBar: selection == null
-          ? null
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                border: Border(
-                  top: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.45),
-                    width: 0.5,
-                  ),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: SizedBox(height: 48, child: _deleteButton(view)),
-                ),
-              ),
-            ),
-    );
-  }
-
-  Widget _wide(BuildContext context, _View view) => Scaffold(
-    body: SafeArea(
-      bottom: false,
-      child: _content(
-          context,
-          view,
-          inset: 24,
-          header: [
-            LayoutBuilder(
-              builder: (context, constraints) => Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-                child: SizedBox(
-                  height: 48,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      ToggleIconSwitcher(
-                        child: view.selection == null
-                            ? widget.root
-                                  ? const SizedBox(
-                                      key: ValueKey(false),
-                                      width: 8,
-                                    )
-                                  : const BackButton(key: ValueKey(false))
-                            : IconButton(
-                                key: const ValueKey(true),
-                                tooltip: tr('退出编辑'),
-                                onPressed: _finishEditing,
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                      ),
-                      Expanded(child: _title(view, 28)),
-                      _trailing(
-                        view,
-                        SizedBox(
-                          width: (constraints.maxWidth - 400).clamp(
-                            160.0,
-                            280.0,
-                          ),
-                          child: _search(),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            ?_sources(view, inset: 24),
-          ],
-      ),
-    ),
-  );
 
   Widget _television(BuildContext context, _View view) => Scaffold(
     body: SafeArea(
@@ -506,21 +521,6 @@ class _HistoryPageState extends State<HistoryPage> {
     ),
   );
 
-  (int, double, double) _grid(BuildContext context, double width) {
-    switch (AppScope.formFactorOf(context)) {
-      case FormFactor.phone:
-        return (3, 10, 20);
-      case FormFactor.television:
-        return (6, 20, 24);
-      case FormFactor.pad || FormFactor.window:
-        final desktop = AppScope.formFactorOf(context) == FormFactor.window;
-        final minimum = desktop ? 140.0 : 120.0;
-        final gap = desktop ? 18.0 : 16.0;
-        final columns = ((width + gap) / (minimum + gap)).floor().clamp(1, 99);
-        return (columns, gap, desktop ? 22 : 20);
-    }
-  }
-
   Widget _content(
     BuildContext context,
     _View view, {
@@ -529,28 +529,17 @@ class _HistoryPageState extends State<HistoryPage> {
     required List<Widget> header,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      final margin = desktopContentMargin(context, constraints.maxWidth);
-      final gridInset = inset + margin;
-      final width = constraints.maxWidth - gridInset * 2;
-      final (columns, gap, runGap) = _grid(context, width);
+      final width = constraints.maxWidth - inset * 2;
+      const columns = 6;
+      const gap = 20.0;
+      const runGap = 24.0;
       final tile = (width - gap * (columns - 1)) / columns;
-      final television = AppScope.of(context).television;
-      final sections = <(WatchPeriod?, List<WatchEntry>)>[
-        if (television)
-          (null, view.shown)
-        else
-          for (final section in groupWatchHistory(
-            view.shown,
-            now: DateTime.now(),
-          ).entries)
-            (section.key, section.value),
-      ];
-      final first = sections.firstOrNull?.$2.firstOrNull;
+      final entries = view.shown;
       return CustomScrollView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.only(left: margin, top: top, right: margin),
+            padding: EdgeInsets.only(top: top),
             sliver: SliverList.list(children: header),
           ),
           if (view.shown.isEmpty)
@@ -574,71 +563,41 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             )
           else ...[
-            for (final (period, entries) in sections) ...[
-              if (period != null)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(gridInset + 4, 12, gridInset, 8),
-                  sliver: SliverToBoxAdapter(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        period.label,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+              sliver: SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: gap,
+                  mainAxisSpacing: runGap,
+                  mainAxisExtent: ProgressPoster.extentFor(context, tile),
+                ),
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  return Focus(
+                    key: ValueKey(entry.drama.id),
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) =>
+                        wrapGridRow(index, columns, entries.length, event),
+                    child: EnterOnce(
+                      id: entry.drama.id,
+                      played: _entered,
+                      index: index,
+                      child: _poster(
+                        context,
+                        entry,
+                        tile,
+                        view.selection,
+                        focusNode: index == 0 ? _firstPoster : null,
                       ),
                     ),
-                  ),
-                ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  gridInset,
-                  period == null ? 12 : 0,
-                  gridInset,
-                  0,
-                ),
-                sliver: SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    crossAxisSpacing: gap,
-                    mainAxisSpacing: runGap,
-                    mainAxisExtent: ProgressPoster.extentFor(context, tile),
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Focus(
-                      key: ValueKey(entry.drama.id),
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onKeyEvent: (_, event) =>
-                          wrapGridRow(index, columns, entries.length, event),
-                      child: EnterOnce(
-                        id: entry.drama.id,
-                        played: _entered,
-                        index: index,
-                        child: _poster(
-                          context,
-                          entry,
-                          tile,
-                          view.selection,
-                          focusNode: entry == first ? _firstPoster : null,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-            SliverPadding(
-              padding: EdgeInsets.only(
-                bottom: television
-                    ? 27
-                    : ShellMetrics.maybeOf(context)?.bottomClearance ??
-                          32 + MediaQuery.paddingOf(context).bottom,
+                  );
+                },
               ),
             ),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 27)),
           ],
         ],
       );
@@ -657,7 +616,6 @@ class _HistoryPageState extends State<HistoryPage> {
     final long = tr('看到第 {0} 集 / 共 {1} 集', [entry.episode, total]);
     return ProgressPoster(
       drama: drama,
-      smartFill: AppScope.isMobilePhone(context),
       width: width,
       focusNode: focusNode,
       progress: total > 0 ? entry.episode / total : 0,
@@ -696,5 +654,105 @@ class _HistoryPageState extends State<HistoryPage> {
     final fits = painter.width <= width - 4;
     painter.dispose();
     return fits;
+  }
+}
+
+class _HistoryPosterCard extends StatelessWidget {
+  const _HistoryPosterCard({
+    super.key,
+    required this.entry,
+    required this.onTap,
+    required this.selected,
+    this.onLongPress,
+  });
+  final WatchEntry entry;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final source = SourceSite.byId(entry.drama.source).name;
+    final caption = cineWatchCaption(entry);
+    final progress = cineWatchProgress(entry);
+    final percent = '${(progress * 100).round()}%';
+    const radius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
+    return CinePressable(
+      expand: true,
+      borderRadius: radius,
+      semanticLabel: '${entry.drama.title} · $source · $caption · $percent',
+      selected: selected,
+      haptic: selected == null ? CineHaptic.light : CineHaptic.selection,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: CineGroupedCard(
+        padding: const EdgeInsets.all(8),
+        borderColor: selected == true ? colors.primary : null,
+        child: Row(
+          spacing: 10,
+          children: [
+            SizedBox(
+              width: 64,
+              height: 88,
+              child: CinePosterFrame(
+                borderRadius: BorderRadius.circular(10),
+                child: DramaCover(
+                  drama: entry.drama,
+                  radius: 0,
+                  details: false,
+                  adaptiveDecode: true,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(
+                    entry.drama.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: design.cardTitle,
+                  ),
+                  CineBadge(label: source, tone: CineBadgeTone.source),
+                  Row(
+                    spacing: 6,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          caption,
+                          style: design.meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(percent, style: design.meta),
+                    ],
+                  ),
+                  LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 3,
+                    borderRadius: cinePillRadius,
+                    stopIndicatorColor: Colors.transparent,
+                  ),
+                ],
+              ),
+            ),
+            if (selected case final selected?)
+              Icon(
+                selected
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: selected ? colors.primary : design.textSecondary,
+                size: 19,
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

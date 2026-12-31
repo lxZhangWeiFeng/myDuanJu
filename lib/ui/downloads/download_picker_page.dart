@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
@@ -12,10 +10,6 @@ import '../components/cine_collection.dart';
 import '../app_scope.dart';
 import '../player/episode_grid.dart';
 import '../theme/app_design.dart';
-import '../shell/shell_metrics.dart';
-import '../theme/motion.dart';
-import '../widgets/focus_ring.dart';
-import '../widgets/motion/motion_widgets.dart';
 import 'download_actions.dart';
 
 class DownloadPickerPage extends StatefulWidget {
@@ -107,101 +101,12 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
     }
   }
 
-  Widget _selectAllButton() => FocusRing(
-    radius: CineRadius.radiusPanel,
-    child: TextButton(
-      onPressed: _submitting ? null : _toggleAll,
-      child: FadeSwitcher(
-        duration: Motion.short,
-        child: Text(_all ? tr('取消全选') : tr('全选'), key: ValueKey(_all)),
-      ),
-    ),
-  );
-
-  Widget _submitButton() => FocusRing(
-    radius: CineRadius.radiusPanel,
-    child: FilledButton.icon(
-      onPressed: _selected.isEmpty || _submitting ? null : _submit,
-      icon: ToggleIconSwitcher(
-        child: _submitting
-            ? const SizedBox.square(
-                key: ValueKey(true),
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(
-                Icons.download_rounded,
-                key: ValueKey(false),
-                size: CineIconSize.md,
-              ),
-      ),
-      label: AnimatedSize(
-        duration: Motion.of(context, Motion.short),
-        curve: Motion.standard,
-        child: Text(
-          _selected.isEmpty ? tr('下载') : tr('下载 {0} 集', [_selected.length]),
-        ),
-      ),
-    ),
-  );
-
-  Widget _legend(double inset) {
-    final colors = Theme.of(context).colorScheme;
-    final style = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
-    Widget mark(IconData icon, String label) => Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 6,
-      children: [
-        Icon(icon, size: CineIconSize.xs, color: colors.onSurfaceVariant),
-        Text(label, style: style),
-      ],
-    );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
-      child: Wrap(
-        spacing: 16,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          mark(Icons.check_rounded, tr('已下载')),
-          mark(Icons.arrow_downward_rounded, tr('下载中')),
-          if (_episodes.any((episode) => episode.vip))
-            Text(
-              tr('VIP 集可能只包含试看内容'),
-              style: style.copyWith(color: colors.tertiary),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _grid({
-    required double inset,
-    required double minCellWidth,
-    required bool touch,
-  }) => EpisodeGrid(
-    episodes: _episodes,
-    current: -1,
-    selecting: !_submitting,
-    selected: _selected,
-    downloaded: _downloaded,
-    downloading: _downloading,
-    minCellWidth: minCellWidth,
-    inset: inset,
-    touch: touch,
-    header: _legend(inset),
-    bottomPadding: math.max(
-      16 + MediaQuery.paddingOf(context).bottom,
-      ShellMetrics.bottomClearanceOf(context),
-    ),
-    onSelectionChanged: () => setState(() {}),
-    onPick: (_) {},
-  );
-
-  Widget _androidPicker(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final hasVip = _episodes.any((episode) => episode.vip);
     return CinePageFrame(
       title: tr('下载选集'),
+      maxContentWidth: AppLayoutWidth.wideContent,
       back: true,
       actions: [
         CineRoundAction(
@@ -228,10 +133,11 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         selected: _selected,
         downloaded: _downloaded,
         downloading: _downloading,
-        minCellWidth: isCinePadLayout(context) ? 76 : 60,
+        minCellWidth: isCompactUi(context) ? 60 : 76,
         inset: inset,
+        topPadding: top,
         bottomPadding: bottom,
-        touch: true,
+        touch: isTouchPlatform(context),
         cineGlass: true,
         header: Padding(
           padding: EdgeInsets.fromLTRB(inset, top + 8, inset, 0),
@@ -268,82 +174,6 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         ),
         onSelectionChanged: () => setState(() {}),
         onPick: (_) {},
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (isAndroidUi(context)) return _androidPicker(context);
-    final form = AppScope.formFactorOf(context);
-    if (form == FormFactor.phone) {
-      return Scaffold(
-        appBar: AppBar(
-          title: Text(tr('下载选集')),
-          actions: [_selectAllButton(), const SizedBox(width: 8)],
-        ),
-        body: SafeArea(
-          top: false,
-          bottom: false,
-          child: _grid(inset: 16, minCellWidth: 60, touch: true),
-        ),
-        bottomNavigationBar: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              8,
-              16,
-              math.max(12, ShellMetrics.bottomClearanceOf(context)),
-            ),
-            child: SizedBox(height: 48, child: _submitButton()),
-          ),
-        ),
-      );
-    }
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
-              child: SizedBox(
-                height: 48,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    const BackButton(),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          tr('下载选集'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _selectAllButton(),
-                    _submitButton(),
-                  ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: _grid(
-                inset: 24,
-                minCellWidth: 76,
-                touch: form != FormFactor.window,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

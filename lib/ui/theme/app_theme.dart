@@ -73,17 +73,16 @@ abstract final class AppTheme {
             glassStyle: glassStyle,
           )
         : null;
-    if (design != null) {
-      final tint = !white && seed != Colors.black;
+    if (design != null && white && brightness == Brightness.light) {
+      design = design.copyWith(canvas: Colors.white);
+    } else if (design != null &&
+        !white &&
+        seed != Colors.black &&
+        !(pureBlack && brightness == Brightness.dark)) {
+      const tint = 0.012;
       design = design.copyWith(
-        canvas: white && brightness == Brightness.light
-            ? Colors.white
-            : tint && !(pureBlack && brightness == Brightness.dark)
-            ? Color.lerp(design.canvas, seeded.primary, .025)
-            : design.canvas,
-        surfaceCard: tint
-            ? Color.lerp(design.surfaceCard, seeded.primary, .025)
-            : design.surfaceCard,
+        canvas: Color.lerp(design.canvas, seeded.primary, tint),
+        surfaceCard: Color.lerp(design.surfaceCard, seeded.primary, tint),
       );
     }
     final scheme = design != null
@@ -161,15 +160,6 @@ abstract final class AppTheme {
           color: scheme.onSurface,
         ),
       ),
-      navigationBarTheme: NavigationBarThemeData(
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return theme.textTheme.labelMedium?.copyWith(
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-          );
-        }),
-      ),
     );
     if (television) return _television(titled);
     return design == null ? titled : _cineGlass(titled, design);
@@ -183,12 +173,14 @@ abstract final class AppTheme {
       ),
     );
     const dialogShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusLG)),
+      borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusPanel)),
     );
     const buttonStyle = ButtonStyle(
       shape: WidgetStatePropertyAll(
         RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(CineRadius.radiusSM)),
+          borderRadius: BorderRadius.all(
+            Radius.circular(CineRadius.radiusControl),
+          ),
         ),
       ),
     );

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,24 +10,20 @@ import '../../download_overview.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../components/glass_surface.dart';
-import '../android/shell/android_shell.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
-import '../player/docked_playback_bar.dart';
 import '../modules/module_install.dart';
 import '../modules/module_update_prompt.dart';
-import '../widgets/bar_button.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
-import '../widgets/motion/motion_widgets.dart';
 import '../widgets/source_bar.dart';
 import 'app_tab.dart';
+import 'cinema_shell.dart';
 
 export 'app_tab.dart';
 
@@ -64,11 +59,12 @@ class ShellBars extends InheritedNotifier<ValueNotifier<bool>> {
   const ShellBars({super.key, required super.notifier, required super.child});
 
   static bool shown(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<ShellBars>()
-          ?.notifier
-          ?.value ??
-      true;
+      !isCompactUi(context) ||
+      (context
+              .dependOnInheritedWidgetOfExactType<ShellBars>()
+              ?.notifier
+              ?.value ??
+          true);
 }
 
 class HideOnScroll extends StatelessWidget {
@@ -100,6 +96,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
+  final _handlesPop = [for (final _ in AppTab.values) false];
   final _tabFocus = [for (final _ in AppTab.values) FocusNode()];
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
   final _followEntry = FocusNode();
@@ -107,12 +104,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _header = FocusNode();
   final _televisionTabs = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
-  static const _revealVelocity = 320.0;
   static const _hideThreshold = 48.0;
-  static const _revealThreshold = 24.0;
   final _barsShown = ValueNotifier(true);
-  final _scrollClock = Stopwatch()..start();
-  var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   var _scrollAccumulated = 0.0;
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   var _headerFocused = false;
@@ -128,10 +121,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   NavigatorState? get _navigator => _navigators[_tab.index].currentState;
 
   bool get canPopCurrentTab => _navigator?.canPop() ?? false;
+  bool get canHandleTabBack => canPopCurrentTab || _handlesPop[_tab.index];
 
   Future<bool> popCurrentTab() async {
     final navigator = _navigator;
-    if (navigator == null || !navigator.canPop()) return false;
+    if (navigator == null) return false;
     return navigator.maybePop();
   }
 
@@ -226,48 +220,33 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   ];
 
   void _select(AppTab tab) {
+    if (tab != _tab && !AppScope.of(context).television) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     _barsShown.value = true;
     _scrollAccumulated = 0;
     setState(() => _tab = tab);
   }
 
-  bool _scrolled(
-    ScrollNotification notification, {
-    bool revealImmediately = false,
-  }) {
+  bool _scrolled(ScrollNotification notification) {
     final metrics = notification.metrics;
     if (metrics.axis != Axis.vertical) return false;
-    if (notification is ScrollStartNotification) {
-      _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
-      _scrollAccumulated = 0;
-    }
+    if (notification is ScrollStartNotification) _scrollAccumulated = 0;
     if (metrics.pixels <= metrics.minScrollExtent + 4) {
       _scrollAccumulated = 0;
       _barsShown.value = true;
     } else if (notification is ScrollUpdateNotification &&
         !metrics.outOfRange) {
-      _scrollVelocity.addPosition(
-        _scrollClock.elapsed,
-        Offset(0, metrics.pixels),
-      );
       final delta = notification.scrollDelta ?? 0;
-      if (delta > 0) {
-        _scrollAccumulated = _scrollAccumulated < 0
-            ? delta
-            : _scrollAccumulated + delta;
-        if (_scrollAccumulated >= _hideThreshold && metrics.pixels > 36) {
+      if (delta < 0) {
+        _scrollAccumulated = 0;
+        _barsShown.value = true;
+      } else {
+        _scrollAccumulated += delta;
+        if (_scrollAccumulated >= _hideThreshold &&
+            metrics.extentBefore >
+                CineDockSizes.navHeight + CineDockSizes.bottomGap) {
           _barsShown.value = false;
-        }
-      } else if (delta < 0) {
-        _scrollAccumulated = _scrollAccumulated > 0
-            ? delta
-            : _scrollAccumulated + delta;
-        final velocity =
-            _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
-        if (revealImmediately ||
-            -_scrollAccumulated >= _revealThreshold ||
-            -velocity >= _revealVelocity) {
-          _barsShown.value = true;
         }
       }
     }
@@ -377,24 +356,27 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final home = tabs.first;
     if (!tabs.contains(_tab)) _tab = home;
     final foreground = ModalRoute.of(context)?.isCurrent ?? true;
-    final cineMobile = isCineMobileUi(context);
+    final compact = isCompactUi(context);
     final covered = _covered = canPopCurrentTab;
-    final stack = NotificationListener<NavigationNotification>(
-      onNotification: (_) {
-        final next = canPopCurrentTab;
-        if (_covered != next) setState(() => _covered = next);
-        return false;
-      },
-      child: IndexedStack(
-        index: _tab.index,
-        children: [
-          for (final tab in AppTab.values)
-            if (tab == AppTab.explore && !widget.store.canBrowse)
-              const SizedBox.shrink()
-            else
-              _TabFade(
-                selected: tab == _tab,
-                foreground: cineMobile ? foreground && tab == _tab : null,
+    final stack = IndexedStack(
+      index: _tab.index,
+      children: [
+        for (final tab in AppTab.values)
+          if (tab == AppTab.explore && !widget.store.canBrowse)
+            const SizedBox.shrink()
+          else
+            _TabFade(
+              selected: tab == _tab,
+              foreground: television ? null : foreground && tab == _tab,
+              child: NotificationListener<NavigationNotification>(
+                onNotification: (notification) {
+                  _handlesPop[tab.index] = notification.canHandlePop;
+                  if (tab == _tab) {
+                    final next = canPopCurrentTab;
+                    if (_covered != next) setState(() => _covered = next);
+                  }
+                  return false;
+                },
                 child: Navigator(
                   key: _navigators[tab.index],
                   routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -410,8 +392,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-        ],
-      ),
+            ),
+      ],
     );
     final pages = ShellForeground(foreground: foreground, child: stack);
     return PopScope(
@@ -424,87 +406,24 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone when cineMobile => ShellBars(
+        FormFactor.phone || FormFactor.pad || FormFactor.window => ShellBars(
           notifier: _barsShown,
-          child: _cineMobileShell(
-            phone: true,
+          child: CinemaShell(
+            store: widget.store,
+            compact: compact,
+            covered: covered,
             foreground: foreground,
-            hasNavDock: !covered,
-            pages: NotificationListener<ScrollNotification>(
-              onNotification: (notification) =>
-                  _scrolled(notification, revealImmediately: true),
+            barsShown: _barsShown,
+            tabs: tabs,
+            selected: _tab,
+            onSelect: _tap,
+            downloads: _downloads!,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: compact && !covered ? _scrolled : null,
               child: pages,
             ),
           ),
         ),
-        FormFactor.pad when cineMobile => _cineMobileShell(
-          phone: false,
-          foreground: foreground,
-          hasNavDock: false,
-          pages: pages,
-        ),
-        FormFactor.phone => ShellBars(
-          notifier: _barsShown,
-          child: Scaffold(
-            body: NotificationListener<ScrollNotification>(
-              onNotification: _scrolled,
-              child: pages,
-            ),
-            bottomNavigationBar: ValueListenableBuilder<bool>(
-              valueListenable: _barsShown,
-              builder: (context, shown, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DockedPlaybackBar(
-                    store: widget.store,
-                    bottomInset: covered || !shown,
-                  ),
-                  if (!covered)
-                    HideOnScroll(
-                      alignment: Alignment.topCenter,
-                      child: DecoratedBox(
-                        position: DecorationPosition.foreground,
-                        decoration: BoxDecoration(
-                          border: Border(
-                            top: BorderSide(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .outlineVariant
-                                  .withValues(alpha: 0.45),
-                              width: 0.5,
-                            ),
-                          ),
-                        ),
-                        child: NavigationBar(
-                          height: 66,
-                          selectedIndex: tabs.indexOf(_tab),
-                          onDestinationSelected: (index) {
-                            if (tabs[index] != _tab) {
-                              HapticFeedback.selectionClick();
-                            }
-                            _tap(tabs[index]);
-                          },
-                          destinations: [
-                            for (final tab in tabs)
-                              NavigationDestination(
-                                key: ValueKey('nav-${tab.name}'),
-                                icon: _badged(tab, Icon(tab.icon)),
-                                selectedIcon: _badged(
-                                  tab,
-                                  Icon(tab.selectedIcon),
-                                ),
-                                label: tab.label,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        FormFactor.pad || FormFactor.window => _wide(pages),
         FormFactor.television => Scaffold(
           body: SafeArea(
             child: Column(
@@ -549,28 +468,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _cineMobileShell({
-    required bool phone,
-    required bool foreground,
-    required bool hasNavDock,
-    required Widget pages,
-  }) => AndroidShell(
-    store: widget.store,
-    phone: phone,
-    foreground: foreground,
-    hasNavDock: hasNavDock,
-    barsShown: _barsShown,
-    tabs: _tabs,
-    selected: _tab,
-    onSelect: _tap,
-    downloads: _downloads!,
-    child: pages,
-  );
-
-  Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
-      ? _DownloadBadge(downloads: _downloads!, child: icon)
-      : icon;
-
   Widget _televisionHeader() {
     final visibleTabs = _tabs;
     final tabs = Row(
@@ -597,85 +494,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       televisionLeading: tabs,
       onSwitchSource: (anchor) => pickSource(anchor, store),
       onOpenSearch: () => openSearch(context, store, source),
-      onSearchSubmitted: (query) =>
-          openSearch(context, store, source, query: query),
-    );
-  }
-
-  Widget _wide(Widget pages) {
-    final roomy = AppBreakpoints.isWide(AppBreakpoints.of(context));
-    final expanded = roomy && widget.store.sideBarExpanded;
-    return Scaffold(
-      body: Row(
-        children: [
-          _SideBar(
-            tabs: _tabs,
-            selected: _tab,
-            expanded: expanded,
-            badged: _badged,
-            onSelect: _tap,
-            onToggle: roomy
-                ? () => widget.store.setSideBarExpanded(!expanded)
-                : null,
-          ),
-          Expanded(
-            child: RepaintBoundary(
-              child: Builder(
-                builder: (body) => MediaQuery.removePadding(
-                  context: body,
-                  removeLeft: true,
-                  child: Column(
-                    children: [
-                      Expanded(child: pages),
-                      DockedPlaybackBar(store: widget.store, bottomInset: true),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
-
-typedef _SideMetrics = ({
-  double width,
-  double inset,
-  double top,
-  double menuGap,
-  double spacing,
-  double itemHeight,
-  double iconSize,
-  double labelSize,
-  EdgeInsets labelPadding,
-});
-
-_SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
-    desktop
-    ? (
-        width: expanded ? 240 : 80,
-        inset: 12,
-        top: 12,
-        menuGap: 8,
-        spacing: 4,
-        itemHeight: 48,
-        iconSize: 22,
-        labelSize: 14,
-        labelPadding: const EdgeInsets.fromLTRB(17, 0, 16, 0),
-      )
-    : (
-        width: expanded ? 232 : 88,
-        inset: 16,
-        top: 8,
-        menuGap: 12,
-        spacing: 4,
-        itemHeight: 56,
-        iconSize: CineIconSize.lg,
-        labelSize: 15,
-        labelPadding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
-      );
 
 class _TabFade extends StatelessWidget {
   const _TabFade({
@@ -688,242 +509,16 @@ class _TabFade extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => AnimatedOpacity(
-    opacity: selected ? 1 : 0,
-    duration: selected ? Motion.of(context, Motion.medium) : Duration.zero,
-    curve: Motion.enter,
-    child: foreground == null
-        ? child
-        : ShellForeground(foreground: foreground!, child: child),
-  );
-}
-
-class _SideBar extends StatefulWidget {
-  const _SideBar({
-    required this.tabs,
-    required this.selected,
-    required this.expanded,
-    required this.badged,
-    required this.onSelect,
-    this.onToggle,
-  });
-  final List<AppTab> tabs;
-  final AppTab selected;
-  final bool expanded;
-  final Widget Function(AppTab tab, Widget icon) badged;
-  final ValueChanged<AppTab> onSelect;
-  final VoidCallback? onToggle;
-
-  @override
-  State<_SideBar> createState() => _SideBarState();
-}
-
-class _SideBarState extends State<_SideBar> {
-  bool? _desktop;
-  bool _roomy = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final desktop = AppScope.formFactorOf(context) == FormFactor.window;
-    final roomy = widget.onToggle != null;
-    final animate = _desktop == desktop && _roomy == roomy;
-    _desktop = desktop;
-    _roomy = roomy;
-    final expanded = widget.expanded;
-    final onToggle = widget.onToggle;
-    final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
-    return GlassSurface(
-      borderRadius: BorderRadius.zero,
-      child: Material(
-        type: MaterialType.transparency,
-        child: SafeArea(
-          right: false,
-          child: AnimatedContainer(
-            key: const ValueKey('side-bar'),
-            duration: animate
-                ? Motion.of(context, expanded ? Motion.long : Motion.medium)
-                : Duration.zero,
-            curve: expanded ? Motion.enter : Motion.exit,
-            width: metrics.width,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                metrics.inset,
-                metrics.top,
-                metrics.inset,
-                12,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: metrics.spacing,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(bottom: metrics.menuGap),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: 56,
-                        height: 48,
-                        child: onToggle == null
-                            ? null
-                            : Center(
-                                child: BarButton(
-                                  icon: Icons.menu_rounded,
-                                  tooltip: expanded ? tr('收起侧栏') : tr('展开侧栏'),
-                                  onPressed: onToggle,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                  for (final tab in widget.tabs)
-                    _SideItem(
-                      tab: tab,
-                      selected: tab == widget.selected,
-                      expanded: expanded,
-                      metrics: metrics,
-                      badged: widget.badged,
-                      onTap: () => widget.onSelect(tab),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SideItem extends StatelessWidget {
-  const _SideItem({
-    required this.tab,
-    required this.selected,
-    required this.expanded,
-    required this.metrics,
-    required this.badged,
-    required this.onTap,
-  });
-  final AppTab tab;
-  final bool selected;
-  final bool expanded;
-  final _SideMetrics metrics;
-  final Widget Function(AppTab tab, Widget icon) badged;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final color = selected
-        ? colors.onSecondaryContainer
-        : colors.onSurfaceVariant;
-    final icon = badged(
-      tab,
-      ToggleIconSwitcher(
-        child: Icon(
-          selected ? tab.selectedIcon : tab.icon,
-          key: ValueKey(selected),
-          color: color,
-          size: metrics.iconSize,
-        ),
-      ),
-    );
-    final duration = Motion.of(context, Motion.medium);
-    final item = AnimatedContainer(
-      duration: duration,
-      curve: Motion.standard,
-      clipBehavior: Clip.antiAlias,
-      decoration: ShapeDecoration(
-        shape: const StadiumBorder(),
-        color: selected ? colors.secondaryContainer : Colors.transparent,
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          key: ValueKey('nav-${tab.name}'),
-          onTap: onTap,
-          child: SizedBox(
-            height: metrics.itemHeight,
-            child: Padding(
-              padding: EdgeInsets.only(left: metrics.labelPadding.left),
-              child: Row(
-                children: [
-                  icon,
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ExcludeSemantics(
-                      excluding: !expanded,
-                      child: AnimatedOpacity(
-                        opacity: expanded ? 1 : 0,
-                        alwaysIncludeSemantics: true,
-                        duration: Motion.of(context, Motion.short),
-                        curve: expanded
-                            ? const Interval(0.4, 1, curve: Motion.enter)
-                            : Motion.exit,
-                        child: AnimatedDefaultTextStyle(
-                          duration: duration,
-                          curve: Motion.standard,
-                          style: theme.textTheme.titleSmall!.copyWith(
-                            fontSize: metrics.labelSize,
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: color,
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              right: metrics.labelPadding.right,
-                            ),
-                            child: Text(
-                              tab.label,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Semantics(
-      selected: selected,
-      child: FocusRing(
-        radius: metrics.itemHeight / 2,
-        child: expanded ? item : Tooltip(message: tab.label, child: item),
-      ),
-    );
-  }
-}
-
-class _DownloadBadge extends StatelessWidget {
-  const _DownloadBadge({required this.downloads, required this.child});
-  final DownloadOverview downloads;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: downloads,
-    builder: (context, child) {
-      final count = downloads.active;
-      return Badge(
-        isLabelVisible: count > 0,
-        label: ToggleIconSwitcher(
-          child: Text(
-            count > 99 ? '99+' : '$count',
-            key: ValueKey(count > 99 ? 100 : count),
-          ),
-        ),
-        child: child,
-      );
-    },
-    child: child,
+  Widget build(BuildContext context) => ExcludeFocus(
+    excluding: !selected,
+    child: AnimatedOpacity(
+      opacity: selected ? 1 : 0,
+      duration: selected ? Motion.of(context, Motion.medium) : Duration.zero,
+      curve: Motion.enter,
+      child: foreground == null
+          ? child
+          : ShellForeground(foreground: foreground!, child: child),
+    ),
   );
 }
 

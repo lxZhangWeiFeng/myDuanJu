@@ -32,6 +32,11 @@ Map<String, String> get displayModes => {
   'window': tr('窗口'),
 };
 
+String displayModeLabel(String mode) {
+  final modes = displayModes;
+  return modes[platformDisplayMode(mode)] ?? modes['auto']!;
+}
+
 Map<String, String> get availableDisplayModes => {
   for (final MapEntry(:key, :value) in displayModes.entries)
     if (desktopPlatform || key != 'window') key: value,
@@ -108,7 +113,7 @@ class AppearanceSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
-    final android = isAndroidUi(context);
+    final cine = useCineUi(context);
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
     final following = systemColorAvailable && store.followSystemColor;
     return Column(
@@ -138,10 +143,10 @@ class AppearanceSettings extends StatelessWidget {
               },
             ),
             if (englishActive && ContentTranslation.supported) ...[
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
               TranslationTile(store: store),
             ],
-            const Divider(indent: 16, endIndent: 16),
+            settingsDivider(context),
             SettingsTile(
               title: tr('主题模式'),
               subtitle: themeModes[store.themeMode] ?? themeModes['system']!,
@@ -160,7 +165,7 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
-            const Divider(indent: 16, endIndent: 16),
+            settingsDivider(context),
             SwitchTile(
               title: tr('纯黑深色模式'),
               subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),
@@ -168,7 +173,7 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
-            const Divider(indent: 16, endIndent: 16),
+            settingsDivider(context),
             SwitchTile(
               title: tr('关怀大字模式'),
               subtitle: tr('放大界面文字，最高可达两倍'),
@@ -177,7 +182,7 @@ class AppearanceSettings extends StatelessWidget {
                   saveSetting(context, () => store.setLargeTextMode(value)),
             ),
             if (!AppScope.of(context).television) ...[
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
               SettingsTile(
                 title: tr('玻璃效果'),
                 subtitle: glassEffectSummary(context, store),
@@ -198,7 +203,7 @@ class AppearanceSettings extends StatelessWidget {
                 },
               ),
             ],
-            const Divider(indent: 16, endIndent: 16),
+            settingsDivider(context),
             SwitchTile(
               title: tr('跟随系统取色'),
               subtitle: systemColorAvailable
@@ -212,8 +217,8 @@ class AppearanceSettings extends StatelessWidget {
                     )
                   : null,
             ),
-            const Divider(indent: 16, endIndent: 16),
-            if (android)
+            settingsDivider(context),
+            if (cine)
               _CinePalette(store: store, following: following)
             else
               Opacity(
@@ -298,7 +303,7 @@ class AppearanceSettings extends StatelessWidget {
                   }
                 },
               ),
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
             ],
             SwitchTile(
               title: tr('发现页显示横幅卡片'),
@@ -307,7 +312,7 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setExploreBanner(value)),
             ),
-            const Divider(indent: 16, endIndent: 16),
+            settingsDivider(context),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
                 title: tr('在主页底栏显示历史'),
@@ -316,7 +321,7 @@ class AppearanceSettings extends StatelessWidget {
                 onChanged: (value) =>
                     saveSetting(context, () => store.setHistoryTab(value)),
               ),
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
               SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
                 subtitle: tr('发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复'),
@@ -326,7 +331,7 @@ class AppearanceSettings extends StatelessWidget {
                   () => store.setBlurCoversButton(value),
                 ),
               ),
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
               SwitchTile(
                 title: tr('模糊所有界面的封面'),
                 subtitle: store.blurCoversButton
@@ -340,7 +345,7 @@ class AppearanceSettings extends StatelessWidget {
                       )
                     : null,
               ),
-              const Divider(indent: 16, endIndent: 16),
+              settingsDivider(context),
               SettingsTile(
                 title: tr('开屏自动模糊封面'),
                 subtitle: store.blurCoversButton
@@ -381,7 +386,7 @@ class AppearanceSettings extends StatelessWidget {
           children: [
             SettingsTile(
               title: tr('界面模式'),
-              subtitle: displayModes[platformDisplayMode(store.displayMode)]!,
+              subtitle: displayModeLabel(store.displayMode),
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,

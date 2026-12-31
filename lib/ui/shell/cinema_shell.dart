@@ -1,32 +1,31 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../app_language.dart';
-import '../../../background_playback.dart';
-import '../../../download_overview.dart';
-import '../../../local_store.dart';
-import '../../app_scope.dart';
-import '../../player/docked_playback_bar.dart';
-import '../../shell/app_tab.dart';
-import '../../theme/app_design.dart';
-import '../../theme/motion.dart';
-import '../../widgets/motion/motion_widgets.dart';
-import '../../components/cine_pressable.dart';
-import '../../components/glass_surface.dart';
-import '../../shell/shell_metrics.dart';
+import '../../app_build.dart';
+import '../../app_language.dart';
+import '../../background_playback.dart';
+import '../../download_overview.dart';
+import '../../local_store.dart';
+import '../app_scope.dart';
+import '../components/cine_pressable.dart';
+import '../components/glass_surface.dart';
+import '../player/docked_playback_bar.dart';
+import '../theme/app_design.dart';
+import '../theme/motion.dart';
+import '../widgets/motion/motion_widgets.dart';
+import 'app_tab.dart';
+import 'shell_metrics.dart';
 
-export '../../shell/shell_metrics.dart';
+const _navDockRadius = BorderRadius.all(Radius.circular(CineRadius.radiusPill));
+const _railRadius = BorderRadius.all(Radius.circular(CineRadius.radiusControl));
 
-const _navDockRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
-const _selectionRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
-
-class AndroidShell extends StatefulWidget {
-  const AndroidShell({
+class CinemaShell extends StatefulWidget {
+  const CinemaShell({
     super.key,
     required this.store,
-    required this.phone,
+    required this.compact,
     required this.foreground,
-    required this.hasNavDock,
+    required this.covered,
     required this.barsShown,
     required this.tabs,
     required this.selected,
@@ -36,9 +35,9 @@ class AndroidShell extends StatefulWidget {
   });
 
   final LocalStore store;
-  final bool phone;
+  final bool compact;
   final bool foreground;
-  final bool hasNavDock;
+  final bool covered;
   final ValueListenable<bool> barsShown;
   final List<AppTab> tabs;
   final AppTab selected;
@@ -47,10 +46,10 @@ class AndroidShell extends StatefulWidget {
   final Widget child;
 
   @override
-  State<AndroidShell> createState() => _AndroidShellState();
+  State<CinemaShell> createState() => _CinemaShellState();
 }
 
-class _AndroidShellState extends State<AndroidShell> {
+class _CinemaShellState extends State<CinemaShell> {
   BackgroundPlaybackController? _background;
   bool _hasDockedBar = false;
 
@@ -80,36 +79,66 @@ class _AndroidShellState extends State<AndroidShell> {
 
   @override
   Widget build(BuildContext context) {
-    final hasNavDock = widget.phone && widget.hasNavDock;
-    final occupiedHeight = CineDockSizes.occupiedHeight(
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final rail = !widget.compact;
+    final canExpand = AppBreakpoints.isWide(AppBreakpoints.of(context));
+    final expanded = canExpand && widget.store.sideBarExpanded;
+    return BackdropGroup(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (rail)
+            CinemaSideRail(
+              tabs: widget.tabs,
+              selected: widget.selected,
+              onSelect: widget.onSelect,
+              downloads: widget.downloads,
+              expanded: expanded,
+              onToggle: canExpand
+                  ? () => widget.store.setSideBarExpanded(!expanded)
+                  : null,
+            ),
+          Expanded(
+            child: RepaintBoundary(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeLeft: rail && !rtl,
+                removeRight: rail && rtl,
+                child: Builder(builder: _pane),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pane(BuildContext context) {
+    final hasNavDock = widget.compact && !widget.covered;
+    final clearance = bottomDockClearance(
       context,
       hasNavDock: hasNavDock,
       hasDockedBar: _hasDockedBar,
     );
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final tier = widget.foreground ? null : GlassTier.tintedGlass;
-    final pane = Scaffold(
+    final bottom = safeBottom + CineDockSizes.bottomGap;
+    return Scaffold(
       extendBody: true,
       body: ShellMetrics(
-        bottomClearance: bottomDockClearance(
-          context,
-          hasNavDock: hasNavDock,
-          hasDockedBar: _hasDockedBar,
-        ),
+        bottomClearance: clearance,
         hasNavDock: hasNavDock,
         hasDockedBar: _hasDockedBar,
-        hasRail: !widget.phone,
+        hasRail: !widget.compact,
         child: widget.child,
       ),
-      bottomNavigationBar: occupiedHeight == 0
+      bottomNavigationBar: !hasNavDock && !_hasDockedBar
           ? null
           : SizedBox(
-              height: safeBottom + occupiedHeight,
+              height: clearance - CineSpace.spaceMD,
               child: ValueListenableBuilder<bool>(
                 valueListenable: widget.barsShown,
-                builder: (context, shown, child) {
+                builder: (context, shown, _) {
                   final navShown = hasNavDock && shown;
-                  final bottom = safeBottom + CineDockSizes.bottomGap;
                   return Stack(
                     clipBehavior: Clip.none,
                     children: [
@@ -122,7 +151,7 @@ class _AndroidShellState extends State<AndroidShell> {
                             shown: navShown,
                             foreground: widget.foreground && !_hasDockedBar,
                             bottom: bottom,
-                            builder: (tier) => GlassNavDock(
+                            builder: (tier) => CinemaNavDock(
                               tabs: widget.tabs,
                               selected: widget.selected,
                               onSelect: widget.onSelect,
@@ -145,42 +174,6 @@ class _AndroidShellState extends State<AndroidShell> {
                     ],
                   );
                 },
-              ),
-            ),
-    );
-    final canExpand = AppBreakpoints.isWide(AppBreakpoints.of(context));
-    final expanded = canExpand && widget.store.sideBarExpanded;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    return BackdropGroup(
-      child: widget.phone
-          ? pane
-          : ColoredBox(
-              color: AppDesign.of(context).canvas,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  GlassNavRail(
-                    tabs: widget.tabs,
-                    selected: widget.selected,
-                    onSelect: widget.onSelect,
-                    downloads: widget.downloads,
-                    expanded: expanded,
-                    onToggle: canExpand
-                        ? () => widget.store.setSideBarExpanded(!expanded)
-                        : null,
-                    tierOverride: _hasDockedBar ? GlassTier.tintedGlass : tier,
-                  ),
-                  Expanded(
-                    child: RepaintBoundary(
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeLeft: !rtl,
-                        removeRight: rtl,
-                        child: pane,
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
     );
@@ -226,8 +219,8 @@ class _MovingPlaybackBarState extends State<_MovingPlaybackBar> {
       },
       child: DockedPlaybackBar(
         store: widget.store,
-        inAndroidShell: true,
-        androidTierOverride: frost ? null : GlassTier.tintedGlass,
+        inShell: true,
+        tierOverride: frost ? null : GlassTier.tintedGlass,
       ),
     );
   }
@@ -294,8 +287,8 @@ class _HidingNavDockState extends State<_HidingNavDock> {
   }
 }
 
-class GlassNavDock extends StatelessWidget {
-  const GlassNavDock({
+class CinemaNavDock extends StatelessWidget {
+  const CinemaNavDock({
     super.key,
     required this.tabs,
     required this.selected,
@@ -364,9 +357,24 @@ class GlassNavDock extends StatelessWidget {
               child: FractionallySizedBox(
                 widthFactor: 1 / tabs.length,
                 heightFactor: 1,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 2),
-                  child: _NavHighlight(),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: _navDockRadius,
+                      border:
+                          AppDesign.of(context).glassTier ==
+                              GlassTier.accessibleSolid
+                          ? Border.all(
+                              color: Theme.of(context).colorScheme.primary,
+                              width: 2,
+                            )
+                          : null,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.primary.withValues(alpha: .15),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -390,16 +398,15 @@ class GlassNavDock extends StatelessWidget {
   }
 }
 
-class GlassNavRail extends StatelessWidget {
-  const GlassNavRail({
+class CinemaSideRail extends StatelessWidget {
+  const CinemaSideRail({
     super.key,
     required this.tabs,
     required this.selected,
     required this.onSelect,
     required this.downloads,
     required this.expanded,
-    this.onToggle,
-    this.tierOverride,
+    required this.onToggle,
   });
 
   final List<AppTab> tabs;
@@ -408,114 +415,159 @@ class GlassNavRail extends StatelessWidget {
   final DownloadOverview downloads;
   final bool expanded;
   final VoidCallback? onToggle;
-  final GlassTier? tierOverride;
 
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    final toggle = expanded ? tr('收起侧栏') : tr('展开侧栏');
-    return SafeArea(
-      left: !rtl,
-      right: rtl,
-      child: Padding(
-        padding: const EdgeInsets.all(CineSpace.spaceSM),
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: design.surfaceCard,
+        border: BorderDirectional(end: BorderSide(color: design.hairline)),
+      ),
+      child: SafeArea(
+        left: !rtl,
+        right: rtl,
         child: AnimatedContainer(
           key: const ValueKey('side-bar'),
-          width: expanded ? 208 : 68,
+          width: expanded ? 220 : 72,
           duration: Motion.of(context, Motion.medium),
           curve: Motion.standard,
-          child: GlassSurface(
-            borderRadius: _navDockRadius,
-            tierOverride: tierOverride,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(CineSpace.spaceXS),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: CineSpace.spaceXXS,
-                children: [
-                  if (onToggle != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Tooltip(
-                        message: toggle,
-                        excludeFromSemantics: true,
-                        child: CinePressable(
-                          borderRadius: _selectionRadius,
-                          semanticLabel: toggle,
-                          onTap: onToggle,
-                          child: ToggleIconSwitcher(
-                            child: Icon(
-                              expanded
-                                  ? Icons.menu_open_rounded
-                                  : Icons.menu_rounded,
-                              key: ValueKey(expanded),
+          child: SingleChildScrollView(
+            primary: false,
+            padding: const EdgeInsets.symmetric(
+              horizontal: CineSpace.spaceXS,
+              vertical: CineSpace.spaceMD,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: CineSpace.spaceXXS,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: CineSpace.spaceMD),
+                  child: LayoutBuilder(builder: _header),
+                ),
+                for (final tab in tabs)
+                  SizedBox(
+                    height: 52,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AnimatedContainer(
+                          duration: Motion.of(context, Motion.short),
+                          decoration: BoxDecoration(
+                            border:
+                                selected == tab &&
+                                    design.glassTier ==
+                                        GlassTier.accessibleSolid
+                                ? Border.all(color: colors.primary, width: 2)
+                                : null,
+                            color: selected == tab
+                                ? colors.primary.withValues(alpha: .12)
+                                : Colors.transparent,
+                            borderRadius: _railRadius,
+                          ),
+                          alignment: AlignmentDirectional.centerStart,
+                          child: AnimatedContainer(
+                            duration: Motion.of(context, Motion.short),
+                            width: 3,
+                            height: selected == tab ? 22 : 0,
+                            decoration: BoxDecoration(
+                              color: colors.primary,
+                              borderRadius: _navDockRadius,
                             ),
                           ),
                         ),
-                      ),
+                        _NavItem(
+                          tab: tab,
+                          selected: selected == tab,
+                          downloads: downloads,
+                          onTap: () => onSelect(tab),
+                          rail: true,
+                          expanded: expanded,
+                        ),
+                      ],
                     ),
-                  for (final tab in tabs)
-                    SizedBox(
-                      height: 48,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          IgnorePointer(
-                            child: AnimatedOpacity(
-                              duration: Motion.of(context, Motion.short),
-                              curve: Motion.standard,
-                              opacity: selected == tab ? 1 : 0,
-                              child: const _NavHighlight(),
-                            ),
-                          ),
-                          _NavItem(
-                            tab: tab,
-                            selected: selected == tab,
-                            downloads: downloads,
-                            onTap: () => onSelect(tab),
-                            rail: true,
-                            expanded: expanded,
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
-}
 
-class _NavHighlight extends StatelessWidget {
-  const _NavHighlight();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+  Widget _header(BuildContext context, BoxConstraints box) {
     final design = AppDesign.of(context);
-    return DecoratedBox(
+    final colors = Theme.of(context).colorScheme;
+    final toggle = expanded ? tr('收起侧栏') : tr('展开侧栏');
+    final brand = Container(
+      width: 36,
+      height: 36,
       decoration: BoxDecoration(
-        borderRadius: _selectionRadius,
+        borderRadius: _railRadius,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color.alphaBlend(
-              colors.primary.withValues(alpha: 0.13),
-              colors.primaryContainer,
-            ),
-            colors.primaryContainer,
+            Color.lerp(colors.primary, colors.onPrimary, .18)!,
+            colors.primary,
           ],
         ),
-        border: Border.all(
-          color: design.glassTier == GlassTier.accessibleSolid
-              ? colors.onPrimaryContainer
-              : colors.primary.withValues(alpha: 0.18),
+      ),
+      child: Icon(Icons.play_arrow_rounded, size: 26, color: colors.onPrimary),
+    );
+    final button = Tooltip(
+      message: toggle,
+      excludeFromSemantics: true,
+      child: CinePressable(
+        borderRadius: _railRadius,
+        semanticLabel: toggle,
+        onTap: onToggle,
+        child: SizedBox.square(
+          dimension: 40,
+          child: Center(
+            child: ToggleIconSwitcher(
+              child: Icon(
+                expanded ? Icons.menu_open_rounded : Icons.menu_rounded,
+                key: ValueKey(expanded),
+                color: design.textSecondary,
+              ),
+            ),
+          ),
         ),
       ),
+    );
+    if (onToggle == null) {
+      return Center(
+        child: Semantics(label: appName, child: brand),
+      );
+    }
+    if (box.maxWidth < 160) {
+      return Column(
+        spacing: CineSpace.spaceXS,
+        children: [
+          Semantics(label: appName, child: brand),
+          button,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        const SizedBox(width: 10),
+        brand,
+        const SizedBox(width: CineSpace.spaceXS),
+        Expanded(
+          child: Text(
+            appName,
+            maxLines: 1,
+            overflow: TextOverflow.clip,
+            style: design.sectionTitle.copyWith(letterSpacing: 1.1),
+          ),
+        ),
+        button,
+      ],
     );
   }
 }
@@ -548,7 +600,7 @@ class _NavItem extends StatelessWidget {
   Widget _item(BuildContext context, int count) {
     final colors = Theme.of(context).colorScheme;
     final design = AppDesign.of(context);
-    final ink = selected ? colors.onPrimaryContainer : design.textSecondary;
+    final ink = selected ? colors.primary : design.textSecondary;
     final icon = selected
         ? tab.selectedIcon
         : tab == AppTab.history
@@ -561,11 +613,20 @@ class _NavItem extends StatelessWidget {
         backgroundColor: colors.primary,
         textColor: colors.onPrimary,
         textStyle: design.micro,
-        offset: const Offset(7, -3),
-        label: ToggleIconSwitcher(
-          child: Text(
-            count > 99 ? '99+' : '$count',
-            key: ValueKey(count.clamp(0, 100)),
+        offset: Offset(
+          Directionality.of(context) == TextDirection.rtl ? -5 : 5,
+          -3,
+        ),
+        label: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 22, maxHeight: 16),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: ToggleIconSwitcher(
+              child: Text(
+                count > 99 ? '99+' : '$count',
+                key: ValueKey(count.clamp(0, 100)),
+              ),
+            ),
           ),
         ),
         child: ToggleIconSwitcher(
@@ -580,13 +641,17 @@ class _NavItem extends StatelessWidget {
     );
     final label = Text(
       tab.label,
-      style: (rail ? design.cardTitle : design.micro).copyWith(color: ink),
+      style: (rail ? design.cardTitle : design.micro).copyWith(
+        color: ink,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
     final pressable = CinePressable(
       key: ValueKey('nav-${tab.name}'),
-      borderRadius: _selectionRadius,
+      borderRadius: rail ? _railRadius : _navDockRadius,
+      hoverColor: rail && !selected ? design.surfaceHover : null,
       expand: true,
       selected: selected,
       mutuallyExclusive: true,
@@ -597,11 +662,8 @@ class _NavItem extends StatelessWidget {
       onTap: onTap,
       child: rail
           ? Row(
-              mainAxisAlignment: expanded
-                  ? MainAxisAlignment.start
-                  : MainAxisAlignment.center,
               children: [
-                SizedBox(width: 50, child: Center(child: symbol)),
+                SizedBox(width: 56, child: Center(child: symbol)),
                 if (expanded)
                   Expanded(
                     child: Padding(
@@ -618,7 +680,9 @@ class _NavItem extends StatelessWidget {
               spacing: 2,
               children: [
                 symbol,
-                Flexible(child: label),
+                Flexible(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: label),
+                ),
               ],
             ),
     );

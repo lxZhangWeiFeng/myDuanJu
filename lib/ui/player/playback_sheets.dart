@@ -5,25 +5,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
-import '../../media_controls.dart';
 import '../../local_store.dart';
+import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../components/cine_pressable.dart';
-import '../android/player/android_player_chrome.dart';
 import '../app_scope.dart';
+import '../components/cine_pressable.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
 import 'playback_enhancement_settings.dart';
+import 'player_chrome.dart';
 import 'source_switch_drawer.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
 
 ThemeData playerTheme(BuildContext context) {
-  if (isAndroidUi(context)) return androidPlayerTheme(context);
+  if (AppScope.formFactorOf(context) != FormFactor.television) {
+    return playerDarkTheme(context);
+  }
   final theme = Theme.of(context);
   if (theme.brightness == Brightness.dark) return theme;
   final seed = theme.colorScheme.primary;
@@ -42,8 +44,9 @@ Future<void> showPlayerSheet(
   bool fitContent = false,
   Color? barrierColor,
 }) {
-  if (isAndroidUi(context)) {
-    return showAndroidPlayerSheet<void>(
+  if (AppScope.formFactorOf(context) != FormFactor.television) {
+    return showPlayerGlassSheet<void>(
+      dark: dark,
       context: context,
       builder: builder,
       fitContent: fitContent,
@@ -171,11 +174,8 @@ class PlaybackSettings extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (isAndroidUi(context))
-        AndroidPlayerHeader(
-          title: tr('播放设置'),
-          onClose: () => Navigator.pop(context),
-        )
+      if (AppScope.formFactorOf(context) != FormFactor.television)
+        PlayerHeader(title: tr('播放设置'), onClose: () => Navigator.pop(context))
       else
         SheetHeader(
           children: [
@@ -212,11 +212,13 @@ class PlaybackSettingsList extends StatelessWidget {
     required this.onFailure,
     this.onMiniWindow,
     required this.onCast,
+    this.onRoutes,
   });
   final PlaybackSession session;
   final VoidCallback onFailure;
   final VoidCallback? onMiniWindow;
   final VoidCallback onCast;
+  final VoidCallback? onRoutes;
 
   Future<void> _change(Future<void> Function() change) async {
     try {
@@ -235,7 +237,8 @@ class PlaybackSettingsList extends StatelessWidget {
         context,
       ).body.copyWith(color: colors.onSurfaceVariant);
       final bottom = MediaQuery.paddingOf(context).bottom;
-      final cine = isAndroidUi(context);
+      final television =
+          AppScope.formFactorOf(context) == FormFactor.television;
       final sections = [
         (
           title: tr('倍速'),
@@ -341,7 +344,7 @@ class PlaybackSettingsList extends StatelessWidget {
             onChanged: (value) =>
                 _change(() => session.setBackgroundPlayback(value)),
           ),
-        if (!AppScope.of(context).television)
+        if (!television)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(tr('退出播放页后继续播放')),
@@ -370,18 +373,22 @@ class PlaybackSettingsList extends StatelessWidget {
             onTap: onCast,
           ),
       ];
+      final routesTile = ListTile(
+        leading: const Icon(Icons.swap_horiz_rounded),
+        title: Text(tr('线路与换源')),
+        onTap: onRoutes ?? () => showPlaybackRoutes(context, session),
+      );
       Widget options(List<Widget> choices) =>
           Wrap(spacing: 8, runSpacing: 8, children: choices);
       return ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottom),
         children: [
-          ListTile(
-            leading: const Icon(Icons.swap_horiz_rounded),
-            title: Text(tr('线路与换源')),
-            onTap: () => showPlaybackRoutes(context, session),
-          ),
+          if (television)
+            routesTile
+          else
+            _SettingsGroup(children: [routesTile]),
           PlaybackEnhancementSettings(session: session, onFailure: onFailure),
-          if (cine) ...[
+          if (!television) ...[
             for (final section in sections)
               _SettingsGroup(
                 children: [
@@ -424,7 +431,7 @@ class _SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
-    child: AndroidPlayerGlass(
+    child: PlayerGlass(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: ListTileTheme(
         data: const ListTileThemeData(minTileHeight: 48),
@@ -483,8 +490,9 @@ class _Choice extends StatelessWidget {
   final VoidCallback? onSelected;
 
   @override
-  Widget build(BuildContext context) => isAndroidUi(context)
-      ? AndroidPlayerAction(
+  Widget build(BuildContext context) =>
+      AppScope.formFactorOf(context) != FormFactor.television
+      ? PlayerAction(
           label: label,
           text: label,
           selected: selected,

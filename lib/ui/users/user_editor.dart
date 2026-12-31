@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -29,7 +30,7 @@ Future<bool?> confirmProfileRemoval(
 ) {
   final title = tr('删除 {0}？', [profile.name]);
   final message = tr('会同时删除该用户的追剧和观看记录，下载文件保留。');
-  if (isAndroidUi(context)) {
+  if (useCineUi(context)) {
     return showCineConfirm(
       context,
       title: title,
@@ -69,7 +70,13 @@ Future<bool?> confirmProfileRemoval(
 }
 
 class UserEditor extends StatefulWidget {
-  const UserEditor({super.key, required this.store, this.profile});
+  const UserEditor({
+    super.key,
+    required this.store,
+    required this.onBusy,
+    this.profile,
+  });
+  final ValueChanged<bool> onBusy;
   final LocalStore store;
   final LocalProfile? profile;
 
@@ -90,34 +97,40 @@ class _UserEditorState extends State<UserEditor> {
   late var _browse = widget.profile?.browse ?? true;
   var _clearPin = false;
   var _busy = false;
+  var _closing = false;
   String? _error;
   final _errorAnchor = GlobalKey();
 
+  bool get _blocked => _busy || _closing;
   LocalProfile? get _profile => widget.profile;
   bool get _admin => _profile?.admin ?? false;
 
   @override
   void dispose() {
+    if (_busy) widget.onBusy(false);
     _name.dispose();
     _pin.dispose();
     _confirm.dispose();
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() task) async {
+  Future<void> _run(Future<bool> Function() task) async {
+    if (_blocked) return;
+    final onBusy = widget.onBusy;
+    var close = false;
+    onBusy(true);
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await task();
-      if (mounted) await Navigator.maybePop(context);
+      close = await task();
     } catch (failure) {
       if (mounted) {
         setState(
           () => _error = failure is StateError ? failure.message : '$failure',
         );
-        if (isAndroidUi(context)) {
+        if (useCineUi(context)) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (_errorAnchor.currentContext case final anchor?) {
               Scrollable.ensureVisible(anchor, alignment: .45);
@@ -126,14 +139,22 @@ class _UserEditorState extends State<UserEditor> {
         }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      onBusy(false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _closing = close;
+        });
+      }
     }
+    if (!mounted || !_closing) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(Navigator.maybePop(context));
+    });
   }
 
   void _save() => _run(() async {
-    if (isAndroidUi(context) &&
-        _profile == null &&
-        !widget.store.adminProtected) {
+    if (_profile == null && !widget.store.adminProtected) {
       throw StateError(tr('请先为管理员设置密码，再添加用户'));
     }
     if (!_clearPin && _pin.text != _confirm.text) {
@@ -151,15 +172,23 @@ class _UserEditorState extends State<UserEditor> {
           ? null
           : _pin.text,
     );
+    return true;
   });
 
-  Future<void> _delete() async {
+  Future<void> _delete() => _run(() async {
     final profile = _profile!;
+    final epoch = widget.store.profileEpoch;
     final confirmed = await confirmProfileRemoval(context, profile);
-    if (confirmed == true && mounted) {
-      await _run(() => widget.store.deleteProfile(profile.id));
+    if (confirmed != true ||
+        !mounted ||
+        widget.store.profileEpoch != epoch ||
+        widget.store.locked ||
+        !widget.store.profile.admin) {
+      return false;
     }
-  }
+    await widget.store.deleteProfile(profile.id);
+    return true;
+  });
 
   (String, String) get _pinText {
     final profile = _profile;
@@ -168,7 +197,7 @@ class _UserEditorState extends State<UserEditor> {
     return (tr('设置密码（可选）'), tr('不设密码时切换到该用户无需验证'));
   }
 
-  Widget _clearPassword({bool enabled = true}) => GroupCard(
+  Widget _clearPassword({required bool enabled}) => GroupCard(
     children: [
       SwitchTile(
         title: tr('取消此用户密码'),
@@ -181,7 +210,7 @@ class _UserEditorState extends State<UserEditor> {
     ],
   );
 
-  Widget _permissions({bool enabled = true}) => GroupCard(
+  Widget _permissions({required bool enabled}) => GroupCard(
     children: [
       SwitchTile(
         title: tr('允许浏览发现与搜索'),
@@ -200,10 +229,10 @@ class _UserEditorState extends State<UserEditor> {
     ],
   );
 
-  Widget _androidFields(BuildContext context, int selected) {
+  Widget _cineFields(BuildContext context, int selected) {
     final design = AppDesign.of(context);
     final (pinLabel, pinHint) = _pinText;
-    final editablePin = !_busy && !_clearPin;
+    final editablePin = !_blocked && !_clearPin;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
@@ -221,7 +250,7 @@ class _UserEditorState extends State<UserEditor> {
             children: [
               FormTextField(
                 controller: _name,
-                enabled: !_busy,
+                enabled: !_blocked,
                 maxLength: 40,
                 decoration: cineFieldDecoration(
                   context,
@@ -249,11 +278,11 @@ class _UserEditorState extends State<UserEditor> {
             ],
           ),
         ),
-        if (_profile?.protected == true) _clearPassword(enabled: !_busy),
+        if (_profile?.protected == true) _clearPassword(enabled: !_blocked),
         if (_admin)
           CineNotice(message: tr('管理员可以访问全部站源和功能；如需限制其他用户切回管理员，可为管理员设置密码。'))
         else ...[
-          _permissions(enabled: !_busy),
+          _permissions(enabled: !_blocked),
           Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -274,14 +303,14 @@ class _UserEditorState extends State<UserEditor> {
     );
   }
 
-  Widget _androidSource(SourceSite site) {
+  Widget _sourcePill(SourceSite site) {
     final allowed = _sources.contains(site.id);
     return CineFilterPill(
       key: ValueKey(site.id),
       label: site.name,
       selected: allowed,
       icon: allowed ? Icons.check_rounded : null,
-      onPressed: _busy
+      onPressed: _blocked
           ? null
           : () => setState(() {
               if (allowed) {
@@ -293,7 +322,7 @@ class _UserEditorState extends State<UserEditor> {
     );
   }
 
-  Widget _androidEditor(BuildContext context) {
+  Widget _cineEditor(BuildContext context) {
     final sites = SourceSite.values;
     final selected = sites.where((site) => _sources.contains(site.id)).length;
     final cellHeight = math.max(
@@ -302,15 +331,15 @@ class _UserEditorState extends State<UserEditor> {
     );
     return CinePageFrame(
       title: profileEditorTitle(_profile),
+      maxContentWidth: AppLayoutWidth.settings,
       back: true,
       busy: _busy,
       actions: [
-        CineActionPill(label: tr('保存'), onPressed: _busy ? null : _save),
+        CineActionPill(label: tr('保存'), onPressed: _blocked ? null : _save),
       ],
       body: (context, top, bottom, inset) => LayoutBuilder(
         builder: (context, constraints) {
-          final margin = math.max(inset, (constraints.maxWidth - 760) / 2);
-          final columns = ((constraints.maxWidth - 2 * margin + 8) / 140)
+          final columns = ((constraints.maxWidth - 2 * inset + 8) / 140)
               .floor()
               .clamp(1, 4);
           return CineCollectionScroll(
@@ -318,12 +347,10 @@ class _UserEditorState extends State<UserEditor> {
             bottom: bottom,
             slivers: [
               SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: margin),
+                padding: EdgeInsets.symmetric(horizontal: inset),
                 sliver: SliverMainAxisGroup(
                   slivers: [
-                    SliverToBoxAdapter(
-                      child: _androidFields(context, selected),
-                    ),
+                    SliverToBoxAdapter(child: _cineFields(context, selected)),
                     if (!_admin) ...[
                       const SliverToBoxAdapter(child: SizedBox(height: 8)),
                       SliverGrid.builder(
@@ -335,7 +362,7 @@ class _UserEditorState extends State<UserEditor> {
                           mainAxisExtent: cellHeight,
                         ),
                         itemBuilder: (context, index) =>
-                            _androidSource(sites[index]),
+                            _sourcePill(sites[index]),
                       ),
                       if (_profile != null)
                         SliverToBoxAdapter(
@@ -347,7 +374,7 @@ class _UserEditorState extends State<UserEditor> {
                                 label: tr('删除用户'),
                                 icon: Icons.delete_outline_rounded,
                                 danger: true,
-                                onPressed: _busy ? null : _delete,
+                                onPressed: _blocked ? null : _delete,
                               ),
                             ),
                           ),
@@ -364,8 +391,11 @@ class _UserEditorState extends State<UserEditor> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isAndroidUi(context)) return _androidEditor(context);
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: useCineUi(context) ? _cineEditor(context) : _television(context),
+  );
+  Widget _television(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final (pinLabel, pinHint) = _pinText;
@@ -376,13 +406,13 @@ class _UserEditorState extends State<UserEditor> {
         controller: _pin,
         hint: tr('至少 6 位'),
         obscure: true,
-        enabled: !_clearPin,
+        enabled: !_blocked && !_clearPin,
       ),
       _Field(
         label: tr('再次输入密码'),
         controller: _confirm,
         obscure: true,
-        enabled: !_clearPin,
+        enabled: !_blocked && !_clearPin,
       ),
     ];
     return ListView(
@@ -399,6 +429,7 @@ class _UserEditorState extends State<UserEditor> {
                   _Field(
                     label: tr('用户名'),
                     controller: _name,
+                    enabled: !_blocked,
                     hint: tr('1 至 40 个字符'),
                     maxLength: 40,
                   ),
@@ -433,7 +464,10 @@ class _UserEditorState extends State<UserEditor> {
             ),
           ],
         ),
-        if (canClear) ...[const SizedBox(height: 12), _clearPassword()],
+        if (canClear) ...[
+          const SizedBox(height: 12),
+          _clearPassword(enabled: !_blocked),
+        ],
         if (!_admin) ...[
           const SizedBox(height: 12),
           GroupCard(
@@ -485,11 +519,17 @@ class _UserEditorState extends State<UserEditor> {
                                       ? _SourceCheck(
                                           name: sites[i].name,
                                           value: _sources.contains(sites[i].id),
-                                          onChanged: (value) => setState(
-                                            () => value
-                                                ? _sources.add(sites[i].id)
-                                                : _sources.remove(sites[i].id),
-                                          ),
+                                          onChanged: _blocked
+                                              ? null
+                                              : (value) => setState(
+                                                  () => value
+                                                      ? _sources.add(
+                                                          sites[i].id,
+                                                        )
+                                                      : _sources.remove(
+                                                          sites[i].id,
+                                                        ),
+                                                ),
                                         )
                                       : const SizedBox.shrink(),
                                 ),
@@ -503,7 +543,7 @@ class _UserEditorState extends State<UserEditor> {
             ],
           ),
           const SizedBox(height: 12),
-          _permissions(),
+          _permissions(enabled: !_blocked),
         ],
         if (_admin) ...[
           const SizedBox(height: 12),
@@ -537,7 +577,7 @@ class _UserEditorState extends State<UserEditor> {
                 radius: 20,
                 child: TextButton(
                   style: TextButton.styleFrom(foregroundColor: colors.error),
-                  onPressed: _busy ? null : _delete,
+                  onPressed: _blocked ? null : _delete,
                   child: Text(tr('删除用户')),
                 ),
               ),
@@ -548,7 +588,7 @@ class _UserEditorState extends State<UserEditor> {
                 style: FilledButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 28),
                 ),
-                onPressed: _busy ? null : _save,
+                onPressed: _blocked ? null : _save,
                 child: Text(_busy ? tr('正在保存…') : tr('保存')),
               ),
             ),
@@ -619,7 +659,7 @@ class _SourceCheck extends StatelessWidget {
   });
   final String name;
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
@@ -634,7 +674,7 @@ class _SourceCheck extends StatelessWidget {
           focusColor: AppScope.of(context).television
               ? Colors.transparent
               : null,
-          onTap: () => onChanged(!value),
+          onTap: onChanged == null ? null : () => onChanged!(!value),
           child: SizedBox(
             height: 48,
             child: Row(
@@ -643,7 +683,9 @@ class _SourceCheck extends StatelessWidget {
                 ExcludeFocus(
                   child: Checkbox(
                     value: value,
-                    onChanged: (value) => onChanged(value!),
+                    onChanged: onChanged == null
+                        ? null
+                        : (value) => onChanged!(value!),
                   ),
                 ),
                 Expanded(

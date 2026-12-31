@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../app_scope.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import 'cine_cards.dart';
@@ -22,32 +23,21 @@ class CineSettingIcon extends StatelessWidget {
     final tint = accent ?? colors.primary;
     final fill = solid
         ? colors.secondaryContainer
-        : Color.alphaBlend(tint.withValues(alpha: .20), design.surfaceCard);
+        : Color.alphaBlend(tint.withValues(alpha: .12), design.surfaceCard);
     return ExcludeSemantics(
       child: Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
           color: fill,
-          borderRadius: BorderRadius.circular(size * 9 / 32),
-          border: Border.all(color: design.hairline),
-          gradient: solid
-              ? null
-              : LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    fill,
-                    Color.alphaBlend(tint.withValues(alpha: .08), fill),
-                  ],
-                ),
+          borderRadius: BorderRadius.circular(size * .32),
         ),
         child: Icon(
           icon,
           size: size * .53,
           color: solid
               ? colors.onSecondaryContainer
-              : Color.lerp(design.textPrimary, tint, .28),
+              : Color.lerp(design.textPrimary, tint, .76),
         ),
       ),
     );
@@ -65,6 +55,7 @@ class CineSettingRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.enabled = true,
+    this.autofocus = false,
     this.selected,
   });
 
@@ -76,6 +67,7 @@ class CineSettingRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
+  final bool autofocus;
   final bool? selected;
 
   @override
@@ -84,18 +76,24 @@ class CineSettingRow extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final active = selected == true;
     final foreground = active
-        ? colors.onPrimaryContainer
+        ? colors.primary
         : enabled
         ? design.textPrimary
         : design.textSecondary;
-    final selectedColor = colors.primaryContainer;
-    final radius = BorderRadius.circular(11);
+    final selectedColor = Color.alphaBlend(
+      colors.primary.withValues(alpha: .12),
+      design.surfaceCard,
+    );
+    final radius = BorderRadius.circular(CineRadius.radiusControl);
     final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      constraints: const BoxConstraints(minHeight: 52),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: CineSpace.spaceMD,
+          vertical: 10,
+        ),
         child: Row(
-          spacing: 10,
+          spacing: CineSpace.spaceSM,
           children: [
             if (icon case final icon?) CineSettingIcon(icon, accent: accent),
             Expanded(
@@ -110,14 +108,7 @@ class CineSettingRow extends StatelessWidget {
                     style: design.cardTitle.copyWith(color: foreground),
                   ),
                   if (subtitle case final subtitle?)
-                    Text(
-                      subtitle,
-                      style: design.meta.copyWith(
-                        color: active
-                            ? colors.onPrimaryContainer
-                            : design.textSecondary,
-                      ),
-                    ),
+                    Text(subtitle, style: design.meta),
                 ],
               ),
             ),
@@ -151,6 +142,7 @@ class CineSettingRow extends StatelessWidget {
     if (onTap == null) return Semantics(enabled: enabled, child: content);
     return CinePressable(
       expand: true,
+      autofocus: autofocus,
       borderRadius: radius,
       onTap: enabled ? onTap : null,
       selected: selected,
@@ -163,22 +155,8 @@ class CineSettingRow extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: radius,
                 color: active ? selectedColor : Colors.transparent,
-                border: Border.all(
-                  color: active
-                      ? colors.primary.withValues(alpha: .50)
-                      : Colors.transparent,
-                ),
-                gradient:
-                    active && design.glassTier != GlassTier.accessibleSolid
-                    ? LinearGradient(
-                        colors: [
-                          selectedColor,
-                          Color.alphaBlend(
-                            colors.primary.withValues(alpha: .12),
-                            selectedColor,
-                          ),
-                        ],
-                      )
+                border: active && design.glassTier == GlassTier.accessibleSolid
+                    ? Border.all(color: colors.primary, width: 2)
                     : null,
               ),
               child: content,
@@ -273,6 +251,7 @@ class CineSettingsPane extends StatelessWidget {
     title: title,
     back: back,
     scrollKey: scrollKey,
+    maxContentWidth: AppLayoutWidth.settings,
     body: (context, top, bottom, inset) => CineCollectionScroll(
       key: scrollKey == null ? null : PageStorageKey(scrollKey),
       top: top,
@@ -280,20 +259,7 @@ class CineSettingsPane extends StatelessWidget {
       slivers: [
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: inset),
-          sliver: SliverToBoxAdapter(
-            child: Align(
-              alignment: AlignmentDirectional.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppLayoutWidth.settings,
-                ),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Builder(builder: content),
-                ),
-              ),
-            ),
-          ),
+          sliver: SliverToBoxAdapter(child: Builder(builder: content)),
         ),
       ],
     ),
@@ -306,45 +272,56 @@ Future<T?> showCineOptions<T>(
   required Map<T, String> options,
   Map<T, String>? subtitles,
   required T? selected,
-}) => showGlassBottomSheet<T>(
-  context: context,
-  useRootNavigator: true,
-  constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
-  builder: (context) => ConstrainedBox(
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * .72,
-    ),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: CineSectionHeader(title: title),
-          ),
-          Flexible(
-            child: ListView.separated(
-              primary: false,
-              shrinkWrap: true,
-              itemCount: options.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 4),
-              itemBuilder: (context, index) {
-                final MapEntry(key: value, value: label) = options.entries
-                    .elementAt(index);
-                return CineSettingRow(
-                  title: label,
-                  subtitle: subtitles?[value],
-                  selected: value == selected,
-                  onTap: () => Navigator.pop(context, value),
-                );
-              },
+}) {
+  Widget rows(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 4,
+    children: [
+      for (final MapEntry(key: value, value: label) in options.entries)
+        CineSettingRow(
+          title: label,
+          subtitle: subtitles?[value],
+          selected: value == selected,
+          autofocus: value == selected,
+          onTap: () => Navigator.pop(context, value),
+        ),
+    ],
+  );
+  if (desktopPlatform || !isCompactUi(context)) {
+    return showDialog<T>(
+      context: context,
+      animationStyle: cineDialogAnimation(context),
+      builder: (context) => CineDialogPanel(title: title, body: rows(context)),
+    );
+  }
+  return showGlassBottomSheet<T>(
+    context: context,
+    useRootNavigator: true,
+    constraints: const BoxConstraints(maxWidth: AppLayoutWidth.dialog),
+    builder: (context) => ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .72,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: CineSectionHeader(title: title),
             ),
-          ),
-        ],
+            Flexible(
+              child: SingleChildScrollView(
+                primary: false,
+                child: rows(context),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}

@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../../../app_build.dart';
-import '../../../app_language.dart';
-import '../../theme/app_design.dart';
-import '../../components/cine_cards.dart';
-import '../../components/glass_surface.dart';
+import '../../app_build.dart';
+import '../../app_language.dart';
+import '../theme/app_design.dart';
+import 'cine_cards.dart';
+import 'glass_surface.dart';
 
-const androidEntryButtonStyle = ButtonStyle(
+const cineEntryButtonStyle = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(44, 38)),
   padding: WidgetStatePropertyAll(
     EdgeInsets.symmetric(
@@ -20,8 +20,8 @@ const androidEntryButtonStyle = ButtonStyle(
   tapTargetSize: MaterialTapTargetSize.padded,
 );
 
-class AndroidEntryMark extends StatelessWidget {
-  const AndroidEntryMark({
+class CineEntryMark extends StatelessWidget {
+  const CineEntryMark({
     super.key,
     this.icon = Icons.play_circle_fill_rounded,
     this.size = 68,
@@ -63,8 +63,8 @@ class AndroidEntryMark extends StatelessWidget {
   }
 }
 
-class AndroidEntryHeading extends StatelessWidget {
-  const AndroidEntryHeading({super.key, required this.title, this.subtitle});
+class CineEntryHeading extends StatelessWidget {
+  const CineEntryHeading({super.key, required this.title, this.subtitle});
 
   final String title;
   final String? subtitle;
@@ -95,8 +95,8 @@ class AndroidEntryHeading extends StatelessWidget {
   }
 }
 
-class AndroidBootScreen extends StatelessWidget {
-  const AndroidBootScreen({super.key, this.error, this.onRetry});
+class CineBootScreen extends StatelessWidget {
+  const CineBootScreen({super.key, this.error, this.onRetry});
 
   final String? error;
   final VoidCallback? onRetry;
@@ -125,8 +125,8 @@ class AndroidBootScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 spacing: CineSpace.spaceLG,
                 children: [
-                  const AndroidEntryMark(size: 76),
-                  const AndroidEntryHeading(title: appName),
+                  const CineEntryMark(size: 76),
+                  const CineEntryHeading(title: appName),
                   SizedBox.square(
                     dimension: 24,
                     child: CircularProgressIndicator(
@@ -146,8 +146,8 @@ class AndroidBootScreen extends StatelessWidget {
   }
 }
 
-class AndroidEntryDialog extends StatelessWidget {
-  const AndroidEntryDialog({
+class CineEntryDialog extends StatelessWidget {
+  const CineEntryDialog({
     super.key,
     required this.icon,
     required this.title,
@@ -179,7 +179,7 @@ class AndroidEntryDialog extends StatelessWidget {
           children: [
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: AndroidEntryMark(icon: icon, size: 52, warning: warning),
+              child: CineEntryMark(icon: icon, size: 52, warning: warning),
             ),
             Semantics(
               header: true,

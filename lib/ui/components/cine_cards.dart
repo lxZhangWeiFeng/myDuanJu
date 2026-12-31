@@ -10,9 +10,7 @@ import '../theme/motion.dart';
 import 'cine_pressable.dart';
 import 'glass_surface.dart';
 
-const _segmentRadius = BorderRadius.all(
-  Radius.circular(CineRadius.radiusBadge),
-);
+const _segmentRadius = BorderRadius.all(Radius.circular(CineRadius.radiusLG));
 
 TextStyle _compactLabel(AppDesignExtension design) =>
     design.meta.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600);
@@ -25,7 +23,7 @@ class CineGroupedCard extends StatelessWidget {
     this.color,
     this.borderColor,
     this.borderRadius = const BorderRadius.all(
-      Radius.circular(CineRadius.radiusMD),
+      Radius.circular(CineRadius.radiusCard),
     ),
   });
 
@@ -38,7 +36,7 @@ class CineGroupedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final design = AppDesign.of(context);
-    return Material(
+    final card = Material(
       color: color ?? design.surfaceCard,
       shape: RoundedRectangleBorder(
         borderRadius: borderRadius,
@@ -51,6 +49,16 @@ class CineGroupedCard extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(padding: padding, child: child),
+    );
+    final brightness = Theme.of(context).brightness;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: brightness == Brightness.light
+            ? [CineShadow.card(brightness)]
+            : null,
+      ),
+      child: card,
     );
   }
 }
@@ -114,6 +122,7 @@ class CineSectionHeader extends StatelessWidget {
 
 enum CineBadgeTone {
   neutral,
+  overlay,
   accent,
   vip,
   update,
@@ -143,6 +152,7 @@ class CineBadge extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     const ink = Color(0xFF21140A);
     final (background, foreground) = switch (tone) {
+      CineBadgeTone.overlay => (const Color(0xB80E1016), Colors.white),
       CineBadgeTone.neutral => (design.surfaceElevated, design.textPrimary),
       CineBadgeTone.accent => (
         colors.primaryContainer,
@@ -274,7 +284,7 @@ class CineSegmentedControl<T> extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: design.surfaceElevated,
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(CineRadius.radiusPanel),
                 border: Border.all(color: design.hairline),
               ),
               child: Padding(
@@ -298,8 +308,14 @@ class CineSegmentedControl<T> extends StatelessWidget {
                               heightFactor: 1,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: colors.primaryContainer,
+                                  color: colors.brightness == Brightness.dark
+                                      ? design.surfaceHover
+                                      : design.surfaceCard,
+                                  border: Border.all(color: design.hairline),
                                   borderRadius: _segmentRadius,
+                                  boxShadow: [
+                                    CineShadow.card(colors.brightness),
+                                  ],
                                 ),
                               ),
                             ),
@@ -343,8 +359,9 @@ class CineSegmentedControl<T> extends StatelessWidget {
   ) {
     final onChanged = this.onChanged;
     final enabled = segment.enabled && onChanged != null;
-    final ink = selected ? colors.onPrimaryContainer : colors.onSurfaceVariant;
+    final ink = selected ? colors.primary : colors.onSurfaceVariant;
     return CinePressable(
+      expand: true,
       borderRadius: _segmentRadius,
       minHeight: 48,
       minWidth: 48,
@@ -352,14 +369,16 @@ class CineSegmentedControl<T> extends StatelessWidget {
       mutuallyExclusive: true,
       haptic: CineHaptic.selection,
       onTap: enabled ? () => onChanged(segment.value) : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        child: _PillLabel(
-          label: segment.label,
-          maxLines: 1,
-          icon: segment.icon,
-          style: style.copyWith(
-            color: enabled ? ink : ink.withValues(alpha: 0.55),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: _PillLabel(
+            label: segment.label,
+            maxLines: 1,
+            icon: segment.icon,
+            style: style.copyWith(
+              color: enabled ? ink : ink.withValues(alpha: 0.55),
+            ),
           ),
         ),
       ),
@@ -400,7 +419,7 @@ class CineFilterPill extends StatelessWidget {
     final design = AppDesign.of(context);
     final colors = Theme.of(context).colorScheme;
     final active = selected == true;
-    final ink = active ? colors.onPrimaryContainer : design.textPrimary;
+    final ink = active ? colors.onPrimary : design.textPrimary;
     return _CinePill(
       autofocus: autofocus,
       focusNode: focusNode,
@@ -414,7 +433,7 @@ class CineFilterPill extends StatelessWidget {
       maxLines: maxLines,
       semanticLabel: semanticLabel,
       semanticHint: semanticHint,
-      color: active ? colors.primaryContainer : design.surfaceElevated,
+      color: active ? colors.primary : design.surfaceElevated,
       border: active ? null : Border.all(color: design.hairline),
       foreground: onPressed == null && onLongPress == null
           ? ink.withValues(alpha: 0.55)
@@ -467,17 +486,20 @@ class CineEmptyState extends StatelessWidget {
             children: [
               ExcludeSemantics(
                 child: Container(
-                  width: 68,
-                  height: 68,
+                  width: 88,
+                  height: 88,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(CineRadius.radiusLG),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [colors.primaryContainer, design.surfaceElevated],
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        colors.primary.withValues(alpha: .20),
+                        colors.primary.withValues(alpha: .09),
+                        colors.primary.withValues(alpha: 0),
+                      ],
+                      stops: const [0, .62, 1],
                     ),
                   ),
-                  child: Icon(icon, size: 32, color: colors.onPrimaryContainer),
+                  child: Icon(icon, size: 38, color: colors.primary),
                 ),
               ),
               const SizedBox(height: CineSpace.spaceMD),
@@ -489,12 +511,14 @@ class CineEmptyState extends StatelessWidget {
                   style: design.sectionTitle,
                 ),
               ),
-              const SizedBox(height: CineSpace.spaceXS),
-              Text(
-                description,
-                textAlign: TextAlign.center,
-                style: design.body.copyWith(color: design.textSecondary),
-              ),
+              if (description.isNotEmpty) ...[
+                const SizedBox(height: CineSpace.spaceXS),
+                Text(
+                  description,
+                  textAlign: TextAlign.center,
+                  style: design.body.copyWith(color: design.textSecondary),
+                ),
+              ],
               if (primaryAction != null || secondaryAction != null) ...[
                 const SizedBox(height: CineSpace.spaceLG),
                 Wrap(
@@ -503,13 +527,28 @@ class CineEmptyState extends StatelessWidget {
                   runSpacing: CineSpace.spaceXS,
                   children: [
                     if (primaryAction case final action?)
-                      _CinePill(
+                      FilledButton(
                         autofocus: true,
-                        label: action.label,
-                        icon: action.icon,
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          minimumSize: const Size(
+                            120,
+                            kMinInteractiveDimension,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: CineSpace.spaceXL,
+                            vertical: CineSpace.spaceSM,
+                          ),
+                        ),
                         onPressed: action.onPressed,
-                        color: colors.primary,
-                        foreground: colors.onPrimary,
+                        child: _PillLabel(
+                          label: action.label,
+                          icon: action.icon,
+                          style: design.cardTitle.copyWith(
+                            color: colors.onPrimary,
+                          ),
+                          maxLines: 2,
+                        ),
                       ),
                     if (secondaryAction case final action?)
                       _CinePill(
@@ -579,14 +618,17 @@ class _CinePill extends StatelessWidget {
     selected: selected,
     semanticLabel: semanticLabel,
     semanticHint: semanticHint,
+    borderRadius: const BorderRadius.all(
+      Radius.circular(CineRadius.radiusPill),
+    ),
     child: Container(
-      constraints: const BoxConstraints(minHeight: 30),
+      constraints: const BoxConstraints(minHeight: 34),
       decoration: BoxDecoration(
         color: color,
         border: border,
-        borderRadius: BorderRadius.circular(CineRadius.radiusSM),
+        borderRadius: BorderRadius.circular(CineRadius.radiusPill),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       child: Align(
         widthFactor: 1,
         heightFactor: 1,
@@ -670,23 +712,36 @@ class CineGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final GlassTier? tierOverride;
   final BackdropKey? backdropKey;
   final Brightness? overlayBrightness;
-  final Widget? bottom;
+  final PreferredSizeWidget? bottom;
   final double? horizontalPadding;
 
   @override
-  Size get preferredSize => Size.fromHeight(toolbarHeight);
+  Size get preferredSize =>
+      Size.fromHeight(toolbarHeight + (bottom?.preferredSize.height ?? 0));
 
   Widget _glass(BuildContext context, double pixels, Widget? child) {
     final offset = (pixels / transitionExtent).clamp(0.0, 1.0);
     final strength = Motion.reduced(context)
         ? (offset > 0 ? 1.0 : 0.0)
         : Curves.easeOutCubic.transform(offset);
+    final hairline = AppDesign.of(context).hairline;
     return GlassSurface(
       strength: strength,
       tierOverride: tierOverride,
       backdropKey: backdropKey,
       borderRadius: BorderRadius.zero,
-      child: child!,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: hairline.withValues(alpha: hairline.a * strength),
+              width: 1 / MediaQuery.devicePixelRatioOf(context),
+            ),
+          ),
+        ),
+        child: child!,
+      ),
     );
   }
 

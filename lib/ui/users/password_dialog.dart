@@ -26,7 +26,7 @@ Future<bool> showPasswordDialog(
       builder: (context) => _PasswordDialog(
         title: title,
         helper: helper,
-        retryAfter: useCineUi(context) ? retryAfter : null,
+        retryAfter: retryAfter,
         onSubmit: onSubmit,
       ),
     ) ??
@@ -162,7 +162,7 @@ class _PasswordDialogState extends State<_PasswordDialog>
       actions: [
         CineFilterPill(
           label: tr('取消'),
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
         ),
         CineActionPill(
           label: _busy ? tr('正在验证…') : tr('登录'),
@@ -173,48 +173,53 @@ class _PasswordDialogState extends State<_PasswordDialog>
   }
 
   @override
-  Widget build(BuildContext context) => useCineUi(context)
-      ? _cineDialog(context)
-      : AlertDialog(
-          title: Text(widget.title),
-          content: SizedBox(
-            width: 352,
-            child: _animatedField(
-              FormTextField(
-                controller: _pin,
-                autofocus: true,
-                obscure: true,
-                enabled: !_busy,
-                onSubmitted: (_) => _submit(),
-                decoration: InputDecoration(
-                  labelText: tr('密码'),
-                  helperText: widget.helper,
-                  errorText: _error,
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(tr('取消')),
-              ),
-            ),
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                onPressed: _busy ? null : _submit,
-                child: FadeSwitcher(
-                  duration: Motion.short,
-                  child: Text(
-                    _busy ? tr('正在验证…') : tr('登录'),
-                    key: ValueKey(_busy),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: useCineUi(context)
+        ? _cineDialog(context)
+        : AlertDialog(
+            title: Text(widget.title),
+            content: SizedBox(
+              width: 352,
+              child: _animatedField(
+                FormTextField(
+                  controller: _pin,
+                  autofocus: true,
+                  obscure: true,
+                  enabled: !_busy && _remaining == 0,
+                  onSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
+                    labelText: tr('密码'),
+                    helperText: widget.helper,
+                    errorText: _remaining > 0
+                        ? tr('{0} 秒后可重试', [_remaining])
+                        : _error,
                   ),
                 ),
               ),
             ),
-          ],
-        );
+            actions: [
+              FocusRing(
+                radius: 20,
+                child: TextButton(
+                  onPressed: _busy ? null : () => Navigator.pop(context, false),
+                  child: Text(tr('取消')),
+                ),
+              ),
+              FocusRing(
+                radius: 20,
+                child: FilledButton(
+                  onPressed: _busy || _remaining > 0 ? null : _submit,
+                  child: FadeSwitcher(
+                    duration: Motion.short,
+                    child: Text(
+                      _busy ? tr('正在验证…') : tr('登录'),
+                      key: ValueKey(_busy),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+  );
 }

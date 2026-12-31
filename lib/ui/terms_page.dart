@@ -6,8 +6,10 @@ import '../app_build.dart';
 import '../app_language.dart';
 import '../local_store.dart';
 import 'components/cine_cards.dart';
+import 'components/cine_entry.dart';
+import 'components/cine_pressable.dart';
 import 'components/cine_settings.dart';
-import 'android/pages/android_terms_page.dart';
+import 'components/glass_surface.dart';
 import 'app_scope.dart';
 import 'theme/app_design.dart';
 import 'widgets/focus_ring.dart';
@@ -34,8 +36,16 @@ List<String> get _clauses => [
   tr('如不同意本条款，**请立即停止使用并卸载本应用**。'),
 ];
 
-class AndroidTermsDocument extends StatelessWidget {
-  const AndroidTermsDocument({super.key});
+TextSpan _clauseSpan(int number, String clause, TextStyle emphasis) => TextSpan(
+  text: '$number. ',
+  children: [
+    for (final (part, text) in clause.split('**').indexed)
+      TextSpan(text: text, style: part.isOdd ? emphasis : null),
+  ],
+);
+
+class CineTermsDocument extends StatelessWidget {
+  const CineTermsDocument({super.key});
 
   @override
   Widget build(BuildContext context) => CineSettingsPane(
@@ -54,13 +64,7 @@ class AndroidTermsDocument extends StatelessWidget {
             CineSectionHeader(title: tr('{0} 使用条款', [appName])),
             for (final (index, clause) in _clauses.indexed)
               Text.rich(
-                TextSpan(
-                  text: '${index + 1}. ',
-                  children: [
-                    for (final (part, text) in clause.split('**').indexed)
-                      TextSpan(text: text, style: part.isOdd ? emphasis : null),
-                  ],
-                ),
+                _clauseSpan(index + 1, clause, emphasis),
                 style: design.body,
               ),
           ],
@@ -118,19 +122,115 @@ class _TermsPageState extends State<TermsPage> {
     }
   }
 
+  VoidCallback? get _onAccept =>
+      !_reading && _allChecked && !_busy ? _accept : null;
+
+  String get _acceptLabel =>
+      _reading ? tr('同意并继续（{0} 秒）', [_remaining]) : tr('同意并继续');
+
+  Widget _cineTerms(BuildContext context) {
+    final clauses = _clauses;
+    final design = AppDesign.of(context);
+    final selectedCount = _checked.where((value) => value).length;
+    return Scaffold(
+      backgroundColor: design.canvas,
+      extendBody: true,
+      body: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppLayoutWidth.readable,
+            ),
+            child: Builder(
+              builder: (context) => ListView.separated(
+                padding: EdgeInsets.fromLTRB(
+                  CineSpace.spaceMD,
+                  CineSpace.spaceXL,
+                  CineSpace.spaceMD,
+                  MediaQuery.paddingOf(context).bottom + CineSpace.spaceLG,
+                ),
+                itemCount: clauses.length + 1,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: CineSpace.spaceXS),
+                itemBuilder: (context, index) => index == 0
+                    ? Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: CineSpace.spaceMD,
+                        ),
+                        child: Column(
+                          spacing: CineSpace.spaceSM,
+                          children: [
+                            const CineEntryMark(),
+                            CineEntryHeading(
+                              title: tr('{0} 使用条款', [appName]),
+                              subtitle: tr('请逐条阅读并勾选，全部勾选后才能继续。'),
+                            ),
+                            CineBadge(
+                              label: tr('已勾选 {0} / {1}', [
+                                selectedCount,
+                                clauses.length,
+                              ]),
+                              tone: CineBadgeTone.accent,
+                            ),
+                          ],
+                        ),
+                      )
+                    : _ClauseCard(
+                        number: index,
+                        clause: clauses[index - 1],
+                        checked: _checked[index - 1],
+                        onTap: _busy ? null : () => _toggle(index - 1),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            CineSpace.spaceMD,
+            CineSpace.spaceXS,
+            CineSpace.spaceMD,
+            CineDockSizes.bottomGap,
+          ),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppLayoutWidth.dialog,
+              ),
+              child: GlassSurface(
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(CineRadius.radiusXL),
+                ),
+                padding: const EdgeInsets.all(CineSpace.spaceXS),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _onAccept,
+                    style: cineEntryButtonStyle,
+                    child: Text(
+                      _acceptLabel,
+                      textAlign: TextAlign.center,
+                      style: tabular(null),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (isAndroidUi(context)) {
-      return AndroidTermsPage(
-        clauses: _clauses,
-        checked: _checked,
-        remaining: _remaining,
-        onToggle: _busy ? null : _toggle,
-        onAccept: !_reading && _allChecked && !_busy ? _accept : null,
-      );
-    }
+    if (useCineUi(context)) return _cineTerms(context);
     final theme = Theme.of(context);
-    final television = AppScope.of(context).television;
     final body = theme.textTheme.bodyMedium?.copyWith(height: 1.6);
     final emphasis = TextStyle(
       color: theme.colorScheme.error,
@@ -140,12 +240,10 @@ class _TermsPageState extends State<TermsPage> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: television
-                ? const EdgeInsets.symmetric(
-                    horizontal: televisionInset,
-                    vertical: 27,
-                  )
-                : const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
+            padding: const EdgeInsets.symmetric(
+              horizontal: televisionInset,
+              vertical: 27,
+            ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(
                 maxWidth: AppLayoutWidth.dialog,
@@ -184,8 +282,8 @@ class _TermsPageState extends State<TermsPage> {
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
-                            autofocus: television && index == 0,
-                            focusColor: television ? Colors.transparent : null,
+                            autofocus: index == 0,
+                            focusColor: Colors.transparent,
                             onTap: _busy ? null : () => _toggle(index),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,19 +305,7 @@ class _TermsPageState extends State<TermsPage> {
                                       12,
                                     ),
                                     child: Text.rich(
-                                      TextSpan(
-                                        text: '${index + 1}. ',
-                                        children: [
-                                          for (final (part, text)
-                                              in clause.split('**').indexed)
-                                            TextSpan(
-                                              text: text,
-                                              style: part.isOdd
-                                                  ? emphasis
-                                                  : null,
-                                            ),
-                                        ],
-                                      ),
+                                      _clauseSpan(index + 1, clause, emphasis),
                                       style: body,
                                     ),
                                   ),
@@ -239,20 +325,78 @@ class _TermsPageState extends State<TermsPage> {
                           Size.fromHeight(48),
                         ),
                       ),
-                      onPressed: !_reading && _allChecked && !_busy
-                          ? _accept
-                          : null,
-                      child: Text(
-                        _reading
-                            ? tr('同意并继续（{0} 秒）', [_remaining])
-                            : tr('同意并继续'),
-                      ),
+                      onPressed: _onAccept,
+                      child: Text(_acceptLabel),
                     ),
                   ),
                 ],
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+const _clauseRadius = BorderRadius.all(Radius.circular(CineRadius.radiusMD));
+
+class _ClauseCard extends StatelessWidget {
+  const _ClauseCard({
+    required this.number,
+    required this.clause,
+    required this.checked,
+    required this.onTap,
+  });
+
+  final int number;
+  final String clause;
+  final bool checked;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final emphasis = TextStyle(
+      color: design.danger,
+      fontWeight: FontWeight.w700,
+    );
+    return CinePressable(
+      autofocus: number == 1 && desktopPlatform,
+      expand: true,
+      checked: checked,
+      onTap: onTap,
+      haptic: CineHaptic.selection,
+      borderRadius: _clauseRadius,
+      semanticLabel: '$number. ${clause.replaceAll('**', '')}',
+      child: CineGroupedCard(
+        borderRadius: _clauseRadius,
+        borderColor: checked ? colors.primary : null,
+        color: checked
+            ? Color.alphaBlend(
+                colors.primary.withValues(alpha: 0.07),
+                design.surfaceCard,
+              )
+            : null,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: CineSpace.spaceSM,
+          children: [
+            Icon(
+              checked
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 22,
+              color: checked ? colors.primary : design.textSecondary,
+            ),
+            Expanded(
+              child: Text.rich(
+                _clauseSpan(number, clause, emphasis),
+                style: tabular(design.body),
+              ),
+            ),
+          ],
         ),
       ),
     );
