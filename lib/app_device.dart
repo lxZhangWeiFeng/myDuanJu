@@ -284,6 +284,41 @@ class AppDevice {
     }
   }
 
+  static Future<bool> isIgnoringBatteryOptimizations() =>
+      _androidPermission('isIgnoringBatteryOptimizations', otherPlatform: true);
+
+  static Future<bool> requestIgnoreBatteryOptimizations() =>
+      _androidPermission('requestIgnoreBatteryOptimizations');
+
+  static Future<bool> hasNotificationPermission() =>
+      _androidPermission('hasNotificationPermission', otherPlatform: true);
+
+  static Future<bool> requestNotificationPermission() =>
+      _androidPermission('requestNotificationPermission');
+
+  static Future<bool> _androidPermission(
+    String method, {
+    bool otherPlatform = false,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return otherPlatform;
+    }
+    try {
+      return await channel.invokeMethod<bool>(method) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setCastMulticastLock(bool enabled) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await channel.invokeMethod<void>('setCastMulticastLock', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
   static Future<bool> showAirPlayPicker() async {
     if (!Platform.isIOS) return false;
     try {

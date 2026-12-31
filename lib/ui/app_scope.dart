@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../background_playback.dart';
+import '../cast_session.dart';
 import '../core_bridge.dart';
 import '../webdav_sync.dart';
 import 'theme/app_breakpoints.dart';
@@ -23,6 +24,7 @@ class AppScope extends InheritedWidget {
     required this.repository,
     this.webDavSync,
     this.backgroundPlayback,
+    this.castSession,
     this.darkTheme,
     this.formFactor,
     this.systemColorAvailable = false,
@@ -34,6 +36,7 @@ class AppScope extends InheritedWidget {
   final AppRepository repository;
   final WebDavSyncController? webDavSync;
   final BackgroundPlaybackController? backgroundPlayback;
+  final CastSessionController? castSession;
   final ThemeData? darkTheme;
   final FormFactor? formFactor;
   final bool systemColorAvailable;
@@ -71,6 +74,7 @@ class AppScope extends InheritedWidget {
       repository != oldWidget.repository ||
       webDavSync != oldWidget.webDavSync ||
       backgroundPlayback != oldWidget.backgroundPlayback ||
+      castSession != oldWidget.castSession ||
       darkTheme != oldWidget.darkTheme ||
       formFactor != oldWidget.formFactor ||
       systemColorAvailable != oldWidget.systemColorAvailable ||

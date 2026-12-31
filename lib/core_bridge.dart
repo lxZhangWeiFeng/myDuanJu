@@ -270,7 +270,7 @@ class AppFailure implements Exception {
     final retryAt = response['retryAt'];
     final code = response['code'] as String? ?? '';
     return AppFailure(
-      tr(response['error'] as String? ?? '读取失败，请重试'),
+      trNativeError(response['error'] as String? ?? '读取失败，请重试'),
       code: code,
       retryAt: retryAt is String ? DateTime.tryParse(retryAt) : null,
     );
@@ -404,17 +404,34 @@ abstract class AppRepository {
   Future<List<CastDevice>> castDevices() async =>
       throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castDiscoverStart() async {}
+  Future<void> castDiscoverStop() async {}
   Future<({List<CastDevice> items, bool searching})> castDiscoverPoll() async =>
       (items: await castDevices(), searching: false);
   Future<CastDevice> castAddDevice(String address) async =>
       throw AppFailure(tr('当前环境不支持投屏'));
-  Future<void> castPlay(
+  Future<CastDevice> castProbeDevice(String address) async =>
+      throw AppFailure(tr('当前环境不支持投屏'));
+  Future<CastPlayResult> castPlay(
     CastDevice device,
     Drama drama,
     Episode episode, {
     int quality = 0,
     double position = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
+  Future<CastNextResult> castSetNext(
+    CastDevice device,
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
+  }) async => (supported: false, mode: 'relay');
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castSetVolume(int volume) async {}
   Future<void> castSetMute(bool muted) async {}
@@ -480,6 +497,8 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
+  Future<Uint8List> exportModuleBundle(List<String> ids) async =>
+      throw AppFailure(tr('当前环境不支持导出站源'));
   Future<Uint8List> exportBackupArchive(String content) async =>
       throw AppFailure(tr('当前环境不支持备份站源文件'));
   Future<BackupArchive> prepareBackupArchive(String file) async =>
@@ -963,6 +982,7 @@ class NativeRepository extends AppRepository {
 
   CastDevice _castDevice(Map row) => (
     id: row['id'] as String? ?? '',
+    udn: row['udn'] as String? ?? '',
     name: row['name'] as String? ?? '',
     hasVolume: row['hasVolume'] == true,
   );
@@ -981,6 +1001,11 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> castDiscoverStart() async {
     await _call({'action': 'cast', 'command': 'discoverStart'});
+  }
+
+  @override
+  Future<void> castDiscoverStop() async {
+    await _call({'action': 'cast', 'command': 'discoverStop'});
   }
 
   @override
@@ -1003,14 +1028,28 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<void> castPlay(
+  Future<CastDevice> castProbeDevice(String address) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'probeDevice',
+      'url': address.trim(),
+    });
+    return _castDevice(result);
+  }
+
+  @override
+  Future<CastPlayResult> castPlay(
     CastDevice device,
     Drama drama,
     Episode episode, {
     int quality = 0,
     double position = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
   }) async {
-    await _call({
+    final result = await _call({
       'action': 'cast',
       'command': 'play',
       'device': device.id,
@@ -1018,8 +1057,47 @@ class NativeRepository extends AppRepository {
       'chapter': episode.raw,
       'index': episode.number,
       'quality': quality,
+      'routeIndex': routeIndex,
       'startMs': (position * 1000).round(),
+      'relayMode': relayMode,
+      'cover': cover,
+      'durationMs': durationMs,
     });
+    return (
+      name: result['name'] as String? ?? device.name,
+      mode: result['mode'] as String? ?? 'relay',
+      vpnWarning: result['vpnWarning'] == true,
+    );
+  }
+
+  @override
+  Future<CastNextResult> castSetNext(
+    CastDevice device,
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    int routeIndex = 0,
+    String relayMode = 'auto',
+    String cover = '',
+    int durationMs = 0,
+  }) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'setNext',
+      'device': device.id,
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+      'quality': quality,
+      'routeIndex': routeIndex,
+      'relayMode': relayMode,
+      'cover': cover,
+      'durationMs': durationMs,
+    });
+    return (
+      supported: result['supported'] == true,
+      mode: result['mode'] as String? ?? 'relay',
+    );
   }
 
   @override
@@ -1027,6 +1105,12 @@ class NativeRepository extends AppRepository {
     final result = await _call({'action': 'cast', 'command': 'status'});
     return (
       state: result['state'] as String? ?? 'stopped',
+      transportState: result['transportState'] as String? ?? '',
+      mode: result['mode'] as String? ?? 'relay',
+      vpnWarning: result['vpnWarning'] == true,
+      relTimeValid: result['relTimeValid'] != false,
+      advancedToNext: result['advancedToNext'] == true,
+      trackGeneration: intValue(result['trackGeneration']),
       position: intValue(result['positionMs']) / 1000,
       duration: intValue(result['durationMs']) / 1000,
       canVolume: result['canVolume'] == true,
@@ -1603,7 +1687,8 @@ class NativeRepository extends AppRepository {
           }.contains(action) ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
-          action == 'cast' && {'stop', 'active'}.contains(input['command']) ||
+          action == 'cast' &&
+              {'stop', 'active', 'discoverStop'}.contains(input['command']) ||
           action == 'lan' &&
               {
                 'stop',
@@ -1636,7 +1721,7 @@ class NativeRepository extends AppRepository {
             'enqueueDownloads',
             'localPlayback',
           }.contains(action) ||
-          action == 'cast' && input['command'] == 'play') {
+          action == 'cast' && {'play', 'setNext'}.contains(input['command'])) {
         _authorize(
           (input['drama'] as Map)['source'] as String,
           download: action == 'enqueueDownloads' || action == 'localPlayback',
@@ -1793,6 +1878,36 @@ class NativeRepository extends AppRepository {
       for (final row in result['items'] as List? ?? const [])
         SourceModule.fromJson(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  @override
+  Future<Uint8List> exportModuleBundle(List<String> ids) async {
+    _adminPermission();
+    final epoch = access?.profileEpoch;
+    void authorize() {
+      _adminPermission();
+      if (epoch != access?.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+    }
+
+    final result = await _call(
+      {'action': 'exportModuleBundle', 'sourceIds': ids},
+      verifiedBackup: true,
+      timeout: const Duration(seconds: 190),
+    );
+    final file = File(result['file'] as String);
+    try {
+      authorize();
+      final bytes = await file.readAsBytes();
+      authorize();
+      return bytes;
+    } finally {
+      await file.delete().catchError((Object error) {
+        if (error is! FileSystemException) throw error;
+        return file;
+      });
+    }
   }
 
   @override

@@ -1,3 +1,5 @@
+import 'dart:convert' show utf8;
+
 import 'package:flutter/foundation.dart' show VoidCallback;
 
 import 'core_bridge.dart';
@@ -5,6 +7,15 @@ import 'models.dart';
 import 'ranking_models.dart';
 
 final _categorySpaces = RegExp(r'\s+');
+final _invalidCategoryCharacters = RegExp(r'[|/\\\x00\r\n]');
+
+bool _validRemoteCategoryId(String id) =>
+    id.isNotEmpty &&
+    id.trim() == id &&
+    utf8.encode(id).length <= 128 &&
+    !_invalidCategoryCharacters.hasMatch(id) &&
+    !id.startsWith('app:') &&
+    !id.startsWith('local:');
 
 String categoryName(String name) {
   final trimmed = name.trim();
@@ -44,13 +55,45 @@ class SourceCatalog {
   List<CatalogCategory> _buildCategories() {
     final names = <String>{};
     final remote = <CatalogCategory>[];
+    final parentIds = <String>{};
+    final ids = {
+      for (final category in _remote)
+        if (_validRemoteCategoryId(category.id)) category.id,
+    };
+    final childNames = <String>{};
     for (final category in _remote) {
-      if (category.id.isEmpty) continue;
+      if (!_validRemoteCategoryId(category.id) || !parentIds.add(category.id)) {
+        continue;
+      }
       final name = categoryName(category.name);
-      if (names.add(name)) remote.add(CatalogCategory(category.id, name));
+      final children = <CatalogCategory>[];
+      final childIds = <String>{};
+      for (final child in category.children) {
+        if (!_validRemoteCategoryId(child.id) ||
+            child.name.trim().isEmpty ||
+            ids.contains(child.id) ||
+            !childIds.add(child.id)) {
+          continue;
+        }
+        children.add(CatalogCategory(child.id, categoryName(child.name)));
+      }
+      if (children.isEmpty && names.contains(name)) continue;
+      names.add(name);
+      ids.addAll(childIds);
+      childNames.addAll(children.map((child) => child.name));
+      remote.add(
+        CatalogCategory(
+          category.id,
+          name,
+          children: List.unmodifiable(children),
+        ),
+      );
     }
+    names.addAll(childNames);
     final topics = remote.any(
-      (category) => category.id.startsWith(topicPrefix),
+      (category) =>
+          category.id.startsWith(topicPrefix) ||
+          category.children.any((child) => child.id.startsWith(topicPrefix)),
     );
     final local = topics
         ? const <String>[]

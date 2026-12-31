@@ -1,4 +1,55 @@
 const englishTexts = <String, String>{
+  '设备暂时无法连接，请检查电视和局域网后重试：{0}':
+      'The device is unavailable. Check the TV and local network, then retry: {0}',
+  '手动添加': 'Added manually',
+  '最近使用': 'Recently used',
+  '暂时离线，点击重试': 'Currently offline. Tap to retry.',
+  '正在检测…': 'Checking…',
+  '移除已保存设备': 'Remove saved device',
+  '正在搜索投屏设备…': 'Searching for casting devices…',
+  '强制本机中转': 'Always relay through this device',
+  '仅直连': 'Direct only',
+  '自动优先直连': 'Auto, prefer direct',
+  '传输策略': 'Streaming strategy',
+  '优先让电视直连，失败时自动改为本机中转':
+      'Let the TV stream directly, falling back to this device as a relay if needed',
+  '由本机转发视频，兼容需要请求头或解密的视频':
+      'Relay video through this device for streams that need custom headers or decryption',
+  '仅让电视直接获取视频，不使用本机中转':
+      'Let the TV stream directly without using this device as a relay',
+  '无法打开电池设置，请在系统设置中将本应用设为无限制':
+      'Could not open battery settings. Set this app to unrestricted battery use in system settings.',
+  '电视直连': 'TV streaming directly',
+  '本机中转': 'Relaying through this device',
+  '已启用跳过片头/片尾': 'Intro/outro skipping enabled',
+  '线路': 'Route',
+  '后台保活已就绪': 'Background protection is ready',
+  '建议允许后台无限制运行': 'Allow unrestricted background activity',
+  '已忽略电池优化，投屏时仍请保持应用运行':
+      'Battery optimization is disabled. Keep the app running while casting.',
+  '为减少熄屏断流，请将本应用的电池用量设为“无限制”':
+      'To reduce interruptions with the screen off, set this app to unrestricted battery use.',
+  '前往电池设置': 'Open battery settings',
+  '熄屏静音保活': 'Silent screen-off keepalive',
+  '仅本机中转时生效，使用静音音轨减少系统熄屏冻结网络，不会播放声音':
+      'Only used in relay mode. A silent audio track helps prevent the system from freezing the network when the screen is off. No sound is played.',
+  '收起投屏': 'Minimize casting',
+  '局域网可能与 VPN 冲突：请关闭 VPN，或切换为电视直连后重试':
+      'The VPN may conflict with your local network. Disable it or switch to direct TV streaming and retry.',
+  '电视直接获取视频，本机仅负责遥控、自动连播和观看进度，请保持应用运行。':
+      'The TV streams directly. This app handles controls, episode transitions and watch progress. Keep it running.',
+  '视频经本机中转，请保持应用运行。Android 熄屏投屏建议开启后台无限制与静音保活，不要划掉应用。':
+      'Video is relayed through this device. Keep the app running. On Android, enable unrestricted background activity and silent keepalive for screen-off casting. Do not swipe the app away.',
+  '返回投屏：{0} · {1}': 'Return to casting: {0} · {1}',
+  '投屏连接已中断，请重试': 'The casting connection was interrupted. Please retry.',
+  '单击屏幕暂停/播放': 'Tap the screen to pause or play',
+  '横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控':
+      'Tap the video to pause or resume in landscape and on tablets. When off, a tap only shows or hides playback controls.',
+  '切换设备': 'Switch device',
+  '暂时无法读取设备音量': 'Device volume is temporarily unavailable',
+  '设备不支持音量控制': 'This device does not support volume control',
+  '快退 15 秒': 'Rewind 15 seconds',
+  '快进 15 秒': 'Forward 15 seconds',
   'WebDAV 未提供有效 ETag，无法安全合并同步':
       'WebDAV did not provide a strong ETag. Safe sync merging is unavailable.',
   'WebDAV 核心响应无效': 'Invalid response from the WebDAV network core',
@@ -1316,6 +1367,31 @@ const englishTexts = <String, String>{
   '{0}。可改为保存 JSON 备份，其中只有站源清单，手动导入的站源需另行保存。':
       '{0}. You can save a JSON backup with only the source list. Keep a separate copy of manually installed sources.',
   '仅导出配置': 'Save JSON only',
+  '批量导出': 'Batch export',
+  '选择要导出的站源': 'Choose sources to export',
+  '导出所选': 'Export selected',
+  '仅已启用': 'Enabled only',
+  '已启用': 'Enabled',
+  '仅导出站源清单与脚本，不包含账号与个人偏好':
+      'Only source manifests and scripts are exported, not accounts or personal preferences',
+  '一次最多导出 {0} 个站源，请分批导出':
+      'Export up to {0} sources at a time. Split larger selections into batches.',
+  '正在打包 {0} 个站源…': 'Packaging {0} sources…',
+  '已导出 {0} 个站源': 'Exported {0} sources',
+  '仅支持导出 JavaScript 站源': 'Only JavaScript sources can be exported',
+  '站源异常，无法导出：{0}': 'This source cannot be exported: {0}',
+  '已达到单次导出上限': 'The per-export source limit has been reached',
+  '当前环境不支持导出站源': 'Source export is unavailable in this environment',
+  '请选择要导出的站源': 'Select sources to export',
+  '导出站源标识无效或重复': 'Source IDs for export are invalid or duplicated',
+  '站源文件不完整或已损坏': 'Source files are incomplete or damaged',
+  '模块缺少名称': 'The source manifest is missing a name',
+  '无法读取已安装站源文件，请检查存储权限':
+      'Could not read installed source files. Check storage permissions.',
+  '无法创建站源导出文件，请检查缓存目录与剩余空间':
+      'Could not create the source export file. Check the cache directory and available storage.',
+  '导出的站源文件合计超过 128 MiB': 'Source files for export exceed 128 MiB',
+  '导出压缩包超过 64 MiB': 'The exported archive exceeds 64 MiB',
   '备份压缩包损坏或站源文件不完整': 'The backup is damaged or source files are missing',
   '备份中的站源文件合计超过 128 MiB': 'Source files exceed the 128 MiB limit',
   '备份压缩包超过 64 MiB': 'The backup archive exceeds 64 MiB',

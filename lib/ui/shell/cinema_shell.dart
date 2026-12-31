@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../background_playback.dart';
+import '../../cast_session.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
@@ -51,19 +52,26 @@ class CinemaShell extends StatefulWidget {
 
 class _CinemaShellState extends State<CinemaShell> {
   BackgroundPlaybackController? _background;
+  CastSessionController? _cast;
   bool _hasDockedBar = false;
 
-  bool get _hasUsableSession => _background?.session?.usable ?? false;
+  bool get _hasUsableSession =>
+      (_background?.session?.usable ?? false) || (_cast?.showMiniBar ?? false);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final background = AppScope.of(context).backgroundPlayback;
-    if (identical(_background, background)) return;
+    final scope = AppScope.of(context);
+    final background = scope.backgroundPlayback;
+    final cast = scope.castSession;
+    if (identical(_background, background) && identical(_cast, cast)) return;
     _background?.removeListener(_dockChanged);
+    _cast?.removeListener(_dockChanged);
     _background = background;
+    _cast = cast;
     _hasDockedBar = _hasUsableSession;
     _background?.addListener(_dockChanged);
+    _cast?.addListener(_dockChanged);
   }
 
   void _dockChanged() {
@@ -74,6 +82,7 @@ class _CinemaShellState extends State<CinemaShell> {
   @override
   void dispose() {
     _background?.removeListener(_dockChanged);
+    _cast?.removeListener(_dockChanged);
     super.dispose();
   }
 

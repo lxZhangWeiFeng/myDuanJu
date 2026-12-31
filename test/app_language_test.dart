@@ -25,6 +25,51 @@ void main() {
     expect(appLocale.languageCode, 'en');
   });
 
+  test('native source errors preserve Chinese prefixes and counts', () {
+    applyLanguage('zh');
+    for (final message in [
+      'example：站源文件不完整或已损坏',
+      'example：模块缺少名称',
+      '一次最多导出 400 个站源，请分批导出',
+      'example：一次最多导出 400 个站源，请分批导出',
+    ]) {
+      expect(trNativeError(message), message);
+    }
+  });
+
+  test('native source errors translate reasons and dynamic export limits', () {
+    applyLanguage('en');
+    expect(
+      trNativeError('站源文件不完整或已损坏'),
+      'Source files are incomplete or damaged',
+    );
+    expect(
+      trNativeError('example-1：站源文件不完整或已损坏'),
+      'example-1: Source files are incomplete or damaged',
+    );
+    expect(
+      trNativeError('example：模块缺少名称'),
+      'example: The source manifest is missing a name',
+    );
+    for (final count in [1, 400, 401]) {
+      final message = '一次最多导出 $count 个站源，请分批导出';
+      final translated =
+          'Export up to $count sources at a time. Split larger selections into batches.';
+      expect(trNativeError(message), translated);
+      expect(trNativeError('example：$message'), 'example: $translated');
+    }
+    expect(trNativeError('example：未知错误'), 'example: 未知错误');
+    expect(trNativeError('示例站源：未知错误'), '示例站源：未知错误');
+    expect(
+      trNativeError('https://example.com/error'),
+      'https://example.com/error',
+    );
+    expect(trNativeError('未知错误'), '未知错误');
+    for (final message in ['无法读取已安装站源文件，请检查存储权限', '无法创建站源导出文件，请检查缓存目录与剩余空间']) {
+      expect(trNativeError(message), isNot(message));
+    }
+  });
+
   test('danmaku options have English translations', () {
     applyLanguage('en');
     for (final message in [
@@ -158,6 +203,22 @@ void main() {
     expect(tr('片尾长度 · {0} 秒', [12]), 'Outro length · 12 s');
     expect(tr('离线双语字幕'), 'Offline bilingual subtitles');
     expect(tr('单集循环'), 'Repeat episode');
+  });
+
+  test('cast controls and tap-to-pause settings have English translations', () {
+    applyLanguage('en');
+    for (final message in [
+      '单击屏幕暂停/播放',
+      '横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控',
+      '切换设备',
+      '暂时无法读取设备音量',
+      '设备不支持音量控制',
+      '快退 15 秒',
+      '快进 15 秒',
+    ]) {
+      expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+    }
+    expect(tr('共 {0} 集', [24]), '24 episodes');
   });
 
   test('english texts keep every placeholder they use', () {

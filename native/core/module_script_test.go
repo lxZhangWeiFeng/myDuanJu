@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,6 +54,253 @@ func writeTestModule(t *testing.T, manifest, code string) string {
 	return directory
 }
 
+func TestCategoryChildrenDispatchAndDiskCache(t *testing.T) {
+	for _, api := range []string{"1", "2"} {
+		t.Run("api"+api, func(t *testing.T) {
+			directory := writeTestModule(t, `{"id":"childcatalog","name":"二级分类","runtime":"js","api":`+api+`,"version":"1.0.0","adult":false,"hosts":["categories.example.invalid"]}`, `
+module.exports = {
+  categories(force) {
+    host.fetch({url:"https://categories.example.invalid/categories"});
+    const children = [
+      {id:"movie_action",name:" 动作 ",children:[{id:"deep",name:"三级"}]},
+      {id:"series",name:"父级冲突"},
+      {id:"",name:"空标识"},
+      {id:"bad|id",name:"竖线"},
+      {id:"bad/id",name:"斜杠"},
+      {id:"bad\\id",name:"反斜杠"},
+      {id:"bad\u0000id",name:"NUL"},
+      {id:"bad\rid",name:"回车"},
+      {id:"bad\nid",name:"换行"},
+      {id:" padded",name:"前空白"},
+      {id:"padded ",name:"后空白"},
+      {id:"x".repeat(129),name:"超长"},
+      {id:"local:x",name:"本地"},
+      {id:"app:recommend",name:"推荐"},
+      {id:"blank",name:" "}
+    ];
+    const items = [
+      {id:"movie",name:"电影",children},
+      {id:"series",name:"剧集",children:[{id:"show_action",name:"动作"},{id:"movie_action",name:"重复"}]},
+      {id:"plain",name:"单级"}
+    ];
+    return force ? {items,incomplete:true} : items;
+  },
+  validCategory(id) { return ["movie","series","movie_action","show_action","plain"].includes(id); },
+  catalogPage(page,id) { return {items:[{id:host.dramaId(id+page),title:id+page}],hasMore:page<3}; }
+};`)
+			module, err := readModule(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := &moduleTestHost{}
+			provider := module.provider(host)
+			descriptor := module.descriptor()
+			Register(descriptor, func(Host) Provider { return provider })
+			t.Cleanup(func() { Unregister(descriptor.ID) })
+			d := &Downloader{providers: map[string]Provider{descriptor.ID: provider}}
+			cache := t.TempDir()
+			engine := &nativeEngine{downloader: d, cacheDirectory: cache, directory: directory}
+			t.Cleanup(func() {
+				engine.mu.Lock()
+				defer engine.mu.Unlock()
+				engine.cancelCatalogFlushLocked()
+			})
+			check := func(items []Category, err error) {
+				t.Helper()
+				if err != nil || len(items) != 4 {
+					t.Fatalf("categories=%+v err=%v", items, err)
+				}
+				if len(items[1].Children) != 1 || len(items[2].Children) != 1 ||
+					items[1].Children[0] != (CategoryChild{ID: "movie_action", Name: "动作"}) ||
+					items[2].Children[0] != (CategoryChild{ID: "show_action", Name: "动作"}) || len(items[3].Children) != 0 {
+					t.Fatalf("unexpected children: %+v", items)
+				}
+				body, err := json.Marshal(items)
+				if err != nil || strings.Contains(string(body), "deep") || !strings.Contains(string(body), `{"id":"plain","name":"单级"}`) {
+					t.Fatalf("category JSON=%s err=%v", body, err)
+				}
+			}
+			check(engine.nativeCategories(t.Context(), descriptor.ID, true))
+			if len(engine.categoryOptions) != 0 || len(engine.categoryVersions) != 0 {
+				t.Fatal("partial results cached")
+			}
+			items, err := engine.nativeCategories(t.Context(), descriptor.ID, false)
+			check(items, err)
+			items[1].Children[0].Name = "changed return"
+			check(engine.nativeCategories(t.Context(), descriptor.ID, false))
+			cached, err := engine.nativeCategories(t.Context(), descriptor.ID, false)
+			check(cached, err)
+			cached[1].Children[0].Name = "changed cache copy"
+			check(engine.nativeCategories(t.Context(), descriptor.ID, false))
+			if len(host.requests) != 2 {
+				t.Fatalf("memory cache dispatched categories %d times, want 2", len(host.requests))
+			}
+			engine.mu.Lock()
+			engine.markCatalogDirtyLocked(descriptor.ID)
+			snapshot := engine.takeCatalogSnapshotLocked()
+			engine.categoryOptions[descriptor.ID][1].Children[0].Name = "changed after snapshot"
+			engine.mu.Unlock()
+			check(snapshot.shards[descriptor.ID].Categories[descriptor.ID], nil)
+			if err := engine.saveCatalogSnapshot(snapshot); err != nil {
+				t.Fatal(err)
+			}
+			reloaded := &nativeEngine{downloader: d, cacheDirectory: cache, directory: directory}
+			reloaded.loadCatalogCache()
+			check(reloaded.nativeCategories(t.Context(), descriptor.ID, false))
+			if len(host.requests) != 2 {
+				t.Fatalf("disk cache called JS again: categories dispatched %d times, want 2", len(host.requests))
+			}
+			if !ValidNativeCategory(descriptor.ID, "movie_action") || !ValidNativeCategory(descriptor.ID, "show_action") || ValidNativeCategory(descriptor.ID, "deep") {
+				t.Fatal("category validation changed")
+			}
+			for _, id := range []string{"movie", "movie_action", "show_action"} {
+				for page := 1; page <= 3; page++ {
+					items, more, err := provider.CatalogPage(t.Context(), page, id)
+					if err != nil || len(items) != 1 || more != (page < 3) || !strings.HasPrefix(items[0].ID, descriptor.ID+":"+id) {
+						t.Fatalf("catalog %s page %d: %+v more=%v err=%v", id, page, items, more, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestValidCategoryID(t *testing.T) {
+	for _, id := range []string{"movie", "tag:action", "movie action", strings.Repeat("a", 128), strings.Repeat("剧", 42)} {
+		if !validCategoryID(id) {
+			t.Errorf("valid ID rejected: %q", id)
+		}
+	}
+	for _, id := range []string{"", " movie", "movie ", "\tmovie", "movie\t", "\u3000movie", "movie\u00a0", "bad|id", "bad/id", "bad\\id", "bad\x00id", "bad\rid", "bad\nid", strings.Repeat("a", 129), strings.Repeat("剧", 43)} {
+		if validCategoryID(id) || id != "" && ValidNativeCategory("childcatalog", id) {
+			t.Errorf("invalid ID accepted: %q", id)
+		}
+	}
+}
+
+func TestNormalizeCategoryChildrenFiltersParents(t *testing.T) {
+	invalidIDs := []string{"", " parent", "parent ", "\tparent", "parent\u3000", "bad|id", "bad/id", "bad\\id", "bad\x00id", "bad\rid", "bad\nid", strings.Repeat("a", 129), "app:recommend", "app:rank:hot", "local:电影"}
+	categories := []Category{{Name: "全部"}}
+	for _, id := range invalidIDs {
+		categories = append(categories, Category{ID: id, Name: "非法父级", Children: []CategoryChild{{ID: "reusable", Name: "不可抢占"}}})
+	}
+	categories = append(categories,
+		Category{ID: "movie", Name: "电影", Children: []CategoryChild{{ID: "series", Name: "不能抢占后续父级"}, {ID: "action", Name: " 动作 "}}},
+		Category{ID: "movie", Name: "重复父级", Children: []CategoryChild{{ID: "reusable", Name: "不可抢占"}}},
+		Category{ID: "series", Name: "剧集", Children: []CategoryChild{{ID: "action", Name: "重复子项"}, {ID: "reusable", Name: "可复用"}}},
+		Category{ID: "plain", Name: "单级", Children: []CategoryChild{{ID: "action", Name: "重复"}, {ID: "empty", Name: " "}, {ID: "app:x", Name: "保留"}}},
+	)
+	items := normalizeCategoryChildren(categories)
+	body, err := json.Marshal(items)
+	want := `[{"id":"","name":"全部"},{"id":"movie","name":"电影","children":[{"id":"action","name":"动作"}]},{"id":"series","name":"剧集","children":[{"id":"reusable","name":"可复用"}]},{"id":"plain","name":"单级"}]`
+	if err != nil || string(body) != want {
+		t.Fatalf("normalized=%s want=%s err=%v", body, want, err)
+	}
+	if items[0].Children != nil || items[3].Children != nil {
+		t.Fatalf("empty children must be nil: %+v", items)
+	}
+}
+
+func TestCategoryChildrenNativeCatalogPaginationAndDiskCache(t *testing.T) {
+	for _, api := range []string{"1", "2"} {
+		t.Run("api"+api, func(t *testing.T) {
+			directory := writeTestModule(t, `{"id":"childpaging","name":"二级分页","runtime":"js","api":`+api+`,"version":"1.0.0","adult":false,"hosts":["paging.example.invalid"]}`, `
+module.exports = {
+  categories() { return [{id:"movie",name:"电影",children:[{id:"action",name:"动作"},{id:"comedy",name:"喜剧"}]}]; },
+  validCategory(id) { return ["movie","action","comedy"].includes(id); },
+  catalogPage(page,id) {
+    host.fetch({url:"https://paging.example.invalid/"+id+"/"+page});
+    return {items:[{id:host.dramaId(id+"-"+page),title:id+":"+page}],hasMore:page<3};
+  }
+};`)
+			module, err := readModule(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := &moduleTestHost{}
+			provider := module.provider(host)
+			descriptor := module.descriptor()
+			Register(descriptor, func(Host) Provider { return provider })
+			t.Cleanup(func() { Unregister(descriptor.ID) })
+			d := &Downloader{}
+			cache := t.TempDir()
+			newEngine := func() *nativeEngine {
+				engine := &nativeEngine{downloader: d, cacheDirectory: cache, directory: directory,
+					catalogs: map[string][]LibraryDrama{}, catalogStates: map[string]nativeCatalogState{}}
+				t.Cleanup(func() {
+					engine.mu.Lock()
+					defer engine.mu.Unlock()
+					engine.cancelCatalogFlushLocked()
+				})
+				return engine
+			}
+			checkPage := func(engine *nativeEngine, category string, page int) {
+				t.Helper()
+				result, err := engine.nativeCatalog(t.Context(), nativeInput{Source: descriptor.ID, Category: category, Page: page})
+				want := fmt.Sprintf("%s:%s-%d", descriptor.ID, category, page)
+				if err != nil || len(result.Items) != 1 || result.Items[0].ID != want || result.Page != page || result.HasMore != (page < 3) {
+					t.Fatalf("%s page %d: %+v err=%v", category, page, result, err)
+				}
+			}
+			checkCached := func(engine *nativeEngine, category string, page int, request bool) {
+				t.Helper()
+				result := engine.nativeCached(nativeCatalogKey(descriptor.ID, category))
+				if request {
+					var err error
+					result, err = engine.nativeCatalog(t.Context(), nativeInput{Source: descriptor.ID, Category: category, Page: 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if len(result.Items) != page || result.Page != page || result.HasMore != (page < 3) || !result.Fresh {
+					t.Fatalf("cached %s: %+v", category, result)
+				}
+				for i, item := range result.Items {
+					if item.ID != fmt.Sprintf("%s:%s-%d", descriptor.ID, category, i+1) {
+						t.Fatalf("mixed pagination in %s: %+v", category, result.Items)
+					}
+				}
+			}
+			engine := newEngine()
+			checkPage(engine, "movie", 1)
+			checkPage(engine, "action", 1)
+			checkPage(engine, "movie", 2)
+			checkPage(engine, "comedy", 1)
+			checkPage(engine, "action", 2)
+			checkPage(engine, "action", 3)
+			checkCached(engine, "movie", 2, false)
+			checkCached(engine, "action", 3, false)
+			checkCached(engine, "comedy", 1, false)
+			engine.mu.Lock()
+			snapshot := engine.takeCatalogSnapshotLocked()
+			engine.mu.Unlock()
+			if err := engine.saveCatalogSnapshot(snapshot); err != nil {
+				t.Fatal(err)
+			}
+			reloaded := newEngine()
+			reloaded.loadCatalogCache()
+			calls := len(host.requests)
+			checkCached(reloaded, "comedy", 1, true)
+			checkCached(reloaded, "movie", 2, true)
+			checkCached(reloaded, "action", 3, true)
+			if len(host.requests) != calls || calls != 6 {
+				t.Fatalf("disk cache dispatched catalog: before=%d after=%d", calls, len(host.requests))
+			}
+			checkPage(reloaded, "comedy", 2)
+			checkCached(reloaded, "movie", 2, false)
+			checkPage(reloaded, "movie", 3)
+			checkCached(reloaded, "action", 3, false)
+			checkPage(reloaded, "comedy", 3)
+			for _, category := range []string{"movie", "action", "comedy"} {
+				checkCached(reloaded, category, 3, false)
+			}
+			if len(host.requests) != calls+3 {
+				t.Fatalf("unexpected pagination dispatches: %d", len(host.requests))
+			}
+		})
+	}
+}
+
 func TestExampleModuleServesCatalog(t *testing.T) {
 	module, err := readModule(filepath.Join("..", "module_example", "jsexample"))
 	if err != nil {
@@ -64,6 +312,13 @@ func TestExampleModuleServesCatalog(t *testing.T) {
 	categories, err := p.Categories(ctx, false)
 	if err != nil || len(categories) != 2 || categories[0].ID != "romance" {
 		t.Fatalf("categories = %v, %v", categories, err)
+	}
+	if len(categories[0].Children) != 2 || !module.validCategory("romance_modern") || !module.validCategory("romance_period") {
+		t.Fatalf("example children: %+v", categories)
+	}
+	children, more, err := p.CatalogPage(ctx, 2, categories[0].Children[0].ID)
+	if err != nil || !more || len(children) != 12 || children[0].ID != "jsexample:romance_modern-13" {
+		t.Fatalf("child catalog: %+v more=%v err=%v", children, more, err)
 	}
 	dramas, more, err := p.CatalogPage(ctx, 1, "suspense")
 	if err != nil || !more || len(dramas) != 12 || dramas[0].ID != "jsexample:suspense-1" || dramas[0].Source != "jsexample" {

@@ -21,7 +21,7 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	withVersion := func(version string) []byte {
-		return []byte(strings.Replace(string(manifest), `"version": "1.0.0"`, `"version": "`+version+`"`, 1))
+		return []byte(strings.Replace(string(manifest), `"version": "1.1.0"`, `"version": "`+version+`"`, 1))
 	}
 	if string(withVersion("9.9.9")) == string(manifest) {
 		t.Fatal("example manifest format changed")

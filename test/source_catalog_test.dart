@@ -72,6 +72,229 @@ class _CategoryRepository extends FakeRepository {
 }
 
 void main() {
+  test('分类 JSON 只解析两级并忽略格式不完整的子项', () {
+    final category = CatalogCategory.fromJson({
+      'id': 'movie',
+      'name': '电影',
+      'children': [
+        {
+          'id': 'action',
+          'name': '动作',
+          'children': [
+            {'id': 'third', 'name': '三级'},
+          ],
+        },
+        null,
+        'invalid',
+        {'id': 1, 'name': '错误标识'},
+        {'id': 'missing'},
+      ],
+    });
+    expect(category.children, hasLength(1));
+    expect(category.child('action')?.name, '动作');
+    expect(category.child('action')?.children, isEmpty);
+    expect(category.child('third'), isNull);
+    expect(category.child('missing'), isNull);
+    expect(
+      () => category.children.add(const CatalogCategory('new', '新增')),
+      throwsUnsupportedError,
+    );
+    expect(
+      () => category.children[0] = const CatalogCategory('changed', '修改'),
+      throwsUnsupportedError,
+    );
+    expect(CatalogCategory.fromJson({'id': 'plain'}).children, isEmpty);
+  });
+
+  test('二级目录保留跨父同名子项、截断三级并排除本地重名分类', () async {
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory(
+          'movie',
+          '电影',
+          children: [
+            CatalogCategory(
+              'modern',
+              ' 都市 ',
+              children: [CatalogCategory('third', '三级')],
+            ),
+            CatalogCategory('show', '父级冲突'),
+            CatalogCategory('', '全部'),
+            CatalogCategory('empty', ' '),
+            CatalogCategory('ai', 'AI成人漫剧'),
+          ],
+        ),
+        CatalogCategory(
+          'show',
+          '剧集',
+          children: [
+            CatalogCategory('modern', '重复标识'),
+            CatalogCategory('show_modern', '都市'),
+          ],
+        ),
+      ]
+      ..cachedPages['hongguo|'] = CatalogPage([
+        drama('1', category: '都市'),
+        drama('2', category: '成长'),
+        drama('3', category: 'AI 漫剧'),
+      ]);
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(catalog.categories.map((item) => item.id), [
+      '',
+      'movie',
+      'show',
+      'local:成长',
+    ]);
+    final movie = catalog.categories[1];
+    expect(movie.children.map((item) => item.name), ['都市', 'AI 漫剧']);
+    expect(movie.child('modern')?.children, isEmpty);
+    expect(catalog.categories[2].children.single.id, 'show_modern');
+  });
+
+  test('父级标识预先保留，父级去重且同名父级仅在有子项时保留', () async {
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory.all,
+        CatalogCategory(
+          'movie',
+          '频道',
+          children: [
+            CatalogCategory('reserved', '不可占用后续父级'),
+            CatalogCategory('shared', '动作'),
+            CatalogCategory('shared', '父内重复'),
+          ],
+        ),
+        CatalogCategory(
+          'movie',
+          '重复父级标识',
+          children: [CatalogCategory('ignored', '忽略')],
+        ),
+        CatalogCategory('reserved', '频道'),
+        CatalogCategory(
+          'series',
+          '频道',
+          children: [
+            CatalogCategory('shared', '跨父重复标识'),
+            CatalogCategory('series_action', '动作'),
+          ],
+        ),
+      ];
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(catalog.categories.map((item) => item.id), ['', 'movie', 'series']);
+    expect(catalog.categories[1].children.single.id, 'shared');
+    expect(catalog.categories[2].children.single.id, 'series_action');
+  });
+
+  test('同名父级过滤无效子项后跳过且不占用子项标识和本地名称', () async {
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory(
+          'movie',
+          '频道',
+          children: [CatalogCategory('shared', '动作')],
+        ),
+        CatalogCategory(
+          'empty',
+          '频道',
+          children: [
+            CatalogCategory('', '幽灵'),
+            CatalogCategory('shared', '已用'),
+            CatalogCategory('reserved', '父级冲突'),
+            CatalogCategory('reusable', ' '),
+          ],
+        ),
+        CatalogCategory(
+          'series',
+          '剧集',
+          children: [CatalogCategory('reusable', '成长')],
+        ),
+        CatalogCategory('reserved', '单级'),
+      ]
+      ..cachedPages['hongguo|'] = CatalogPage([
+        drama('1', category: '幽灵'),
+        drama('2', category: '已用'),
+        drama('3', category: '父级冲突'),
+        drama('4', category: '成长'),
+      ]);
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(
+      catalog.categories.map((item) => item.id),
+      unorderedEquals([
+        '',
+        'movie',
+        'series',
+        'reserved',
+        'local:幽灵',
+        'local:已用',
+        'local:父级冲突',
+      ]),
+    );
+    expect(catalog.categories[2].children.single.id, 'reusable');
+  });
+
+  test('远程父子分类统一拒绝非法标识、首尾空白及应用保留前缀', () async {
+    final invalidIds = [
+      '',
+      ' movie',
+      'movie ',
+      '\tmovie',
+      'movie\u3000',
+      'app:recommend',
+      'app:rank:hot',
+      'local:都市',
+      'bad|id',
+      'bad/id',
+      r'bad\id',
+      'bad\u0000id',
+      'bad\rid',
+      'bad\nid',
+      List.filled(129, 'a').join(),
+      List.filled(43, '剧').join(),
+    ];
+    final repository = FakeRepository()
+      ..categoryList = [
+        for (final id in invalidIds)
+          CatalogCategory(
+            id,
+            '非法父级',
+            children: const [CatalogCategory('valid_child', '不可抢占')],
+          ),
+        CatalogCategory(
+          'movie',
+          '电影',
+          children: [
+            const CatalogCategory('valid_child', '动作'),
+            for (final id in invalidIds) CatalogCategory(id, '非法子项'),
+          ],
+        ),
+      ];
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(catalog.categories.map((item) => item.id), ['', 'movie']);
+    expect(catalog.categories[1].children.single.id, 'valid_child');
+    expect(catalog.categories[1].children.single.name, '动作');
+  });
+
+  test('目录子分类为不可变快照且不随原始列表变化', () async {
+    final children = [const CatalogCategory('action', '动作')];
+    final repository = FakeRepository()
+      ..categoryList = [CatalogCategory('movie', '电影', children: children)];
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    final snapshot = catalog.categories[1].children;
+    children[0] = const CatalogCategory('comedy', '喜剧');
+    children.add(const CatalogCategory('modern', '都市'));
+    expect(snapshot.single.id, 'action');
+    expect(() => snapshot.clear(), throwsUnsupportedError);
+    expect(
+      () => snapshot[0] = const CatalogCategory('changed', '修改'),
+      throwsUnsupportedError,
+    );
+  });
+
   test('分类加载中复用请求，失败允许重试，成功后不重复恢复', () async {
     final repository = _CategoryRepository();
     final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
@@ -201,6 +424,22 @@ void main() {
       [for (final category in catalog.categories) category.id],
       ['', 'short_play', 'tag:cate_96', 'tag:cate_1'],
     );
+  });
+
+  test('二级 tag 主题同样替代本地缓存主题', () async {
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory(
+          'movie',
+          '电影',
+          children: [CatalogCategory('tag:action', '动作')],
+        ),
+      ]
+      ..cachedPages['hongguo|'] = CatalogPage([drama('1', category: '成长')]);
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(catalog.categories.map((item) => item.id), ['', 'movie']);
+    expect(catalog.categories[1].children.single.id, 'tag:action');
   });
 
   test('a cached topic lists every remembered drama in it', () async {

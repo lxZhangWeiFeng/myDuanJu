@@ -4,6 +4,30 @@ import 'package:duanju_app/playback_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('tapToPause defaults off and old or invalid JSON remains off', () {
+    expect(const PlaybackPreferences().tapToPause, isFalse);
+    for (final value in <Map<String, dynamic>>[
+      {},
+      {'tapToPause': null},
+      {'tapToPause': 'true'},
+      {'tapToPause': 1},
+    ]) {
+      expect(PlaybackPreferences.fromJson(value).tapToPause, isFalse);
+    }
+  });
+
+  test('tapToPause round trips both values and copyWith preserves it', () {
+    for (final enabled in [false, true]) {
+      final preferences = PlaybackPreferences(tapToPause: enabled);
+      expect(preferences.toJson()['tapToPause'], enabled);
+      final restored = PlaybackPreferences.fromJson(preferences.toJson());
+      expect(restored.tapToPause, enabled);
+      expect(restored.toJson(), preferences.toJson());
+      expect(preferences.copyWith(speed: 1.5).tapToPause, enabled);
+      expect(preferences.copyWith(tapToPause: !enabled).tapToPause, !enabled);
+    }
+  });
+
   test('playback enhancements default off for old or unknown values', () {
     final preferences = PlaybackPreferences.fromJson({
       'videoEnhancement': 'unknown',

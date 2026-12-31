@@ -36,6 +36,10 @@ class ExploreBrowser extends StatelessWidget {
     required this.onSelect,
     required this.onManage,
     required this.content,
+    this.subcategories = const [],
+    this.selectedSubcategory = '',
+    this.subcategoryTitle = '',
+    this.onSelectSubcategory,
   });
 
   final LocalStore store;
@@ -53,8 +57,14 @@ class ExploreBrowser extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final VoidCallback? onManage;
   final Widget Function(double) content;
+  final List<CineChoice<String>> subcategories;
+  final String selectedSubcategory;
+  final String subcategoryTitle;
+  final ValueChanged<String>? onSelectSubcategory;
   static const _toolbarHeight = 48.0;
   static const _ribbonHeight = 48.0;
+  static const _subRibbonHeight = 44.0;
+  static const _subRibbonDividerHeight = 0.5;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -80,10 +90,21 @@ class ExploreBrowser extends StatelessWidget {
       _ribbonHeight,
       (scaler.scale(12.5) * 1.35).ceilToDouble() + 18,
     );
+    final hasSub = source != null && subcategories.isNotEmpty;
+    final subRibbonHeight = hasSub
+        ? math.max(
+            _subRibbonHeight,
+            (scaler.scale(12) * 1.35).ceilToDouble() + 16,
+          )
+        : 0.0;
+    final totalRibbonHeight =
+        ribbonHeight +
+        subRibbonHeight +
+        (hasSub ? _subRibbonDividerHeight : 0);
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +
-        (source == null ? 0 : ribbonHeight);
+        (source == null ? 0 : totalRibbonHeight);
     final capsule = _SourceCapsule(
       name: source?.name ?? tr('发现'),
       onTap: source == null ? null : onPickSource,
@@ -118,20 +139,49 @@ class ExploreBrowser extends StatelessWidget {
               ),
             ],
           );
+    final primaryRibbon = source == null
+        ? null
+        : SizedBox(
+            height: ribbonHeight,
+            child: _CategoryRibbon(
+              key: ValueKey(source.id),
+              choices: categories,
+              selected: selected,
+              onSelect: onSelect,
+              horizontalInset: inset,
+            ),
+          );
     final ribbon = source == null
         ? null
         : PreferredSize(
-            preferredSize: Size.fromHeight(ribbonHeight),
-            child: SizedBox(
-              height: ribbonHeight,
-              child: _CategoryRibbon(
-                key: ValueKey(source.id),
-                choices: categories,
-                selected: selected,
-                onSelect: onSelect,
-                horizontalInset: inset,
-              ),
-            ),
+            preferredSize: Size.fromHeight(totalRibbonHeight),
+            child: !hasSub
+                ? primaryRibbon!
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      primaryRibbon!,
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: inset),
+                        child: Divider(
+                          height: _subRibbonDividerHeight,
+                          thickness: 0.5,
+                          color: design.hairline.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      SizedBox(
+                        height: subRibbonHeight,
+                        child: _SubCategoryRibbon(
+                          key: ValueKey((source.id, selected)),
+                          choices: subcategories,
+                          selected: selectedSubcategory,
+                          title: subcategoryTitle,
+                          horizontalInset: inset,
+                          onSelect: onSelectSubcategory,
+                        ),
+                      ),
+                    ],
+                  ),
           );
     return Scaffold(
       backgroundColor: design.canvas,
@@ -438,6 +488,297 @@ class _CategoryRibbonState extends State<_CategoryRibbon> {
         maxLines: 1,
         selected: choice.value == widget.selected,
         onPressed: () => widget.onSelect(choice.value),
+      ),
+    );
+    return choice.translate
+        ? TranslatedText(
+            choice.label,
+            placeholder: button(choice.label),
+            builder: (text) => button('${choice.label} · $text'),
+          )
+        : button(choice.label);
+  }
+}
+
+class _SubCategoryRibbon extends StatefulWidget {
+  const _SubCategoryRibbon({
+    super.key,
+    required this.choices,
+    required this.selected,
+    required this.title,
+    required this.horizontalInset,
+    this.onSelect,
+  });
+
+  final List<CineChoice<String>> choices;
+  final String selected;
+  final String title;
+  final double horizontalInset;
+  final ValueChanged<String>? onSelect;
+
+  @override
+  State<_SubCategoryRibbon> createState() => _SubCategoryRibbonState();
+}
+
+class _SubCategoryRibbonState extends State<_SubCategoryRibbon> {
+  final _keys = <String, GlobalKey>{};
+  bool _overflows = false;
+  bool _fadeEnd = false;
+  double? _viewportWidth;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.choices.firstOrNull?.value != widget.selected) {
+      _reveal(animate: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SubCategoryRibbon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _keys.removeWhere(
+      (id, _) => !widget.choices.any((choice) => choice.value == id),
+    );
+    if (widget.selected != oldWidget.selected) _reveal(animate: true);
+  }
+
+  void _reveal({required bool animate, bool onlyIfNeeded = false}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _keys[widget.selected]?.currentContext;
+        if (!mounted || target == null) return;
+        if (onlyIfNeeded) {
+          final tab = target.findRenderObject();
+          final viewport = Scrollable.of(target).context.findRenderObject();
+          if (tab is RenderBox && viewport is RenderBox) {
+            final offset = tab.localToGlobal(Offset.zero, ancestor: viewport);
+            if (offset.dx >= 0 &&
+                offset.dx + tab.size.width <= viewport.size.width) {
+              return;
+            }
+          }
+        }
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.4,
+          duration: animate ? Motion.of(target, Motion.short) : Duration.zero,
+          curve: Motion.standard,
+        );
+      });
+
+  bool _metricsChanged(
+    ScrollMetrics metrics,
+    double availableWidth,
+    double endPadding,
+  ) {
+    if (metrics.axis != Axis.horizontal) return false;
+    final contentWidth =
+        metrics.viewportDimension +
+        metrics.maxScrollExtent +
+        widget.horizontalInset -
+        endPadding;
+    final overflows = contentWidth > availableWidth + 2;
+    final resized =
+        _viewportWidth != null && _viewportWidth != metrics.viewportDimension;
+    _viewportWidth = metrics.viewportDimension;
+    if (resized) _reveal(animate: false, onlyIfNeeded: true);
+    final fadeEnd = overflows && metrics.extentAfter > 2;
+    if (_overflows != overflows || _fadeEnd != fadeEnd) {
+      setState(() {
+        _overflows = overflows;
+        _fadeEnd = fadeEnd;
+      });
+    }
+    return false;
+  }
+
+  Future<void> _pick() async {
+    final value = await showCineChoices(
+      context,
+      title: widget.title,
+      choices: widget.choices,
+      selected: widget.selected,
+    );
+    if (mounted &&
+        value != null &&
+        widget.choices.any((choice) => choice.value == value)) {
+      widget.onSelect?.call(value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final endPadding = _overflows
+            ? CineSpace.spaceSM
+            : widget.horizontalInset;
+        return Row(
+          children: [
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) => _metricsChanged(
+                  notification.metrics,
+                  constraints.maxWidth,
+                  endPadding,
+                ),
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notification) => _metricsChanged(
+                    notification.metrics,
+                    constraints.maxWidth,
+                    endPadding,
+                  ),
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => LinearGradient(
+                      begin: rtl ? Alignment.centerRight : Alignment.centerLeft,
+                      end: rtl ? Alignment.centerLeft : Alignment.centerRight,
+                      colors: [
+                        Colors.white,
+                        Colors.white,
+                        _overflows && _fadeEnd
+                            ? Colors.transparent
+                            : Colors.white,
+                      ],
+                      stops: [
+                        0,
+                        (1 - 16 / math.max(bounds.width, 1))
+                            .clamp(0, 1)
+                            .toDouble(),
+                        1,
+                      ],
+                    ).createShader(bounds),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsetsDirectional.only(
+                        start: widget.horizontalInset,
+                        end: endPadding,
+                      ),
+                      child: Row(
+                        spacing: CineSpace.spaceXXS,
+                        children: [
+                          for (final choice in widget.choices)
+                            _SubCategoryChip(
+                              key: _keys.putIfAbsent(
+                                choice.value,
+                                GlobalKey.new,
+                              ),
+                              choice: choice,
+                              height: constraints.maxHeight,
+                              active: choice.value == widget.selected,
+                              onPressed: widget.onSelect == null
+                                  ? null
+                                  : () => widget.onSelect!(choice.value),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (_overflows)
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  end: widget.horizontalInset,
+                ),
+                child: SizedBox(
+                  height: constraints.maxHeight,
+                  child: CineRoundAction(
+                    compact: true,
+                    icon: Icons.tune_rounded,
+                    label: '${widget.title} · ${tr('全部分类')}',
+                    onPressed: widget.onSelect == null ? null : _pick,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SubCategoryChip extends StatelessWidget {
+  const _SubCategoryChip({
+    super.key,
+    required this.choice,
+    required this.height,
+    required this.active,
+    this.onPressed,
+  });
+
+  final CineChoice<String> choice;
+  final double height;
+  final bool active;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final solid = design.glassTier == GlassTier.accessibleSolid;
+    final ink = active
+        ? solid
+              ? colors.onSecondaryContainer
+              : colors.primary
+        : design.textSecondary;
+    Widget button(String text) => ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 240),
+      child: CinePressable(
+        minWidth: 40,
+        minHeight: height,
+        selected: active,
+        mutuallyExclusive: true,
+        haptic: CineHaptic.selection,
+        borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
+        onTap: onPressed,
+        child: IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: Motion.of(context, Motion.short),
+                curve: Motion.standard,
+                alignment: Alignment.center,
+                constraints: const BoxConstraints(minHeight: 26),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3.5,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(CineRadius.radiusBadge),
+                  color: active
+                      ? solid
+                            ? colors.secondaryContainer
+                            : colors.primary.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  border: !active
+                      ? Border.all(
+                          width: solid ? 1.0 : 0.75,
+                          color: Colors.transparent,
+                        )
+                      : solid
+                      ? Border.all(color: colors.primary)
+                      : Border.all(
+                          width: 0.75,
+                          color: colors.primary.withValues(alpha: 0.34),
+                        ),
+                ),
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: design.meta.copyWith(
+                    color: ink,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
     return choice.translate

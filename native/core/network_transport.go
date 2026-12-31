@@ -79,20 +79,33 @@ func (engine *nativeEngine) resetNetwork() {
 	if engine == nil || engine.downloader == nil {
 		return
 	}
-	engine.downloader.resetNetwork()
+	engine.cast.mu.Lock()
+	active := engine.cast.active
+	engine.cast.mu.Unlock()
+	engine.downloader.resetNetworkState(active)
 }
 
 func (d *Downloader) resetNetwork() {
+	d.resetNetworkState(false)
+}
+
+func (d *Downloader) resetNetworkState(preserveActive bool) {
 	if d == nil {
 		return
 	}
-	d.browserCookies.reset()
-	if d.proxyRouter != nil {
-		d.proxyRouter.resetCache()
+	if !preserveActive {
+		d.browserCookies.reset()
+		if d.proxyRouter != nil {
+			d.proxyRouter.resetCache()
+		}
 	}
 	for _, client := range []*http.Client{d.client, d.coverClient, d.backgroundClient} {
 		if client != nil {
-			resetTransport(client.Transport)
+			if preserveActive {
+				client.CloseIdleConnections()
+			} else {
+				resetTransport(client.Transport)
+			}
 		}
 	}
 	d.directMu.Lock()

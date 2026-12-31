@@ -11,6 +11,51 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 import 'support/source_fixture.dart';
 
+const _childCategories = [
+  CatalogCategory(
+    'film',
+    '电影',
+    children: [
+      CatalogCategory('film_action', '动作'),
+      CatalogCategory('film_comedy', '喜剧'),
+    ],
+  ),
+  CatalogCategory(
+    'series',
+    '剧集',
+    children: [CatalogCategory('series_action', '动作')],
+  ),
+  CatalogCategory('sport', '体育'),
+];
+
+class _ChildRepository extends FakeRepository {
+  _ChildRepository() {
+    categoryList = [..._childCategories];
+  }
+
+  @override
+  CatalogPage pageFor(String source, String category, String query, int page) =>
+      CatalogPage(
+        [drama('$category-$page', source: source, title: '$category:$page')],
+        hasMore: page < 3,
+        page: page,
+      );
+}
+
+class _DelayedChildRepository extends _ChildRepository {
+  final library = Completer<CatalogPage>();
+  final boards = Completer<List<RankingBoard>>();
+
+  @override
+  Future<CatalogPage> cached(String source, {String category = ''}) =>
+      category.isEmpty
+      ? library.future
+      : super.cached(source, category: category);
+
+  @override
+  Future<List<RankingBoard>> rankingBoards() => boards.future;
+}
+
 class _ExploreRepository extends FakeRepository {
   AppFailure? recommendationError;
   AppFailure? categoryError;
@@ -95,6 +140,346 @@ List<String> _titles(ExploreFeed explore) => [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('子分类独立保存列表和页码，切换父级恢复各自选择', () async {
+    final repository = _ChildRepository();
+    final explore = await _open(repository);
+    expect(explore.tabs.map((tab) => tab.id), isNot(contains('film_action')));
+    explore.select('film');
+    final parent = explore.feed;
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    expect(explore.tab.id, 'film');
+    expect(explore.selection.id, 'film_action');
+    expect(explore.recommending, isFalse);
+    expect(explore.resume, isNull);
+    expect(explore.featured, isNull);
+    final first = explore.feed!;
+    await first.loadMore();
+    expect(_titles(explore), ['film_action:1', 'film_action:2']);
+
+    explore.selectChild('film_comedy');
+    await pumpEventQueue();
+    final comedy = explore.feed!;
+    expect(comedy, isNot(same(first)));
+    expect(_titles(explore), ['film_comedy:1']);
+    await comedy.loadMore();
+    explore.select('series');
+    explore.selectChild('series_action');
+    await pumpEventQueue();
+    final series = explore.feed;
+    expect(_titles(explore), ['series_action:1']);
+    explore.select('sport');
+    expect(explore.selection.id, 'sport');
+    expect(
+      explore
+          .selectionFor(explore.tabs.firstWhere((tab) => tab.id == 'film'))
+          .id,
+      'film_comedy',
+    );
+    explore.select('film');
+    expect(explore.feed, same(comedy));
+    expect(_titles(explore), ['film_comedy:1', 'film_comedy:2']);
+    explore.selectChild('film_action');
+    expect(explore.feed, same(first));
+    await first.loadMore();
+    expect(_titles(explore).last, 'film_action:3');
+    expect(first.hasMore, isFalse);
+    expect(
+      repository.catalogRequests.where(
+        (request) => request.contains('|film_action|'),
+      ),
+      [
+        'hongguo|film_action||1',
+        'hongguo|film_action||2',
+        'hongguo|film_action||3',
+      ],
+    );
+    explore.selectChild('film');
+    expect(explore.feed, same(parent));
+    expect(explore.selection.id, 'film');
+    expect(_titles(explore), ['film:1']);
+    explore.select('series');
+    expect(explore.selection.id, 'series_action');
+    expect(explore.feed, same(series));
+  });
+
+  test('重复或非法子分类选择不触发切换和请求', () async {
+    final repository = _ChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final feed = explore.feed;
+    final requests = repository.catalogRequests.length;
+    var changes = 0;
+    explore.addListener(() => changes++);
+    for (final id in ['film_action', 'series_action', 'unknown', '', 'sport']) {
+      explore.selectChild(id);
+    }
+    explore.select('film_action');
+    expect(explore.feed, same(feed));
+    expect(explore.selection.id, 'film_action');
+    expect(repository.catalogRequests, hasLength(requests));
+    expect(changes, 0);
+    explore.selectChild('film');
+    expect(explore.selection.id, 'film');
+    expect(changes, 1);
+  });
+
+  test('Dart 刷新仅重载当前子分类 Feed，保留父级及其他子分类实例和页码', () async {
+    final repository = _ChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parent = explore.feed!;
+    await parent.loadMore();
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final action = explore.feed!;
+    await action.loadMore();
+    explore.selectChild('film_comedy');
+    await pumpEventQueue();
+    await explore.feed!.loadMore();
+    await explore.refresh();
+    expect(_titles(explore), ['film_comedy:1']);
+    expect(
+      repository.catalogRequests.where((request) => request.endsWith('!')),
+      ['hongguo|film_comedy||1!'],
+    );
+    await explore.feed!.loadMore();
+    expect(_titles(explore), ['film_comedy:1', 'film_comedy:2']);
+    explore.selectChild('film_action');
+    expect(explore.feed, same(action));
+    expect(_titles(explore), ['film_action:1', 'film_action:2']);
+    explore.selectChild('film');
+    expect(explore.feed, same(parent));
+    expect(_titles(explore), ['film:1', 'film:2']);
+  });
+
+  test('子分类请求通道按所属父级排序，当前选择使用前台通道', () async {
+    final repository = _ChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final active = repository.catalogRequests.indexOf('hongguo|film_action||1');
+    expect(repository.catalogLanes[active], isEmpty);
+    final series = explore.tabs.firstWhere((tab) => tab.id == 'series');
+    await explore.feedOf(series.children.single).ensureLoaded();
+    final ahead = repository.catalogRequests.indexOf(
+      'hongguo|series_action||1',
+    );
+    expect(repository.catalogLanes[ahead], 'ahead');
+    explore.select('series');
+    explore.selectChild('series_action');
+    await pumpEventQueue();
+    final film = explore.tabs.firstWhere((tab) => tab.id == 'film');
+    await explore.feedOf(film.child('film_comedy')!).ensureLoaded();
+    final behind = repository.catalogRequests.indexOf('hongguo|film_comedy||1');
+    expect(repository.catalogLanes[behind], 'behind');
+    await explore.refresh();
+    expect(repository.catalogLanes.last, isEmpty);
+    expect(explore.selectionFor(film).id, 'film_action');
+  });
+
+  test('分类渐进更新同步新子项，最终收敛时保留当前子分类', () async {
+    final repository = _DelayedChildRepository()
+      ..categoryList[0] = const CatalogCategory('film', '电影');
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parentFeed = explore.feed;
+    expect(explore.tab.children, isEmpty);
+    repository.categoryList[0] = _childCategories[0];
+    repository.catalogUpdates.publish(drama('metadata', category: '更新'));
+    repository.library.complete(CatalogPage(const []));
+    await pumpEventQueue();
+    expect(explore.tab.children, hasLength(2));
+    expect(explore.feed, same(parentFeed));
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final childFeed = explore.feed;
+    repository.boards.complete(const []);
+    await pumpEventQueue();
+    expect(explore.selection.id, 'film_action');
+    expect(explore.feed, same(childFeed));
+  });
+
+  test('分类更新移除当前子项时退回父级，移除父级时退回首项', () async {
+    final repository = _DelayedChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parentFeed = explore.feed;
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    repository.categoryList[0] = const CatalogCategory('film', '电影');
+    repository.catalogUpdates.publish(drama('metadata1', category: '更新一'));
+    repository.library.complete(CatalogPage(const []));
+    await pumpEventQueue();
+    expect(explore.selection.id, 'film');
+    expect(explore.tab.children, isEmpty);
+    expect(explore.feed, same(parentFeed));
+    repository.categoryList.removeAt(0);
+    repository.catalogUpdates.publish(drama('metadata2', category: '更新二'));
+    repository.boards.complete(const []);
+    await pumpEventQueue();
+    expect(explore.tab.id, recommendTab.id);
+    expect(explore.selection.id, recommendTab.id);
+  });
+
+  test('移除的子分类重新出现时不恢复失效选择', () async {
+    final repository = _DelayedChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parentFeed = explore.feed;
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    expect(explore.selection.id, 'film_action');
+    expect(explore.feed, isNot(same(parentFeed)));
+
+    repository.categoryList[0] = const CatalogCategory(
+      'film',
+      '电影',
+      children: [CatalogCategory('film_comedy', '喜剧')],
+    );
+    repository.catalogUpdates.publish(drama('metadata1', category: '更新一'));
+    repository.library.complete(CatalogPage(const []));
+    await pumpEventQueue();
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+
+    repository.categoryList[0] = _childCategories[0];
+    repository.catalogUpdates.publish(drama('metadata2', category: '更新二'));
+    repository.boards.complete(const []);
+    await pumpEventQueue();
+    expect(explore.tab.child('film_action'), isNotNull);
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+    explore.select('series');
+    explore.select('film');
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+  });
+
+  test('停留在父级 B 时 A 删除子项再恢复会清除记忆并重建子 Feed', () async {
+    final repository = _DelayedChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parentFeed = explore.feed;
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final removedFeed = explore.feed!;
+    await removedFeed.loadMore();
+    explore.select('series');
+    await pumpEventQueue();
+    final currentFeed = explore.feed;
+
+    repository.categoryList[0] = const CatalogCategory(
+      'film',
+      '电影',
+      children: [CatalogCategory('film_comedy', '喜剧')],
+    );
+    repository.catalogUpdates.publish(drama('metadata1', category: '更新一'));
+    repository.library.complete(CatalogPage(const []));
+    await pumpEventQueue();
+    final film = explore.tabs.firstWhere((tab) => tab.id == 'film');
+    expect(explore.selectionFor(film).id, 'film');
+    expect(explore.tab.id, 'series');
+    expect(explore.feed, same(currentFeed));
+    expect(() => removedFeed.addListener(() {}), throwsFlutterError);
+    final requests = repository.catalogRequests.length;
+    await removedFeed.reload();
+    expect(repository.catalogRequests, hasLength(requests));
+
+    repository.categoryList[0] = _childCategories[0];
+    repository.catalogUpdates.publish(drama('metadata2', category: '更新二'));
+    repository.boards.complete(const []);
+    await pumpEventQueue();
+    explore.select('film');
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    expect(explore.feed, isNot(same(removedFeed)));
+    expect(_titles(explore), ['film_action:1']);
+    expect(
+      repository.catalogRequests.where(
+        (request) => request.contains('|film_action|'),
+      ),
+      [
+        'hongguo|film_action||1',
+        'hongguo|film_action||2',
+        'hongguo|film_action||1',
+      ],
+    );
+  });
+
+  test('停留在父级 B 时 A 整体移除再恢复会清理父子 Feed 和选择记忆', () async {
+    final repository = _DelayedChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final removedParent = explore.feed!;
+    await removedParent.loadMore();
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final removedChild = explore.feed!;
+    await removedChild.loadMore();
+    explore.select('series');
+    await pumpEventQueue();
+    final currentFeed = explore.feed;
+
+    repository.categoryList.removeAt(0);
+    repository.catalogUpdates.publish(drama('metadata1', category: '更新一'));
+    repository.library.complete(CatalogPage(const []));
+    await pumpEventQueue();
+    expect(explore.tabs.any((tab) => tab.id == 'film'), isFalse);
+    expect(explore.tab.id, 'series');
+    expect(explore.feed, same(currentFeed));
+    expect(() => removedParent.addListener(() {}), throwsFlutterError);
+    expect(() => removedChild.addListener(() {}), throwsFlutterError);
+
+    repository.categoryList.insert(0, _childCategories[0]);
+    repository.catalogUpdates.publish(drama('metadata2', category: '更新二'));
+    repository.boards.complete(const []);
+    await pumpEventQueue();
+    explore.select('film');
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, isNot(same(removedParent)));
+    await pumpEventQueue();
+    expect(_titles(explore), ['film:1']);
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    expect(explore.feed, isNot(same(removedChild)));
+    expect(_titles(explore), ['film_action:1']);
+  });
+
+  test('切换站源或关闭后重开清除子分类记忆与原列表', () async {
+    final repository = _ChildRepository();
+    final explore = await _open(repository);
+    explore.select('film');
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final childFeed = explore.feed;
+    await explore.store.setSourceEnabled('hongguo', false);
+    await pumpEventQueue();
+    expect(explore.source?.id, allSourcesEnabled ? 'hanxiaoquan' : null);
+    if (allSourcesEnabled) {
+      explore.select('film');
+      expect(explore.selection.id, 'film');
+      expect(explore.feed, isNot(same(childFeed)));
+    }
+    await explore.store.setSourceEnabled('hongguo', true);
+    await pumpEventQueue();
+    explore.select('film');
+    expect(explore.selection.id, 'film');
+    explore.selectChild('film_action');
+    expect(explore.feed, isNot(same(childFeed)));
+  });
+
   test('hongguo opens on picks with the first one featured', () async {
     final explore = await _open(FakeRepository());
     expect(explore.source?.id, 'hongguo');
@@ -159,6 +544,39 @@ void main() {
       ['hongguo|recent||1', 'hongguo|recent||2', 'hongguo|recent||1!'],
     );
     expect(repository.recommendRequests, hasLength(1));
+  });
+
+  test('首屏回退验证父级有内容后清除该父级已失败的子分类记忆', () async {
+    final repository = _ExploreRepository()
+      ..categoryList = [..._childCategories]
+      ..failures[''] = AppFailure('示例 没有分类')
+      ..failures['film_action'] = AppFailure('示例 列表数据解析失败');
+    final explore = await _open(repository);
+    explore.select('film');
+    await pumpEventQueue();
+    final parentFeed = explore.feed;
+    explore.selectChild('film_action');
+    await pumpEventQueue();
+    final failedFeed = explore.feed!;
+    expect(failedFeed.items, isEmpty);
+    expect(failedFeed.error, '示例 列表数据解析失败');
+
+    explore.select('');
+    await pumpEventQueue();
+    expect(explore.tab.id, 'film');
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+    expect(_titles(explore), ['分类film']);
+    explore.select('series');
+    explore.select('film');
+    expect(explore.selection.id, 'film');
+    expect(explore.feed, same(parentFeed));
+    expect(
+      repository.catalogRequests.where(
+        (request) => request.contains('|film_action|'),
+      ),
+      ['hongguo|film_action||1'],
+    );
   });
 
   test('不支持空分类时复用已有的分类预加载', () async {

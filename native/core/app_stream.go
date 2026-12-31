@@ -74,6 +74,7 @@ type nativeStreamSession struct {
 type nativeStreamServer struct {
 	mu         sync.Mutex
 	listenerMu sync.Mutex
+	lanMu      sync.Mutex
 	downloader *Downloader
 	address    string
 	sessions   map[string]*nativeStreamSession
@@ -83,33 +84,88 @@ type nativeStreamServer struct {
 	lanListen  string
 }
 
-func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
+func (stream *nativeStreamServer) ensureLAN(ctx context.Context) error {
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(stream.lanListen)
+	if stream.lan != nil {
+		probeHost := host
+		if probeHost == "" || probeHost == "0.0.0.0" {
+			probeHost = "127.0.0.1"
+		}
+		dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+		conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(probeHost, strconv.Itoa(stream.lanPort)))
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			return nil
+		}
+		_ = stream.lan.Close()
+		stream.lan = nil
+	}
+	listen := stream.lanListen
+	if stream.lanPort > 0 {
+		listen = net.JoinHostPort(host, strconv.Itoa(stream.lanPort))
+	}
+	listener, err := net.Listen("tcp4", listen)
+	if err != nil && stream.lanPort > 0 {
+		listener, err = net.Listen("tcp4", net.JoinHostPort(host, "0"))
+	}
+	if err != nil {
+		return fmt.Errorf("无法开启局域网投屏服务：%w", err)
+	}
+	stream.lan = &http.Server{Handler: http.HandlerFunc(stream.nativeServe), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16384}
+	stream.lanPort = listener.Addr().(*net.TCPAddr).Port
+	go func(server *http.Server) { _ = server.Serve(listener) }(stream.lan)
+	return nil
+}
+
+func (stream *nativeStreamServer) lanOriginContext(ctx context.Context, device string) (string, bool, error) {
 	if _, _, err := net.SplitHostPort(device); err != nil {
 		device = net.JoinHostPort(device, "80")
 	}
-	probe, err := net.Dial("udp4", device)
+	dialer := net.Dialer{Timeout: time.Second}
+	probe, err := dialer.DialContext(ctx, "udp4", device)
 	if err != nil {
-		return "", fmt.Errorf("无法确定本机在局域网中的地址：%w", err)
+		return "", false, fmt.Errorf("无法确定本机在局域网中的地址：%w", err)
 	}
-	host := probe.LocalAddr().(*net.UDPAddr).IP.String()
+	ip := probe.LocalAddr().(*net.UDPAddr).IP
 	_ = probe.Close()
-	stream.mu.Lock()
-	defer stream.mu.Unlock()
-	if stream.lan == nil {
-		listener, err := net.Listen("tcp4", stream.lanListen)
-		if err != nil {
-			return "", fmt.Errorf("无法开启局域网投屏服务：%w", err)
-		}
-		stream.lan = &http.Server{Handler: http.HandlerFunc(stream.nativeServe), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-		stream.lanPort = listener.Addr().(*net.TCPAddr).Port
-		go func(server *http.Server) { _ = server.Serve(listener) }(stream.lan)
+	interfaces, interfacesErr := castNetworkInterfaces()
+	warning := castVPNWarning(ip, interfaces, interfacesErr)
+	if err := stream.ensureLAN(ctx); err != nil {
+		return "", warning, err
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(stream.lanPort)), nil
+	stream.lanMu.Lock()
+	port := stream.lanPort
+	stream.lanMu.Unlock()
+	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(port)), warning, nil
+}
+
+func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
+	origin, _, err := stream.lanOriginContext(context.Background(), device)
+	return origin, err
+}
+
+func (stream *nativeStreamServer) currentLANPort() int {
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
+	if stream.lan == nil {
+		return 0
+	}
+	return stream.lanPort
 }
 
 func (stream *nativeStreamServer) lanClose() {
-	stream.mu.Lock()
-	defer stream.mu.Unlock()
+	stream.lanMu.Lock()
+	defer stream.lanMu.Unlock()
 	if stream.lan != nil {
 		_ = stream.lan.Close()
 		stream.lan = nil
@@ -256,6 +312,9 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia,
 	stream.nativeRegisterSession(token, session)
 	entry := nativeStreamAsset{kind: "media", address: media.URL, contentType: "video/mp4"}
 	parsedURL, parseErr := url.Parse(media.URL)
+	if parseErr == nil {
+		entry.contentType, _ = castMediaType(media.URL, "")
+	}
 	isHLS := media.Playlist != "" || (parseErr == nil && strings.HasSuffix(strings.ToLower(parsedURL.Path), ".m3u8"))
 	if isHLS {
 		entry.contentType = "application/vnd.apple.mpegurl"
@@ -291,7 +350,20 @@ func (stream *nativeStreamServer) nativeOpenLocalFile(source, file string) (stri
 		diagnosticID: nativeStreamID(token),
 	}
 	stream.nativeRegisterSession(token, session)
-	asset := nativeStreamAsset{kind: "local_file", localFile: file, contentType: "video/mp4"}
+	contentType := "video/mp4"
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".m4a":
+		contentType = "audio/mp4"
+	case ".mp3":
+		contentType = "audio/mpeg"
+	case ".aac":
+		contentType = "audio/aac"
+	case ".flac":
+		contentType = "audio/flac"
+	case ".ogg":
+		contentType = "audio/ogg"
+	}
+	asset := nativeStreamAsset{kind: "local_file", localFile: file, contentType: contentType}
 	return stream.nativeAsset(token, session, asset), token
 }
 
@@ -324,7 +396,7 @@ func (stream *nativeStreamServer) nativeAsset(token string, session *nativeStrea
 	extension := ".ts"
 	if parsed, err := url.Parse(asset.address); err == nil {
 		switch candidate := strings.ToLower(path.Ext(parsed.Path)); candidate {
-		case ".m3u8", ".ts", ".m4s", ".mp4", ".aac", ".m4a", ".mp3", ".vtt", ".webvtt", ".key":
+		case ".m3u8", ".ts", ".m4s", ".mp4", ".aac", ".m4a", ".mp3", ".flac", ".ogg", ".vtt", ".webvtt", ".key":
 			extension = candidate
 		}
 	}
@@ -335,6 +407,16 @@ func (stream *nativeStreamServer) nativeAsset(token string, session *nativeStrea
 		extension = ".key"
 	case "video/mp4":
 		extension = ".mp4"
+	case "audio/mp4":
+		extension = ".m4a"
+	case "audio/mpeg":
+		extension = ".mp3"
+	case "audio/aac":
+		extension = ".aac"
+	case "audio/flac":
+		extension = ".flac"
+	case "audio/ogg":
+		extension = ".ogg"
 	}
 	id := hex.EncodeToString(digest[:12]) + extension
 	session.mu.Lock()
@@ -480,6 +562,10 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	writer.Header().Set("Cache-Control", "no-store")
+	if asset.kind != "key" && !strings.HasSuffix(strings.ToLower(request.URL.Path), ".vtt") && !strings.HasSuffix(strings.ToLower(request.URL.Path), ".webvtt") {
+		writer.Header()["transferMode.dlna.org"] = []string{"Streaming"}
+		writer.Header()["contentFeatures.dlna.org"] = []string{"DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"}
+	}
 	if asset.kind == "local_file" {
 		file, err := os.Open(asset.localFile)
 		if err != nil {
@@ -492,7 +578,11 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 			http.NotFound(writer, request)
 			return
 		}
-		writer.Header().Set("Content-Type", "video/mp4")
+		contentType := asset.contentType
+		if contentType == "" {
+			contentType = "video/mp4"
+		}
+		writer.Header().Set("Content-Type", contentType)
 		http.ServeContent(writer, request, filepath.Base(asset.localFile), info.ModTime(), file)
 		return
 	}

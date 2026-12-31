@@ -385,6 +385,13 @@ class _SettingsSectionState extends State<SettingsSection> {
                   savePreferences(preferences.copyWith(doubleTapSeek: value)),
             ),
             SwitchTile(
+              title: tr('单击屏幕暂停/播放'),
+              subtitle: tr('横屏和平板播放时单击画面暂停或继续播放；关闭时单击仅显示或隐藏播控'),
+              value: preferences.tapToPause,
+              onChanged: (value) =>
+                  savePreferences(preferences.copyWith(tapToPause: value)),
+            ),
+            SwitchTile(
               title: tr('滑动调节亮度/音量'),
               subtitle: tr('左侧上下滑动调整亮度，右侧上下滑动调整音量'),
               value: preferences.swipeLevels,

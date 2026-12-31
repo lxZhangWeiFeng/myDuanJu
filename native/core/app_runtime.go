@@ -100,6 +100,9 @@ type nativeInput struct {
 	Chapter         Chapter                 `json:"chapter"`
 	Index           int                     `json:"index"`
 	Quality         int                     `json:"quality"`
+	RouteIndex      int                     `json:"routeIndex"`
+	RelayMode       string                  `json:"relayMode"`
+	Cover           string                  `json:"cover"`
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`
@@ -463,7 +466,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
-	} else if input.Action == "prepareModule" {
+	} else if input.Action == "prepareModule" || input.Action == "exportModuleBundle" {
 		duration = 3 * time.Minute
 	} else if input.Action == "moduleIndex" {
 		duration = 90 * time.Second
@@ -556,6 +559,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 			ctx = context.WithValue(ctx, moduleLowPowerKey{}, true)
 		}
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled, input.RepositoryID, input.RepositoryURL, input.Version)
+	case "exportModuleBundle":
+		file, err := engine.exportModuleBundle(ctx, input.SourceIDs)
+		return map[string]string{"file": file}, err
 	case "prepareModuleBundle":
 		items, err := engine.prepareModuleBundle(ctx, input.File)
 		return map[string]any{"items": items}, err

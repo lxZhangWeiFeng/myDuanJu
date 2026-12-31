@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../background_playback.dart';
+import '../../cast_session.dart';
 import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
@@ -46,6 +47,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _televisionCached = false;
   ModalRoute<dynamic>? _route;
   BackgroundPlaybackController? _backgroundPlayback;
+  CastSessionController? _castSession;
   Player? _bound;
   final _playbackStreams = <StreamSubscription<Object>>[];
 
@@ -88,12 +90,23 @@ class _PlaybackPageState extends State<PlaybackPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _backgroundPlayback = AppScope.of(context).backgroundPlayback;
+    final scope = AppScope.of(context);
+    _backgroundPlayback = scope.backgroundPlayback;
+    _castSession = scope.castSession;
     _televisionCached = _television;
+    _stopCastIfPlayingLocally();
     final route = ModalRoute.of(context);
     if (route != null && !identical(route, _route)) {
       _route = route;
       unawaited(route.popped.then((_) => _onRoutePopped(route)));
+    }
+  }
+
+  void _stopCastIfPlayingLocally() {
+    final cast = _castSession;
+    if (cast == null || !cast.active || cast.leaving) return;
+    if (!_exiting && _session.usable && !_session.paused) {
+      unawaited(cast.stop());
     }
   }
 
@@ -195,6 +208,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   void _sync() {
     if (!mounted || _exiting) return;
+    _stopCastIfPlayingLocally();
     final session = _session;
     final state = session.player.state;
     final playing = !session.paused && session.error == null;

@@ -15,9 +15,13 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -33,6 +37,14 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         @Volatile
         var notification: Notification? = null
             private set
+
+        @Volatile
+        var remoteActive = false
+            private set
+
+        @Volatile
+        var keepAliveAudio = false
+            private set
     }
 
     private val context = context.applicationContext
@@ -40,6 +52,19 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     private val notifications = this.context.getSystemService(NotificationManager::class.java)
     private val audio = this.context.getSystemService(AudioManager::class.java)
     private val session = MediaSession(this.context, "guoapp")
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val localAudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+        .build()
+    @Suppress("DEPRECATION")
+    private val wifiLock = runCatching {
+        this.context.getSystemService(WifiManager::class.java)?.createWifiLock(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            else WifiManager.WIFI_MODE_FULL,
+            "guoapp:cast"
+        )?.apply { setReferenceCounted(false) }
+    }.getOrNull()
     private val wakeLock = this.context.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "guoapp:playback")
         .apply { setReferenceCounted(false) }
@@ -49,12 +74,19 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     private var artworkPath = ""
     private var artwork: Bitmap? = null
     private var active = false
+    private var playing = false
     private var hasPrevious = false
     private var hasNext = false
     private var remote = false
+    private var requestedKeepAliveAudio = false
+    private var canVolume = false
+    private var volume = -1
+    private var volumeProvider: VolumeProvider? = null
+    private var remoteVolumeRouted = false
     private var shown = false
     private var dismissed = false
     private var serviceStarted = false
+    private var lastSyncedKeepAliveAudio: Boolean? = null
     private var focused = false
     private var resumeOnFocus = false
     private var noisyRegistered = false
@@ -84,7 +116,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                 if (!active && serviceStarted) detachService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                resumeOnFocus = resumeOnFocus || active
+                resumeOnFocus = resumeOnFocus || playing
                 send("pause")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -96,12 +128,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private val focusRequest: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build()
-            )
+            .setAudioAttributes(localAudioAttributes)
             .setOnAudioFocusChangeListener(focusListener)
             .build()
     } else null
@@ -143,10 +170,17 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     }
 
     fun dispose() {
-        clear()
+        runCatching { clear() }
+        active = false
+        remoteActive = false
+        keepAliveAudio = false
+        releaseWifiLock()
+        releaseWakeLock()
+        restoreLocalVolume()
+        stopService()
         channel.setMethodCallHandler(null)
         runCatching { context.unregisterReceiver(commandReceiver) }
-        session.release()
+        runCatching { session.release() }
     }
 
     private fun send(command: String, positionMs: Long? = null) {
@@ -160,13 +194,18 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     private fun update(args: Map<*, *>) {
         val nextActive = args["active"] == true
         val nextPlaying = args["playing"] == true
-        if (dismissed && !nextActive) return
+        val nextRemote = args["remote"] == true
+        if (dismissed && !nextPlaying && !(nextActive && nextRemote)) return
         dismissed = false
+        playing = nextPlaying
         title = args["title"] as? String ?: ""
         subtitle = args["subtitle"] as? String ?: ""
         hasPrevious = args["hasPrevious"] == true
         hasNext = args["hasNext"] == true
-        remote = args["remote"] == true
+        remote = nextRemote
+        requestedKeepAliveAudio = args["keepAliveAudio"] == true
+        canVolume = args["canVolume"] == true
+        volume = (args["volume"] as? Number)?.toInt()?.takeIf { it in 0..100 } ?: -1
         val path = args["artwork"] as? String ?: ""
         if (path != artworkPath) {
             artworkPath = path
@@ -196,7 +235,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                 .setState(
                     if (nextPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                     position,
-                    rate
+                    if (nextPlaying) rate else 0f
                 )
                 .build()
         )
@@ -207,7 +246,9 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private fun setActive(value: Boolean) {
         active = value
-        if (value && !remote) {
+        remoteActive = value && remote
+        keepAliveAudio = remoteActive && requestedKeepAliveAudio
+        if (playing && !remote) {
             requestFocus()
             if (!noisyRegistered) {
                 register(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
@@ -216,20 +257,70 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         } else {
             unregisterNoisy()
         }
-        if (remote) abandonFocus()
+        if (remote) runCatching { abandonFocus() }
         if (value) {
-            if (!wakeLock.isHeld) wakeLock.acquire()
+            runCatching { if (!wakeLock.isHeld) wakeLock.acquire() }
         } else {
             releaseWakeLock()
         }
+        if (value && remote) {
+            runCatching { wifiLock?.let { if (!it.isHeld) it.acquire() } }
+        } else {
+            releaseWifiLock()
+        }
+        syncVolumeRouting()
+    }
+
+    private fun syncVolumeRouting() {
+        if (!active || !remote || !canVolume || volume !in 0..100) {
+            restoreLocalVolume()
+            return
+        }
+        val provider = volumeProvider ?: object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, 100, volume) {
+            override fun onSetVolumeTo(volume: Int) {
+                mainHandler.post { setRemoteVolume(this, volume) }
+            }
+
+            override fun onAdjustVolume(direction: Int) {
+                mainHandler.post {
+                    val step = when (direction) {
+                        AudioManager.ADJUST_RAISE -> 5
+                        AudioManager.ADJUST_LOWER -> -5
+                        else -> return@post
+                    }
+                    setRemoteVolume(this, currentVolume + step)
+                }
+            }
+        }.also { volumeProvider = it }
+        runCatching {
+            if (provider.currentVolume != volume) provider.setCurrentVolume(volume)
+            if (!remoteVolumeRouted) {
+                session.setPlaybackToRemote(provider)
+                remoteVolumeRouted = true
+            }
+        }.onFailure { restoreLocalVolume() }
+    }
+
+    private fun setRemoteVolume(provider: VolumeProvider, requested: Int) {
+        if (!active || !remote || !canVolume || !remoteVolumeRouted || volumeProvider !== provider) return
+        val next = requested.coerceIn(0, 100)
+        volume = next
+        provider.setCurrentVolume(next)
+        channel.invokeMethod("command", mapOf("command" to "volume", "volume" to next))
+    }
+
+    private fun restoreLocalVolume() {
+        volumeProvider = null
+        remoteVolumeRouted = false
+        runCatching { session.setPlaybackToLocal(localAudioAttributes) }
     }
 
     private fun publish() {
         val built = buildNotification()
         notification = built
         if (active || resumeOnFocus) {
-            if (!serviceStarted) {
-                val intent = Intent(context, PlaybackService::class.java)
+            val intent = Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_SYNC)
+            if (!serviceStarted || !PlaybackService.running) {
                 serviceStarted = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(intent)
@@ -237,6 +328,19 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                         context.startService(intent)
                     }
                 }.isSuccess
+                if (serviceStarted) lastSyncedKeepAliveAudio = keepAliveAudio
+            } else if (lastSyncedKeepAliveAudio != keepAliveAudio ||
+                (keepAliveAudio && !PlaybackService.keepAliveAudioActive)
+            ) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                }.onSuccess {
+                    lastSyncedKeepAliveAudio = keepAliveAudio
+                }
             }
         } else if (serviceStarted) {
             detachService()
@@ -247,6 +351,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private fun detachService() {
         serviceStarted = false
+        lastSyncedKeepAliveAudio = null
         runCatching {
             context.startService(
                 Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_DETACH)
@@ -256,12 +361,14 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
 
     private fun stopService() {
         serviceStarted = false
+        lastSyncedKeepAliveAudio = null
         runCatching { context.stopService(Intent(context, PlaybackService::class.java)) }
     }
 
     private fun dismiss() {
+        if (active && remote) return
         dismissed = true
-        if (active) send("pause")
+        if (playing) send("pause")
         hide()
     }
 
@@ -271,12 +378,15 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     }
 
     private fun hide() {
-        session.isActive = false
+        playing = false
+        requestedKeepAliveAudio = false
         setActive(false)
-        abandonFocus()
+        releaseWifiLock()
+        runCatching { session.isActive = false }
+        runCatching { abandonFocus() }
         resumeOnFocus = false
-        if (serviceStarted) stopService()
-        if (shown) notifications.cancel(NOTIFICATION_ID)
+        stopService()
+        if (shown) runCatching { notifications.cancel(NOTIFICATION_ID) }
         shown = false
         notification = null
     }
@@ -291,7 +401,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         val actions = buildList {
             if (hasPrevious) add(action(1, "previous", R.drawable.ic_pip_previous, "上一集"))
             add(
-                if (active) action(2, "pause", R.drawable.ic_pip_pause, "暂停")
+                if (playing) action(2, "pause", R.drawable.ic_pip_pause, "暂停")
                 else action(2, "play", R.drawable.ic_pip_play, "播放")
             )
             if (hasNext) add(action(3, "next", R.drawable.ic_pip_next, "下一集"))
@@ -306,7 +416,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
             .setDeleteIntent(commandIntent(4, "dismiss"))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setOngoing(active)
+            .setOngoing(playing || (active && remote))
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setStyle(
@@ -367,7 +477,11 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
     }
 
     private fun releaseWakeLock() {
-        if (wakeLock.isHeld) wakeLock.release()
+        runCatching { if (wakeLock.isHeld) wakeLock.release() }
+    }
+
+    private fun releaseWifiLock() {
+        runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
     }
 
     private fun register(receiver: BroadcastReceiver, filter: IntentFilter) {

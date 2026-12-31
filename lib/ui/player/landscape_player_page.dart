@@ -81,6 +81,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   int? _boundGeneration;
   Timer? _hideTimer;
   Timer? _tapTimer;
+  int _tapSide = 0;
   Timer? _streakTimer;
   Timer? _seekTimer;
   Timer? _hintTimer;
@@ -95,12 +96,43 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   bool get _selecting => _selection.active;
   bool _holding = false;
   bool _dragging = false;
+  bool _casting = false;
   double? _seekValue;
   double? _seekTarget;
   int _streak = 0;
   _Panel? _panel;
 
   PlaybackSession get _session => widget.handle.session;
+
+  bool _canApplyTap(int generation) =>
+      mounted &&
+      generation == _session.videoGeneration &&
+      !_session.exiting &&
+      !_session.locked &&
+      !_casting &&
+      _panel == null;
+
+  void _cancelTap() {
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _tapSide = 0;
+  }
+
+  void _miniWindow() {
+    _cancelTap();
+    widget.onMiniWindow?.call();
+  }
+
+  Future<void> _cast() async {
+    if (!mounted || _casting || _session.exiting || _session.locked) return;
+    _cancelTap();
+    _casting = true;
+    try {
+      await startCast(context, _session);
+    } finally {
+      _casting = false;
+    }
+  }
 
   @override
   void initState() {
@@ -153,6 +185,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     super.didChangeDependencies();
     final full = MediaQuery.orientationOf(context) == Orientation.landscape;
     if (full == _full) return;
+    _cancelTap();
     _full = full;
     _panel = null;
     if (full) _selection.reset();
@@ -199,6 +232,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void _bind() {
     _selection.invalidate(context, _session.detail);
     if (_boundGeneration != _session.videoGeneration) {
+      _cancelTap();
       _boundGeneration = _session.videoGeneration;
       _streakTimer?.cancel();
       _streak = 0;
@@ -288,7 +322,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void _lock() {
     if (_holding) _pressEnd();
     _hideTimer?.cancel();
-    _tapTimer?.cancel();
+    _cancelTap();
     _streakTimer?.cancel();
     _streak = 0;
     unawaited(HapticFeedback.selectionClick());
@@ -309,8 +343,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _say(tr('已锁定，点屏幕显示锁图标'));
       return;
     }
+    if (!_canApplyTap(_session.videoGeneration)) return;
+    final preferences = _session.store.playbackPreferences;
+    final tapToPause = !desktopPlatform && preferences.tapToPause;
     final x = details.localPosition.dx;
-    final side = !_session.store.playbackPreferences.doubleTapSeek
+    final side = !preferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -321,16 +358,34 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       if (side == _streak.sign) return _streakTap(side);
       setState(_commitStreak);
     }
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      if (side == 0) {
-        _session.togglePlayback();
-      } else {
-        _startStreak(side);
-      }
+    if (tapToPause && side == 0) {
+      _tapTimer?.cancel();
+      _session.togglePlayback();
+      _show();
       return;
     }
-    _tapTimer = Timer(const Duration(milliseconds: 300), _toggleControls);
+    if (_tapTimer?.isActive ?? false) {
+      _tapTimer!.cancel();
+      if (side == _tapSide) {
+        if (side == 0) {
+          _session.togglePlayback();
+        } else {
+          _startStreak(side);
+        }
+        return;
+      }
+    }
+    _tapSide = side;
+    final generation = _session.videoGeneration;
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_canApplyTap(generation)) return;
+      if (tapToPause) {
+        _session.togglePlayback();
+        _show();
+      } else {
+        _toggleControls();
+      }
+    });
   }
 
   void _startStreak(int side) {
@@ -384,6 +439,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _toggleFullscreen() {
+    _cancelTap();
     if (!_fullscreen && widget.onFullscreen != null && _full != true) {
       widget.onFullscreen!();
       return;
@@ -423,11 +479,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _openPanel(_Panel panel) {
+    _cancelTap();
     _hideTimer?.cancel();
     setState(() => _panel = panel);
   }
 
   void _closePanel() {
+    _cancelTap();
     setState(() => _panel = null);
     _scheduleHide();
   }
@@ -451,6 +509,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   Future<void> _openRoutes() {
+    _cancelTap();
     _hideTimer?.cancel();
     return showPlaybackRoutes(context, _session).whenComplete(() {
       if (mounted) _scheduleHide();
@@ -458,6 +517,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   Future<void> _openSettings() {
+    _cancelTap();
     _hideTimer?.cancel();
     return showPlayerSheet(
       context,
@@ -832,12 +892,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   drama: session.detail.drama,
                   glass: false,
                 ),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (widget.onMiniWindow != null)
                 PlayerAction(
                   icon: Icons.picture_in_picture_alt_rounded,
                   label: tr('小窗'),
                   glass: false,
-                  onPressed: onMiniWindow,
+                  onPressed: _miniWindow,
                 ),
               if (!full && session.error != null) fullscreen,
               PlayerRouteAction(onPressed: _openRoutes),
@@ -979,13 +1039,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               },
               onCast: () {
                 _closePanel();
-                unawaited(startCast(context, session));
+                unawaited(_cast());
               },
               onMiniWindow: widget.onMiniWindow == null
                   ? null
                   : () {
                       _closePanel();
-                      widget.onMiniWindow!();
+                      _miniWindow();
                     },
             ),
             _Panel.speed => PlayerChoices<double>(

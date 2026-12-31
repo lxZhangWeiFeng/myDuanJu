@@ -32,6 +32,7 @@ import '../widgets/search_field.dart';
 import '../widgets/source_health_badge.dart';
 import 'installed_module_widgets.dart';
 import 'lan_transfer_dialog.dart';
+import 'module_bundle_export.dart';
 import 'module_bundle_install.dart';
 import 'module_install.dart';
 import 'module_repository_dialog.dart';
@@ -139,6 +140,7 @@ class _ModulesPageState extends State<ModulesPage>
   bool _indexLoading = false;
   bool _managingRepositories = false;
   final _busy = ValueNotifier(false);
+  bool _exporting = false;
 
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
@@ -157,7 +159,15 @@ class _ModulesPageState extends State<ModulesPage>
   AppRepository get _repository => AppScope.of(context).repository;
 
   bool get _canManage => _store.profile.admin && !_store.locked;
-  bool get _canInstall => _canManage && !_busy.value;
+  bool get _canInstall => _canManage && !_busy.value && !_exporting;
+
+  bool get _showModuleExport =>
+      _store.profile.admin &&
+      !_store.locked &&
+      !AppScope.of(context).television;
+
+  bool get _canExportModules =>
+      _canInstall && (_modules?.any(canExportModule) ?? false);
 
   @override
   void initState() {
@@ -347,6 +357,34 @@ class _ModulesPageState extends State<ModulesPage>
         )).message,
       ),
     );
+  }
+
+  List<SourceModule> _arrangeInstalledModules(List<SourceModule> modules) =>
+      _arranged(
+        modules,
+        _moving ??
+            {
+              ..._store.sourceOrder,
+              for (final site in SourceSite.allValues) site.id,
+            }.toList(),
+      );
+
+  Future<void> _exportBundle() async {
+    if (!mounted || !_canExportModules) return;
+    final epoch = _store.profileEpoch;
+    setState(() => _exporting = true);
+    try {
+      await exportLocalModuleBundle(
+        context,
+        _repository,
+        _store,
+        _arrangeInstalledModules(_modules ?? const []),
+      );
+    } catch (failure) {
+      if (mounted && _canManageModules(_store, epoch)) _show('$failure');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   Future<void> _installFile() => _installLocal(multiSource: false);
@@ -817,14 +855,7 @@ class _ModulesPageState extends State<ModulesPage>
         tab: _ModulesTab.installed,
       );
     }
-    final modules = _arranged(
-      loaded,
-      _moving ??
-          {
-            ..._store.sourceOrder,
-            for (final site in SourceSite.allValues) site.id,
-          }.toList(),
-    );
+    final modules = _arrangeInstalledModules(loaded);
     final canSort = cine && _canSort;
     final sorting = cine && _sorting;
     void toggleSort() {

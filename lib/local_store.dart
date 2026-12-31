@@ -1217,6 +1217,98 @@ class LocalStore extends ChangeNotifier {
     return _decodedPlayback;
   }
 
+  List<SavedCastDevice> get savedCastDevices {
+    final devices = <SavedCastDevice>[];
+    for (final row in _rows(_settings['savedCastDevices'])) {
+      try {
+        final device = SavedCastDevice.fromJson(row);
+        if (device.id.isNotEmpty) devices.add(device);
+      } catch (_) {}
+    }
+    final ordered = devices.indexed.toList()
+      ..sort((a, b) {
+        final order = b.$2.lastUsedAt.compareTo(a.$2.lastUsedAt);
+        return order == 0 ? a.$1.compareTo(b.$1) : order;
+      });
+    final saved = <SavedCastDevice>[];
+    for (final (_, device) in ordered) {
+      final udn = normalizeCastUdn(device.udn);
+      if (saved.any(
+        (entry) =>
+            entry.id == device.id ||
+            udn.isNotEmpty && normalizeCastUdn(entry.udn) == udn,
+      )) {
+        continue;
+      }
+      saved.add(device);
+      if (saved.length == 8) break;
+    }
+    return List.unmodifiable(saved);
+  }
+
+  Future<void> rememberCastDevice(CastDevice device, {bool manual = false}) {
+    if (device.id.isEmpty) return Future.value();
+    return _setting('savedCastDevices', () {
+      final devices = savedCastDevices;
+      final normalizedUdn = normalizeCastUdn(device.udn);
+      bool matches(SavedCastDevice entry) =>
+          entry.id == device.id ||
+          normalizedUdn.isNotEmpty &&
+              normalizeCastUdn(entry.udn) == normalizedUdn;
+      final previous = devices.where(matches).toList();
+      var lastUsedAt = DateTime.now();
+      final latest = devices.firstOrNull?.lastUsedAt;
+      if (latest != null && !lastUsedAt.isAfter(latest)) {
+        lastUsedAt = latest.add(const Duration(microseconds: 1));
+      }
+      final saved = SavedCastDevice(
+        id: device.id,
+        udn: device.udn.trim().isNotEmpty
+            ? device.udn.trim()
+            : previous.firstOrNull?.udn.trim() ?? '',
+        name: device.name,
+        hasVolume: device.hasVolume,
+        manual: manual || previous.any((entry) => entry.manual),
+        lastUsedAt: lastUsedAt,
+      );
+      return [
+        saved.toJson(),
+        ...devices
+            .where((entry) => !matches(entry))
+            .take(7)
+            .map((entry) => entry.toJson()),
+      ];
+    }, channels: {_StoreChannel.preferences});
+  }
+
+  Future<void> removeSavedCastDevice(String id) => _setting(
+    'savedCastDevices',
+    () => [
+      for (final device in savedCastDevices)
+        if (device.id != id) device.toJson(),
+    ],
+    channels: {_StoreChannel.preferences},
+  );
+
+  String get castRelayMode => switch (_settings['castRelayMode']) {
+    'relay' => 'relay',
+    'direct' => 'direct',
+    _ => 'auto',
+  };
+
+  Future<void> setCastRelayMode(String mode) =>
+      const {'auto', 'relay', 'direct'}.contains(mode)
+      ? _setting('castRelayMode', mode, channels: {_StoreChannel.preferences})
+      : Future.value();
+
+  bool get castKeepAliveAudio => _settings['castKeepAliveAudio'] != false;
+
+  Future<void> setCastKeepAliveAudio(bool enabled) => _setting(
+    'castKeepAliveAudio',
+    enabled,
+    channels: {_StoreChannel.preferences},
+  );
+
   List<String> get recentSearches {
     if (locked) return const [];
     return _list(
@@ -1237,10 +1329,13 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _setting(
     String key,
-    Object value, {
+    Object valueOrUpdate, {
     Set<_StoreChannel> channels = const {},
   }) => _queue(
-    () => _saveSettings({..._settings, key: value}, channels: channels),
+    () => _saveSettings({
+      ..._settings,
+      key: valueOrUpdate is Object Function() ? valueOrUpdate() : valueOrUpdate,
+    }, channels: channels),
   );
 
   Future<void> _userSetting(

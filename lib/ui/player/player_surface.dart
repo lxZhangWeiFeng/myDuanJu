@@ -81,6 +81,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Timer? _hideTimer;
   Timer? _closeTimer;
   Timer? _tapTimer;
+  int _tapSide = 0;
   Timer? _streakTimer;
   int? _primaryPointer;
   Offset? _primaryDown;
@@ -94,6 +95,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _overBar = false;
   bool _accessibleNavigation = false;
   bool _sheetOpen = false;
+  bool _casting = false;
   _Popup? _popup;
   double? _seekValue;
   final _hoverPosition = ValueNotifier<int?>(null);
@@ -103,6 +105,43 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   int? _boundGeneration;
 
   PlaybackSession get _session => widget.handle.session;
+
+  bool _canApplyTap(int generation) =>
+      mounted &&
+      generation == _session.videoGeneration &&
+      !_session.exiting &&
+      !_session.locked &&
+      !_casting &&
+      !_sheetOpen &&
+      _popup == null;
+
+  void _cancelTap() {
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _tapSide = 0;
+    _lastDesktopTap = null;
+  }
+
+  void _fullscreen() {
+    _cancelTap();
+    widget.onFullscreen();
+  }
+
+  void _miniWindow() {
+    _cancelTap();
+    widget.onMiniWindow?.call();
+  }
+
+  Future<void> _cast() async {
+    if (!mounted || _casting || _session.exiting || _session.locked) return;
+    _close();
+    _casting = true;
+    try {
+      await startCast(context, _session);
+    } finally {
+      _casting = false;
+    }
+  }
 
   void _endSeek() {
     _seekTimer?.cancel();
@@ -119,6 +158,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _bind() {
     if (_boundGeneration != _session.videoGeneration) {
+      _cancelTap();
       _boundGeneration = _session.videoGeneration;
       _streakTimer?.cancel();
       _streak = 0;
@@ -186,7 +226,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _lock() {
     _pressEnd();
-    _tapTimer?.cancel();
+    _cancelTap();
     _hideTimer?.cancel();
     if (_streak != 0) setState(_commitStreak);
     _close();
@@ -236,6 +276,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _open(_Popup popup) {
+    _cancelTap();
     _closeTimer?.cancel();
     if (_popup != popup) setState(() => _popup = popup);
     _show();
@@ -247,6 +288,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _close() {
+    _cancelTap();
     _closeTimer?.cancel();
     if (!mounted || _popup == null) return;
     setState(() => _popup = null);
@@ -263,9 +305,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _tapUp(TapUpDetails details, double width) {
+    if (!_canApplyTap(_session.videoGeneration)) return;
     widget.onSurface();
+    final preferences = _session.store.playbackPreferences;
+    final tapToPause =
+        widget.touch && !desktopPlatform && preferences.tapToPause;
     final x = details.localPosition.dx;
-    final side = !_session.store.playbackPreferences.doubleTapSeek
+    final side = !preferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -276,16 +322,34 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       if (side == _streak.sign) return _streakTap(side);
       setState(_commitStreak);
     }
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      if (side == 0) {
-        _session.togglePlayback();
-      } else {
-        _startStreak(side);
-      }
+    if (tapToPause && side == 0) {
+      _tapTimer?.cancel();
+      _session.togglePlayback();
+      _show();
       return;
     }
-    _tapTimer = Timer(const Duration(milliseconds: 300), _toggleControls);
+    if (_tapTimer?.isActive ?? false) {
+      _tapTimer!.cancel();
+      if (side == _tapSide) {
+        if (side == 0) {
+          _session.togglePlayback();
+        } else {
+          _startStreak(side);
+        }
+        return;
+      }
+    }
+    _tapSide = side;
+    final generation = _session.videoGeneration;
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_canApplyTap(generation)) return;
+      if (tapToPause) {
+        _session.togglePlayback();
+        _show();
+      } else {
+        _toggleControls();
+      }
+    });
   }
 
   void _wheel(PointerSignalEvent event) {
@@ -337,14 +401,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           (event.position - _lastDesktopTap!).distance <= kDoubleTapSlop) {
         _tapTimer!.cancel();
         _lastDesktopTap = null;
-        widget.onFullscreen();
+        _fullscreen();
         return;
       }
       _lastDesktopTap = event.position;
       _tapTimer?.cancel();
+      final generation = _session.videoGeneration;
       _tapTimer = Timer(kDoubleTapTimeout, () {
         _lastDesktopTap = null;
-        if (!mounted) return;
+        if (!_canApplyTap(generation)) return;
         widget.onSurface();
         _session.togglePlayback();
       });
@@ -860,7 +925,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                       : Icons.fullscreen_rounded,
                   label: widget.fullscreen ? tr('退出全屏') : tr('全屏'),
                   glass: false,
-                  onPressed: widget.onFullscreen,
+                  onPressed: _fullscreen,
                 ),
               ],
             ),
@@ -939,12 +1004,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   onPressed: () => _showOptions(_Popup.fit),
                 ),
               ),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (widget.onMiniWindow != null)
                 PlayerAction(
                   icon: Icons.picture_in_picture_alt_rounded,
                   label: tr('画中画'),
                   glass: false,
-                  onPressed: onMiniWindow,
+                  onPressed: _miniWindow,
                 ),
               _popupTarget(
                 _Popup.sleep,
@@ -980,8 +1045,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   icon: Icons.cast_rounded,
                   label: tr('投屏'),
                   glass: false,
-                  onPressed: () =>
-                      _withSheet(() => startCast(context, session)),
+                  onPressed: () => _withSheet(_cast),
                 ),
               PlayerRouteAction(
                 onPressed: () =>
@@ -1023,7 +1087,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             ? null
             : () {
                 Navigator.pop(context);
-                widget.onMiniWindow!();
+                _miniWindow();
               },
       ),
     ),

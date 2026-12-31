@@ -5,6 +5,7 @@ import io.flutter.embedding.android.FlutterSurfaceView
 import android.Manifest
 import android.app.UiModeManager
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -32,6 +33,7 @@ import android.media.AudioManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -55,6 +57,7 @@ private const val SURFACE_RESIZE_REDRAW_WAIT_MS = 100L
 private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
+private const val NOTIFICATION_PERMISSION_REQUEST = 7303
 private const val PICTURE_IN_PICTURE_ACTION = "com.guoapp.PICTURE_IN_PICTURE_ACTION"
 
 private const val LARGE_CANVAS_DP = 1000f
@@ -74,12 +77,14 @@ class MainActivity : FlutterActivity() {
     private var pictureInPictureReceiver: BroadcastReceiver? = null
     private var documentResult: MethodChannel.Result? = null
     private var permissionResult: MethodChannel.Result? = null
+    private var notificationPermissionResult: MethodChannel.Result? = null
     private var textInput: TextInputBridge? = null
     private var mediaControls: MediaControls? = null
     private var exoPlayer: ExoPlayerBridge? = null
     private var headroomReadAt = 0L
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
+    private var castMulticastLock: WifiManager.MulticastLock? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -254,6 +259,48 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isIgnoringBatteryOptimizations(): Boolean = runCatching {
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) ?: false
+    }.getOrDefault(false)
+
+    private fun requestIgnoreBatteryOptimizations(): Boolean {
+        val packageUri = Uri.parse("package:$packageName")
+        return listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        ).any { intent ->
+            runCatching {
+                startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: false
+        }
+    }.getOrDefault(false)
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        val granted = hasNotificationPermission()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted ||
+            notificationPermissionResult != null || permissionResult != null) {
+            result.success(granted)
+            return
+        }
+        notificationPermissionResult = result
+        runCatching {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+        }.onFailure {
+            notificationPermissionResult = null
+            result.success(hasNotificationPermission())
+        }
+    }
+
     private fun battery(): Map<String, Any>? {
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
         val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -330,11 +377,30 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        setCastMulticastLock(false)
         exoPlayer?.dispose()
         exoPlayer = null
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
         pictureInPictureReceiver = null
         super.onDestroy()
+    }
+
+    private fun setCastMulticastLock(enabled: Boolean) {
+        runCatching {
+            if (enabled) {
+                val lock = castMulticastLock ?: run {
+                    val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        ?: return@runCatching
+                    wifi.createMulticastLock("guoapp:cast").apply {
+                        setReferenceCounted(false)
+                    }.also { castMulticastLock = it }
+                }
+                if (!lock.isHeld) lock.acquire()
+            } else {
+                castMulticastLock?.let { if (it.isHeld) it.release() }
+                castMulticastLock = null
+            }
+        }
     }
 
     override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
@@ -390,6 +456,10 @@ class MainActivity : FlutterActivity() {
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
                         "networkType" -> result.success(downloadNetworkType())
+                        "setCastMulticastLock" -> {
+                            setCastMulticastLock(call.argument<Boolean>("enabled") == true)
+                            result.success(null)
+                        }
                         "deviceInfo" -> {
                             val version = packageManager.getPackageInfo(packageName, 0).versionName
                             result.success(mapOf("television" to isTelevisionDevice(), "version" to version))
@@ -413,6 +483,10 @@ class MainActivity : FlutterActivity() {
                             setPlayerOrientation(call.argument<String>("mode") ?: "auto")
                             result.success(null)
                         }
+                        "isIgnoringBatteryOptimizations" -> result.success(isIgnoringBatteryOptimizations())
+                        "requestIgnoreBatteryOptimizations" -> result.success(requestIgnoreBatteryOptimizations())
+                        "hasNotificationPermission" -> result.success(hasNotificationPermission())
+                        "requestNotificationPermission" -> requestNotificationPermission(result)
                         "battery" -> result.success(runCatching { battery() }.getOrNull())
                         "playbackPower" -> result.success(runCatching { playbackPower() }.getOrNull())
                         "compatibleRendering" -> result.success(compatibleRendering())
@@ -660,10 +734,19 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != STORAGE_PERMISSION_REQUEST) return
-        val result = permissionResult ?: return
-        permissionResult = null
-        result.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        when (requestCode) {
+            STORAGE_PERMISSION_REQUEST -> {
+                val result = permissionResult ?: return
+                permissionResult = null
+                result.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            }
+            NOTIFICATION_PERMISSION_REQUEST -> {
+                val result = notificationPermissionResult ?: return
+                notificationPermissionResult = null
+                val index = permissions.indexOf(Manifest.permission.POST_NOTIFICATIONS)
+                result.success(index >= 0 && grantResults.getOrNull(index) == PackageManager.PERMISSION_GRANTED)
+            }
+        }
     }
 
     @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.O)
@@ -777,6 +860,9 @@ class MainActivity : FlutterActivity() {
         textInput = null
         mediaControls?.dispose()
         mediaControls = null
+        val pendingNotification = notificationPermissionResult
+        notificationPermissionResult = null
+        pendingNotification?.success(false)
         deviceChannel?.setMethodCallHandler(null)
         deviceChannel = null
         super.cleanUpFlutterEngine(flutterEngine)

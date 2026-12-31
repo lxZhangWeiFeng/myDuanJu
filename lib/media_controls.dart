@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-enum MediaCommand { play, pause, toggle, next, previous, seek }
+enum MediaCommand { play, pause, toggle, next, previous, seek, volume }
 
 typedef MediaCommandHandler =
-    void Function(MediaCommand command, Duration? position);
+    void Function(MediaCommand command, Duration? position, {int? volume});
 
 @immutable
 class MediaState {
@@ -22,6 +22,9 @@ class MediaState {
     required this.hasPrevious,
     required this.hasNext,
     this.remote = false,
+    this.keepAliveAudio = false,
+    this.canVolume = false,
+    this.volume,
     this.buffering = false,
     this.timeline,
   });
@@ -37,10 +40,13 @@ class MediaState {
   final bool hasPrevious;
   final bool hasNext;
   final bool remote;
+  final bool keepAliveAudio;
+  final bool canVolume;
+  final int? volume;
   final bool buffering;
   final Object? timeline;
 
-  Map<String, Object> get _identity => {
+  Map<String, Object?> get _identity => {
     'title': title,
     'subtitle': subtitle,
     'artwork': artwork,
@@ -51,6 +57,9 @@ class MediaState {
     'hasPrevious': hasPrevious,
     'hasNext': hasNext,
     'remote': remote,
+    'keepAliveAudio': keepAliveAudio,
+    'canVolume': canVolume,
+    'volume': volume,
   };
 }
 
@@ -101,6 +110,9 @@ class MediaControls {
       a.hasPrevious == b.hasPrevious &&
       a.hasNext == b.hasNext &&
       a.remote == b.remote &&
+      a.keepAliveAudio == b.keepAliveAudio &&
+      a.canVolume == b.canVolume &&
+      a.volume == b.volume &&
       a.buffering == b.buffering &&
       a.timeline == b.timeline;
 
@@ -166,9 +178,13 @@ class MediaControls {
     final command = MediaCommand.values.asNameMap()[arguments['command']];
     if (command == null) return;
     final position = arguments['positionMs'];
+    final volume = arguments['volume'];
     _handler?.call(
       command,
       position is num ? Duration(milliseconds: position.round()) : null,
+      volume: command == MediaCommand.volume && volume is num && volume.isFinite
+          ? volume.round().clamp(0, 100)
+          : null,
     );
   }
 }
