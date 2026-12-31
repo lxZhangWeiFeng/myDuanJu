@@ -98,9 +98,7 @@ class ExploreBrowser extends StatelessWidget {
           )
         : 0.0;
     final totalRibbonHeight =
-        ribbonHeight +
-        subRibbonHeight +
-        (hasSub ? _subRibbonDividerHeight : 0);
+        ribbonHeight + subRibbonHeight + (hasSub ? _subRibbonDividerHeight : 0);
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +

@@ -531,7 +531,9 @@ class ExplorePageState extends State<ExplorePage> {
     Widget? scrollingTabs,
   ) => feed.items.isEmpty
       ? FadeSwitcher(child: _status(explore, feed, inset))
-      : FadeIn(child: _televisionGrid(explore, tab, feed, inset, scrollingTabs));
+      : FadeIn(
+          child: _televisionGrid(explore, tab, feed, inset, scrollingTabs),
+        );
 
   Future<void> _uninstallSource(SourceSite source) async {
     if (_uninstallingSource ||
