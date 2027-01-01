@@ -36,6 +36,7 @@ var releaseMirrorPrefixes = []string{
 var (
 	moduleFileAddresses = append(append([]string{"https://raw.githubusercontent.com/%s/%s/%s"}, jsDelivrModuleAddresses("%s", "%s", "%s")...), githubMirrors("https://raw.githubusercontent.com/%s/%s/%s")...)
 	moduleIndexRepo     = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	moduleIndexPath     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	moduleIndexTag      = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 	moduleIndexVersion  = regexp.MustCompile(`^\d{1,9}\.\d{1,9}\.\d{1,9}$`)
 	moduleIndexHash     = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -89,6 +90,7 @@ type moduleIndexEntry struct {
 	Adult              bool              `json:"adult"`
 	Repo               string            `json:"repo,omitempty"`
 	Tag                string            `json:"tag,omitempty"`
+	Path               string            `json:"path,omitempty"`
 	SHA256             map[string]string `json:"sha256,omitempty"`
 	Bundled            bool              `json:"bundled,omitempty"`
 	Runtime            string            `json:"runtime"`
@@ -102,9 +104,25 @@ type moduleIndexEntry struct {
 	digest             string
 }
 
+func validModuleIndexPath(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 256 {
+		return false
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == "." || part == ".." || !moduleIndexPath.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func (entry moduleIndexEntry) usable() bool {
 	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && !strings.HasSuffix(entry.Repo, "/.") && !strings.HasSuffix(entry.Repo, "/..") && moduleIndexTag.MatchString(entry.Tag) &&
+		validModuleIndexPath(entry.Path) &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
 }
 
@@ -262,8 +280,12 @@ func parseRepositoryEntry(raw []byte, base *url.URL) (moduleIndexEntry, bool) {
 		if entry.Version == "" {
 			entry.Version = strings.TrimPrefix(entry.Tag, "v")
 		}
+		if !moduleIndexVersion.MatchString(entry.Version) {
+			return entry, false
+		}
 		return entry, true
 	}
+	entry.Path = ""
 	if entry.API == 0 {
 		entry.API = moduleAPIVersion
 	}
@@ -409,10 +431,14 @@ func (engine *nativeEngine) moduleStore(ctx context.Context, options moduleIndex
 }
 
 func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIndexEntry, mirror int, name string, limit int) ([]byte, error) {
+	file := name
+	if entry.Path != "" {
+		file = entry.Path + "/" + name
+	}
 	var failures []string
 	for offset := range moduleFileAddresses {
 		pattern := moduleFileAddresses[(mirror+offset)%len(moduleFileAddresses)]
-		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, name), limit)
+		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, file), limit)
 		if err == nil {
 			if verifyModuleDigest(data, entry.SHA256[name]) {
 				return data, nil

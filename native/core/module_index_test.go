@@ -175,3 +175,193 @@ func TestModuleIndexWithoutRepositoriesSkipsNetwork(t *testing.T) {
 		t.Fatalf("expected 0 online index requests, got %d", hits.Load())
 	}
 }
+
+func TestModuleIndexDirectEntriesIgnorePath(t *testing.T) {
+	for _, test := range []struct{ name, assets string }{
+		{"package", `"packageUrl":"demo.zip"`},
+		{"package_alias", `"url":"demo.zip"`},
+		{"files", `"manifestUrl":"manifest.json","entryUrl":"main.js"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := []byte(`{"format":1,"modules":[{"id":"demo","name":"Demo","version":"1.1.0","path":"group/demo",` + test.assets + `}]}`)
+			index, err := parseRepositoryIndex(raw, "https://example.com/index.json")
+			if err != nil || len(index.items) != 1 || index.items[0].ID != "demo" || index.items[0].Version != "1.1.0" || index.items[0].Path != "" {
+				t.Fatalf("direct entry = %+v, err = %v", index.items, err)
+			}
+		})
+	}
+}
+
+func TestModuleIndexRepositoryEntryVersions(t *testing.T) {
+	for _, test := range []struct{ name, version, tag, want string }{
+		{"from_tag", "", "v1.1.0", "1.1.0"},
+		{"explicit", "1.2.0", "v1.1.0", "1.2.0"},
+		{"prefixed", "v1.1.0", "v1.1.0", ""},
+		{"incomplete", "1.1", "v1.1.0", ""},
+		{"newline", "1.1.0\n", "v1.1.0", ""},
+		{"too_long", "1234567890.1.0", "v1.1.0", ""},
+		{"from_tag_too_long", "", "v1234567890.1.0", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := moduleIndexEntry{
+				ID: "demo", Name: "Demo", Version: test.version, API: moduleAPIVersion,
+				Repo: "owner/demo", Tag: test.tag, Path: "group/demo",
+				SHA256: map[string]string{moduleManifest: strings.Repeat("0", 64), moduleEntry: strings.Repeat("0", 64)},
+			}
+			raw, err := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{entry}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			index, err := parseRepositoryIndex(raw, "https://example.com/index.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == "" {
+				if len(index.items) != 0 {
+					t.Fatalf("invalid version was not filtered: %+v", index.items)
+				}
+				return
+			}
+			if len(index.items) != 1 || index.items[0].Version != test.want {
+				t.Fatalf("entries = %+v, want version %q", index.items, test.want)
+			}
+		})
+	}
+}
+
+func TestValidModuleIndexPath(t *testing.T) {
+	for _, test := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"empty", "", true},
+		{"single", "demo", true},
+		{"nested", "Group-1/demo_2.3", true},
+		{"max_length", strings.Repeat("a", 127) + "/" + strings.Repeat("b", 128), true},
+		{"too_long", strings.Repeat("a", 257), false},
+		{"dot", ".", false},
+		{"parent", "..", false},
+		{"parent_segment", "a/../b", false},
+		{"dot_segment", "a/./b", false},
+		{"absolute", "/a", false},
+		{"trailing_slash", "a/", false},
+		{"empty_segment", "a//b", false},
+		{"fragment", "a#frag", false},
+		{"space", "a b", false},
+		{"encoded_slash", "a%2fb", false},
+		{"query", "a?x=1", false},
+		{"backslash", `a\b`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validModuleIndexPath(test.value); got != test.want {
+				t.Fatalf("validModuleIndexPath(%q) = %v, want %v", test.value, got, test.want)
+			}
+		})
+	}
+}
+
+func TestModuleIndexSubdirectoryPathInstallAndValidation(t *testing.T) {
+	example := filepath.Join("..", "module_example", "jsexample")
+	manifest, err := os.ReadFile(filepath.Join(example, moduleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := os.ReadFile(filepath.Join(example, moduleEntry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nestedManifest := []byte(strings.Replace(string(manifest), `"jsexample"`, `"nested"`, 1))
+	hashOf := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+	baseSums := map[string]string{moduleManifest: hashOf(manifest), moduleEntry: hashOf(code)}
+	nestedSums := map[string]string{moduleManifest: hashOf(nestedManifest), moduleEntry: hashOf(code)}
+	entry := func(id, version, path string, hashes map[string]string) moduleIndexEntry {
+		return moduleIndexEntry{
+			ID:      id,
+			Name:    id,
+			Version: version,
+			API:     moduleAPIVersion,
+			Repo:    "owner/pack",
+			Tag:     "v2.0.0",
+			Path:    path,
+			SHA256:  hashes,
+		}
+	}
+	index, err := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{
+		entry("jsexample", "1.1.0", "jsexample", baseSums),
+		entry("nested", "1.1.0", "group/nested", nestedSums),
+		entry("escape", "1.1.0", "../escape", baseSums),
+		entry("abs", "1.1.0", "/abs", baseSums),
+		entry("trailing", "1.1.0", "trailing/", baseSums),
+		entry("empty_seg", "1.1.0", "a//b", baseSums),
+		entry("dot_seg", "1.1.0", "a/./b", baseSums),
+		entry("query_seg", "1.1.0", "a?x=1", baseSums),
+		entry("backslash", "1.1.0", `a\b`, baseSums),
+		entry("too_long", "1.1.0", strings.Repeat("a", 257), baseSums),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		"jsexample/" + moduleManifest:    manifest,
+		"jsexample/" + moduleEntry:       code,
+		"group/nested/" + moduleManifest: nestedManifest,
+		"group/nested/" + moduleEntry:    code,
+	}
+	var rawHits atomic.Int32
+	var staleMirror atomic.Bool
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		address := request.URL.String()
+		switch address {
+		case formerOfficialRepositoryURL:
+			return testHTTPResponse(request, http.StatusBadGateway, nil, "down"), nil
+		case "https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json":
+			return testHTTPResponse(request, http.StatusOK, nil, string(index)), nil
+		}
+		for prefix, isRaw := range map[string]bool{
+			"https://cdn.jsdelivr.net/gh/owner/pack@v2.0.0/":       false,
+			"https://raw.githubusercontent.com/owner/pack/v2.0.0/": true,
+		} {
+			if rel, ok := strings.CutPrefix(address, prefix); ok {
+				data := files[rel]
+				if data == nil {
+					return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
+				}
+				if !isRaw && staleMirror.Load() {
+					return testHTTPResponse(request, http.StatusOK, nil, "stale"), nil
+				}
+				if isRaw {
+					rawHits.Add(1)
+				}
+				return testHTTPResponse(request, http.StatusOK, nil, string(data)), nil
+			}
+		}
+		return testHTTPResponse(request, http.StatusNotFound, nil, "missing"), nil
+	})}
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: client}, cacheDirectory: t.TempDir()}
+	ctx := t.Context()
+	states, err := engine.saveModuleRepository(ModuleRepository{Name: "合集仓库", URL: formerOfficialRepositoryURL, Enabled: true})
+	if err != nil || len(states) != 1 {
+		t.Fatalf("保存订阅源失败：%+v，%v", states, err)
+	}
+	repo := states[0].ModuleRepository
+	parsed, err := engine.repositoryIndex(ctx, repo, false)
+	if err != nil || len(parsed.items) != 2 || parsed.items[0].ID != "jsexample" || parsed.items[0].Path != "jsexample" ||
+		parsed.items[1].ID != "nested" || parsed.items[1].Path != "group/nested" {
+		t.Fatalf("parsed = %+v, err = %v", parsed.items, err)
+	}
+	if info, err := engine.prepareModule(ctx, "", "", "jsexample", false, repo.ID); err != nil || info.ID != "jsexample" || info.Version != "1.1.0" || rawHits.Load() != 0 {
+		t.Fatalf("单层子目录模块准备失败：%+v，%v，原始地址请求 %d 次", info, err, rawHits.Load())
+	}
+	staleMirror.Store(true)
+	if info, err := engine.prepareModule(ctx, "", "", "nested", false, repo.ID); err != nil || info.ID != "nested" || info.Version != "1.1.0" || rawHits.Load() != 2 {
+		t.Fatalf("多层子目录模块镜像回退失败：%+v，%v，原始地址请求 %d 次", info, err, rawHits.Load())
+	}
+	for _, rejected := range []string{"escape", "abs", "trailing", "empty_seg", "dot_seg", "query_seg", "backslash", "too_long"} {
+		if _, err := engine.prepareModule(ctx, "", "", rejected, false, repo.ID); err == nil || !strings.Contains(err.Error(), "没有 "+rejected) {
+			t.Fatalf("非法路径 %s 未被过滤：%v", rejected, err)
+		}
+	}
+}

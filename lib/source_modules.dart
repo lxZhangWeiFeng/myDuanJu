@@ -183,6 +183,7 @@ class ModuleIndexEntry {
     required this.version,
     this.description = '',
     this.repo = '',
+    this.path = '',
     this.adult = false,
     this.bundled = false,
     this.repositoryId = '',
@@ -197,6 +198,7 @@ class ModuleIndexEntry {
         version: json['version'] as String? ?? '',
         description: json['description'] as String? ?? '',
         repo: json['repo'] as String? ?? '',
+        path: json['path'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
         repositoryId: json['repositoryId'] as String? ?? '',
@@ -209,6 +211,7 @@ class ModuleIndexEntry {
   final String version;
   final String description;
   final String repo;
+  final String path;
   final bool adult;
   final bool bundled;
   final String repositoryId;

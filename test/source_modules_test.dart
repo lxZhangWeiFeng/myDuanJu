@@ -6,6 +6,35 @@ void main() {
   setUp(() => applyLanguage('zh'));
   tearDown(() => applyLanguage('zh'));
 
+  test('parses module index subdirectory path', () {
+    final entry = ModuleIndexEntry.fromJson({
+      'id': 'demo',
+      'name': 'Demo',
+      'version': '1.1.0',
+      'path': 'group/demo',
+    });
+    expect(entry.path, 'group/demo');
+  });
+
+  test('defaults missing module index path to empty', () {
+    final entry = ModuleIndexEntry.fromJson({
+      'id': 'demo',
+      'name': 'Demo',
+      'version': '1.1.0',
+    });
+    expect(entry.path, '');
+  });
+
+  test('defaults null module index path to empty', () {
+    final entry = ModuleIndexEntry.fromJson({
+      'id': 'demo',
+      'name': 'Demo',
+      'version': '1.1.0',
+      'path': null,
+    });
+    expect(entry.path, '');
+  });
+
   test('module index offers only newer versions', () {
     expect(isNewerModuleVersion('1.0.1', '1.0.0'), isTrue);
     expect(isNewerModuleVersion('1.10.0', '1.9.9'), isTrue);
