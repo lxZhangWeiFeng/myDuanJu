@@ -103,7 +103,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 - 多源 ZIP：用「模块 › 手动 › 导入多源 ZIP」选择，支持同包内的模块文件夹和一层单模块 ZIP，外包最多 64 MiB、400 个候选站源。预览时校验各候选，重复标识不允许勾选，未选中的模块不会安装。
 - 在线订阅源由用户在「模块 → 在线仓库 → 订阅源」添加。可填 HTTP(S) 索引链接或 GitHub 文件链接，后者转换为 raw 地址。具体分支地址依次尝试原始地址、jsDelivr 和 GitHub 代理镜像。仓库主页读取 `HEAD/index.json`，跳过 CDN 镜像。订阅写入 `module-repositories.json` 并随备份恢复，删除订阅保留已安装模块。
 - 索引使用 `{"format":1,"modules":[...]}`，可选 `name` 和以索引为基准的 `baseUrl`。同一订阅源的同标识条目优先取客户端支持的最高 `api` 槽位，同槽位取较新版本。跨订阅源依次按版本、订阅优先级、`api` 选择。
-- JS 索引条目支持 `repo` + `tag`，按标签下载 `manifest.json` 与 `main.js`，并用对应的 `sha256` 映射校验。未声明 `version` 时从标签取得版本。也可用 `packageUrl`（别名 `url`）或 `manifestUrl` + `entryUrl`，这两种格式需填写 `version`（`X.Y.Z`）且支持相对地址。ZIP 用 `sha256` 字符串校验整包，散文件用以 `manifest.json`、`main.js` 为键的哈希映射。
+- JS 索引条目支持 `repo` + `tag`，按标签下载 `manifest.json` 与 `main.js`，并用对应的 `sha256` 映射校验。可选 `path` 仅对 `repo` + `tag` 生效，省略或为空时使用仓库根目录；非空时为相对子目录路径，以 `/` 分隔，各段仅允许 `[A-Za-z0-9._-]` 字符且不能为 `.` 或 `..`，不允许空段、开头或结尾的 `/`，总长最多 256 字节。填写 `path` 后，`sha256` 的键名仍为 `manifest.json` 和 `main.js`。未声明 `version` 时从标签取得版本。也可用 `packageUrl`（别名 `url`）或 `manifestUrl` + `entryUrl`，这两种格式需填写 `version`（`X.Y.Z`）且支持相对地址。ZIP 用 `sha256` 字符串校验整包，散文件用以 `manifest.json`、`main.js` 为键的哈希映射。
 - 订阅资源有 SHA-256 且存在多个候选地址时，首选地址 800 毫秒未返回成功响应头可加发一路请求，按摘要校验后选用。无摘要时保留原顺序。批量安装最多同时准备两项，按选择顺序逐项写入；低功耗时串行准备。
 - 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。Android / Windows 自测包默认不内置站源。私有仓库可配置同名 Secret 后手动勾选 `bundle_hongguo`。只打 Android ARM64 时，将 `platform` 设为 `android`、`android_abi` 设为 `arm64-v8a`。
 - 内置模块由安装包版本更新，不再从独立云端接口热更新；用户可通过在线订阅源检查已安装站源模块更新。
@@ -186,3 +186,25 @@ Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，
 关于页的 GitHub、Telegram 交流群组和更新频道链接分别取环境变量 `PROJECT_URL`、`TELEGRAM_GROUP_URL`、`TELEGRAM_CHANNEL_URL`（CI 取同名仓库变量），由 `scripts/app_build.py` 作为 `--dart-define` 传给 Flutter；没设的链接在关于页不显示，直接 `flutter run` 时需自行加 `--dart-define`。
 
 应用显示名：Android 在 `android/app/build.gradle.kts`，Windows 在 `windows/runner/app_branding.cmake`，iOS 和 macOS 的 `Info.plist` 读取 `APP_DISPLAY_NAME`，macOS 在 `scripts/package_release.py` 打包时还会设置包名并重新签名。各平台图标基于 `scripts/brand_icon.svg`，用 `python scripts/generate_brand_assets.py` 重新生成（需 Pillow 和 resvg-py）。macOS 关闭了 App Sandbox，以便本地播放代理和自选下载目录正常工作；系统代理由 `MainFlutterWindow.swift` 的 `duanju/device` 通道读取。
+
+## 发现页递归分类与集合条目
+
+- 分类节点递归最多三层，第四层截断；站源内 ID 全局唯一，禁止使用应用保留的 `app:` / `local:` 前缀。`selectable: false` 表示纯容器；纯容器没有合法子项时丢弃。旧一级、二级分类协议与 `Provider` 方法签名保持兼容。
+- `categories(force)` 可以返回数组，或 `{items, incomplete?, includeAll?}`。默认前置「全部」；平铺列表存在两个以上非空 `group` 且没有嵌套子项时，按首次出现顺序转成容器分组，默认不前置「全部」。显式 `includeAll` 优先。
+- 节点可声明 `layout` 与最多八组 `filters`，每组最多六十四个选项。`host.features` 是只读数组：`categoryTree`、`categoryGroup`、`categoryFilters`、`collectionEntry`。
+- 没有筛选参数时，JS 仍精确接收 `catalogPage(page, category)` 两个参数；有有效筛选时接收第三个参数 `filters`。筛选键和值在 Go 边界清洗，空值不发送。筛选缓存键使用排序后的 URL 查询编码。
+- 条目可携带 `remark`、`kind`、`layout`、`open`、`childCategory`、`childLayout`。`open: "collection"` 进入通用集合目录，`open: "play"` 复用详情页的直接播放流程。目录页支持 `note`、`layout`、`categoryMeta`；`note` 不作为错误，不影响翻页。
+- 带筛选参数或不属于静态分类树的目录只进入全局最多六十四项的内存 LRU，沿用十五分钟 TTL；不创建磁盘分类分片、不合并基础剧库。集合入口不合并基础剧库，本地关键词搜索排除集合入口。缓存清理、无痕清理、卸载/重装及站源替换会清理或拒绝旧内存结果。
+- 发现页按分组、主分类、二级和三级节点记忆选择，按最终节点记忆筛选；筛选 Feed 最多保留二十四个非活跃实例，淘汰时释放。相邻主分类仅预取无筛选视图。分类表、筛选键与异构布局分段复用已计算结果。
+- Phone / Pad 的 PageView 跟随当前分组的主分类；Desktop 延续现有弹层；TV 延续 D-Pad 焦点与侧边选择。顶部分类最多两行，三级和筛选随内容滚动。显式横图、竖图、头像布局覆盖自动比例，未声明布局时沿用 CoverAspectCache。
+
+逻辑自测新增 `native/core/app_catalog_options_test.go` 与 `test/flexible_catalog_test.dart`；使用脱敏假模块验证 api 1/2、分组、无「全部」单分类、三层目录、四层截断、四十四标签、筛选、只读能力、元信息、LRU / TTL / 清理隔离以及旧缓存行为。界面按仓库约定不新增 UI 单测，四端视觉和遥控焦点仍需实机审核。
+
+### 目录协议与分组补充
+
+- JS 的 `catalogPage` 响应同时接受 `categoryMeta` 与 `category` 元信息键；非空的 `categoryMeta` 优先，否则取 `category`，仅在 JS 边界归一。元信息字段为 `id`、`name`、`group`、`layout`、`cover`、`coverUrl`、`remark`；封面按条目相同规则清洗。
+- 顶层容器分组中，首组依次保留推荐（源声明支持时）、该源榜单和当前组子分类；其他组只显示其子分类。分组间独立记忆主 Tab。单 Tab 且无子分类时折叠冗余主分类栏，但保留组切换入口。
+- 窄屏或 compact 模式中，AppBar 的 title 只放站源。分组与主 Tab 没有子分类时各占一行；有子分类时，组切换胶囊与主 Tab 共用第一行，子分类使用第二行。宽屏且非 compact 时分组可放在标题旁。固定导航最多两行。
+- 相邻 PageView 页仅在记忆筛选的 Feed 尚在内存缓存时复用该筛选，否则使用默认视图；页面标识、Feed 查询与滚动位置始终使用同一有效筛选键，不额外预取筛选组合。远端删除筛选组或选项时，失效选择及对应活跃/缓存 Feed 一并释放。
+- 分类树尚未加载时，无筛选的分类请求沿用静态缓存路径；带筛选的请求始终只走内存 LRU。分类树已知后，不在树内的目录只走内存 LRU。后续页省略 `layout` 或目录元信息时保留前页值；第一页刷新可清空这些字段。
+- 显式横图、竖图、头像布局不监听自动封面比例变化；横竖海报保留排名、已看角标与来源标签。集合头图仅对 `layout: "avatar"`、`kind: "author"` 或 `kind: "actor"` 使用圆形，其余为圆角矩形。
