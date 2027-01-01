@@ -47,8 +47,12 @@ class _DelayedChildRepository extends _ChildRepository {
   final boards = Completer<List<RankingBoard>>();
 
   @override
-  Future<CatalogPage> cached(String source, {String category = ''}) =>
-      category.isEmpty
+  Future<CatalogPage> cached(
+    String source, {
+    String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
+  }) => category.isEmpty
       ? library.future
       : super.cached(source, category: category);
 
@@ -101,6 +105,8 @@ class _ExploreRepository extends FakeRepository {
     String query = '',
     String searchScope = '',
     String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
     String lane = '',
     bool force = false,
     Duration? timeout,

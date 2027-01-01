@@ -105,7 +105,12 @@ class _FollowPageState extends State<FollowPage> {
     }
     openPage<void>(
       context,
-      (_) => DetailPage(store: widget.store, drama: entry.displayDrama),
+      (_) => DetailPage(
+        store: widget.store,
+        drama: entry.displayDrama,
+        autoplay: entry.displayDrama.opensDirectPlay,
+        directPlay: entry.displayDrama.opensDirectPlay,
+      ),
     );
   }
 

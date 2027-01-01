@@ -458,7 +458,7 @@ abstract class AppRepository {
     String serverUrl,
     int episodeId,
   ) async => const [];
-  Future<void> cancelCatalog({String source = ''}) async {}
+  Future<void> cancelCatalog({String source = '', String lane = ''}) async {}
   Future<void> cancelCatalogPrefetch({
     String keepSource = '',
     String keepLane = '',
@@ -635,11 +635,18 @@ abstract class AppRepository {
     String query = '',
     String searchScope = '',
     String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
     String lane = '',
     bool force = false,
     Duration? timeout,
   });
-  Future<CatalogPage> cached(String source, {String category = ''});
+  Future<CatalogPage> cached(
+    String source, {
+    String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
+  });
   Future<CoverAsset> cover(Drama drama, {bool force = false});
   void clearMemoryCovers() {}
   bool coverCached(Drama drama) => false;
@@ -1145,12 +1152,17 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<void> cancelCatalog({String source = ''}) {
+  Future<void> cancelCatalog({String source = '', String lane = ''}) {
     if (source.isEmpty) return _cancelReads('catalog-');
     return _cancelReadEntries(
       _activeReads.entries
           .where(
-            (entry) => entry.key == 'catalog-$source' && !entry.value.search,
+            (entry) =>
+                entry.key ==
+                    (lane.isEmpty
+                        ? 'catalog-$source'
+                        : 'catalog-$source-$lane') &&
+                !entry.value.search,
           )
           .toList(),
     );
@@ -2217,10 +2229,13 @@ class NativeRepository extends AppRepository {
       'source': source,
       'force': force,
     });
-    return [
+    final items = [
       for (final row in result['items'] as List? ?? const [])
         CatalogCategory.fromJson(Map<String, dynamic>.from(row as Map)),
     ];
+    return result['includeAll'] == false
+        ? CatalogCategories(items, includeAll: false)
+        : items;
   }
 
   @override
@@ -2230,6 +2245,8 @@ class NativeRepository extends AppRepository {
     String query = '',
     String searchScope = '',
     String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
     String lane = '',
     bool force = false,
     Duration? timeout,
@@ -2246,6 +2263,8 @@ class NativeRepository extends AppRepository {
         'page': page,
         'query': query,
         'category': category,
+        if (filters.isNotEmpty) 'filters': filters,
+        if (transient) 'transient': true,
         'force': force,
       },
       timeout: timeout,
@@ -2254,14 +2273,20 @@ class NativeRepository extends AppRepository {
     ),
   );
   @override
-  Future<CatalogPage> cached(String source, {String category = ''}) async =>
-      CatalogPage.fromJson(
-        await _call({
-          'action': 'cached',
-          'source': source,
-          'category': category,
-        }),
-      );
+  Future<CatalogPage> cached(
+    String source, {
+    String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
+  }) async => CatalogPage.fromJson(
+    await _call({
+      'action': 'cached',
+      'source': source,
+      'category': category,
+      if (filters.isNotEmpty) 'filters': filters,
+      if (transient) 'transient': true,
+    }),
+  );
   _CoverScope _coverScope(Drama drama) {
     final store = access;
     return (

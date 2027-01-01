@@ -266,8 +266,12 @@ class _HistoryPageState extends State<HistoryPage> {
                   ? () => _toggle(id)
                   : () => openPage<void>(
                       context,
-                      (_) =>
-                          DetailPage(store: widget.store, drama: entry.drama),
+                      (_) => DetailPage(
+                        store: widget.store,
+                        drama: entry.drama,
+                        autoplay: entry.drama.opensDirectPlay,
+                        directPlay: entry.drama.opensDirectPlay,
+                      ),
                     ),
             );
           }
@@ -629,7 +633,12 @@ class _HistoryPageState extends State<HistoryPage> {
       onTap: selection == null
           ? () => openPage<void>(
               context,
-              (_) => DetailPage(store: widget.store, drama: drama),
+              (_) => DetailPage(
+                store: widget.store,
+                drama: drama,
+                autoplay: drama.opensDirectPlay,
+                directPlay: drama.opensDirectPlay,
+              ),
             )
           : () => _toggle(drama.id),
       onMore: selection == null

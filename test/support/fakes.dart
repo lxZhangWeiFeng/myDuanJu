@@ -301,6 +301,8 @@ class FakeRepository extends AppRepository {
     String query = '',
     String searchScope = '',
     String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
     String lane = '',
     bool force = false,
     Duration? timeout,
@@ -312,8 +314,12 @@ class FakeRepository extends AppRepository {
   }
 
   @override
-  Future<CatalogPage> cached(String source, {String category = ''}) async =>
-      cachedPages['$source|$category'] ?? CatalogPage(const []);
+  Future<CatalogPage> cached(
+    String source, {
+    String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
+  }) async => cachedPages['$source|$category'] ?? CatalogPage(const []);
 
   @override
   Future<List<String>> suggestions(

@@ -54,55 +54,81 @@ class SourceCatalog {
 
   List<CatalogCategory> _buildCategories() {
     final names = <String>{};
-    final remote = <CatalogCategory>[];
-    final parentIds = <String>{};
-    final ids = {
-      for (final category in _remote)
-        if (_validRemoteCategoryId(category.id)) category.id,
-    };
-    final childNames = <String>{};
-    for (final category in _remote) {
-      if (!_validRemoteCategoryId(category.id) || !parentIds.add(category.id)) {
-        continue;
-      }
-      final name = categoryName(category.name);
-      final children = <CatalogCategory>[];
-      final childIds = <String>{};
-      for (final child in category.children) {
-        if (!_validRemoteCategoryId(child.id) ||
-            child.name.trim().isEmpty ||
-            ids.contains(child.id) ||
-            !childIds.add(child.id)) {
+    final depths = <String, int>{};
+    bool validNode(CatalogCategory item, int depth) =>
+        depth <= 3 &&
+        (_validRemoteCategoryId(item.id) || depth == 1 && item.id.isEmpty) &&
+        (item.name.trim().isNotEmpty || depth == 1 && item.id.isEmpty) &&
+        (item.selectable ||
+            item.children.any((child) => validNode(child, depth + 1)));
+    void reserve(List<CatalogCategory> items, int depth) {
+      if (depth > 3) return;
+      for (final item in items) {
+        if (!validNode(item, depth)) {
           continue;
         }
-        children.add(CatalogCategory(child.id, categoryName(child.name)));
+        final previous = depths[item.id];
+        if (previous != null && previous <= depth) continue;
+        depths[item.id] = depth;
+        reserve(item.children, depth + 1);
       }
-      if (children.isEmpty && names.contains(name)) continue;
-      names.add(name);
-      ids.addAll(childIds);
-      childNames.addAll(children.map((child) => child.name));
-      remote.add(
-        CatalogCategory(
-          category.id,
-          name,
-          children: List.unmodifiable(children),
-        ),
-      );
     }
-    names.addAll(childNames);
-    final topics = remote.any(
-      (category) =>
-          category.id.startsWith(topicPrefix) ||
-          category.children.any((child) => child.id.startsWith(topicPrefix)),
-    );
-    final local = topics
+
+    reserve(_remote, 1);
+    final ids = <String>{};
+    final topNames = <String>{};
+    List<CatalogCategory> clean(List<CatalogCategory> items, int depth) {
+      if (depth > 3) return const [];
+      final result = <CatalogCategory>[];
+      for (final item in items) {
+        if (!validNode(item, depth) ||
+            depths[item.id] != depth ||
+            !ids.add(item.id)) {
+          continue;
+        }
+        final children = clean(item.children, depth + 1);
+        if (item.isContainer && children.isEmpty) continue;
+        final name = item.id.isEmpty && item.name.trim().isEmpty
+            ? CatalogCategory.all.name
+            : categoryName(item.name);
+        if (depth == 1 && children.isEmpty && !topNames.add(name)) continue;
+        if (depth == 1) topNames.add(name);
+        names.add(name);
+        result.add(
+          CatalogCategory(
+            item.id,
+            name,
+            selectable: item.selectable,
+            layout: item.layout,
+            group: item.group,
+            filters: List.unmodifiable(item.filters),
+            children: List.unmodifiable(children),
+          ),
+        );
+      }
+      return result;
+    }
+
+    final remote = clean(_remote, 1);
+    final all = remote.where((item) => item.id.isEmpty).firstOrNull;
+    bool hasTopics(CatalogCategory item) =>
+        item.id.startsWith(topicPrefix) || item.children.any(hasTopics);
+    final remoteNodes = remote.where((item) => item.id.isNotEmpty);
+    final grouped =
+        remoteNodes.isNotEmpty && remoteNodes.every((item) => item.isContainer);
+    final includeAll =
+        !(_remote is CatalogCategories &&
+            !(_remote as CatalogCategories).includeAll) &&
+        !(!_remote.any((item) => item.id.isEmpty) && grouped);
+    final local = remote.any(hasTopics) || grouped
         ? const <String>[]
         : ({
             for (final drama in _library.values) categoryName(drama.category),
           }.where(names.add).toList()..sort());
     return List.unmodifiable([
-      CatalogCategory.all,
-      ...remote,
+      if (includeAll) all ?? CatalogCategory.all,
+      for (final item in remote)
+        if (item.id.isNotEmpty) item,
       for (final name in local)
         CatalogCategory('local:$name', name, local: true),
     ]);
@@ -176,7 +202,7 @@ class SourceCatalog {
 
   void remember(Iterable<Drama> items) {
     for (final drama in items) {
-      if (drama.source != source.id) continue;
+      if (drama.source != source.id || drama.isCollection) continue;
       final previous = _library[drama.id];
       final updated = previous?.merge(drama) ?? drama;
       _library[drama.id] = updated;
@@ -184,9 +210,23 @@ class SourceCatalog {
     }
   }
 
-  Future<CatalogPage> _readCache(String category) async {
-    final page = await repository.cached(source.id, category: category);
-    remember(page.items);
+  Future<CatalogPage> _readCache(
+    String category, {
+    Map<String, String> filters = const {},
+  }) async {
+    final page = await repository.cached(
+      source.id,
+      category: category,
+      filters: filters,
+    );
+    if (filters.isEmpty &&
+        (category.isEmpty ||
+            categories.any(
+              (item) =>
+                  item.id == category || item.findDescendant(category) != null,
+            ))) {
+      remember(page.items);
+    }
     return page;
   }
 
@@ -196,24 +236,41 @@ class SourceCatalog {
           _libraryRead = null;
         });
 
-  Future<CatalogPage> cached(CatalogCategory category) async =>
-      _within(category, await _cached(_request(category)));
+  Future<CatalogPage> cached(
+    CatalogCategory category, {
+    Map<String, String> filters = const {},
+  }) async => _within(
+    category,
+    await (filters.isEmpty
+        ? _cached(_request(category))
+        : _readCache(_request(category), filters: filters)),
+  );
 
   Future<CatalogPage> fetch(
     CatalogCategory category, {
     int page = 1,
     String lane = '',
+    Map<String, String> filters = const {},
     bool force = false,
   }) async {
     final key = _request(category);
     final result = await repository.catalog(
       source.id,
       category: key,
+      filters: filters,
       page: page,
       lane: lane,
       force: force,
     );
-    remember(result.items);
+    if (filters.isEmpty &&
+        (category.local ||
+            categories.any(
+              (item) =>
+                  item.id == category.id ||
+                  item.findDescendant(category.id) != null,
+            ))) {
+      remember(result.items);
+    }
     return _within(category, result);
   }
 

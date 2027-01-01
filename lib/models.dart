@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'app_language.dart';
@@ -128,31 +129,178 @@ class SourceGroup {
   }
 }
 
+class CatalogFilterOption {
+  const CatalogFilterOption(this.value, this.name);
+  final String value;
+  final String name;
+  factory CatalogFilterOption.fromJson(Map<String, dynamic> json) =>
+      switch (json) {
+        {'value': final String value, 'name': final String name} =>
+          CatalogFilterOption(value, name),
+        _ => const CatalogFilterOption('', ''),
+      };
+  @override
+  bool operator ==(Object other) =>
+      other is CatalogFilterOption &&
+      value == other.value &&
+      name == other.name;
+  @override
+  int get hashCode => Object.hash(value, name);
+}
+
+class CatalogFilter {
+  CatalogFilter(this.key, this.name, List<CatalogFilterOption> options)
+    : options = List.unmodifiable(options);
+  final String key;
+  final String name;
+  final List<CatalogFilterOption> options;
+  factory CatalogFilter.fromJson(Map<String, dynamic> json) => CatalogFilter(
+    json['key'] is String ? json['key'] as String : '',
+    json['name'] is String ? json['name'] as String : '',
+    [
+      if (json['options'] case final List options)
+        for (final option in options)
+          if (option case {
+            'value': final String value,
+            'name': final String name,
+          })
+            CatalogFilterOption(value, name),
+    ],
+  );
+  @override
+  bool operator ==(Object other) =>
+      other is CatalogFilter &&
+      key == other.key &&
+      name == other.name &&
+      options.length == other.options.length &&
+      options.indexed.every((entry) => entry.$2 == other.options[entry.$1]);
+  @override
+  int get hashCode => Object.hash(key, name, Object.hashAll(options));
+}
+
+class CatalogCategories extends ListBase<CatalogCategory> {
+  CatalogCategories(List<CatalogCategory> items, {required this.includeAll})
+    : _items = List.unmodifiable(items);
+  final List<CatalogCategory> _items;
+  final bool includeAll;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) =>
+      throw UnsupportedError('CatalogCategories is immutable');
+  @override
+  CatalogCategory operator [](int index) => _items[index];
+  @override
+  void operator []=(int index, CatalogCategory value) =>
+      throw UnsupportedError('CatalogCategories is immutable');
+}
+
 class CatalogCategory {
   const CatalogCategory(
     this.id,
     this.name, {
     this.local = false,
     this.children = const [],
+    this.selectable = true,
+    this.layout = '',
+    this.group = '',
+    this.filters = const [],
   });
   static const all = CatalogCategory('', '全部');
   final String id;
   final String name;
   final bool local;
   final List<CatalogCategory> children;
-
+  final bool selectable;
+  final String layout;
+  final String group;
+  final List<CatalogFilter> filters;
+  bool get isContainer => !selectable;
   CatalogCategory? child(String id) =>
       children.where((item) => item.id == id).firstOrNull;
+  CatalogCategory? findDescendant(String id) {
+    for (final child in children) {
+      if (child.id == id) return child;
+      final found = child.findDescendant(id);
+      if (found != null) return found;
+    }
+    return null;
+  }
 
-  factory CatalogCategory.fromJson(Map<String, dynamic> json) =>
-      CatalogCategory(
-        json['id'] as String? ?? '',
-        json['name'] as String? ?? '全部',
-        children: List.unmodifiable([
-          for (final child in json['children'] as List? ?? const [])
-            if (child case {'id': final String id, 'name': final String name})
-              CatalogCategory(id, name),
-        ]),
+  CatalogCategory? get firstSelectable {
+    if (selectable) return this;
+    for (final child in children) {
+      final found = child.firstSelectable;
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  int get maxDepth => children.isEmpty
+      ? 1
+      : 1 +
+            children
+                .map((child) => child.maxDepth)
+                .reduce((first, second) => first > second ? first : second);
+  factory CatalogCategory.fromJson(
+    Map<String, dynamic> json, {
+    int depth = 1,
+  }) => CatalogCategory(
+    json['id'] as String? ?? '',
+    json['name'] as String? ?? '全部',
+    selectable: json['selectable'] as bool? ?? true,
+    layout: json['layout'] as String? ?? '',
+    group: json['group'] as String? ?? '',
+    filters: List.unmodifiable([
+      if (json['filters'] case final List filters)
+        for (final filter in filters)
+          if (filter case {
+            'key': final String key,
+            'name': final String name,
+            'options': final List options,
+          })
+            CatalogFilter.fromJson({
+              'key': key,
+              'name': name,
+              'options': options,
+            }),
+    ]),
+    children: depth >= 3
+        ? const []
+        : List.unmodifiable([
+            for (final child in json['children'] as List? ?? const [])
+              if (child case {'id': String _, 'name': String _})
+                CatalogCategory.fromJson(
+                  Map<String, dynamic>.from(child),
+                  depth: depth + 1,
+                ),
+          ]),
+  );
+}
+
+class CatalogCategoryMeta {
+  const CatalogCategoryMeta({
+    this.id = '',
+    this.name = '',
+    this.group = '',
+    this.layout = '',
+    this.cover = '',
+    this.remark = '',
+  });
+  final String id;
+  final String name;
+  final String group;
+  final String layout;
+  final String cover;
+  final String remark;
+  factory CatalogCategoryMeta.fromJson(Map<String, dynamic> json) =>
+      CatalogCategoryMeta(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        group: json['group'] as String? ?? '',
+        layout: json['layout'] as String? ?? '',
+        cover: json['cover'] as String? ?? json['coverUrl'] as String? ?? '',
+        remark: json['remark'] as String? ?? '',
       );
 }
 
@@ -177,6 +325,12 @@ class Drama {
     this.tags = const [],
     this.releaseStatus = '',
     this.badge = '',
+    this.remark = '',
+    this.kind = '',
+    this.layout = '',
+    this.open = '',
+    this.childCategory = '',
+    this.childLayout = '',
   }) : vipStatus = vip;
   final String id;
   final String source;
@@ -195,6 +349,14 @@ class Drama {
   final List<String> tags;
   final String releaseStatus;
   final String badge;
+  final String remark;
+  final String kind;
+  final String layout;
+  final String open;
+  final String childCategory;
+  final String childLayout;
+  bool get isCollection => open == 'collection' && childCategory.isNotEmpty;
+  bool get opensDirectPlay => open == 'play';
   String get releaseLabel => switch (releaseStatus) {
     'finished' || 'completed' => tr('已完结'),
     'ongoing' => tr('连载中'),
@@ -224,6 +386,12 @@ class Drama {
     tags: (json['tags'] as List? ?? const []).whereType<String>().toList(),
     releaseStatus: json['releaseStatus'] as String? ?? '',
     badge: json['badge'] as String? ?? '',
+    remark: json['remark'] as String? ?? '',
+    kind: json['kind'] as String? ?? '',
+    layout: json['layout'] as String? ?? '',
+    open: json['open'] as String? ?? '',
+    childCategory: json['childCategory'] as String? ?? '',
+    childLayout: json['childLayout'] as String? ?? '',
   );
   Map<String, dynamic> toJson() => {
     'metadataSchema': 1,
@@ -243,6 +411,12 @@ class Drama {
     'tags': tags,
     'releaseStatus': releaseStatus,
     'badge': badge,
+    if (remark.isNotEmpty) 'remark': remark,
+    if (kind.isNotEmpty) 'kind': kind,
+    if (layout.isNotEmpty) 'layout': layout,
+    if (open.isNotEmpty) 'open': open,
+    if (childCategory.isNotEmpty) 'childCategory': childCategory,
+    if (childLayout.isNotEmpty) 'childLayout': childLayout,
   };
 
   Drama merge(Drama fresh) {
@@ -286,6 +460,14 @@ class Drama {
           ? releaseStatus
           : fresh.releaseStatus,
       badge: fresh.badge.isEmpty ? badge : fresh.badge,
+      remark: fresh.remark.isEmpty ? remark : fresh.remark,
+      kind: fresh.kind.isEmpty ? kind : fresh.kind,
+      layout: fresh.layout.isEmpty ? layout : fresh.layout,
+      open: fresh.open.isEmpty ? open : fresh.open,
+      childCategory: fresh.childCategory.isEmpty
+          ? childCategory
+          : fresh.childCategory,
+      childLayout: fresh.childLayout.isEmpty ? childLayout : fresh.childLayout,
     );
   }
 }
@@ -399,6 +581,9 @@ class CatalogPage {
     this.categories = const [],
     this.hasMore = false,
     this.warning = '',
+    this.note = '',
+    this.layout = '',
+    this.categoryMeta,
     this.page = 1,
     this.fresh = false,
   });
@@ -406,6 +591,9 @@ class CatalogPage {
   final List<CatalogCategory> categories;
   final bool hasMore;
   final String warning;
+  final String note;
+  final String layout;
+  final CatalogCategoryMeta? categoryMeta;
   final int page;
   final bool fresh;
   factory CatalogPage.fromJson(Map<String, dynamic> json) => CatalogPage(
@@ -419,6 +607,13 @@ class CatalogPage {
     ],
     hasMore: json['hasMore'] == true,
     warning: json['warning'] as String? ?? '',
+    note: json['note'] as String? ?? '',
+    layout: json['layout'] as String? ?? '',
+    categoryMeta: json['categoryMeta'] == null
+        ? null
+        : CatalogCategoryMeta.fromJson(
+            Map<String, dynamic>.from(json['categoryMeta'] as Map),
+          ),
     page: intValue(json['page']) > 0 ? intValue(json['page']) : 1,
     fresh: json['fresh'] == true,
   );

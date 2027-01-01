@@ -205,7 +205,12 @@ class MinePage extends StatelessWidget {
     progress: cineWatchProgress(watch),
     onTap: () => openPage<void>(
       context,
-      (_) => DetailPage(store: store, drama: watch.drama),
+      (_) => DetailPage(
+        store: store,
+        drama: watch.drama,
+        autoplay: watch.drama.opensDirectPlay,
+        directPlay: watch.drama.opensDirectPlay,
+      ),
     ),
   );
 
@@ -430,7 +435,12 @@ class MinePage extends StatelessWidget {
       tag: SourceSite.byId(drama.source).name,
       onTap: () => openPage<void>(
         context,
-        (_) => DetailPage(store: store, drama: drama),
+        (_) => DetailPage(
+          store: store,
+          drama: drama,
+          autoplay: drama.opensDirectPlay,
+          directPlay: drama.opensDirectPlay,
+        ),
       ),
     );
   }

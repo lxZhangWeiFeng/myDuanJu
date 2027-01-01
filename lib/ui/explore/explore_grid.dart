@@ -30,11 +30,14 @@ class ExploreGrid extends StatelessWidget {
     required this.refreshKey,
     required this.onRefresh,
     required this.onOpen,
+    required this.onDetail,
     required this.onPlay,
     required this.onMore,
     required this.onScroll,
     required this.selected,
     this.slow = false,
+    this.layout = '',
+    this.header,
     this.rankOf,
     required this.resume,
     required this.featured,
@@ -53,11 +56,14 @@ class ExploreGrid extends StatelessWidget {
   final GlobalKey<PullRefreshState> refreshKey;
   final Future<void> Function() onRefresh;
   final ValueChanged<Drama> onOpen;
+  final ValueChanged<Drama> onDetail;
   final ValueChanged<Drama> onPlay;
   final ValueChanged<Drama> onMore;
   final ValueChanged<double> onScroll;
   final bool selected;
   final bool slow;
+  final String layout;
+  final Widget? header;
   final int? Function(Drama)? rankOf;
   final WatchEntry? Function() resume;
   final Drama? Function() featured;
@@ -70,6 +76,11 @@ class ExploreGrid extends StatelessWidget {
   );
 
   Widget _build(BuildContext context, double width) {
+    final effectiveLayout = feed.layout.isNotEmpty
+        ? feed.layout
+        : feed.categoryMeta != null && feed.categoryMeta!.layout.isNotEmpty
+        ? feed.categoryMeta!.layout
+        : layout;
     final inset =
         cinePageInset(context) +
         math.max(0, (width - AppLayoutWidth.wideGrid) / 2);
@@ -100,6 +111,28 @@ class ExploreGrid extends StatelessWidget {
                 SliverToBoxAdapter(
                   child: SizedBox(height: top + CineSpace.spaceXS),
                 ),
+                if (header != null)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      0,
+                      inset,
+                      CineSpace.spaceSM,
+                    ),
+                    sliver: SliverToBoxAdapter(child: header),
+                  ),
+                if (feed.note.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      0,
+                      inset,
+                      CineSpace.spaceSM,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: CineNotice(message: feed.note),
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: ListenableBuilder(
                     listenable: store.historyListenable,
@@ -153,6 +186,7 @@ class ExploreGrid extends StatelessWidget {
                       builder: (context, _) => CineDramaSliver(
                         store: store,
                         sourceId: source.id,
+                        layout: effectiveLayout,
                         items: items(),
                         loading: skeleton,
                         rankOf: rankOf,
@@ -203,7 +237,7 @@ class ExploreGrid extends StatelessWidget {
       action: next == null ? tr('立即观看') : tr('继续第 {0} 集', [next]),
       progress: progress,
       onPlay: () => onPlay(drama),
-      onDetail: () => onOpen(drama),
+      onDetail: () => onDetail(drama),
     );
   }
 

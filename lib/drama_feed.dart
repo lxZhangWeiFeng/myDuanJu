@@ -23,9 +23,13 @@ class DramaFeed extends ChangeNotifier {
   Object? _failure;
   Future<void>? _reload;
   String _warning = '';
+  String _note = '';
+  String _layout = '';
+  CatalogCategoryMeta? _categoryMeta;
   int _next = 1;
   int _generation = 0;
   bool _disposed = false;
+  bool _hasEntryLayouts = false;
 
   List<Drama> get items => _items;
   bool get loading => _loading;
@@ -34,6 +38,10 @@ class DramaFeed extends ChangeNotifier {
   Object? get failure => _failure;
   String get error => _failure?.toString() ?? _warning;
   String get warning => _warning;
+  String get note => _note;
+  String get layout => _layout;
+  bool get hasEntryLayouts => _hasEntryLayouts;
+  CatalogCategoryMeta? get categoryMeta => _categoryMeta;
   bool get canLoadMore =>
       !_disposed && _hasMore && !_loading && !_loadingMore && error.isEmpty;
 
@@ -96,6 +104,7 @@ class DramaFeed extends ChangeNotifier {
     _items = [
       for (final item in _items) item.id == drama.id ? item.merge(drama) : item,
     ];
+    _hasEntryLayouts = _items.any((item) => item.layout.isNotEmpty);
     _notify();
   }
 
@@ -136,10 +145,14 @@ class DramaFeed extends ChangeNotifier {
           if (known.add(item.id)) item,
       ];
     }
+    _hasEntryLayouts = _items.any((item) => item.layout.isNotEmpty);
     final failed = page.warning.isNotEmpty;
     _next = failed ? requested : page.page + 1;
     _hasMore = page.hasMore || failed;
     _warning = page.warning;
+    _note = page.note;
+    if (!more || page.layout.isNotEmpty) _layout = page.layout;
+    if (!more || page.categoryMeta != null) _categoryMeta = page.categoryMeta;
   }
 
   void _notify() {

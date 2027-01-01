@@ -284,11 +284,17 @@ class CineNotice extends StatelessWidget {
 }
 
 class CineChoice<T> {
-  const CineChoice(this.value, this.label, {this.translate = false});
+  const CineChoice(
+    this.value,
+    this.label, {
+    this.translate = false,
+    this.group = '',
+  });
 
   final T value;
   final String label;
   final bool translate;
+  final String group;
 }
 
 Future<T?> showCineChoices<T>(
@@ -296,14 +302,55 @@ Future<T?> showCineChoices<T>(
   required String title,
   required List<CineChoice<T>> choices,
   required T selected,
+  bool? searchable,
+  String? searchHint,
 }) => showGlassBottomSheet<T>(
   context: context,
   useRootNavigator: true,
   constraints: const BoxConstraints(maxWidth: AppLayoutWidth.readable),
-  builder: (panel) {
-    final design = AppDesign.of(panel);
-    final colors = Theme.of(panel).colorScheme;
-    final cellHeight = (MediaQuery.textScalerOf(panel).scale(14) * 2.7 + 8)
+  builder: (panel) => _CineChoicesPanel(
+    title: title,
+    choices: choices,
+    selected: selected,
+    searchable: searchable ?? choices.length > 16,
+    searchHint: searchHint ?? tr('搜索分类'),
+  ),
+);
+
+class _CineChoicesPanel<T> extends StatefulWidget {
+  const _CineChoicesPanel({
+    required this.title,
+    required this.choices,
+    required this.selected,
+    required this.searchable,
+    required this.searchHint,
+  });
+  final String title;
+  final List<CineChoice<T>> choices;
+  final T selected;
+  final bool searchable;
+  final String searchHint;
+  @override
+  State<_CineChoicesPanel<T>> createState() => _CineChoicesPanelState<T>();
+}
+
+class _CineChoicesPanelState<T> extends State<_CineChoicesPanel<T>> {
+  String _query = '';
+  @override
+  Widget build(BuildContext context) {
+    final sections = <String, List<CineChoice<T>>>{};
+    for (final choice in widget.choices) {
+      if (_query.isNotEmpty &&
+          !choice.label.toLowerCase().contains(_query) &&
+          !choice.group.toLowerCase().contains(_query)) {
+        continue;
+      }
+      sections.putIfAbsent(choice.group, () => []).add(choice);
+    }
+    final hasSelected = sections.values
+        .expand((items) => items)
+        .any((choice) => choice.value == widget.selected);
+    final cellHeight = (MediaQuery.textScalerOf(context).scale(14) * 2.7 + 8)
         .clamp(kMinInteractiveDimension, double.infinity);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -312,82 +359,115 @@ Future<T?> showCineChoices<T>(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: CineSpace.spaceXS,
         children: [
-          CineSectionHeader(title: title),
+          CineSectionHeader(title: widget.title),
+          if (widget.searchable)
+            TextField(
+              decoration: InputDecoration(
+                labelText: widget.searchHint,
+                prefixIcon: const Icon(Icons.search_rounded),
+              ),
+              onChanged: (value) =>
+                  setState(() => _query = value.trim().toLowerCase()),
+            ),
+          if (sections.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(tr('没有匹配结果')),
+            ),
           Flexible(
             child: LayoutBuilder(
-              builder: (context, constraints) => GridView.builder(
+              builder: (context, constraints) => CustomScrollView(
                 primary: false,
                 shrinkWrap: true,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: (constraints.maxWidth / 118).floor().clamp(
-                    1,
-                    5,
-                  ),
-                  mainAxisExtent: cellHeight,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                ),
-                itemCount: choices.length,
-                itemBuilder: (context, index) {
-                  final choice = choices[index];
-                  final active = choice.value == selected;
-                  final style = design.cardTitle.copyWith(
-                    color: active
-                        ? colors.onPrimaryContainer
-                        : design.textPrimary,
-                  );
-                  Widget label(String text) => Text(
-                    text,
-                    style: style,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                  );
-                  return CinePressable(
-                    expand: true,
-                    autofocus:
-                        active ||
-                        (index == 0 &&
-                            !choices.any((option) => option.value == selected)),
-                    selected: active,
-                    mutuallyExclusive: true,
-                    haptic: CineHaptic.selection,
-                    onTap: () => Navigator.pop(panel, choice.value),
-                    child: Container(
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: CineSpace.spaceXS,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(
-                          CineRadius.radiusControl,
+                slivers: [
+                  for (final section in sections.entries) ...[
+                    if (section.key.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: CineSpace.spaceXS,
+                          ),
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              section.key,
+                              style: AppDesign.of(context).sectionTitle,
+                            ),
+                          ),
                         ),
-                        border: Border.all(
-                          color: active ? colors.primary : design.hairline,
-                        ),
-                        color: active
-                            ? colors.primaryContainer
-                            : design.surfaceElevated,
                       ),
-                      child: choice.translate
-                          ? TranslatedText(
-                              choice.label,
-                              placeholder: label(choice.label),
-                              builder: (text) =>
-                                  label('${choice.label} · $text'),
-                            )
-                          : label(choice.label),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(bottom: CineSpace.spaceXS),
+                      sliver: SliverGrid.builder(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: (constraints.maxWidth / 118)
+                              .floor()
+                              .clamp(1, 5),
+                          mainAxisExtent: cellHeight,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                        ),
+                        itemCount: section.value.length,
+                        itemBuilder: (context, index) => _choice(
+                          section.value[index],
+                          autofocus:
+                              section.value[index].value == widget.selected ||
+                              !hasSelected &&
+                                  section.key == sections.keys.first &&
+                                  index == 0,
+                        ),
+                      ),
                     ),
-                  );
-                },
+                  ],
+                ],
               ),
             ),
           ),
         ],
       ),
     );
-  },
-);
+  }
+
+  Widget _choice(CineChoice<T> choice, {required bool autofocus}) {
+    final design = AppDesign.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final active = choice.value == widget.selected;
+    final style = design.cardTitle.copyWith(
+      color: active ? colors.onPrimaryContainer : design.textPrimary,
+    );
+    Widget label(String text) => Text(
+      text,
+      style: style,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+    );
+    return CinePressable(
+      expand: true,
+      autofocus: autofocus,
+      selected: active,
+      mutuallyExclusive: true,
+      haptic: CineHaptic.selection,
+      onTap: () => Navigator.pop(context, choice.value),
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: CineSpace.spaceXS),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(CineRadius.radiusControl),
+          border: Border.all(color: active ? colors.primary : design.hairline),
+          color: active ? colors.primaryContainer : design.surfaceElevated,
+        ),
+        child: choice.translate
+            ? TranslatedText(
+                choice.label,
+                placeholder: label(choice.label),
+                builder: (text) => label('${choice.label} · $text'),
+              )
+            : label(choice.label),
+      ),
+    );
+  }
+}
 
 class CineMenuItem extends StatelessWidget {
   const CineMenuItem({

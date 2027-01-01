@@ -35,11 +35,13 @@ class DetailPage extends StatefulWidget {
     required this.store,
     required this.drama,
     this.autoplay = false,
+    this.directPlay = false,
     this.resumeFrom,
   });
   final LocalStore store;
   final Drama drama;
   final bool autoplay;
+  final bool directPlay;
   final ({int episode, double position})? resumeFrom;
 
   @override
@@ -58,7 +60,7 @@ class _DetailPageState extends State<DetailPage> {
   PlaybackHandle? _watched;
   late final bool _direct =
       !AppScope.of(context).television &&
-      widget.store.playbackPreferences.directPlay;
+      (widget.directPlay || widget.store.playbackPreferences.directPlay);
   late bool _autoplayPending = widget.autoplay || _direct;
   late bool _curtain = widget.autoplay || _direct;
 

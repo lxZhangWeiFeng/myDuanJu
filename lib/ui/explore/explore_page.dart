@@ -19,13 +19,16 @@ import '../search/search_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
-import '../detail/detail_page.dart';
+import '../components/cine_drama_sliver.dart';
+import 'collection_catalog_page.dart';
+import 'explore_filters.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
+import '../widgets/focus_ring.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
 
@@ -48,7 +51,7 @@ class ExplorePageState extends State<ExplorePage> {
   PageStorageBucket _categoryOffsets = PageStorageBucket();
   String? _revealedSource;
   PageController? _pager;
-  String? _pagerSource;
+  (String?, String?)? _pagerSource;
   int? _pagerTarget;
   bool _paged = false;
   bool _dragging = false;
@@ -71,10 +74,11 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   ScrollController? get _activeScroll =>
-      _paged ? _pages[_explore?.selection.id]?.scroll : _scroll;
+      _paged ? _pages[_explore?.feedKey(_explore!.selection)]?.scroll : _scroll;
 
-  GlobalKey<PullRefreshState>? get _activeRefresh =>
-      _paged ? _pages[_explore?.selection.id]?.refresh : _refreshKey;
+  GlobalKey<PullRefreshState>? get _activeRefresh => _paged
+      ? _pages[_explore?.feedKey(_explore!.selection)]?.refresh
+      : _refreshKey;
 
   Future<void> refresh() async {
     final scroll = _activeScroll;
@@ -103,7 +107,7 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   void _selectChild(String id) {
-    if (id != _explore!.selection.id) {
+    if (id != _explore!.child.id) {
       _explore!.selectChild(id);
       return;
     }
@@ -116,10 +120,14 @@ class ExplorePageState extends State<ExplorePage> {
     unawaited(Motion.scrollToOffset(context, scroll.position, 0));
   }
 
-  void _open(Drama drama, {bool autoplay = false}) => openPage<void>(
-    context,
-    (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
-  );
+  void _open(Drama drama, {bool autoplay = false, bool? directPlay}) =>
+      openCatalogEntry(
+        context,
+        widget.store,
+        drama,
+        autoplay: autoplay,
+        directPlay: directPlay,
+      );
 
   String _tabName(CatalogCategory tab) =>
       tab.id == CatalogCategory.all.id || tab.id == recommendTab.id
@@ -139,6 +147,7 @@ class ExplorePageState extends State<ExplorePage> {
 
   Future<void> _pickCategory(BuildContext anchor) async {
     final explore = _explore!;
+    final source = explore.source;
     final value = await showChoicePanel<String>(
       context: anchor,
       title: tr('全部分类'),
@@ -153,7 +162,9 @@ class ExplorePageState extends State<ExplorePage> {
       selected: explore.tab.id,
       grid: ChoiceGrid.categories,
     );
-    if (value != null) explore.select(value);
+    if (mounted && value != null && explore.source == source) {
+      explore.select(value);
+    }
   }
 
   Future<void> _pickChild(BuildContext anchor) async {
@@ -164,15 +175,14 @@ class ExplorePageState extends State<ExplorePage> {
       context: anchor,
       title: _tabName(parent),
       options: [
-        ChoiceOption(parent.id, tr('全部')),
-        for (final child in parent.children)
+        for (final child in explore.subcategories)
           ChoiceOption(
             child.id,
-            _tabName(child),
+            child.id == parent.id ? tr('全部') : _tabName(child),
             translate: contentTranslation.active.value ? _tabName(child) : null,
           ),
       ],
-      selected: explore.selection.id,
+      selected: explore.child.id,
       grid: ChoiceGrid.categories,
     );
     if (mounted &&
@@ -253,7 +263,11 @@ class ExplorePageState extends State<ExplorePage> {
       }
       const inset = televisionInset;
       final parent = explore.tab;
-      final hasChildren = parent.children.isNotEmpty;
+      final hasChildren = explore.showSubcategories;
+      final showPrimary =
+          explore.groups.isEmpty ||
+          explore.tabs.length > 1 ||
+          explore.showSubcategories;
       final scrollTabs = !explore.tabs.any((tab) => tab.children.isNotEmpty);
       final tabs = ListenableBuilder(
         listenable: Listenable.merge([
@@ -265,27 +279,74 @@ class ExplorePageState extends State<ExplorePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CategoryTabs<String>(
-                key: _tabsKey,
-                options: [
-                  for (final tab in explore.tabs)
-                    ChoiceOption(tab.id, _tabLabel(tab)),
+              Row(
+                children: [
+                  if (explore.groups.isNotEmpty)
+                    Builder(
+                      builder: (anchor) => ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: FocusRing(
+                          radius: 999,
+                          child: Semantics(
+                            label: '${tr('切换分组')} · ${explore.group!.name}',
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.swap_horiz_rounded),
+                              label: Text(
+                                explore.group!.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onPressed: () async {
+                                final source = explore.source;
+                                final value = await showChoicePanel<String>(
+                                  context: anchor,
+                                  title: tr('切换分组'),
+                                  options: [
+                                    for (final group in explore.groups)
+                                      ChoiceOption(group.id, group.name),
+                                  ],
+                                  selected: explore.group!.id,
+                                  grid: ChoiceGrid.categories,
+                                );
+                                if (mounted &&
+                                    value != null &&
+                                    explore.source == source) {
+                                  explore.selectGroup(value);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (showPrimary)
+                    Expanded(
+                      child: CategoryTabs<String>(
+                        key: _tabsKey,
+                        options: [
+                          for (final tab in explore.tabs)
+                            ChoiceOption(tab.id, _tabLabel(tab)),
+                        ],
+                        selected: parent.id,
+                        showBottomBorder: !hasChildren,
+                        onSelected: _selectTab,
+                        onShowAll: _pickCategory,
+                      ),
+                    ),
                 ],
-                selected: parent.id,
-                showBottomBorder: !hasChildren,
-                onSelected: _selectTab,
-                onShowAll: _pickCategory,
               ),
               if (hasChildren)
                 CategoryTabs<String>(
                   key: ValueKey((source.id, parent.id)),
                   secondary: true,
                   options: [
-                    ChoiceOption(parent.id, tr('全部')),
-                    for (final child in parent.children)
-                      ChoiceOption(child.id, _tabLabel(child)),
+                    for (final child in explore.subcategories)
+                      ChoiceOption(
+                        child.id,
+                        child.id == parent.id ? tr('全部') : _tabLabel(child),
+                      ),
                   ],
-                  selected: explore.selection.id,
+                  selected: explore.child.id,
                   showAllTooltip: '${_tabName(parent)} · ${tr('全部分类')}',
                   onSelected: _selectChild,
                   onShowAll: _pickChild,
@@ -338,17 +399,32 @@ class ExplorePageState extends State<ExplorePage> {
       source: source,
       categories: [
         for (final category in explore.tabs)
-          CineChoice(category.id, _tabName(category), translate: true),
+          CineChoice(
+            category.id,
+            _tabName(category),
+            translate: true,
+            group: category.group,
+          ),
       ],
       selected: parent.id,
-      subcategories: parent.children.isEmpty
+      groups: [
+        for (final group in explore.groups) CineChoice(group.id, group.name),
+      ],
+      selectedGroup: explore.group?.id ?? '',
+      onSelectGroup: (id) {
+        if (explore.source == source) explore.selectGroup(id);
+      },
+      subcategories: !explore.showSubcategories
           ? const []
           : [
-              CineChoice(parent.id, tr('全部')),
-              for (final child in parent.children)
-                CineChoice(child.id, _tabName(child), translate: true),
+              for (final child in explore.subcategories)
+                CineChoice(
+                  child.id,
+                  child.id == parent.id ? tr('全部') : _tabName(child),
+                  translate: true,
+                ),
             ],
-      selectedSubcategory: selection,
+      selectedSubcategory: explore.child.id,
       subcategoryTitle: _tabName(parent),
       onSelectSubcategory: _selectChild,
       scrollOffset: _glassOffset,
@@ -369,7 +445,7 @@ class ExplorePageState extends State<ExplorePage> {
           ? null
           : (query) => _searchSubmitted(source, query),
       onRefresh: refresh,
-      content: (top) => _paged
+      content: (top) => _paged && explore.tabs.isNotEmpty
           ? _pagerView(explore, top)
           : PageStorage(
               bucket: _categoryOffsets,
@@ -380,6 +456,8 @@ class ExplorePageState extends State<ExplorePage> {
                 _scroll,
                 _refreshKey,
                 top,
+                explore.feedKey(explore.selection),
+                explore.selectedFilters,
               ),
             ),
     );
@@ -398,7 +476,7 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   PageController _pagerFor(ExploreFeed explore) {
-    final source = explore.source?.id;
+    final source = (explore.source?.id, explore.group?.id);
     final pager = _pager;
     if (pager != null && source == _pagerSource) return pager;
     _releasePager();
@@ -421,22 +499,26 @@ class ExplorePageState extends State<ExplorePage> {
       child: PageStorage(
         bucket: _categoryOffsets,
         child: PageView.builder(
-          key: ValueKey(explore.source?.id),
+          key: ValueKey((explore.source?.id, explore.group?.id)),
           controller: pager,
           itemCount: pages.length,
           itemBuilder: (context, index) {
             final tab = explore.selectionFor(pages[index]);
+            final filters = explore.pageFiltersFor(tab);
+            final key = explore.feedKey(tab, filters);
             return _CategoryPage(
-              key: ValueKey(tab.id),
-              id: tab.id,
+              key: ValueKey(key),
+              id: key,
               pages: _pages,
               builder: (context, page) => _cinemaGrid(
                 explore,
                 tab,
-                explore.feedOf(tab),
+                explore.feedOf(tab, filters: filters),
                 page.scroll,
                 page.refresh,
                 top,
+                key,
+                filters,
               ),
             );
           },
@@ -452,18 +534,24 @@ class ExplorePageState extends State<ExplorePage> {
     ScrollController controller,
     GlobalKey<PullRefreshState> refreshKey,
     double top,
+    String feedKey,
+    Map<String, String> filters,
   ) {
     final source = explore.source!;
     final store = widget.store;
     return ExploreGrid(
-      scrollKey: PageStorageKey((source.id, tab.id)),
+      scrollKey: PageStorageKey((source.id, feedKey)),
       store: store,
       source: source,
       top: top,
       controller: controller,
       refreshKey: refreshKey,
       feed: feed,
-      items: () => explore.itemsIn(tab),
+      items: () => explore.itemsIn(tab, filters: filters),
+      layout: tab.layout,
+      header: tab.id == explore.selection.id && explore.hasFilters
+          ? ExploreFilters(explore: explore)
+          : null,
       watchedChanges: explore.watchedChanges,
       selected: explore.selection.id == tab.id,
       slow: explore.slow && feed == explore.feed,
@@ -472,6 +560,7 @@ class ExplorePageState extends State<ExplorePage> {
       featured: () => explore.featuredIn(tab),
       onRefresh: explore.refresh,
       onOpen: _open,
+      onDetail: (drama) => _open(drama, directPlay: false),
       onPlay: (drama) => _open(drama, autoplay: true),
       onMore: (drama) => showSearchDramaActions(context, store, drama),
       onScroll: (offset) {
@@ -530,7 +619,21 @@ class ExplorePageState extends State<ExplorePage> {
     double inset,
     Widget? scrollingTabs,
   ) => feed.items.isEmpty
-      ? FadeSwitcher(child: _status(explore, feed, inset))
+      ? Column(
+          children: [
+            if (explore.hasFilters)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: inset),
+                child: ExploreFilters(explore: explore),
+              ),
+            if (feed.note.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.all(inset),
+                child: CineNotice(message: feed.note),
+              ),
+            Expanded(child: FadeSwitcher(child: _status(explore, feed, inset))),
+          ],
+        )
       : FadeIn(
           child: _televisionGrid(explore, tab, feed, inset, scrollingTabs),
         );
@@ -610,6 +713,11 @@ class ExplorePageState extends State<ExplorePage> {
     double inset,
     Widget? scrollingTabs,
   ) {
+    final layout = feed.layout.isNotEmpty
+        ? feed.layout
+        : feed.categoryMeta != null && feed.categoryMeta!.layout.isNotEmpty
+        ? feed.categoryMeta!.layout
+        : tab.layout;
     return LayoutBuilder(
       builder: (context, constraints) {
         final scroll = CustomScrollView(
@@ -621,6 +729,20 @@ class ExplorePageState extends State<ExplorePage> {
               SliverPadding(
                 padding: const EdgeInsets.only(top: 8),
                 sliver: SliverToBoxAdapter(child: scrollingTabs),
+              ),
+            if (explore.hasFilters)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+                sliver: SliverToBoxAdapter(
+                  child: ExploreFilters(explore: explore),
+                ),
+              ),
+            if (feed.note.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+                sliver: SliverToBoxAdapter(
+                  child: CineNotice(message: feed.note),
+                ),
               ),
             SliverToBoxAdapter(
               child: ListenableBuilder(
@@ -645,22 +767,45 @@ class ExplorePageState extends State<ExplorePage> {
               padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
               sliver: ListenableBuilder(
                 listenable: explore.watchedChanges,
-                builder: (context, _) => DramaSliverGrid(
-                  width: constraints.maxWidth - inset * 2,
-                  phoneLayout: widget.store.phoneListLayout,
-                  items: explore.itemsIn(tab),
-                  rankOf: (drama) => explore.rankIn(tab, drama),
-                  watchedOf: (drama) => widget.store.watched(drama.id) != null,
-                  autofocus:
-                      explore.resumeIn(tab) == null &&
-                      explore.featuredIn(tab) == null &&
-                      ShellForeground.of(context),
-                  showScore: tab.id != recommendTab.id,
-                  exploreBlur: true,
-                  onOpen: _open,
-                  onMore: (drama) =>
-                      showSearchDramaActions(context, widget.store, drama),
-                ),
+                builder: (context, _) =>
+                    layout.isNotEmpty || feed.hasEntryLayouts
+                    ? CineDramaSliver(
+                        store: widget.store,
+                        items: explore.itemsIn(tab),
+                        sourceId: explore.source!.id,
+                        layout: layout,
+                        rankOf: (drama) => explore.rankIn(tab, drama),
+                        autofocus:
+                            explore.resumeIn(tab) == null &&
+                            explore.featuredIn(tab) == null &&
+                            ShellForeground.of(context),
+                        onOpen: _open,
+                        onMore: (drama) => showSearchDramaActions(
+                          context,
+                          widget.store,
+                          drama,
+                        ),
+                      )
+                    : DramaSliverGrid(
+                        width: constraints.maxWidth - inset * 2,
+                        phoneLayout: widget.store.phoneListLayout,
+                        items: explore.itemsIn(tab),
+                        rankOf: (drama) => explore.rankIn(tab, drama),
+                        watchedOf: (drama) =>
+                            widget.store.watched(drama.id) != null,
+                        autofocus:
+                            explore.resumeIn(tab) == null &&
+                            explore.featuredIn(tab) == null &&
+                            ShellForeground.of(context),
+                        showScore: tab.id != recommendTab.id,
+                        exploreBlur: true,
+                        onOpen: _open,
+                        onMore: (drama) => showSearchDramaActions(
+                          context,
+                          widget.store,
+                          drama,
+                        ),
+                      ),
               ),
             ),
             SliverPadding(
@@ -717,7 +862,7 @@ class ExplorePageState extends State<ExplorePage> {
         progress: total > 0 ? entry.episode / total : null,
         action: tr('继续第 {0} 集', [next]),
         onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
+        onDetail: () => _open(drama, directPlay: false),
       );
     }
     if (explore.featuredIn(tab) case final drama?) {
@@ -731,7 +876,7 @@ class ExplorePageState extends State<ExplorePage> {
         ].join(' · '),
         action: tr('立即观看'),
         onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
+        onDetail: () => _open(drama, directPlay: false),
       );
     }
     return null;

@@ -17,7 +17,7 @@ import '../components/cine_cards.dart';
 import '../components/cine_collection.dart';
 import 'cinema_search_view.dart';
 import '../app_scope.dart';
-import '../detail/detail_page.dart';
+import '../explore/collection_catalog_page.dart';
 import '../shell/app_shell.dart';
 import '../shell/shell_metrics.dart';
 import '../theme/app_design.dart';
@@ -455,10 +455,7 @@ class _SearchPageState extends State<SearchPage> {
     if (!widget.store.canBrowse || !widget.store.allowsSource(drama.source)) {
       return;
     }
-    openPage<void>(
-      context,
-      (_) => DetailPage(store: widget.store, drama: drama),
-    );
+    openCatalogEntry(context, widget.store, drama);
   }
 
   String get _hint => _scope == _SearchScope.current

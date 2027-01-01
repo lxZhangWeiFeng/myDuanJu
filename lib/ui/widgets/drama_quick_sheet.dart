@@ -15,6 +15,15 @@ import 'follow_button.dart';
 
 enum _QuickAction { follow, cover, copy, aggregate }
 
+List<_QuickAction> _visibleActions(Drama drama, bool canSearch) => [
+  for (final action in _QuickAction.values)
+    if ((!drama.isCollection ||
+            action == _QuickAction.cover ||
+            action == _QuickAction.copy) &&
+        (action != _QuickAction.aggregate || canSearch))
+      action,
+];
+
 Future<void> showDramaQuickActions(
   BuildContext context,
   LocalStore store,
@@ -69,13 +78,16 @@ Future<void> showDramaQuickActions(
               title: tr('剧集快捷操作'),
               drama: drama,
               items: [
-                for (final option in _QuickAction.values)
-                  if (option != _QuickAction.aggregate || canSearch())
-                    _cineAction(
-                      option,
-                      store.isFavorite(drama.id),
-                      () => Navigator.pop(panel, option),
-                    ),
+                for (final (index, option) in _visibleActions(
+                  drama,
+                  canSearch(),
+                ).indexed)
+                  _cineAction(
+                    option,
+                    store.isFavorite(drama.id),
+                    () => Navigator.pop(panel, option),
+                    autofocus: index == 0,
+                  ),
               ],
             ),
     ),
@@ -93,13 +105,18 @@ Future<void> showDramaQuickActions(
   }
 }
 
-Widget _cineAction(_QuickAction action, bool followed, VoidCallback onPressed) {
+Widget _cineAction(
+  _QuickAction action,
+  bool followed,
+  VoidCallback onPressed, {
+  required bool autofocus,
+}) {
   final (icon, label) = _item(action, followed);
   return CineMenuItem(
     icon: icon,
     label: label,
     onPressed: onPressed,
-    autofocus: action == _QuickAction.follow,
+    autofocus: autofocus,
   );
 }
 
@@ -134,6 +151,7 @@ class _QuickMenu extends StatelessWidget {
     final episodes = drama.episodes > 0
         ? tr('共 {0} 集', [drama.episodes])
         : tr('集数未知');
+    final actions = _visibleActions(drama, canSearch);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -170,7 +188,13 @@ class _QuickMenu extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      [source, episodes].join(' · '),
+                      [
+                        source,
+                        if (drama.isCollection) ...[
+                          if (drama.remark.isNotEmpty) drama.remark,
+                        ] else
+                          episodes,
+                      ].join(' · '),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -182,19 +206,19 @@ class _QuickMenu extends StatelessWidget {
           ),
         ),
         const Divider(height: 8),
-        for (final action in _QuickAction.values)
-          if (action != _QuickAction.aggregate || canSearch) _tile(action),
+        for (final (index, action) in actions.indexed)
+          _tile(action, autofocus: index == 0),
       ],
     );
   }
 
-  Widget _tile(_QuickAction action) {
+  Widget _tile(_QuickAction action, {required bool autofocus}) {
     final (icon, label) = _item(action, followed);
     return FocusRing(
       radius: 12,
       child: ListTile(
         minTileHeight: 48,
-        autofocus: action == _QuickAction.follow,
+        autofocus: autofocus,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(CineRadius.radiusControl),

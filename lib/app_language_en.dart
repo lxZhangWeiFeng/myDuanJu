@@ -1,4 +1,10 @@
 const englishTexts = <String, String>{
+  '切换分组': 'Switch group',
+  '筛选': 'Filters',
+  '重置': 'Reset',
+  '应用': 'Apply',
+  '搜索分类': 'Search categories',
+  '没有匹配结果': 'No matching results',
   '设备暂时无法连接，请检查电视和局域网后重试：{0}':
       'The device is unavailable. Check the TV and local network, then retry: {0}',
   '手动添加': 'Added manually',

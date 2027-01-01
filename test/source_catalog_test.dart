@@ -24,7 +24,12 @@ class _LoadingCatalogRepository extends FakeRepository {
   bool requestedCategories = false;
 
   @override
-  Future<CatalogPage> cached(String source, {String category = ''}) {
+  Future<CatalogPage> cached(
+    String source, {
+    String category = '',
+    Map<String, String> filters = const {},
+    bool transient = false,
+  }) {
     cacheReads++;
     return library.future;
   }
@@ -72,7 +77,7 @@ class _CategoryRepository extends FakeRepository {
 }
 
 void main() {
-  test('分类 JSON 只解析两级并忽略格式不完整的子项', () {
+  test('分类 JSON 保留三级、截断第四级并忽略格式不完整的子项', () {
     final category = CatalogCategory.fromJson({
       'id': 'movie',
       'name': '电影',
@@ -81,7 +86,13 @@ void main() {
           'id': 'action',
           'name': '动作',
           'children': [
-            {'id': 'third', 'name': '三级'},
+            {
+              'id': 'third',
+              'name': '三级',
+              'children': [
+                {'id': 'fourth', 'name': '第四级'},
+              ],
+            },
           ],
         },
         null,
@@ -92,7 +103,9 @@ void main() {
     });
     expect(category.children, hasLength(1));
     expect(category.child('action')?.name, '动作');
-    expect(category.child('action')?.children, isEmpty);
+    expect(category.child('action')?.children.single.id, 'third');
+    expect(category.findDescendant('third')?.children, isEmpty);
+    expect(category.maxDepth, 3);
     expect(category.child('third'), isNull);
     expect(category.child('missing'), isNull);
     expect(
@@ -106,7 +119,7 @@ void main() {
     expect(CatalogCategory.fromJson({'id': 'plain'}).children, isEmpty);
   });
 
-  test('二级目录保留跨父同名子项、截断三级并排除本地重名分类', () async {
+  test('递归目录保留跨父同名子项、三级并排除本地重名分类', () async {
     final repository = FakeRepository()
       ..categoryList = const [
         CatalogCategory(
@@ -148,7 +161,7 @@ void main() {
     ]);
     final movie = catalog.categories[1];
     expect(movie.children.map((item) => item.name), ['都市', 'AI 漫剧']);
-    expect(movie.child('modern')?.children, isEmpty);
+    expect(movie.child('modern')?.children.single.id, 'third');
     expect(catalog.categories[2].children.single.id, 'show_modern');
   });
 
@@ -256,7 +269,7 @@ void main() {
     ];
     final repository = FakeRepository()
       ..categoryList = [
-        for (final id in invalidIds)
+        for (final id in invalidIds.where((id) => id.isNotEmpty))
           CatalogCategory(
             id,
             '非法父级',

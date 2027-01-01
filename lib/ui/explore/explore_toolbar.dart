@@ -36,6 +36,9 @@ class ExploreBrowser extends StatelessWidget {
     required this.onSelect,
     required this.onManage,
     required this.content,
+    this.groups = const [],
+    this.selectedGroup = '',
+    this.onSelectGroup,
     this.subcategories = const [],
     this.selectedSubcategory = '',
     this.subcategoryTitle = '',
@@ -57,6 +60,9 @@ class ExploreBrowser extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final VoidCallback? onManage;
   final Widget Function(double) content;
+  final List<CineChoice<String>> groups;
+  final String selectedGroup;
+  final ValueChanged<String>? onSelectGroup;
   final List<CineChoice<String>> subcategories;
   final String selectedSubcategory;
   final String subcategoryTitle;
@@ -91,6 +97,9 @@ class ExploreBrowser extends StatelessWidget {
       (scaler.scale(12.5) * 1.35).ceilToDouble() + 18,
     );
     final hasSub = source != null && subcategories.isNotEmpty;
+    final groupsInTitle = groups.isNotEmpty && !compact && width >= 900;
+    final groupsInNavigation = groups.isNotEmpty && !groupsInTitle;
+    final showPrimary = groups.isEmpty || categories.length > 1 || hasSub;
     final subRibbonHeight = hasSub
         ? math.max(
             _subRibbonHeight,
@@ -98,16 +107,28 @@ class ExploreBrowser extends StatelessWidget {
           )
         : 0.0;
     final totalRibbonHeight =
-        ribbonHeight + subRibbonHeight + (hasSub ? _subRibbonDividerHeight : 0);
+        (showPrimary ? ribbonHeight : 0) +
+        (groupsInNavigation && !hasSub ? ribbonHeight : 0) +
+        subRibbonHeight +
+        (hasSub ? _subRibbonDividerHeight : 0);
     final top =
         MediaQuery.paddingOf(context).top +
         toolbar +
         (source == null ? 0 : totalRibbonHeight);
-    final capsule = _SourceCapsule(
+    final sourceCapsule = _SourceCapsule(
       name: source?.name ?? tr('发现'),
       onTap: source == null ? null : onPickSource,
       onLongPress: onSourceActions,
     );
+    final capsule = !groupsInTitle
+        ? sourceCapsule
+        : Row(
+            spacing: CineSpace.spaceXS,
+            children: [
+              Flexible(child: sourceCapsule),
+              Flexible(child: _groupSwitch()),
+            ],
+          );
     final header = compact || source == null
         ? capsule
         : Row(
@@ -146,40 +167,83 @@ class ExploreBrowser extends StatelessWidget {
               choices: categories,
               selected: selected,
               onSelect: onSelect,
-              horizontalInset: inset,
+              horizontalInset: groupsInNavigation && hasSub ? 0 : inset,
             ),
           );
-    final ribbon = source == null
+    final ribbon = source == null || totalRibbonHeight == 0
         ? null
         : PreferredSize(
             preferredSize: Size.fromHeight(totalRibbonHeight),
-            child: !hasSub
-                ? primaryRibbon!
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      primaryRibbon!,
-                      Padding(
-                        padding: EdgeInsets.symmetric(horizontal: inset),
-                        child: Divider(
-                          height: _subRibbonDividerHeight,
-                          thickness: 0.5,
-                          color: design.hairline.withValues(alpha: 0.55),
-                        ),
-                      ),
-                      SizedBox(
-                        height: subRibbonHeight,
-                        child: _SubCategoryRibbon(
-                          key: ValueKey((source.id, selected)),
-                          choices: subcategories,
-                          selected: selectedSubcategory,
-                          title: subcategoryTitle,
-                          horizontalInset: inset,
-                          onSelect: onSelectSubcategory,
-                        ),
-                      ),
-                    ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (groupsInNavigation && !hasSub)
+                  SizedBox(
+                    height: ribbonHeight,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: inset),
+                      child: _groupSwitch(),
+                    ),
                   ),
+                if (showPrimary)
+                  if (groupsInNavigation && hasSub)
+                    Row(
+                      spacing: CineSpace.spaceXS,
+                      children: [
+                        Padding(
+                          padding: EdgeInsetsDirectional.only(start: inset),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.min(140, width * .35),
+                            ),
+                            child: CineFilterPill(
+                              label:
+                                  groups
+                                      .where(
+                                        (group) => group.value == selectedGroup,
+                                      )
+                                      .firstOrNull
+                                      ?.label ??
+                                  groups.first.label,
+                              maxLines: 1,
+                              icon: Icons.expand_more_rounded,
+                              onPressed: () => _pickGroup(context),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.only(end: inset),
+                            child: primaryRibbon!,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    primaryRibbon!,
+                if (hasSub)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: Divider(
+                      height: _subRibbonDividerHeight,
+                      thickness: 0.5,
+                      color: design.hairline.withValues(alpha: 0.55),
+                    ),
+                  ),
+                if (hasSub)
+                  SizedBox(
+                    height: subRibbonHeight,
+                    child: _SubCategoryRibbon(
+                      key: ValueKey((source.id, selected)),
+                      choices: subcategories,
+                      selected: selectedSubcategory,
+                      title: subcategoryTitle,
+                      horizontalInset: inset,
+                      onSelect: onSelectSubcategory,
+                    ),
+                  ),
+              ],
+            ),
           );
     return Scaffold(
       backgroundColor: design.canvas,
@@ -244,6 +308,36 @@ class ExploreBrowser extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _groupSwitch() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      spacing: CineSpace.spaceXXS,
+      children: [
+        for (final group in groups)
+          CineFilterPill(
+            label: group.label,
+            maxLines: 1,
+            selected: group.value == selectedGroup,
+            onPressed: () => onSelectGroup?.call(group.value),
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _pickGroup(BuildContext context) async {
+    final value = await showCineChoices(
+      context,
+      title: tr('切换分组'),
+      choices: groups,
+      selected: selectedGroup,
+    );
+    if (context.mounted &&
+        value != null &&
+        groups.any((group) => group.value == value)) {
+      onSelectGroup?.call(value);
+    }
   }
 
   Widget _layoutButton(String sourceId) => ListenableBuilder(

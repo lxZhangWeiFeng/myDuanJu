@@ -7,6 +7,7 @@ import '../../models.dart';
 import '../theme/app_design.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/translated_text.dart';
 import 'cine_cards.dart';
 import 'cine_pressable.dart';
@@ -106,6 +107,7 @@ class CinePosterTile extends StatelessWidget {
     required this.drama,
     required this.onTap,
     this.onLongPress,
+    this.autofocus = false,
     this.subtitle,
     this.sourceLabel,
     this.rank,
@@ -116,6 +118,7 @@ class CinePosterTile extends StatelessWidget {
     this.smartFill = false,
   });
 
+  final bool autofocus;
   final Drama drama;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -154,6 +157,7 @@ class CinePosterTile extends StatelessWidget {
     Widget metaLine(String label) =>
         CinePosterTextLine(text: label, style: design.meta);
     return CinePressable(
+      autofocus: autofocus,
       onTap: onTap,
       onLongPress: onLongPress,
       hoverColor: Colors.transparent,
@@ -198,17 +202,81 @@ class CinePosterTile extends StatelessWidget {
   }
 }
 
+class CineAvatarTile extends StatelessWidget {
+  const CineAvatarTile({
+    super.key,
+    required this.drama,
+    required this.onTap,
+    this.onLongPress,
+    this.autofocus = false,
+  });
+  final Drama drama;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool autofocus;
+  @override
+  Widget build(BuildContext context) {
+    final design = AppDesign.of(context);
+    return FocusRing(
+      radius: CineRadius.radiusCard,
+      child: CinePressable(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        autofocus: autofocus,
+        semanticLabel: [
+          drama.title,
+          if (drama.remark.isNotEmpty) drama.remark,
+        ].join(' · '),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: CinePosterFrame(
+                borderRadius: BorderRadius.circular(999),
+                child: DramaCover(
+                  drama: drama,
+                  radius: 999,
+                  details: false,
+                  exploreBlur: true,
+                ),
+              ),
+            ),
+            const SizedBox(height: CineSpace.spaceXS),
+            CinePosterTextLine(
+              text: drama.title,
+              style: design.cardTitle,
+              lines: 2,
+              textAlign: TextAlign.center,
+            ),
+            if (drama.remark.isNotEmpty) ...[
+              const SizedBox(height: CineSpace.spaceXXS),
+              CinePosterTextLine(
+                text: drama.remark,
+                style: design.meta,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class CinePosterTextLine extends StatelessWidget {
   const CinePosterTextLine({
     super.key,
     required this.text,
     required this.style,
     this.lines = 1,
+    this.textAlign,
   });
 
   final String text;
   final TextStyle style;
   final int lines;
+  final TextAlign? textAlign;
 
   static double heightOf(BuildContext context, TextStyle style) =>
       (MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!)
@@ -221,6 +289,7 @@ class CinePosterTextLine extends StatelessWidget {
       text,
       style: style,
       maxLines: lines,
+      textAlign: textAlign,
       overflow: TextOverflow.ellipsis,
     ),
   );
@@ -352,7 +421,8 @@ class CineMagazineCard extends StatelessWidget {
 
   Widget _info(BuildContext context) {
     final design = AppDesign.of(context);
-    final description = drama.description.trim();
+    final description =
+        (drama.remark.isNotEmpty ? drama.remark : drama.description).trim();
     final source = sourceLabel?.trim() ?? '';
     final category = drama.category.trim();
     final tags = drama.tags

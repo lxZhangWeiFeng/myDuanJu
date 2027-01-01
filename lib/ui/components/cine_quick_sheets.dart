@@ -104,11 +104,14 @@ class CineDramaSheet extends StatelessWidget {
                 label: SourceSite.byId(drama.source).name,
                 tone: CineBadgeTone.source,
               ),
-              CineBadge(
-                label: drama.episodes > 0
-                    ? tr('共 {0} 集', [drama.episodes])
-                    : tr('集数未知'),
-              ),
+              if (!drama.isCollection)
+                CineBadge(
+                  label: drama.episodes > 0
+                      ? tr('共 {0} 集', [drama.episodes])
+                      : tr('集数未知'),
+                ),
+              if (drama.isCollection && drama.remark.isNotEmpty)
+                CineBadge(label: drama.remark),
             ],
           ),
         ),
