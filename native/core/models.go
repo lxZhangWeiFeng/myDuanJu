@@ -7,6 +7,11 @@ import (
 )
 
 type Drama struct {
+	Kind              string             `json:"kind,omitempty"`
+	Layout            string             `json:"layout,omitempty"`
+	Open              string             `json:"open,omitempty"`
+	ChildCategory     string             `json:"childCategory,omitempty"`
+	ChildLayout       string             `json:"childLayout,omitempty"`
 	VIP               *bool              `json:"vip,omitempty"`
 	ID                string             `json:"id"`
 	Source            string             `json:"source,omitempty"`

@@ -249,6 +249,9 @@ func (engine *nativeEngine) installModulePackage(token, restoreID string) (map[s
 	}
 	_ = os.Remove(staged)
 	d.replaceModuleLocked(module)
+	engine.mu.Lock()
+	engine.clearTransientCatalogsLocked(id)
+	engine.mu.Unlock()
 	engine.clearDramaCaches(id)
 	if !registeredProviderSource(id) {
 		return nil, errors.New("模块已写入但未能加载，详见诊断日志")
@@ -271,6 +274,9 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 		return nil, err
 	}
 	d.reloadModuleLocked(name)
+	engine.mu.Lock()
+	engine.clearTransientCatalogsLocked(name)
+	engine.mu.Unlock()
 	engine.clearDramaCaches(name)
 	return map[string]any{"sources": engine.sourceList()}, nil
 }

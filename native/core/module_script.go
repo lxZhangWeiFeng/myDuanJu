@@ -77,9 +77,13 @@ type jsFetchResponse struct {
 }
 
 type jsDramaPage struct {
-	Items   []Drama `json:"items"`
-	HasMore bool    `json:"hasMore"`
-	Warning string  `json:"warning"`
+	Items        []Drama      `json:"items"`
+	HasMore      bool         `json:"hasMore"`
+	Warning      string       `json:"warning,omitempty"`
+	Note         string       `json:"note,omitempty"`
+	Layout       string       `json:"layout,omitempty"`
+	CategoryMeta *CatalogMeta `json:"categoryMeta,omitempty"`
+	Category     *CatalogMeta `json:"category,omitempty"`
 }
 
 type jsDetail struct {
@@ -206,36 +210,47 @@ func (p *jsProvider) ProvidesCapability(capability reflect.Type) bool {
 }
 
 func (p *jsProvider) Categories(ctx context.Context, force bool) ([]Category, error) {
+	options, err := p.CategoriesWithOptions(ctx, force)
+	return options.Items, err
+}
+
+func (p *jsProvider) CategoriesWithOptions(ctx context.Context, force bool) (CategoryOptions, error) {
 	var raw json.RawMessage
 	if err := p.call(ctx, "categories", &raw, force); err != nil {
-		return nil, err
+		return CategoryOptions{}, err
 	}
-	var categories []Category
-	if json.Unmarshal(raw, &categories) == nil {
-		return categories, nil
+	var options CategoryOptions
+	if json.Unmarshal(raw, &options.Items) == nil {
+		return options, nil
 	}
-	var partial struct {
-		Items      []Category `json:"items"`
-		Incomplete bool       `json:"incomplete"`
+	if err := json.Unmarshal(raw, &options); err != nil {
+		return options, err
 	}
-	if err := json.Unmarshal(raw, &partial); err != nil {
-		return nil, err
+	if options.Incomplete {
+		return options, ErrCategoriesIncomplete
 	}
-	if partial.Incomplete {
-		return partial.Items, ErrCategoriesIncomplete
-	}
-	return partial.Items, nil
+	return options, nil
 }
 
 func (p *jsProvider) CatalogPage(ctx context.Context, page int, category string) ([]Drama, bool, error) {
+	result, err := p.FilteredCatalogPage(ctx, page, category, nil)
+	if err == nil && result.Warning != "" {
+		err = errors.New(result.Warning)
+	}
+	return result.Items, result.HasMore, err
+}
+
+func (p *jsProvider) FilteredCatalogPage(ctx context.Context, page int, category string, filters map[string]string) (ProviderCatalogPage, error) {
 	var result jsDramaPage
-	if err := p.call(ctx, "catalogPage", &result, page, category); err != nil {
-		return nil, false, err
+	arguments := []any{page, category}
+	if len(filters) > 0 {
+		arguments = append(arguments, filters)
 	}
-	if result.Warning != "" {
-		return result.Items, result.HasMore, errors.New(result.Warning)
+	err := p.call(ctx, "catalogPage", &result, arguments...)
+	if result.CategoryMeta == nil {
+		result.CategoryMeta = result.Category
 	}
-	return result.Items, result.HasMore, nil
+	return ProviderCatalogPage{Items: result.Items, HasMore: result.HasMore, Warning: result.Warning, Note: result.Note, Layout: result.Layout, CategoryMeta: result.CategoryMeta}, err
 }
 
 func (p *jsProvider) Search(ctx context.Context, page int, query string) ([]Drama, bool, error) {
@@ -534,6 +549,14 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 	}
 	for name, member := range members {
 		_ = host.Set(name, member)
+	}
+	features := instance.vm.NewArray("categoryTree", "categoryGroup", "categoryFilters", "collectionEntry")
+	freeze, _ := goja.AssertFunction(instance.vm.Get("Object").ToObject(instance.vm).Get("freeze"))
+	if _, err := freeze(goja.Undefined(), features); err != nil {
+		panic(err)
+	}
+	if err := host.DefineDataProperty("features", features, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+		panic(err)
 	}
 	return host
 }

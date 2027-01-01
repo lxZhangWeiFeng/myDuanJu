@@ -89,6 +89,7 @@ func (engine *nativeEngine) clearCache() error {
 		defer unlockRankings()
 	}
 	coverErr := engine.covers.clear()
+	engine.clearTransientCatalogsLocked("")
 	engine.clearAllDramaCaches()
 	leftover := nativeClearDirectory(engine.cacheDirectory, filepath.Base(engine.covers.directory))
 	if coverErr != nil || len(leftover) > 0 {
@@ -121,6 +122,7 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 		engine.catalogWriteAttempt = engine.catalogVersion
 	}
 	engine.catalogWriteMu.Unlock()
+	engine.clearTransientCatalogsLocked("")
 	engine.clearAllDramaCaches()
 	manager.moving = true
 	for _, cancel := range manager.active {

@@ -54,6 +54,12 @@ func (d *Downloader) filterHLSAdsEnabled() bool {
 func DefaultConfig() Config { return Config{MaxPagesPerSort: 50, PageSize: 30, Retries: 2} }
 
 type LibraryDrama struct {
+	Remark         string   `json:"remark,omitempty"`
+	Kind           string   `json:"kind,omitempty"`
+	Layout         string   `json:"layout,omitempty"`
+	Open           string   `json:"open,omitempty"`
+	ChildCategory  string   `json:"childCategory,omitempty"`
+	ChildLayout    string   `json:"childLayout,omitempty"`
 	MetadataSchema int      `json:"metadataSchema"`
 	ID             string   `json:"id"`
 	Source         string   `json:"source"`
@@ -74,6 +80,8 @@ type LibraryDrama struct {
 }
 
 type nativeInput struct {
+	Transient       bool                    `json:"transient,omitempty"`
+	Filters         map[string]string       `json:"filters,omitempty"`
 	ProfileEpoch    uint64                  `json:"profileEpoch"`
 	Message         string                  `json:"message"`
 	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
@@ -153,14 +161,17 @@ type nativeInput struct {
 }
 
 type nativeCatalogResult struct {
-	Categories  []Category     `json:"categories,omitempty"`
-	Items       []LibraryDrama `json:"items"`
-	HasMore     bool           `json:"hasMore"`
-	Page        int            `json:"page"`
-	Warning     string         `json:"warning,omitempty"`
-	LocalSearch bool           `json:"localSearch"`
-	Fresh       bool           `json:"fresh"`
-	saveError   error
+	Note         string         `json:"note,omitempty"`
+	Layout       string         `json:"layout,omitempty"`
+	CategoryMeta *CatalogMeta   `json:"categoryMeta,omitempty"`
+	Categories   []Category     `json:"categories,omitempty"`
+	Items        []LibraryDrama `json:"items"`
+	HasMore      bool           `json:"hasMore"`
+	Page         int            `json:"page"`
+	Warning      string         `json:"warning,omitempty"`
+	LocalSearch  bool           `json:"localSearch"`
+	Fresh        bool           `json:"fresh"`
+	saveError    error
 }
 
 type nativePlan struct {
@@ -210,6 +221,7 @@ type nativeEngine struct {
 	installIDMu         sync.Mutex
 	incognitoMu         sync.Mutex
 	catalogDirty        map[string]uint64
+	transientCatalogs   *transientCatalogCache
 	catalogs            map[string][]LibraryDrama
 	catalogStates       map[string]nativeCatalogState
 	categoryOptions     map[string][]Category
@@ -285,6 +297,8 @@ func NativeNormalize(drama Drama) LibraryDrama {
 	return LibraryDrama{MetadataSchema: 1, ID: drama.ID, Source: source, SourceID: sourceID, Title: drama.DisplayTitle(),
 		Description: FirstNonEmpty(drama.Desc, drama.Intro), Cover: cover, Episodes: episodes,
 		Category: nativeDramaCategory(drama), VIP: drama.VIP,
+		Remark: drama.Remark, Kind: normalizeEntryKind(drama.Kind), Layout: normalizeCatalogLayout(drama.Layout),
+		Open: normalizeEntryOpen(drama.Open), ChildCategory: normalizeChildCategory(drama.ChildCategory), ChildLayout: normalizeCatalogLayout(drama.ChildLayout),
 		Heat: drama.Heat, Views: drama.Views, OnlineDate: ProviderReleaseDate(drama.OnlineDate), Score: NativeDramaScore(drama.Score),
 		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge}
 }
@@ -690,10 +704,15 @@ func nativeDispatch(input nativeInput) (any, error) {
 			}
 			return nil, errors.New("内容分类无效")
 		}
-		return engine.nativeCached(nativeCatalogKey(input.Source, input.Category)), nil
+		key := filteredNativeCatalogKey(input.Source, input.Category, normalizeCatalogFilters(input.Filters))
+		return engine.nativeCached(key, input.Transient), nil
 	case "categories":
-		items, err := engine.nativeCategories(ctx, input.Source, input.Force)
-		return map[string]any{"items": items}, err
+		options, err := engine.nativeCategoryOptions(ctx, input.Source, input.Force)
+		result := map[string]any{"items": options.Items}
+		if options.IncludeAll != nil && !*options.IncludeAll {
+			result["includeAll"] = false
+		}
+		return result, err
 	case "cover":
 		return engine.loadCover(ctx, input.Drama, input.Force)
 	case "prepareCover":
@@ -749,14 +768,20 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		}
 		return nativeCatalogResult{}, errors.New("内容分类无效")
 	}
-	cacheKey := nativeCatalogKey(source, category)
+	filters := normalizeCatalogFilters(input.Filters)
+	cacheKey := filteredNativeCatalogKey(source, category, filters)
+	engine.mu.Lock()
+	transient := input.Transient || engine.transientCatalogKeyLocked(cacheKey)
+	engine.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nativeCatalogResult{}, err
 	}
 	ctx = engine.withCatalogEpoch(ctx)
+	ctx = context.WithValue(ctx, transientCatalogKey{}, input.Transient)
+	ctx = context.WithValue(ctx, catalogProviderRevisionKey{}, engine.downloader.providerRevision(source))
 	page := max(1, input.Page)
 	query := strings.TrimSpace(input.Query)
-	if query == "" {
+	if query == "" && !transient {
 		if retried, err := engine.retryCatalogSave(ctx, source); retried {
 			cached := engine.nativeCached(cacheKey)
 			if err != nil || len(cached.Items) > 0 {
@@ -765,7 +790,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		}
 	}
 	if query == "" && page == 1 && !input.Force {
-		if cached := engine.nativeCached(cacheKey); cached.Fresh {
+		if cached := engine.nativeCached(cacheKey, input.Transient); cached.Fresh {
 			return cached, nil
 		}
 	}
@@ -799,6 +824,9 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		items := append([]LibraryDrama{}, engine.catalogs[source]...)
 		engine.mu.Unlock()
 		for _, item := range items {
+			if item.Open == "collection" {
+				continue
+			}
 			text := NativeSearchText(item.Title + " " + item.Description + " " + strings.Join(item.Tags, " "))
 			matches := true
 			for _, word := range strings.Fields(query) {
@@ -838,11 +866,21 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 			ctx = context.WithValue(ctx, LibraryMoreKey{}, true)
 		}
 	}
-	items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
+	if provider, ok := registered.(FilteredCatalogProvider); ok {
+		var response ProviderCatalogPage
+		response, err = provider.FilteredCatalogPage(ctx, page, category, filters)
+		if err == nil && response.Warning != "" {
+			err = errors.New(response.Warning)
+		}
+		items, result.HasMore, result.Warning = response.Items, response.HasMore, response.Warning
+		result.Note, result.Layout, result.CategoryMeta = response.Note, normalizeCatalogLayout(response.Layout), normalizeCatalogMeta(response.CategoryMeta)
+	} else {
+		items, result.HasMore, err = registered.CatalogPage(ctx, page, category)
+	}
 	if err != nil && len(items) == 0 {
 		return result, err
 	}
-	if len(items) == 0 && page == 1 && !allowEmptyCatalog {
+	if len(items) == 0 && page == 1 && !allowEmptyCatalog && result.Note == "" {
 		return result, errors.New("站源暂未返回剧集，请稍后刷新")
 	}
 	if err != nil {

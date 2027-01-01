@@ -140,6 +140,7 @@ func (engine *nativeEngine) clearIncognitoMemoryLocked() {
 			}
 		}
 		for source := range engine.incognitoSources {
+			engine.clearTransientCatalogsLocked(source)
 			delete(engine.catalogDirty, source)
 			delete(engine.catalogSaveErrors, source)
 			delete(engine.categoryOptions, source)

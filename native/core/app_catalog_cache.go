@@ -21,10 +21,13 @@ const nativeProviderStatesFile = "provider-states.json"
 const nativeCatalogShards = "catalogs-v1"
 
 type nativeCatalogState struct {
-	UpdatedAt time.Time `json:"updatedAt"`
-	Page      int       `json:"page"`
-	HasMore   bool      `json:"hasMore"`
-	Warning   string    `json:"warning,omitempty"`
+	Note         string       `json:"note,omitempty"`
+	Layout       string       `json:"layout,omitempty"`
+	CategoryMeta *CatalogMeta `json:"categoryMeta,omitempty"`
+	UpdatedAt    time.Time    `json:"updatedAt"`
+	Page         int          `json:"page"`
+	HasMore      bool         `json:"hasMore"`
+	Warning      string       `json:"warning,omitempty"`
 }
 
 type nativeCatalogDisk struct {
@@ -242,9 +245,20 @@ func migrateNativeDrama(drama LibraryDrama) LibraryDrama {
 	return drama
 }
 
-func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
+func (engine *nativeEngine) nativeCached(source string, transientOnly ...bool) nativeCatalogResult {
 	source = canonicalProviderSource(source)
 	engine.mu.Lock()
+	if cached, found := engine.transientCachedLocked(source); found {
+		engine.mu.Unlock()
+		for index := range cached.Items {
+			cached.Items[index].Cover = engine.downloader.repairCover(cached.Items[index])
+		}
+		return cached
+	}
+	if len(transientOnly) > 0 && transientOnly[0] {
+		engine.mu.Unlock()
+		return nativeCatalogResult{Items: []LibraryDrama{}, Page: 1, HasMore: true}
+	}
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
 	state, found := engine.catalogStates[source]
 	saveErr := engine.catalogSaveErrors[nativeBaseSource(source)]
@@ -256,7 +270,7 @@ func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 	result := nativeCatalogResult{
 		Items: items, Page: max(1, state.Page), HasMore: !found || state.HasMore,
 		Fresh:   len(items) > 0 && state.Warning == "" && !state.UpdatedAt.IsZero() && age >= 0 && age < nativeCatalogTTL,
-		Warning: state.Warning,
+		Warning: state.Warning, Note: state.Note, Layout: state.Layout, CategoryMeta: normalizeCatalogMeta(state.CategoryMeta),
 	}
 	if saveErr != nil {
 		result.Warning = joinNativeWarnings(result.Warning, saveErr.Error())
@@ -333,6 +347,24 @@ func MergeNativeDrama(previous, fresh LibraryDrama) LibraryDrama {
 	if fresh.Badge == "" {
 		fresh.Badge = previous.Badge
 	}
+	if fresh.Remark == "" {
+		fresh.Remark = previous.Remark
+	}
+	if fresh.Kind == "" {
+		fresh.Kind = previous.Kind
+	}
+	if fresh.Layout == "" {
+		fresh.Layout = previous.Layout
+	}
+	if fresh.Open == "" {
+		fresh.Open = previous.Open
+	}
+	if fresh.ChildCategory == "" {
+		fresh.ChildCategory = previous.ChildCategory
+	}
+	if fresh.ChildLayout == "" {
+		fresh.ChildLayout = previous.ChildLayout
+	}
 	return fresh
 }
 
@@ -361,12 +393,33 @@ func (engine *nativeEngine) catalogSaveAllowedLocked(ctx context.Context) bool {
 func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string, result *nativeCatalogResult) error {
 	engine.mu.Lock()
 	scope := engine.downloader.cacheScope(ctx, source)
-	if scope == nativeCacheSkip || !engine.catalogSaveAllowedLocked(ctx) {
+	revision, tracked := ctx.Value(catalogProviderRevisionKey{}).(uint64)
+	if scope == nativeCacheSkip || !engine.catalogSaveAllowedLocked(ctx) || tracked && revision != engine.downloader.providerRevision(nativeBaseSource(source)) {
 		engine.mu.Unlock()
 		return nil
 	}
+	requestedPage := result.Page
+	explicitTransient, _ := ctx.Value(transientCatalogKey{}).(bool)
+	_, transientFound := engine.transientCachedLocked(source)
+	if explicitTransient || engine.transientCatalogKeyLocked(source) || !strings.Contains(source, "|") && (slices.ContainsFunc(result.Items, func(item LibraryDrama) bool { return item.Open == "collection" }) || requestedPage > 1 && transientFound) {
+		if !explicitTransient && requestedPage > 1 && !transientFound && len(engine.catalogs[source]) > 0 {
+			state := engine.catalogStates[source]
+			previous := nativeCatalogResult{Items: engine.catalogs[source], Page: max(1, state.Page), HasMore: state.HasMore, Warning: state.Warning, Note: state.Note, Layout: state.Layout, CategoryMeta: state.CategoryMeta}
+			engine.saveTransientCatalogLocked(source, &previous)
+		}
+		engine.saveTransientCatalogLocked(source, result)
+		if scope == nativeCacheMemory {
+			engine.markIncognitoSourceLocked(source)
+		}
+		engine.mu.Unlock()
+		return nil
+	}
+	if requestedPage == 1 {
+		engine.removeTransientCatalogLocked(source)
+	}
 	previous := engine.catalogs[source]
 	state := engine.catalogStates[source]
+	previousPage := state.Page
 	var items []LibraryDrama
 	if result.Page == 1 {
 		items = result.Items
@@ -411,12 +464,32 @@ func (engine *nativeEngine) saveCatalogCache(ctx context.Context, source string,
 	state.Page, state.HasMore = result.Page, result.HasMore
 	state.Warning = result.Warning
 	if result.Warning == "" {
+		if requestedPage == 1 {
+			state.Note, state.Layout, state.CategoryMeta = result.Note, result.Layout, normalizeCatalogMeta(result.CategoryMeta)
+		} else if requestedPage >= previousPage {
+			state.Note = result.Note
+			if result.Layout != "" {
+				state.Layout = result.Layout
+			}
+			if result.CategoryMeta != nil {
+				state.CategoryMeta = normalizeCatalogMeta(result.CategoryMeta)
+			}
+		}
 		state.UpdatedAt = time.Now()
 		result.Fresh = true
 	}
 	engine.catalogStates[source] = state
 	if base, _, categorized := strings.Cut(source, "|"); categorized {
-		combined := mergeNativeCatalog(engine.catalogs[base], items)
+		searchable := items
+		if slices.ContainsFunc(items, func(item LibraryDrama) bool { return item.Open == "collection" }) {
+			searchable = make([]LibraryDrama, 0, len(items))
+			for _, item := range items {
+				if item.Open != "collection" {
+					searchable = append(searchable, item)
+				}
+			}
+		}
+		combined := mergeNativeCatalog(engine.catalogs[base], searchable)
 		engine.catalogs[base] = combined[:min(len(combined), nativeCatalogMaxItems)]
 	}
 	if scope == nativeCacheMemory {
@@ -558,6 +631,7 @@ func (engine *nativeEngine) catalogDiskSnapshotLocked() nativeCatalogWriteSnapsh
 		disk.Catalogs[key] = copyItems
 	})
 	copyNativeCatalogValues(engine.catalogStates, shards, func(disk *nativeCatalogDisk, key string, state nativeCatalogState) {
+		state.CategoryMeta = normalizeCatalogMeta(state.CategoryMeta)
 		disk.States[key] = state
 	})
 	copyNativeCatalogValues(engine.categoryOptions, shards, func(disk *nativeCatalogDisk, key string, items []Category) {
@@ -727,5 +801,6 @@ func sameLibraryDrama(a, b LibraryDrama) bool {
 		a.Cover == b.Cover && a.Episodes == b.Episodes && a.Category == b.Category &&
 		(a.VIP == b.VIP || a.VIP != nil && b.VIP != nil && *a.VIP == *b.VIP) &&
 		a.Heat == b.Heat && a.Views == b.Views && a.OnlineDate == b.OnlineDate && a.Score == b.Score &&
-		slices.Equal(a.Tags, b.Tags) && a.ReleaseStatus == b.ReleaseStatus && a.Badge == b.Badge
+		slices.Equal(a.Tags, b.Tags) && a.ReleaseStatus == b.ReleaseStatus && a.Badge == b.Badge &&
+		a.Remark == b.Remark && a.Kind == b.Kind && a.Layout == b.Layout && a.Open == b.Open && a.ChildCategory == b.ChildCategory && a.ChildLayout == b.ChildLayout
 }

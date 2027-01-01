@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -111,12 +112,12 @@ module.exports = {
 					t.Fatalf("categories=%+v err=%v", items, err)
 				}
 				if len(items[1].Children) != 1 || len(items[2].Children) != 1 ||
-					items[1].Children[0] != (CategoryChild{ID: "movie_action", Name: "动作"}) ||
-					items[2].Children[0] != (CategoryChild{ID: "show_action", Name: "动作"}) || len(items[3].Children) != 0 {
+					!reflect.DeepEqual(items[1].Children[0], Category{ID: "movie_action", Name: "动作", Children: []Category{{ID: "deep", Name: "三级"}}}) ||
+					!reflect.DeepEqual(items[2].Children[0], Category{ID: "show_action", Name: "动作"}) || len(items[3].Children) != 0 {
 					t.Fatalf("unexpected children: %+v", items)
 				}
 				body, err := json.Marshal(items)
-				if err != nil || strings.Contains(string(body), "deep") || !strings.Contains(string(body), `{"id":"plain","name":"单级"}`) {
+				if err != nil || !strings.Contains(string(body), "deep") || !strings.Contains(string(body), `{"id":"plain","name":"单级"}`) {
 					t.Fatalf("category JSON=%s err=%v", body, err)
 				}
 			}
@@ -262,6 +263,9 @@ module.exports = {
 				}
 			}
 			engine := newEngine()
+			if _, err := engine.nativeCategories(t.Context(), descriptor.ID, false); err != nil {
+				t.Fatal(err)
+			}
 			checkPage(engine, "movie", 1)
 			checkPage(engine, "action", 1)
 			checkPage(engine, "movie", 2)
