@@ -842,6 +842,7 @@ class _SettingsSectionState extends State<SettingsSection> {
     bool editable,
   ) {
     final groups = <String, String>{
+      'telegram': 'Telegram',
       for (final site in SourceSite.allValues) site.groupId: site.groupName,
     };
     if (groups.isEmpty) return const [];

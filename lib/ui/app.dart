@@ -11,6 +11,7 @@ import '../app_device.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
+import '../boss_key.dart';
 import '../cast_session.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
@@ -81,6 +82,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    bossKeyHidden.addListener(_lockChannelVault);
     FocusManager.instance
       ..addEarlyKeyEventHandler(_blockKeyboardFocus)
       ..addEarlyKeyEventHandler(_leaveTextField)
@@ -125,6 +127,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    bossKeyHidden.removeListener(_lockChannelVault);
     _coverBlur.dispose();
     _backgroundPlayback.dispose();
     _castSession.dispose();
@@ -141,6 +144,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _lockChannelVault();
     _backgroundPlayback.syncAppLifecycle(state);
     if (state == AppLifecycleState.resumed) {
       _loadSystemColor();
@@ -150,6 +154,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       _webDavSync?.onPaused();
     }
   }
+
+  void _lockChannelVault() => widget.store?.lockChannelVault();
 
   @override
   void didChangeLocales(List<Locale>? locales) => setState(() {});

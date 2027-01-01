@@ -73,6 +73,7 @@ func (engine *nativeEngine) streamServer() (*nativeStreamServer, error) {
 		if err != nil {
 			return nil, err
 		}
+		stream.telegram = engine.telegram
 		engine.stream = stream
 	}
 	return engine.stream, nil

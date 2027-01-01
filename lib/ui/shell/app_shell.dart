@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
@@ -14,7 +15,8 @@ import '../app_scope.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
-import '../history/history_page.dart';
+import '../channels/channels_page.dart';
+import '../../telegram_controller.dart';
 import '../mine/mine_page.dart';
 import '../modules/module_install.dart';
 import '../modules/module_update_prompt.dart';
@@ -117,6 +119,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   DownloadConverter? _converter;
   MergeQueue? _merges;
   FollowUpdater? _followUpdater;
+  TelegramController? _telegram;
+  final _channels = GlobalKey<ChannelsPageState>();
 
   NavigatorState? get _navigator => _navigators[_tab.index].currentState;
 
@@ -160,6 +164,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _downloads = overview;
     }
+    _telegram ??= TelegramController(
+      AppScope.of(context).repository,
+      widget.store,
+    )..start();
     _converter ??= DownloadConverter(
       AppScope.of(context).repository,
       _downloads!,
@@ -177,11 +185,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         _downloads?.setForeground(true);
+        _telegram?.setForeground(true);
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
         _downloads?.setForeground(false);
+        _telegram?.setForeground(false);
     }
   }
 
@@ -205,15 +215,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _merges?.dispose();
     _downloads?.dispose();
     _followUpdater?.dispose();
+    _telegram?.dispose();
     super.dispose();
   }
 
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
       if (switch (tab) {
-        AppTab.explore => widget.store.canBrowse,
-        AppTab.history =>
-          widget.store.historyTab && !AppScope.of(context).television,
+        AppTab.explore || AppTab.channels => widget.store.canBrowse,
         AppTab.follow || AppTab.mine => true,
       })
         tab,
@@ -260,6 +269,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return navigator.popUntil((route) => route.isFirst);
     }
     if (tab == AppTab.explore) return _explore.currentState?.reselect();
+    if (tab == AppTab.channels) return _channels.currentState?.reselect();
     for (final position in _tabScrolls[tab.index].positions) {
       if (position.pixels <= position.minScrollExtent) continue;
       unawaited(
@@ -329,7 +339,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
-    AppTab.history => HistoryPage(store: widget.store, root: true),
+    AppTab.channels => ChannelsPage(key: _channels, controller: _telegram!),
     AppTab.mine => MinePage(
       store: widget.store,
       downloads: _downloads!,
@@ -362,12 +372,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       index: _tab.index,
       children: [
         for (final tab in AppTab.values)
-          if (tab == AppTab.explore && !widget.store.canBrowse)
+          if ((tab == AppTab.explore || tab == AppTab.channels) &&
+              !widget.store.canBrowse)
             const SizedBox.shrink()
           else
             _TabFade(
               selected: tab == _tab,
-              foreground: television ? null : foreground && tab == _tab,
+              foreground: foreground && tab == _tab,
               child: NotificationListener<NavigationNotification>(
                 onNotification: (notification) {
                   _handlesPop[tab.index] = notification.canHandlePop;
@@ -418,6 +429,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             selected: _tab,
             onSelect: _tap,
             downloads: _downloads!,
+            channelUnread: _telegram!.unreadCount,
             child: NotificationListener<ScrollNotification>(
               onNotification: compact && !covered ? _scrolled : null,
               child: pages,
@@ -446,7 +458,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         final entry = switch (_tab) {
                           AppTab.follow => _followEntry,
                           AppTab.mine => _mineEntry,
-                          AppTab.explore || AppTab.history => null,
+                          AppTab.explore || AppTab.channels => null,
                         };
                         if (event is KeyUpEvent ||
                             event.logicalKey != LogicalKeyboardKey.arrowDown ||
@@ -477,10 +489,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         for (final tab in visibleTabs)
           _TelevisionTab(
             tab: tab,
+            channelUnread: _telegram!.unreadCount,
             selected: tab == _tab,
             autofocus: tab == visibleTabs.first,
             focusNode: _tabFocus[tab.index],
-            onTap: () => _select(tab),
+            onTap: () => _tap(tab),
           ),
       ],
     );
@@ -526,12 +539,14 @@ class _TelevisionTab extends StatelessWidget {
   const _TelevisionTab({
     required this.tab,
     required this.selected,
+    required this.channelUnread,
     required this.autofocus,
     required this.focusNode,
     required this.onTap,
   });
   final AppTab tab;
   final bool selected;
+  final ValueListenable<int> channelUnread;
   final bool autofocus;
   final FocusNode focusNode;
   final VoidCallback onTap;
@@ -559,7 +574,14 @@ class _TelevisionTab extends StatelessWidget {
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             alignment: Alignment.center,
-            child: Text(tab.label),
+            child: ValueListenableBuilder<int>(
+              valueListenable: channelUnread,
+              builder: (context, count, _) => Badge(
+                isLabelVisible: tab == AppTab.channels && count > 0,
+                label: Text(count > 99 ? '99+' : count.toString()),
+                child: Text(tab.label),
+              ),
+            ),
           ),
         ),
       ),

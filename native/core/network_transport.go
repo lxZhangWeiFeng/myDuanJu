@@ -83,6 +83,9 @@ func (engine *nativeEngine) resetNetwork() {
 	active := engine.cast.active
 	engine.cast.mu.Unlock()
 	engine.downloader.resetNetworkState(active)
+	if engine.telegram != nil {
+		engine.telegram.resetNetwork()
+	}
 }
 
 func (d *Downloader) resetNetwork() {

@@ -6,6 +6,8 @@ import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/follow_state.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/telegram_models.dart';
+import 'package:duanju_app/telegram_store.dart';
 import 'package:duanju_app/webdav_client.dart';
 import 'package:duanju_app/webdav_sync.dart';
 import 'package:duanju_app/webdav_sync_data.dart';
@@ -234,8 +236,112 @@ Future<void> _waitForSync(
 }
 
 void main() {
+  test(
+    'Telegram merged shards deterministically trim limits and orphaned group links',
+    () {
+      final data = TelegramStore(
+        groups: [
+          for (var id = 0; id <= 100; id++)
+            ChannelGroup(id: 'g$id', name: 'Group $id', order: id),
+        ],
+        preferences: {
+          for (var id = 1; id <= 10001; id++)
+            id: const ChannelPreference(groupId: 'g100'),
+        },
+        bookmarks: [
+          for (var id = 1; id <= 2001; id++)
+            ChannelBookmark(
+              message: ChannelMessage(channelId: 1, id: id),
+              createdAt: id,
+            ),
+        ],
+      );
+      final shard = createTelegramSyncShard(data, 'node');
+      final forward = telegramStoreFromShard(shard);
+      final backward = telegramStoreFromShard(
+        SyncShard(
+          'channels',
+          Map.fromEntries(shard.fields.entries.toList().reversed),
+        ),
+      );
+      expect(forward.groups, hasLength(100));
+      expect(forward.preferences, hasLength(10000));
+      expect(forward.bookmarks, hasLength(2000));
+      expect(
+        forward.preferences.values.every(
+          (preference) => preference.groupId.isEmpty,
+        ),
+        isTrue,
+      );
+      expect(forward.bookmarks.first.message.id, 2001);
+      expect(forward.bookmarks.last.message.id, 2);
+      expect(forward.toJson(), backward.toJson());
+      final restored = TelegramStore.fromJson(forward.toJson());
+      expect(restored.preferences.containsKey(10001), isFalse);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
+
+  test(
+    'Telegram channels sync across devices without credentials or vault hashes',
+    () async {
+      final server = await _FakeWebDavServer.start();
+      addTearDown(server.close);
+      final storeA = await _newStore(), storeB = await _newStore();
+      final syncA = WebDavSyncController(storeA, nodeId: 'device-a'),
+          syncB = WebDavSyncController(storeB, nodeId: 'device-b');
+      addTearDown(syncA.dispose);
+      addTearDown(syncB.dispose);
+      await syncA.saveConfig(server.config);
+      await syncB.saveConfig(server.config);
+      await storeA.saveChannelGroup(
+        const ChannelGroup(id: 'news', name: '新闻', visible: false),
+      );
+      await storeA.saveChannelPreference(
+        7,
+        const ChannelPreference(
+          groupId: 'news',
+          muted: true,
+          lastReadMessageId: 80,
+        ),
+      );
+      await storeA.setChannelBookmark(
+        const ChannelMessage(id: 100, channelId: 7, text: 'snapshot'),
+        true,
+      );
+      await storeA.setChannelVaultPin('5678');
+      await syncA.syncNow();
+      await syncB.syncNow();
+      expect(storeB.telegram.preference(7).muted, isTrue);
+      expect(storeB.telegram.preference(7).lastReadMessageId, 80);
+      expect(storeB.telegram.groupVisible('news'), isFalse);
+      expect(storeB.telegram.bookmarks.single.message.text, 'snapshot');
+      final cloud = server.shard('channels').content;
+      for (final forbidden in [
+        'api_hash',
+        'apiHash',
+        'session',
+        'vaultPinHash',
+        'vaultSalt',
+      ]) {
+        expect(cloud, isNot(contains(forbidden)));
+      }
+      await storeB.removeChannelGroup('news');
+      await storeB.setChannelBookmark(
+        const ChannelMessage(id: 100, channelId: 7),
+        false,
+      );
+      await syncB.syncNow();
+      await syncA.syncNow();
+      expect(storeA.telegram.groups, isEmpty);
+      expect(storeA.telegram.preference(7).groupId, isEmpty);
+      expect(storeA.telegram.bookmarks, isEmpty);
+      expect(storeA.telegram.vaultPinHash, isNotEmpty);
+      expect(storeB.telegram.vaultPinHash, isEmpty);
+    },
+  );
 
   for (final damage in ['corrupt files', 'invalid rows', 'backup fallback']) {
     test(

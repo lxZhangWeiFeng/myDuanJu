@@ -80,6 +80,24 @@ type LibraryDrama struct {
 }
 
 type nativeInput struct {
+	APIID           int                     `json:"apiId"`
+	APIHash         string                  `json:"apiHash"`
+	Phone           string                  `json:"phone"`
+	Code            string                  `json:"code"`
+	Password        string                  `json:"password"`
+	Target          string                  `json:"target"`
+	ChannelID       int64                   `json:"channelId"`
+	AccessHash      int64                   `json:"accessHash"`
+	OffsetID        int                     `json:"offsetId"`
+	Limit           int                     `json:"limit"`
+	All             bool                    `json:"all"`
+	Cursor          telegramDialogCursor    `json:"cursor"`
+	MediaFilter     string                  `json:"mediaFilter"`
+	Hashtag         string                  `json:"hashtag"`
+	MediaKey        string                  `json:"mediaKey"`
+	MessageID       int                     `json:"messageId"`
+	MessageIDs      []int                   `json:"messageIds"`
+	Private         bool                    `json:"private"`
 	Transient       bool                    `json:"transient,omitempty"`
 	Filters         map[string]string       `json:"filters,omitempty"`
 	ProfileEpoch    uint64                  `json:"profileEpoch"`
@@ -193,6 +211,7 @@ type nativePlan struct {
 }
 
 type nativeEngine struct {
+	telegram            *telegramManager
 	repositories        moduleRepositories
 	settingsMu          sync.Mutex
 	settings            nativeResourceSettings
@@ -380,6 +399,12 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	d.loadRankingCache()
 	engine.loadCatalogCache()
 	engine.covers = newNativeCoverCache(cache, d)
+	telegram, err := newTelegramManager(engine)
+	if err != nil {
+		_ = store.close()
+		return nil, err
+	}
+	engine.telegram = telegram
 	engine.downloads = newNativeDownloads(engine)
 	return engine, nil
 }
@@ -478,7 +503,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	}
 	duration := 60 * time.Second
-	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
+	if input.Action == "tgSaveMedia" {
+		duration = 24 * time.Hour
+	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" || input.Action == "tgDialogs" && input.All {
 		duration = 10 * time.Minute
 	} else if input.Action == "prepareModule" || input.Action == "exportModuleBundle" {
 		duration = 3 * time.Minute
@@ -495,6 +522,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), nativeIncognitoKey{}, mode), duration)
 	defer cancel()
+	ctx = context.WithValue(ctx, telegramPrivateContextKey{}, input.Private)
 	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
@@ -504,6 +532,37 @@ func nativeDispatch(input nativeInput) (any, error) {
 		ctx = work
 	}
 	switch input.Action {
+	case "tgStatus":
+		return engine.telegram.statusResult(ctx), nil
+	case "tgSaveCredentials":
+		return engine.telegram.saveCredentials(input)
+	case "tgTestConnection":
+		return engine.telegram.testConnection(ctx)
+	case "tgAuthStartQr":
+		return engine.telegram.startQR(ctx)
+	case "tgAuthSendCode", "tgAuthVerifyCode", "tgAuthVerifyPassword", "tgAuthCancel":
+		return engine.telegram.authAction(ctx, input)
+	case "tgAuthLogout":
+		return engine.telegram.logout(ctx)
+	case "tgDialogs":
+		return engine.telegram.dialogs(ctx, input)
+	case "tgResolveChannel":
+		return engine.telegram.resolve(ctx, input)
+	case "tgJoinChannel":
+		return engine.telegram.join(ctx, input)
+	case "tgLeaveChannel":
+		return engine.telegram.leave(ctx, input)
+	case "tgMessages":
+		return engine.telegram.messages(ctx, input)
+	case "tgMessagesByIds":
+		return engine.telegram.messagesByIDs(ctx, input)
+	case "tgMarkRead":
+		return engine.telegram.markRead(ctx, input)
+	case "tgSaveMedia":
+		return engine.telegram.saveMedia(ctx, input)
+	case "tgClearMedia":
+		engine.telegram.media.clearMemory()
+		return true, nil
 	case "recordVideoDiagnostic":
 		if engine.downloader == nil || engine.downloader.diagnostics == nil ||
 			engine.downloader.cacheScope(ctx, input.Source) != nativeCacheDisk {

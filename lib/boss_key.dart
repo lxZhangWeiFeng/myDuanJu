@@ -89,6 +89,7 @@ class BossKey {
 
 final bossKey = ValueNotifier<BossKey?>(null);
 final bossKeyEnabled = ValueNotifier<bool>(false);
+final bossKeyHidden = ValueNotifier(0);
 
 Future<bool> _register(BossKey? value) async {
   try {
@@ -103,7 +104,10 @@ Future<bool> _register(BossKey? value) async {
 }
 
 Future<void> _handle(MethodCall call) async {
-  if (call.method == 'bossKeyHidden') MediaControls.instance.pause();
+  if (call.method == 'bossKeyHidden') {
+    MediaControls.instance.pause();
+    bossKeyHidden.value++;
+  }
   handleMiniEdgeCall(call);
   PictureInPicture.instance.handleDesktopCall(call);
 }

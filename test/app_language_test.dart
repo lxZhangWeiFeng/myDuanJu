@@ -230,6 +230,26 @@ void main() {
     }
   });
 
+  test('channel review messages have English translations', () {
+    applyLanguage('en');
+    for (final message in [
+      '已结束',
+      '查看回复的原消息',
+      '收起音频',
+      '当前用户不可浏览此频道',
+      '仅管理员可管理 Telegram 订阅',
+      '批量加入结果',
+      '媒体尚未就绪，请刷新后重试',
+    ]) {
+      expect(tr(message), allOf(isNotEmpty, isNot(message)), reason: message);
+    }
+    expect(tr('{0} 次浏览', [42]), '42 views');
+    expect(
+      tr('成功 {0}，待审核 {1}，失败 {2}', [2, 1, 3]),
+      'Joined 2, pending approval 1, failed 3',
+    );
+  });
+
   test(
     'review fixes and offline translation messages have English translations',
     () {

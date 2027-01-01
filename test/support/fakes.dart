@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:duanju_app/core_bridge.dart';
+import 'package:duanju_app/telegram_models.dart';
 import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/local_store.dart';
@@ -155,6 +156,178 @@ Future<LocalStore> restartStore(LocalStore store) async {
 }
 
 class FakeRepository extends AppRepository {
+  TelegramAuthStatus telegramStatus = const TelegramAuthStatus();
+  List<TelegramChannel> telegramChannels = const [];
+  final telegramPages = <int, TelegramMessagesResult>{};
+  final telegramRequests = <String>[];
+  TelegramResolvedChannel telegramResolved = const TelegramResolvedChannel();
+  TelegramJoinResult telegramJoin = const TelegramJoinResult(
+    joined: true,
+    requestPending: false,
+    channelId: 7,
+  );
+  final telegramHydrationRequests =
+      <({int channelId, int accessHash, List<int> ids, bool private})>[];
+
+  @override
+  Future<TelegramAuthStatus> tgStatus() async {
+    telegramRequests.add('tgStatus');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgSaveCredentials({
+    required int apiId,
+    required String apiHash,
+    bool clear = false,
+  }) async {
+    telegramRequests.add('tgSaveCredentials');
+    return telegramStatus = TelegramAuthStatus(
+      state: clear
+          ? TelegramAuthState.unconfigured
+          : TelegramAuthState.loggedOut,
+      configured: !clear,
+    );
+  }
+
+  @override
+  Future<TelegramConnectionResult> tgTestConnection() async {
+    telegramRequests.add('tgTestConnection');
+    return const TelegramConnectionResult(connected: true, latencyMs: 1);
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthStartQr() async {
+    telegramRequests.add('tgAuthStartQr');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthSendCode(String phone) async {
+    telegramRequests.add('tgAuthSendCode');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthVerifyCode(String code) async {
+    telegramRequests.add('tgAuthVerifyCode');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthVerifyPassword(String password) async {
+    telegramRequests.add('tgAuthVerifyPassword');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthCancel() async {
+    telegramRequests.add('tgAuthCancel');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthLogout() async {
+    telegramRequests.add('tgAuthLogout');
+    return telegramStatus;
+  }
+
+  @override
+  Future<TelegramDialogsResult> tgDialogs({
+    bool all = true,
+    int limit = 100,
+    TelegramDialogCursor? cursor,
+    bool private = false,
+  }) async {
+    telegramRequests.add('tgDialogs');
+    return TelegramDialogsResult(items: telegramChannels);
+  }
+
+  @override
+  Future<TelegramResolvedChannel> tgResolveChannel(
+    String target, {
+    bool private = false,
+  }) async {
+    telegramRequests.add('tgResolveChannel');
+    return telegramResolved;
+  }
+
+  @override
+  Future<TelegramJoinResult> tgJoinChannel(String target) async {
+    telegramRequests.add('tgJoinChannel');
+    return telegramJoin;
+  }
+
+  @override
+  Future<void> tgLeaveChannel(int channelId, {int accessHash = 0}) async {
+    telegramRequests.add('tgLeaveChannel');
+  }
+
+  @override
+  Future<TelegramMessagesResult> tgMessages(
+    int channelId, {
+    int accessHash = 0,
+    int offsetId = 0,
+    int limit = 30,
+    String query = '',
+    TelegramMediaFilter mediaFilter = TelegramMediaFilter.all,
+    String hashtag = '',
+    bool private = false,
+  }) async {
+    telegramRequests.add('tgMessages');
+    return telegramPages[channelId] ?? const TelegramMessagesResult();
+  }
+
+  @override
+  Future<void> tgMarkRead(
+    int channelId,
+    int messageId, {
+    int accessHash = 0,
+  }) async {
+    telegramRequests.add('tgMarkRead');
+  }
+
+  @override
+  Future<TelegramSavedMedia> tgSaveMedia(
+    String mediaKey, {
+    String file = '',
+    bool private = false,
+  }) async {
+    telegramRequests.add('tgSaveMedia');
+    return TelegramSavedMedia(
+      file: file.isEmpty ? '/downloads/telegram.bin' : file,
+      bytes: 0,
+    );
+  }
+
+  @override
+  Future<List<ChannelMessage>> tgMessagesByIds(
+    int channelId,
+    List<int> messageIds, {
+    int accessHash = 0,
+    bool private = false,
+  }) async {
+    telegramRequests.add('tgMessagesByIds');
+    telegramHydrationRequests.add((
+      channelId: channelId,
+      accessHash: accessHash,
+      ids: List.of(messageIds),
+      private: private,
+    ));
+    return [
+      for (final message
+          in telegramPages[channelId]?.items ?? const <ChannelMessage>[])
+        if (messageIds.contains(message.id) ||
+            message.messageIds.any(messageIds.contains))
+          message,
+    ];
+  }
+
+  @override
+  Future<void> tgClearMedia() async {
+    telegramRequests.add('tgClearMedia');
+  }
+
   List<CatalogCategory> categoryList = const [
     CatalogCategory.all,
     CatalogCategory('short_play', '真人剧'),

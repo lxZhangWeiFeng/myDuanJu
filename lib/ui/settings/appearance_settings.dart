@@ -315,14 +315,6 @@ class AppearanceSettings extends StatelessWidget {
             settingsDivider(context),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
-                title: tr('在主页底栏显示历史'),
-                subtitle: tr('关闭后仍可在「我的」里打开观看记录'),
-                value: store.historyTab,
-                onChanged: (value) =>
-                    saveSetting(context, () => store.setHistoryTab(value)),
-              ),
-              settingsDivider(context),
-              SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
                 subtitle: tr('发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复'),
                 value: store.blurCoversButton,

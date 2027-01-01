@@ -32,6 +32,7 @@ class CinemaShell extends StatefulWidget {
     required this.selected,
     required this.onSelect,
     required this.downloads,
+    this.channelUnread,
     required this.child,
   });
 
@@ -44,6 +45,7 @@ class CinemaShell extends StatefulWidget {
   final AppTab selected;
   final ValueChanged<AppTab> onSelect;
   final DownloadOverview downloads;
+  final ValueListenable<int>? channelUnread;
   final Widget child;
 
   @override
@@ -102,6 +104,7 @@ class _CinemaShellState extends State<CinemaShell> {
               selected: widget.selected,
               onSelect: widget.onSelect,
               downloads: widget.downloads,
+              channelUnread: widget.channelUnread,
               expanded: expanded,
               onToggle: canExpand
                   ? () => widget.store.setSideBarExpanded(!expanded)
@@ -165,6 +168,7 @@ class _CinemaShellState extends State<CinemaShell> {
                               selected: widget.selected,
                               onSelect: widget.onSelect,
                               downloads: widget.downloads,
+                              channelUnread: widget.channelUnread,
                               tierOverride: tier,
                             ),
                           ),
@@ -303,6 +307,7 @@ class CinemaNavDock extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.downloads,
+    this.channelUnread,
     this.tierOverride,
   });
 
@@ -310,6 +315,7 @@ class CinemaNavDock extends StatelessWidget {
   final AppTab selected;
   final ValueChanged<AppTab> onSelect;
   final DownloadOverview downloads;
+  final ValueListenable<int>? channelUnread;
   final GlassTier? tierOverride;
 
   @override
@@ -397,6 +403,7 @@ class CinemaNavDock extends StatelessWidget {
                   tab: tab,
                   selected: tab == selected,
                   downloads: downloads,
+                  channelUnread: channelUnread,
                   onTap: () => onSelect(tab),
                 ),
               ),
@@ -414,6 +421,7 @@ class CinemaSideRail extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.downloads,
+    this.channelUnread,
     required this.expanded,
     required this.onToggle,
   });
@@ -422,6 +430,7 @@ class CinemaSideRail extends StatelessWidget {
   final AppTab selected;
   final ValueChanged<AppTab> onSelect;
   final DownloadOverview downloads;
+  final ValueListenable<int>? channelUnread;
   final bool expanded;
   final VoidCallback? onToggle;
 
@@ -492,6 +501,7 @@ class CinemaSideRail extends StatelessWidget {
                           tab: tab,
                           selected: selected == tab,
                           downloads: downloads,
+                          channelUnread: channelUnread,
                           onTap: () => onSelect(tab),
                           rail: true,
                           expanded: expanded,
@@ -586,6 +596,7 @@ class _NavItem extends StatelessWidget {
     required this.tab,
     required this.selected,
     required this.downloads,
+    this.channelUnread,
     required this.onTap,
     this.rail = false,
     this.expanded = false,
@@ -594,6 +605,7 @@ class _NavItem extends StatelessWidget {
   final AppTab tab;
   final bool selected;
   final DownloadOverview downloads;
+  final ValueListenable<int>? channelUnread;
   final VoidCallback onTap;
   final bool rail;
   final bool expanded;
@@ -604,17 +616,18 @@ class _NavItem extends StatelessWidget {
           listenable: downloads,
           builder: (context, _) => _item(context, downloads.active),
         )
+      : tab == AppTab.channels && channelUnread != null
+      ? ValueListenableBuilder<int>(
+          valueListenable: channelUnread!,
+          builder: (context, count, _) => _item(context, count),
+        )
       : _item(context, 0);
 
   Widget _item(BuildContext context, int count) {
     final colors = Theme.of(context).colorScheme;
     final design = AppDesign.of(context);
     final ink = selected ? colors.primary : design.textSecondary;
-    final icon = selected
-        ? tab.selectedIcon
-        : tab == AppTab.history
-        ? Icons.history_toggle_off_rounded
-        : tab.icon;
+    final icon = selected ? tab.selectedIcon : tab.icon;
     final symbol = SizedBox.square(
       dimension: 22,
       child: Badge(
@@ -665,7 +678,7 @@ class _NavItem extends StatelessWidget {
       selected: selected,
       mutuallyExclusive: true,
       semanticLabel: count > 0
-          ? '${tab.label} · ${tr('下载中 {0}', [count])}'
+          ? '${tab.label} · ${(tab == AppTab.channels ? tr('未读 {0}', [count]) : tr('下载中 {0}', [count]))}'
           : tab.label,
       haptic: selected ? CineHaptic.none : CineHaptic.selection,
       onTap: onTap,

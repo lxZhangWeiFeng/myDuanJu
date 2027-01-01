@@ -14,8 +14,11 @@ import 'local_profiles.dart';
 import 'download_preferences.dart';
 import 'playback_preferences.dart';
 import 'module_repositories.dart';
+import 'telegram_models.dart';
+import 'telegram_store.dart';
 
 part 'webdav_sync_v2.dart';
+part 'webdav_sync_telegram.dart';
 part 'webdav_sync_snapshot_v2.dart';
 
 const webDavMaxSyncBytes = 8 * 1024 * 1024;
@@ -44,6 +47,7 @@ class WebDavConfig {
     this.syncFollows = true,
     this.syncPreferences = true,
     this.syncSources = true,
+    this.syncChannels = true,
   });
 
   final String url;
@@ -51,13 +55,18 @@ class WebDavConfig {
   final String username;
   final String password;
   final bool autoSync;
-  final bool syncHistory, syncFollows, syncPreferences, syncSources;
+  final bool syncHistory,
+      syncFollows,
+      syncPreferences,
+      syncSources,
+      syncChannels;
 
   Set<String> get enabledShards => {
     if (syncHistory) 'history',
     if (syncFollows) 'follows',
     if (syncPreferences) 'prefs',
     if (syncSources) 'sources',
+    if (syncChannels) 'channels',
   };
 
   bool get configured => url.trim().isNotEmpty;
@@ -72,6 +81,7 @@ class WebDavConfig {
     bool? syncFollows,
     bool? syncPreferences,
     bool? syncSources,
+    bool? syncChannels,
   }) => WebDavConfig(
     url: url ?? this.url,
     directory: directory ?? this.directory,
@@ -82,6 +92,7 @@ class WebDavConfig {
     syncFollows: syncFollows ?? this.syncFollows,
     syncPreferences: syncPreferences ?? this.syncPreferences,
     syncSources: syncSources ?? this.syncSources,
+    syncChannels: syncChannels ?? this.syncChannels,
   );
 
   Uri baseUri() {
@@ -203,6 +214,7 @@ class WebDavConfig {
     'syncFollows': syncFollows,
     'syncPreferences': syncPreferences,
     'syncSources': syncSources,
+    'syncChannels': syncChannels,
   };
 
   factory WebDavConfig.fromJson(Map<String, dynamic> json) => WebDavConfig(
@@ -222,6 +234,7 @@ class WebDavConfig {
     syncPreferences: json['syncPreferences'] is bool
         ? json['syncPreferences'] as bool
         : true,
+    syncChannels: json['syncChannels'] as bool? ?? true,
     syncSources: json['syncSources'] is bool
         ? json['syncSources'] as bool
         : true,
@@ -238,7 +251,8 @@ class WebDavConfig {
       syncHistory == other.syncHistory &&
       syncFollows == other.syncFollows &&
       syncPreferences == other.syncPreferences &&
-      syncSources == other.syncSources;
+      syncSources == other.syncSources &&
+      syncChannels == other.syncChannels;
 
   @override
   int get hashCode => Object.hash(
@@ -251,6 +265,7 @@ class WebDavConfig {
     syncFollows,
     syncPreferences,
     syncSources,
+    syncChannels,
   );
 }
 

@@ -110,6 +110,11 @@ func (engine *nativeEngine) syncIncognito(mode string, clear bool) {
 	if changed {
 		engine.downloader.incognito.Store(mode)
 	}
+	if engine.telegram != nil && (changed && (previous == "all" || mode == "all") || clear && mode == "all") {
+		engine.telegram.media.clearMemory()
+		engine.telegram.media.diskMu.Lock()
+		engine.telegram.media.diskMu.Unlock()
+	}
 	if clear || (changed && previous != "off") {
 		engine.clearIncognitoMemoryLocked()
 	}

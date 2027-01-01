@@ -88,11 +88,17 @@ func (engine *nativeEngine) clearCache() error {
 		unlockRankings := engine.downloader.rankings.beginDiskClear()
 		defer unlockRankings()
 	}
+	var telegramErr error
+	except := []string{filepath.Base(engine.covers.directory)}
+	if engine.telegram != nil {
+		telegramErr = engine.telegram.media.clear()
+		except = append(except, filepath.Base(engine.telegram.media.directory))
+	}
 	coverErr := engine.covers.clear()
 	engine.clearTransientCatalogsLocked("")
 	engine.clearAllDramaCaches()
-	leftover := nativeClearDirectory(engine.cacheDirectory, filepath.Base(engine.covers.directory))
-	if coverErr != nil || len(leftover) > 0 {
+	leftover := nativeClearDirectory(engine.cacheDirectory, except...)
+	if coverErr != nil || telegramErr != nil || len(leftover) > 0 {
 		return errors.New("部分缓存正在使用，未能全部清理")
 	}
 	return nil
@@ -132,6 +138,23 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	manager.mu.Unlock()
 	manager.workers.Wait()
 	var leftover []string
+	if engine.telegram != nil {
+		engine.telegram.operationMu.Lock()
+		defer engine.telegram.operationMu.Unlock()
+		resumeTelegram := engine.telegram.suspendConnections()
+		defer resumeTelegram()
+		engine.telegram.stop()
+		if err := engine.telegram.media.clear(); err != nil {
+			leftover = append(leftover, err.Error())
+		}
+		engine.telegram.mu.Lock()
+		engine.telegram.credentials = telegramCredentials{}
+		engine.telegram.status = telegramAuthStatus{State: "unconfigured"}
+		clear(engine.telegram.channels)
+		clear(engine.telegram.users)
+		clear(engine.telegram.details)
+		engine.telegram.mu.Unlock()
+	}
 	if engine.store != nil {
 		if err := engine.store.close(); err != nil {
 			leftover = append(leftover, err.Error())

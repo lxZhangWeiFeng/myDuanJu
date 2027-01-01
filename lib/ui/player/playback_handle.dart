@@ -32,7 +32,7 @@ void ensureMediaKitInitialized() {
   _mediaKitInitialized = true;
 }
 
-Player _mpvPlayer() {
+Player createMediaKitPlayer() {
   ensureMediaKitInitialized();
   final configuration = PlayerConfiguration(
     bufferSize: 32 * 1024 * 1024,
@@ -109,7 +109,7 @@ class PlaybackHandle {
   VideoController? video(Player player) => _videos[player];
 
   Player _mpv(TelevisionDecoder decoder) {
-    final player = _mpvPlayer();
+    final player = createMediaKitPlayer();
     final configuration =
         Platform.isAndroid && decoder == TelevisionDecoder.hardwareDirect
         ? const VideoControllerConfiguration(

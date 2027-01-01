@@ -2,7 +2,7 @@ part of 'webdav_sync_data.dart';
 
 const webDavMaxShardBytes = 16 * 1024 * 1024;
 const webDavMaxManifestBytes = 256 * 1024;
-const webDavShardNames = {'history', 'follows', 'prefs', 'sources'};
+const webDavShardNames = {'history', 'follows', 'prefs', 'sources', 'channels'};
 const _maxSyncFields = 50000;
 const _maxClockDriftMs = 5 * 60 * 1000;
 
@@ -303,6 +303,7 @@ bool _validSyncField(String category, String key, SyncField field) {
     'history' => {'history'},
     'follows' => {'favorites', 'followStates', 'searches'},
     'prefs' => {'playback', 'skipRules', 'downloadPreferences'},
+    'channels' => {'groups', 'preferences', 'bookmarks'},
     'sources' => {
       'sourceSwitches',
       'sourceOrder',
@@ -313,6 +314,7 @@ bool _validSyncField(String category, String key, SyncField field) {
     _ => <String>{},
   };
   if (slash <= 0 || !allowed.contains(prefix)) return false;
+  if (category == 'channels') return validTelegramSyncField(key, field);
   if (category == 'sources') {
     final id = key.substring(slash + 1);
     if (prefix == 'repositories') {
@@ -552,6 +554,28 @@ SyncShard mergeSyncShards(
           winner.clock,
         );
       } catch (_) {}
+    }
+    if (local.name == 'channels' &&
+        key.startsWith('preferences/') &&
+        !left.deleted &&
+        !right.deleted) {
+      final a = ChannelPreference.fromJson(
+        Map<String, dynamic>.from(left.value as Map),
+      );
+      final b = ChannelPreference.fromJson(
+        Map<String, dynamic>.from(right.value as Map),
+      );
+      final preference = ChannelPreference.fromJson(
+        Map<String, dynamic>.from(winner.value as Map),
+      );
+      winner = SyncField(
+        preference
+            .copyWith(
+              lastReadMessageId: max(a.lastReadMessageId, b.lastReadMessageId),
+            )
+            .toJson(),
+        winner.clock,
+      );
     }
     merged[key] = winner;
   }

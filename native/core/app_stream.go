@@ -72,6 +72,7 @@ type nativeStreamSession struct {
 }
 
 type nativeStreamServer struct {
+	telegram   *telegramManager
 	mu         sync.Mutex
 	listenerMu sync.Mutex
 	lanMu      sync.Mutex
@@ -530,6 +531,14 @@ func nativeVideoHasPlaylistHeader(reader *bufio.Reader) bool {
 func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		writer.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if strings.HasPrefix(request.URL.Path, "/tg/") {
+		if stream.telegram == nil {
+			http.NotFound(writer, request)
+			return
+		}
+		stream.telegram.media.serve(writer, request, strings.TrimPrefix(request.URL.Path, "/tg/"))
 		return
 	}
 	parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")

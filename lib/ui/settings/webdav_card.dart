@@ -365,6 +365,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
   late var _syncFollows = widget.initial.syncFollows;
   late var _syncPreferences = widget.initial.syncPreferences;
   late var _syncSources = widget.initial.syncSources;
+  late var _syncChannels = widget.initial.syncChannels;
   var _testing = false;
   String? _status;
   var _statusError = false;
@@ -388,6 +389,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
     syncFollows: _syncFollows,
     syncPreferences: _syncPreferences,
     syncSources: _syncSources,
+    syncChannels: _syncChannels,
   );
 
   Future<void> _test() async {
@@ -503,6 +505,13 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
               ? null
               : (value) => setState(() => _syncPreferences = value ?? true),
           contentPadding: EdgeInsets.zero,
+        ),
+        CheckboxListTile(
+          title: Text(tr('频道分组、偏好与收藏')),
+          value: _syncChannels,
+          onChanged: _testing
+              ? null
+              : (value) => setState(() => _syncChannels = value ?? true),
         ),
         CheckboxListTile(
           title: Text(tr('站源排序、分组与订阅')),

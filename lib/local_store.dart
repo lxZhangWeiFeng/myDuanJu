@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
@@ -19,8 +20,11 @@ import 'playback_preferences.dart';
 import 'source_modules.dart';
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
+import 'telegram_models.dart';
+import 'telegram_store.dart';
 
 part 'local_store_sync.dart';
+part 'local_store_telegram.dart';
 
 enum PhoneListLayout { threeColumns, twoColumns, cards }
 
@@ -219,6 +223,7 @@ class _LoadedUser {
   final checks = <String, FollowCheck>{};
   late final Map<String, Object?> settings;
   late final SyncMeta meta;
+  TelegramStore telegram = const TelegramStore();
 }
 
 class _FavoriteChanges {
@@ -302,6 +307,12 @@ class LocalStore extends ChangeNotifier {
   Map<String, FollowState> _followStates = {};
   Map<String, FollowCheck> _followChecks = {};
   SyncMeta _syncMeta = const SyncMeta();
+  TelegramStore _telegram = const TelegramStore();
+  bool _telegramVaultUnlocked = false;
+  int _telegramVaultEpoch = 0;
+  Set<int> _adminVaultChannelIds = {};
+  bool _adminVaultUnavailable = false;
+  final _telegramChanges = _StoreSignal();
   final List<void Function(bool immediate)> _syncListeners = [];
   Map<String, Object?> _settings = {};
   Map<String, Object?> _userSettings = {};
@@ -407,6 +418,11 @@ class LocalStore extends ChangeNotifier {
         (forceLogin && profile.protected) ||
         (_forceLogin == true && _profiles.length > 1);
     _commitUser(await _readUser(_current));
+    if (!profile.admin) {
+      final admin = await _readUser('default');
+      _updateAdminVaultChannels(admin.telegram);
+      _adminVaultUnavailable = admin.incomplete.contains('channels');
+    }
     await _syncPendingModuleRepositories();
   }
 
@@ -460,6 +476,10 @@ class LocalStore extends ChangeNotifier {
         'pinnedSources': decoded<List>(text('pinnedSources'), []),
         'sourceGroups': decoded<Map>(text('sourceGroups'), {}),
         'exportAfterDownload': ?snapshot.getBool('autoExport'),
+        if (snapshot.values['historyTab'] case final bool value)
+          'historyTab': value,
+        if (preferences.get('historyTab') case final bool value)
+          'historyTab': value,
         for (final entry in _movedFlags.entries)
           if (preferences.get(entry.key) case final bool value)
             entry.value: value,
@@ -653,6 +673,22 @@ class LocalStore extends ChangeNotifier {
       user.meta = const SyncMeta();
       user.incomplete.addAll({'history', 'follows'});
     }
+    final channels = await _readFile(
+      _userFile(id, 'channels'),
+      onFallback: () => user.incomplete.add('channels'),
+      user: user,
+    );
+    if (channels != null) {
+      try {
+        user.telegram = TelegramStore.fromJson(
+          Map<String, dynamic>.from(channels as Map),
+        );
+      } catch (error) {
+        user.incomplete.add('channels');
+        user.invalidRecords++;
+        DiaryService.add('[存储] Telegram 频道配置无效，已保留原文件，等待同步恢复：$error');
+      }
+    }
     if (!setEquals(previous, user.incomplete)) {
       await _persistence.write(marker, user.incomplete.toList());
     }
@@ -675,6 +711,13 @@ class LocalStore extends ChangeNotifier {
     _followStates = user.states;
     _followChecks = user.checks;
     _syncMeta = user.meta;
+    _telegram = user.telegram;
+    _telegramVaultUnlocked = false;
+    _telegramVaultEpoch++;
+    if (profile.admin) {
+      _updateAdminVaultChannels(_telegram);
+      _adminVaultUnavailable = user.incomplete.contains('channels');
+    }
     _userSettings = user.settings;
     _incognitoSource = null;
     _lastNonAdultSource = null;
@@ -751,7 +794,10 @@ class LocalStore extends ChangeNotifier {
         case _StoreChannel.appearance:
           _appearanceChanges.emit();
         case _StoreChannel.session:
+          _telegramVaultUnlocked = false;
+          _telegramVaultEpoch++;
           _sessionChanges.emit();
+          _telegramChanges.emit();
         case _StoreChannel.history:
           _historyChanges.emit();
         case _StoreChannel.follow:
@@ -2440,6 +2486,7 @@ class LocalStore extends ChangeNotifier {
     });
   });
   void lock() {
+    lockChannelVault();
     if (!profile.protected) return;
     _locked = true;
     _incognitoSource = null;
@@ -2536,11 +2583,26 @@ class LocalStore extends ChangeNotifier {
   Future<String> exportBackup({Iterable<String> modules = const []}) async {
     await flushPendingWrites();
     _requireAdmin();
+    final epoch = _epoch;
+    if (_hasVaultData(_telegram) && !channelVaultUnlocked) {
+      throw StateError(tr('请先解锁私密区'));
+    }
     final libraries = <String, Object?>{};
     for (final profile in _profiles) {
       Future<Object?> read(String name) =>
           _readFile(_userFile(profile.id, name));
       final settings = _map(await read('settings'));
+      var channels = const TelegramStore().toJson(includeVaultLock: false);
+      try {
+        final stored = await read('channels');
+        if (stored != null) {
+          channels = TelegramStore.fromJson(
+            Map<String, dynamic>.from(stored as Map),
+          ).toJson(includeVaultLock: false);
+        }
+      } catch (error) {
+        DiaryService.add('[存储] ${profile.id} 的频道配置无法备份：$error');
+      }
       final collection = await _readFavorites(profile.id);
       final favorites = collection.favorites;
       final ids = {
@@ -2548,6 +2610,7 @@ class LocalStore extends ChangeNotifier {
           if (row is Map) row['id'],
       };
       libraries[profile.id] = {
+        'channels': channels,
         'history': _list(await read('history')),
         'favorites': favorites,
         'followStates': collection.states
@@ -2565,6 +2628,10 @@ class LocalStore extends ChangeNotifier {
         ? readModuleRepositoryBackup(_settings[_pendingRepositories])
         : await _moduleBackup?.load();
     _requireAdmin();
+    if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+    if (_hasVaultData(_telegram) && !channelVaultUnlocked) {
+      throw StateError(tr('请先解锁私密区'));
+    }
     final content = jsonEncode({
       'schema': 1,
       'app': 'zhenguojian',
@@ -2694,6 +2761,11 @@ class LocalStore extends ChangeNotifier {
     final libraries = data['libraries'] as Map;
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
+      if (library['channels'] != null) {
+        TelegramStore.fromJson(
+          Map<String, dynamic>.from(library['channels'] as Map),
+        );
+      }
       final history = library['history'] as List,
           favorites = library['favorites'] as List;
       if (history.length > 300 || favorites.length > 20000) {
@@ -2814,6 +2886,11 @@ class LocalStore extends ChangeNotifier {
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
       contents.addAll({
+        _userFile(profile.id, 'channels'): library['channels'] == null
+            ? const TelegramStore().toJson()
+            : TelegramStore.fromJson(
+                Map<String, dynamic>.from(library['channels'] as Map),
+              ).toJson(includeVaultLock: false),
         _userFile(profile.id, 'history'): library['history'],
         _userFile(profile.id, 'favorites'): {
           'favorites': library['favorites'],
@@ -2961,6 +3038,7 @@ class LocalStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _telegramChanges.dispose();
     _disposed = true;
     _quietHistoryTimer?.cancel();
     _quietHistoryTimer = null;

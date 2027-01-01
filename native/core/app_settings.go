@@ -100,6 +100,9 @@ func withProxySource(ctx context.Context, source string) context.Context {
 
 func proxyGroup(source string) string {
 	source = canonicalProviderSource(source)
+	if source == "telegram" {
+		return source
+	}
 	if descriptor, ok := registeredDescriptor(source); ok && descriptor.Group != "" {
 		return descriptor.Group
 	}

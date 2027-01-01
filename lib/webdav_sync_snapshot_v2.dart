@@ -4,6 +4,7 @@ Map<String, SyncShard> createSyncShards(
   SyncSnapshot snapshot, {
   Map<String, Object?> preferences = const {},
   Map<String, Object?> sources = const {},
+  TelegramStore channels = const TelegramStore(),
   required String nodeId,
   required DateTime now,
 }) {
@@ -181,6 +182,7 @@ Map<String, SyncShard> createSyncShards(
     'follows': SyncShard('follows', follows),
     'prefs': SyncShard('prefs', prefs),
     'sources': SyncShard('sources', sourceFields),
+    'channels': createTelegramSyncShard(channels, nodeId),
   };
 }
 

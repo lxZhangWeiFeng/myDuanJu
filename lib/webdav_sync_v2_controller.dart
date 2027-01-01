@@ -1,7 +1,7 @@
 part of 'webdav_sync.dart';
 
 final _syncChunkPathPattern = RegExp(
-  r'^chunks/[a-f0-9]{64}/(history|follows|prefs|sources)\.json\.gz$',
+  r'^chunks/[a-f0-9]{64}/(history|follows|prefs|sources|channels)\.json\.gz$',
 );
 const _maxRetiredChunks = 128;
 
@@ -85,6 +85,10 @@ extension _WebDavSyncV2 on WebDavSyncController {
           _repository?.exportSyncSources(store) ?? store.exportSyncSources()
         else
           Future.value(const <String, Object?>{}),
+        if (enabled.contains('channels'))
+          store.exportSyncChannels()
+        else
+          Future.value(const <String, Object?>{}),
       ]);
       if (!_currentEpoch(epoch)) throw StateError(tr('当前用户已变更，请重试'));
       if (sequence != _localMutationSeq && attempt < 2) continue;
@@ -92,6 +96,11 @@ extension _WebDavSyncV2 on WebDavSyncController {
         values[0] as SyncSnapshot,
         preferences: values[1] as Map<String, Object?>,
         sources: values[2] as Map<String, Object?>,
+        channels: enabled.contains('channels')
+            ? TelegramStore.fromJson(
+                Map<String, dynamic>.from(values[3] as Map),
+              )
+            : const TelegramStore(),
         nodeId: node,
         now: _clock(),
       );
@@ -242,6 +251,23 @@ extension _WebDavSyncV2 on WebDavSyncController {
         if (restoring.contains('sources')) {
           await store.markSyncShardsRestored({'sources'}, epoch: epoch);
         }
+        changed = true;
+      }
+    }
+    if (_currentEpoch(epoch) &&
+        enabled.contains('channels') &&
+        merged['channels'] != null &&
+        (restoring.contains('channels') ||
+            _valueSignature(local['channels']) !=
+                _valueSignature(merged['channels']))) {
+      final applied = await store.applySyncChannels(
+        telegramStoreFromShard(
+          merged['channels']!,
+        ).toJson(includeVaultLock: false),
+        epoch: epoch,
+      );
+      if (applied) {
+        await store.markSyncShardsRestored({'channels'}, epoch: epoch);
         changed = true;
       }
     }

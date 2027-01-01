@@ -708,7 +708,7 @@ func moveLegacyNativeCache(directory, cache string) {
 	if filepath.Clean(directory) == filepath.Clean(cache) {
 		return
 	}
-	for _, name := range []string{"catalogs.json", nativeCatalogShards, "rankings.json", "covers-v1"} {
+	for _, name := range []string{"catalogs.json", nativeCatalogShards, "rankings.json", "covers-v1", "tg-media-v1"} {
 		legacy, target := filepath.Join(directory, name), filepath.Join(cache, name)
 		if _, err := os.Lstat(target); os.IsNotExist(err) && os.Rename(legacy, target) == nil {
 			continue

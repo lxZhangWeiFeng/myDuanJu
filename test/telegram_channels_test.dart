@@ -1,0 +1,1671 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:duanju_app/content_translation.dart';
+import 'package:duanju_app/core_bridge.dart';
+import 'package:duanju_app/local_snapshot.dart';
+import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/local_profiles.dart';
+import 'package:duanju_app/resource_settings.dart';
+import 'package:duanju_app/telegram_controller.dart';
+import 'package:duanju_app/telegram_models.dart';
+import 'package:duanju_app/telegram_store.dart';
+import 'package:duanju_app/webdav_sync_data.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+const _channel = TelegramChannel(
+  id: 'tg:7',
+  channelId: 7,
+  accessHash: 9007199254740997,
+  title: '频道',
+  topMessageId: 100,
+  unreadCount: 4,
+);
+const _message = ChannelMessage(
+  id: 100,
+  channelId: 7,
+  date: 123,
+  groupedId: 9007199254740995,
+  messageIds: [99, 100],
+  text: '😀中文',
+  entities: [MessageEntity(type: 'bold', offset: 2, length: 2)],
+  media: [
+    ChannelMedia(
+      kind: 'video',
+      mediaKey: 'test-media',
+      streamUrl: 'http://127.0.0.1:1234/tg/test',
+      fileSize: 5368709120,
+      duration: 12.5,
+      supportsStreaming: true,
+    ),
+  ],
+  forwardedFrom: ChannelForward(title: '来源', channelId: 9, postId: 5),
+  replyTo: ChannelReply(
+    messageId: 80,
+    senderName: 'Sender',
+    excerpt: 'reply',
+    hasMedia: true,
+  ),
+  linkPreview: ChannelLinkPreview(url: 'https://example.com', title: 'Link'),
+  poll: ChannelPoll(
+    question: 'Question',
+    options: [
+      ChannelPollOption(text: 'Answer', voters: 5, chosen: true, correct: true),
+    ],
+  ),
+  reactions: [ChannelReaction(emoticon: '👍', count: 3, chosen: true)],
+);
+
+TelegramFeedKey _key(
+  int id, {
+  String query = '',
+  TelegramMediaFilter filter = TelegramMediaFilter.all,
+  String hashtag = '',
+}) => (channelId: id, query: query, filter: filter, hashtag: hashtag);
+
+class _TelegramRepository extends FakeRepository {
+  Completer<TelegramMessagesResult>? pending;
+  Completer<List<ChannelMessage>>? pendingHydration;
+  bool failMessages = false;
+  final messageRequests =
+      <
+        ({
+          int id,
+          int offset,
+          String query,
+          TelegramMediaFilter filter,
+          String hashtag,
+          bool private,
+        })
+      >[];
+  @override
+  Future<TelegramMessagesResult> tgMessages(
+    int channelId, {
+    int accessHash = 0,
+    int offsetId = 0,
+    int limit = 30,
+    String query = '',
+    TelegramMediaFilter mediaFilter = TelegramMediaFilter.all,
+    String hashtag = '',
+    bool private = false,
+  }) {
+    messageRequests.add((
+      id: channelId,
+      offset: offsetId,
+      query: query,
+      filter: mediaFilter,
+      hashtag: hashtag,
+      private: private,
+    ));
+    if (failMessages) return Future.error(StateError('messages unavailable'));
+    return pending?.future ??
+        super.tgMessages(
+          channelId,
+          accessHash: accessHash,
+          offsetId: offsetId,
+          limit: limit,
+          query: query,
+          mediaFilter: mediaFilter,
+          hashtag: hashtag,
+          private: private,
+        );
+  }
+
+  @override
+  Future<List<ChannelMessage>> tgMessagesByIds(
+    int channelId,
+    List<int> messageIds, {
+    int accessHash = 0,
+    bool private = false,
+  }) {
+    final result = super.tgMessagesByIds(
+      channelId,
+      messageIds,
+      accessHash: accessHash,
+      private: private,
+    );
+    return pendingHydration?.future ?? result;
+  }
+}
+
+class _AuthRepository extends FakeRepository {
+  Completer<TelegramAuthStatus>? pendingStatus;
+  Completer<TelegramAuthStatus>? pendingAuth;
+  bool failLogout = false;
+
+  @override
+  Future<TelegramAuthStatus> tgStatus() {
+    telegramRequests.add('tgStatus');
+    return pendingStatus?.future ?? Future.value(telegramStatus);
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthStartQr() {
+    telegramRequests.add('tgAuthStartQr');
+    return pendingAuth?.future ?? Future.value(telegramStatus);
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthCancel() async {
+    telegramRequests.add('tgAuthCancel');
+    return telegramStatus = const TelegramAuthStatus(
+      state: TelegramAuthState.loggedOut,
+      configured: true,
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthLogout() async {
+    telegramRequests.add('tgAuthLogout');
+    telegramStatus = const TelegramAuthStatus(
+      state: TelegramAuthState.loggedOut,
+      configured: true,
+    );
+    if (failLogout) throw StateError('remote logout failed');
+    return telegramStatus;
+  }
+}
+
+class _ChannelFiles extends MemoryFiles {
+  int channelWrites = 0;
+  bool failChannelWrite = false;
+
+  @override
+  Future<void> write(String name, Object? value, {bool flush = true}) async {
+    if (name.endsWith('/channels.json')) {
+      channelWrites++;
+      if (failChannelWrite) throw const FileSystemException('Write failed');
+    }
+    await super.write(name, value, flush: flush);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Go JSON fields match Dart models and preserve int64 and UTF-16', () {
+    final source =
+        File('native/core/app_telegram_models.go').readAsStringSync() +
+        File('native/core/app_telegram_channels.go').readAsStringSync();
+    final models = <String, Map<String, dynamic>>{
+      'telegramUser': const TelegramUser().toJson(),
+      'telegramAuthStatus': const TelegramAuthStatus().toJson(),
+      'telegramChannel': _channel.toJson(),
+      'telegramEntity': const MessageEntity(
+        type: 'pre',
+        offset: 2,
+        length: 2,
+        url: 'https://example.com',
+        language: 'go',
+        userId: 1,
+        documentId: 2,
+        collapsed: true,
+      ).toJson(),
+      'telegramMedia': _message.media.first.toJson(),
+      'telegramForward': _message.forwardedFrom!.toJson(),
+      'telegramReply': _message.replyTo!.toJson(),
+      'telegramLinkPreview': _message.linkPreview!.toJson(),
+      'telegramPollOption': _message.poll!.options.first.toJson(),
+      'telegramPoll': _message.poll!.toJson(),
+      'telegramReaction': const ChannelReaction(documentId: 1).toJson(),
+      'telegramMessage': _message.toJson(),
+      'telegramMessagesResult': const TelegramMessagesResult().toJson(),
+      'telegramDialogsResult': const TelegramDialogsResult().toJson(),
+      'telegramDialogCursor': const TelegramDialogCursor().toJson(),
+      'telegramResolvedChannel': const TelegramResolvedChannel(
+        inviteHash: 'invite',
+      ).toJson(),
+    };
+    for (final entry in models.entries) {
+      final body = RegExp(
+        'type ${entry.key}'
+        r' struct \{(.*?)\n\}',
+        dotAll: true,
+      ).firstMatch(source)!.group(1)!;
+      final fields = RegExp(
+        r'json:"(\w+)',
+      ).allMatches(body).map((match) => match.group(1)).toSet();
+      expect(entry.value.keys.toSet(), fields, reason: entry.key);
+    }
+    final decoded = ChannelMessage.fromJson(
+      jsonDecode(jsonEncode(_message.toJson())) as Map<String, dynamic>,
+    );
+    expect(decoded.toJson(), _message.toJson());
+    expect(decoded.groupedId, 9007199254740995);
+    expect(decoded.media.single.fileSize, 5368709120);
+    expect(
+      decoded.text.substring(
+        decoded.entities.single.offset,
+        decoded.entities.single.offset + decoded.entities.single.length,
+      ),
+      '中文',
+    );
+    expect(
+      TelegramChannel.fromJson(_channel.toJson()).accessHash,
+      9007199254740997,
+    );
+    expect(
+      () => TelegramAuthStatus.fromJson({
+        ...const TelegramAuthStatus().toJson(),
+        'state': 'unknown',
+      }),
+      throwsStateError,
+    );
+    expect(
+      () => TelegramChannel.fromJson({..._channel.toJson(), 'channelId': '7'}),
+      throwsA(isA<TypeError>()),
+    );
+  });
+
+  test(
+    'all tg actions serialize parameters and decode actual native shapes',
+    () async {
+      final requests = <Map<String, dynamic>>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          final input = jsonDecode(body) as Map<String, dynamic>;
+          requests.add(input);
+          final action = input['action'] as String;
+          final Object data = switch (action) {
+            'tgDialogs' => TelegramDialogsResult(
+              items: [_channel],
+              hasMore: true,
+              nextCursor: const TelegramDialogCursor(
+                offsetId: 1,
+                peerKind: 'channel',
+                peerId: 7,
+              ),
+            ).toJson(),
+            'tgMessages' => const TelegramMessagesResult(
+              items: [_message],
+              nextOffsetId: 99,
+              hasMore: true,
+            ).toJson(),
+            'tgResolveChannel' => const TelegramResolvedChannel(
+              channel: _channel,
+              messages: [_message],
+              joined: true,
+            ).toJson(),
+            'tgJoinChannel' => {
+              'joined': true,
+              'requestPending': false,
+              'channelId': 7,
+            },
+            'tgMessagesByIds' => [_message.toJson()],
+            'tgLeaveChannel' || 'tgMarkRead' || 'tgClearMedia' => true,
+            'tgSaveMedia' => {
+              'file': '/downloads/video.mp4',
+              'bytes': 5368709120,
+            },
+            'tgTestConnection' => {
+              'connected': true,
+              'latencyMs': 15,
+              'transport': 'tcp',
+            },
+            _ => const TelegramAuthStatus(
+              state: TelegramAuthState.loggedOut,
+              configured: true,
+            ).toJson(),
+          };
+          return {'ok': true, 'data': data};
+        },
+      );
+      expect((await repository.tgStatus()).configured, isTrue);
+      await repository.tgSaveCredentials(apiId: 1, apiHash: 'a' * 32);
+      expect((await repository.tgTestConnection()).latencyMs, 15);
+      await repository.tgAuthStartQr();
+      await repository.tgAuthSendCode('+12345678900');
+      await repository.tgAuthVerifyCode('12345');
+      await repository.tgAuthVerifyPassword('test-password');
+      await repository.tgAuthCancel();
+      await repository.tgAuthLogout();
+      final dialogs = await repository.tgDialogs(
+        all: false,
+        private: true,
+        cursor: const TelegramDialogCursor(
+          offsetId: 20,
+          peerKind: 'channel',
+          peerId: 7,
+        ),
+      );
+      expect(dialogs.items.single.channelId, 7);
+      expect(dialogs.nextCursor!.peerId, 7);
+      expect(
+        (await repository.tgResolveChannel(
+          '@channel',
+          private: true,
+        )).messages.single.id,
+        100,
+      );
+      expect((await repository.tgJoinChannel('@channel')).channelId, 7);
+      expect(
+        TelegramJoinResult.fromJson({
+          'joined': false,
+          'requestPending': true,
+        }).channelId,
+        0,
+      );
+      await repository.tgLeaveChannel(7, accessHash: _channel.accessHash);
+      final messages = await repository.tgMessages(
+        7,
+        accessHash: _channel.accessHash,
+        offsetId: 100,
+        limit: 20,
+        query: 'query',
+        mediaFilter: TelegramMediaFilter.video,
+        hashtag: 'tag',
+        private: true,
+      );
+      expect(messages.items.single.toJson(), _message.toJson());
+      await repository.tgMarkRead(7, 100, accessHash: _channel.accessHash);
+      expect(
+        (await repository.tgSaveMedia(
+          'key',
+          file: '/downloads/video.mp4',
+          private: true,
+        )).bytes,
+        5368709120,
+      );
+      expect(
+        (await repository.tgMessagesByIds(
+          7,
+          [99, 100],
+          accessHash: _channel.accessHash,
+          private: true,
+        )).single.id,
+        100,
+      );
+      await repository.tgClearMedia();
+      expect(requests.map((input) => input['action']).toSet(), hasLength(18));
+      for (final action in [
+        'tgDialogs',
+        'tgResolveChannel',
+        'tgMessages',
+        'tgMessagesByIds',
+        'tgSaveMedia',
+      ]) {
+        expect(
+          requests.singleWhere((input) => input['action'] == action),
+          containsPair('private', true),
+        );
+      }
+      final input = requests.singleWhere(
+        (input) => input['action'] == 'tgMessages',
+      );
+      expect(input, containsPair('mediaFilter', 'video'));
+      expect(input, containsPair('accessHash', 9007199254740997));
+      expect(input, containsPair('hashtag', 'tag'));
+      expect(NativeRepository.telegramApiId, isEmpty);
+      expect(NativeRepository.telegramApiHash, isEmpty);
+    },
+  );
+
+  test(
+    'profile store persists all channel preferences, groups and bookmarks',
+    () async {
+      final store = await openStore();
+      await store.saveChannelGroup(
+        const ChannelGroup(id: 'news', name: '新闻', order: 2),
+      );
+      const preference = ChannelPreference(
+        groupId: 'news',
+        alias: '别名',
+        pinned: true,
+        muted: true,
+        order: 9,
+        includeInAll: false,
+        blurMedia: true,
+        autoTranslate: true,
+        defaultView: ChannelViewMode.gallery,
+        lastReadMessageId: 90,
+      );
+      await store.saveChannelPreference(7, preference);
+      await store.setChannelBookmark(_message, true);
+      final restarted = await restartStore(store);
+      expect(restarted.telegram.preference(7).toJson(), preference.toJson());
+      expect(
+        restarted.telegram.bookmarks.single.message.toJson(),
+        _message.sanitizedForStorage().toJson(),
+      );
+      expect(
+        await store.persistence.read('users/default/channels.json'),
+        isA<Map>(),
+      );
+      await restarted.setChannelGroupVisible('news', false);
+      expect(restarted.telegram.groupVisible('news'), isFalse);
+      await restarted.saveProfile(
+        name: '访客',
+        sources: const [],
+        download: true,
+      );
+      final other = restarted.profiles.singleWhere((profile) => !profile.admin);
+      await restarted.switchProfile(other.id);
+      expect(restarted.telegram.preferences, isEmpty);
+      expect(restarted.telegram.bookmarks, isEmpty);
+      await restarted.saveChannelPreference(
+        7,
+        const ChannelPreference(alias: '另一个用户'),
+      );
+      await restarted.switchProfile('default');
+      expect(restarted.telegram.preference(7).alias, '别名');
+      await restarted.removeChannelGroup('news');
+      expect(restarted.telegram.preference(7).groupId, isEmpty);
+      await restarted.setChannelBookmark(_message, false);
+      expect(restarted.telegram.bookmarks, isEmpty);
+    },
+  );
+
+  test('batch preferences commit once and notify once', () async {
+    final files = _ChannelFiles();
+    final store = await openStore(const {}, null, files);
+    await store.saveChannelGroup(const ChannelGroup(id: 'news', name: '新闻'));
+    await store.saveChannelPreference(
+      9,
+      const ChannelPreference(alias: 'keep'),
+    );
+    var notifications = 0, syncs = 0;
+    store.telegramListenable.addListener(() => notifications++);
+    store.addSyncListener((_) => syncs++);
+    files.channelWrites = 0;
+    final updates = {
+      7: const ChannelPreference(groupId: 'news', order: 1),
+      8: const ChannelPreference(
+        visibility: ChannelVisibility.hidden,
+        order: 0,
+      ),
+    };
+    final pending = store.saveChannelPreferences(updates);
+    updates.clear();
+    await pending;
+    expect(files.channelWrites, 1);
+    expect(notifications, 1);
+    expect(syncs, 1);
+    expect(store.telegram.preference(7).groupId, 'news');
+    expect(store.telegram.preference(8).visibility, ChannelVisibility.hidden);
+    expect(store.telegram.preference(9).alias, 'keep');
+    expect(
+      await files.read('users/default/channels.json'),
+      store.telegram.toJson(),
+    );
+    await store.saveChannelPreferences({});
+    expect(files.channelWrites, 1);
+    expect(notifications, 1);
+    expect(syncs, 1);
+  });
+
+  test(
+    'batch validation and write failures leave all preferences intact',
+    () async {
+      final files = _ChannelFiles();
+      final store = await openStore(const {}, null, files);
+      await store.saveChannelPreferences({
+        7: const ChannelPreference(alias: 'original'),
+        8: const ChannelPreference(order: 4),
+      });
+      await store.setChannelVaultPin('4826');
+      await store.saveChannelPreference(
+        9,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      store.lockChannelVault();
+      final before = store.telegram.toJson();
+      final persisted = files.contents['users/default/channels.json'];
+      var notifications = 0, syncs = 0;
+      store.telegramListenable.addListener(() => notifications++);
+      store.addSyncListener((_) => syncs++);
+      files.channelWrites = 0;
+      for (final invalid in [
+        {8: const ChannelPreference(groupId: 'missing')},
+        {0: const ChannelPreference()},
+      ]) {
+        await expectLater(
+          store.saveChannelPreferences({
+            7: const ChannelPreference(alias: 'changed'),
+            ...invalid,
+          }),
+          throwsArgumentError,
+        );
+      }
+      for (final invalid in [
+        {8: const ChannelPreference(visibility: ChannelVisibility.vault)},
+        {9: const ChannelPreference()},
+      ]) {
+        await expectLater(
+          store.saveChannelPreferences({
+            7: const ChannelPreference(alias: 'changed'),
+            ...invalid,
+          }),
+          throwsStateError,
+        );
+      }
+      expect(files.channelWrites, 0);
+      expect(store.telegram.toJson(), before);
+      files.failChannelWrite = true;
+      await expectLater(
+        store.saveChannelPreferences({
+          7: const ChannelPreference(alias: 'changed'),
+          8: const ChannelPreference(order: 0),
+        }),
+        throwsStateError,
+      );
+      expect(files.channelWrites, 1);
+      expect(store.telegram.toJson(), before);
+      expect(files.contents['users/default/channels.json'], persisted);
+      expect(notifications, 0);
+      expect(syncs, 0);
+    },
+  );
+
+  test(
+    'vault PIN is salted, checked and reset across profile changes',
+    () async {
+      final store = await openStore();
+      await expectLater(store.setChannelVaultPin('123'), throwsArgumentError);
+      await store.setChannelVaultPin('4826');
+      final salt = store.telegram.vaultSalt;
+      expect(salt, hasLength(32));
+      expect(store.telegram.vaultPinHash, hasLength(64));
+      expect(store.telegram.vaultPinHash, isNot(contains('4826')));
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      store.lockChannelVault();
+      await expectLater(
+        store.saveChannelPreference(7, const ChannelPreference()),
+        throwsStateError,
+      );
+      await expectLater(store.unlockChannelVault('0000'), throwsStateError);
+      expect(store.channelVaultUnlocked, isFalse);
+      await store.unlockChannelVault('4826');
+      expect(store.channelVaultUnlocked, isTrue);
+      await store.setChannelVaultPin('4826');
+      expect(store.telegram.vaultSalt, isNot(salt));
+      final restarted = await restartStore(store);
+      expect(restarted.channelVaultUnlocked, isFalse);
+      await restarted.unlockChannelVault('4826');
+      await restarted.switchProfile('default');
+      expect(restarted.channelVaultUnlocked, isFalse);
+    },
+  );
+
+  test(
+    'vault PIN cannot be cleared while it is the only unlock method',
+    () async {
+      final store = await openStore();
+      await store.setChannelVaultPin('4826');
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      final hash = store.telegram.vaultPinHash;
+      await expectLater(store.setChannelVaultPin(''), throwsStateError);
+      expect(store.telegram.vaultPinHash, hash);
+      await store.saveChannelPreference(7, const ChannelPreference());
+      await store.setChannelVaultPin('');
+      expect(store.telegram.vaultPinHash, isEmpty);
+    },
+  );
+
+  test(
+    'backup and channel import export whitelist safe data and retain old historyTab',
+    () async {
+      final store = await openStore({
+        'historyTab': false,
+        'plugin_secret': 'keep-local',
+      });
+      expect(store.historyTab, isFalse);
+      expect(LocalSnapshot.owns('channels'), isFalse);
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(alias: 'saved'),
+      );
+      await store.setChannelBookmark(_message, true);
+      await store.setChannelVaultPin('9876');
+      final exported = await store.exportChannels();
+      for (final key in [
+        'apiHash',
+        'api_hash',
+        'session',
+        'vaultPinHash',
+        'vaultSalt',
+      ]) {
+        expect(exported, isNot(contains(key)));
+      }
+      final backup = await store.exportBackup();
+      expect(backup, contains('channels'));
+      expect(backup, isNot(contains('vaultPinHash')));
+      expect(backup, isNot(contains(store.telegram.vaultPinHash)));
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(alias: 'changed'),
+      );
+      await store.importBackup(backup);
+      expect(store.telegram.preference(7).alias, 'saved');
+      expect(store.historyTab, isFalse);
+      expect(store.telegram.vaultPinHash, isEmpty);
+      final incoming = jsonDecode(exported) as Map<String, dynamic>;
+      incoming['api_hash'] = 'must-never-export';
+      incoming['session'] = 'must-never-export';
+      await store.importChannels(jsonEncode(incoming));
+      expect(
+        await store.exportChannels(),
+        isNot(contains('must-never-export')),
+      );
+      final oldBackup = jsonDecode(backup) as Map<String, dynamic>;
+      for (final library in (oldBackup['libraries'] as Map).values) {
+        (library as Map).remove('channels');
+      }
+      await store.importBackup(jsonEncode(oldBackup));
+      expect(store.telegram.preferences, isEmpty);
+      expect(store.historyTab, isFalse);
+    },
+  );
+
+  test(
+    'sync channels merge groups preferences bookmarks and deletions safely',
+    () async {
+      final store = await openStore();
+      await store.saveChannelGroup(
+        const ChannelGroup(id: 'news', name: '新闻', visible: false),
+      );
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(
+          groupId: 'news',
+          visibility: ChannelVisibility.hidden,
+        ),
+      );
+      await store.setChannelBookmark(_message, true);
+      final exported = await store.exportSyncChannels();
+      final shard = createTelegramSyncShard(
+        TelegramStore.fromJson(exported),
+        'local',
+      );
+      final decoded = SyncShard.decodeGzip(
+        'channels',
+        shard.encodeGzip(),
+        expectedHash: shard.hash,
+      );
+      expect(
+        telegramStoreFromShard(decoded).toJson(includeVaultLock: false),
+        exported,
+      );
+      final newer = SyncShard('channels', {
+        'groups/news': const SyncField(
+          null,
+          HybridClock(physicalMs: 100, nodeId: 'remote'),
+          deleted: true,
+        ),
+        'bookmarks/7:100': const SyncField(
+          null,
+          HybridClock(physicalMs: 100, nodeId: 'remote'),
+          deleted: true,
+        ),
+      });
+      final merged = telegramStoreFromShard(mergeSyncShards(decoded, newer));
+      expect(merged.groups, isEmpty);
+      expect(merged.preference(7).groupId, isEmpty);
+      expect(merged.bookmarks, isEmpty);
+      expect(
+        await store.applySyncChannels(
+          merged.toJson(includeVaultLock: false),
+          epoch: store.profileEpoch,
+        ),
+        isTrue,
+      );
+      final oldEpoch = store.profileEpoch;
+      await store.switchProfile('default');
+      expect(await store.applySyncChannels(exported, epoch: oldEpoch), isFalse);
+      final poisoned = SyncShard('channels', {
+        'preferences/7': SyncField({
+          ...const ChannelPreference().toJson(),
+          'api_hash': 'secret',
+        }, const HybridClock(physicalMs: 1, nodeId: 'remote')),
+      });
+      expect(
+        SyncShard.decodeGzip('channels', poisoned.encodeGzip()).fields,
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller filters visible groups and unread badge and sorts pinned channels',
+    () async {
+      final store = await openStore();
+      final repository = FakeRepository()
+        ..telegramChannels = [
+          for (var id = 1; id <= 5; id++)
+            TelegramChannel(
+              id: 'tg:$id',
+              channelId: id,
+              topMessageId: 100,
+              unreadCount: id,
+            ),
+        ];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await store.saveChannelGroup(
+        const ChannelGroup(id: 'hidden', name: '分组', visible: false),
+      );
+      await store.saveChannelPreference(
+        2,
+        const ChannelPreference(muted: true, pinned: true),
+      );
+      await store.saveChannelPreference(
+        3,
+        const ChannelPreference(visibility: ChannelVisibility.hidden),
+      );
+      await store.saveChannelPreference(
+        4,
+        const ChannelPreference(groupId: 'hidden'),
+      );
+      await store.setChannelVaultPin('1234');
+      await store.saveChannelPreference(
+        5,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      store.lockChannelVault();
+      await controller.refreshChannels();
+      expect(controller.channelsFor().map((channel) => channel.channelId), [
+        2,
+        1,
+      ]);
+      expect(controller.unreadCount.value, 1);
+      expect(
+        controller.channels.map((channel) => channel.channelId),
+        isNot(contains(5)),
+      );
+      await store.setChannelGroupVisible('hidden', true);
+      expect(controller.unreadCount.value, 5);
+      await controller.markRead(
+        repository.telegramChannels.first,
+        100,
+        remote: false,
+      );
+      expect(controller.unreadCount.value, 4);
+      expect(repository.telegramRequests, isNot(contains('tgMarkRead')));
+      expect(
+        controller.channelsFor(visibility: ChannelVisibility.vault),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller paginates searches deduplicates and aggregates selected channels',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramChannels = [
+          _channel,
+          const TelegramChannel(id: 'tg:8', channelId: 8),
+        ];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      repository.telegramPages[7] = const TelegramMessagesResult(
+        items: [_message],
+        nextOffsetId: 99,
+        hasMore: true,
+      );
+      await controller.loadMessages(_key(7));
+      repository.telegramPages[7] = const TelegramMessagesResult(
+        items: [_message, ChannelMessage(id: 98, channelId: 7, date: 120)],
+        nextOffsetId: 98,
+      );
+      await controller.loadMessages(_key(7));
+      expect(repository.messageRequests.last.offset, 99);
+      expect(controller.feed(_key(7)).items.map((message) => message.id), [
+        100,
+        98,
+      ]);
+      repository.telegramPages[8] = const TelegramMessagesResult(
+        items: [ChannelMessage(id: 1, channelId: 8, date: 200)],
+      );
+      await controller.loadMessages(_key(8));
+      expect(controller.aggregate().map((message) => message.id), [1, 100, 98]);
+      await store.saveChannelPreference(
+        8,
+        const ChannelPreference(includeInAll: false),
+      );
+      expect(controller.aggregate().map((message) => message.id), [100, 98]);
+      await controller.loadMessages(
+        _key(
+          7,
+          query: 'query',
+          filter: TelegramMediaFilter.video,
+          hashtag: 'tag',
+        ),
+      );
+      expect(repository.messageRequests.last.query, 'query');
+      expect(repository.messageRequests.last.filter, TelegramMediaFilter.video);
+      expect(repository.messageRequests.last.hashtag, 'tag');
+      expect(controller.feed(_key(7)).items, hasLength(2));
+    },
+  );
+
+  test(
+    'in-flight messages are discarded after profile switch and vault lock',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()..telegramChannels = [_channel];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      repository.pending = Completer<TelegramMessagesResult>();
+      final pending = controller.loadMessages(_key(7));
+      await store.switchProfile('default');
+      repository.pending!.complete(
+        const TelegramMessagesResult(items: [_message]),
+      );
+      await pending;
+      expect(controller.channels, isEmpty);
+      expect(controller.feed(_key(7)).items, isEmpty);
+      expect(controller.unreadCount.value, 0);
+      await store.setChannelVaultPin('2468');
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      await controller.refreshChannels();
+      repository.pending = Completer<TelegramMessagesResult>();
+      final private = controller.loadMessages(_key(7));
+      store.lockChannelVault();
+      repository.pending!.complete(
+        const TelegramMessagesResult(items: [_message]),
+      );
+      await private;
+      expect(controller.feed(_key(7)).items, isEmpty);
+      await expectLater(controller.loadMessages(_key(7)), throwsStateError);
+    },
+  );
+
+  test('authorization states and translation reuse shared cache', () async {
+    final store = await openStore();
+    final repository = FakeRepository();
+    var translations = 0;
+    final translation = ContentTranslation(
+      supportedOverride: true,
+      checkModel: () async => true,
+      translateText: (text) async {
+        translations++;
+        return 'translated';
+      },
+    );
+    translation.sync(true);
+    await Future<void>.delayed(Duration.zero);
+    final controller = TelegramController(
+      repository,
+      store,
+      translation: translation,
+    );
+    addTearDown(controller.dispose);
+    await controller.saveCredentials(apiId: 1, apiHash: 'a' * 32);
+    expect(controller.status.configured, isTrue);
+    for (final state in [
+      TelegramAuthState.qrWaiting,
+      TelegramAuthState.codeSent,
+      TelegramAuthState.passwordRequired,
+      TelegramAuthState.authorized,
+    ]) {
+      repository.telegramStatus = TelegramAuthStatus(
+        state: state,
+        configured: true,
+      );
+      await controller.syncStatus();
+      expect(controller.status.state, state);
+    }
+    expect(await controller.translate(_message), 'translated');
+    expect(await controller.translate(_message), 'translated');
+    expect(translations, 1);
+    translation.sync(false);
+  });
+
+  test(
+    'status polling runs only while Telegram is connecting or waiting for QR',
+    () async {
+      final store = await openStore();
+      final repository = FakeRepository()
+        ..telegramStatus = const TelegramAuthStatus(
+          state: TelegramAuthState.loggedOut,
+          configured: true,
+        );
+      final controller = TelegramController(
+        repository,
+        store,
+        pollInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(controller.dispose);
+      controller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        repository.telegramRequests
+            .where((action) => action == 'tgStatus')
+            .length,
+        1,
+      );
+      repository.telegramStatus = const TelegramAuthStatus(
+        state: TelegramAuthState.qrWaiting,
+        configured: true,
+      );
+      await controller.syncStatus();
+      final before = repository.telegramRequests.length;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(repository.telegramRequests.length, greaterThan(before));
+      for (final state in [
+        TelegramAuthState.authorized,
+        TelegramAuthState.loggedOut,
+        TelegramAuthState.unconfigured,
+        TelegramAuthState.codeSent,
+        TelegramAuthState.passwordRequired,
+        TelegramAuthState.error,
+      ]) {
+        controller.setForeground(false);
+        await Future<void>.delayed(Duration.zero);
+        repository.telegramStatus = TelegramAuthStatus(
+          state: state,
+          configured: true,
+        );
+        await controller.syncStatus();
+        controller.setForeground(true);
+        await Future<void>.delayed(Duration.zero);
+        final count = repository.telegramRequests.length;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        expect(repository.telegramRequests.length, count, reason: state.name);
+      }
+      controller.setForeground(false);
+      final count = repository.telegramRequests.length;
+      controller.setForeground(true);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(repository.telegramRequests.length, count + 1);
+    },
+  );
+
+  test(
+    'aggregate loads at most 24 channels and retains the selected feed batch',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramChannels = [
+          for (var id = 1; id <= 70; id++) TelegramChannel(channelId: id),
+        ];
+      for (var id = 1; id <= 70; id++) {
+        repository.telegramPages[id] = TelegramMessagesResult(
+          items: [ChannelMessage(channelId: id, id: id)],
+          hasMore: false,
+        );
+      }
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      for (var id = 30; id <= 53; id++) {
+        await controller.loadMessages(_key(id));
+      }
+      repository.messageRequests.clear();
+      await controller.loadAggregate();
+      expect(repository.messageRequests.length, 24);
+      expect(
+        repository.messageRequests.map((request) => request.id),
+        List.generate(24, (index) => index + 1),
+      );
+      expect(
+        controller
+            .aggregate()
+            .where((message) => message.channelId <= 24)
+            .length,
+        24,
+      );
+      expect(controller.feed(_key(30)).items, isNotEmpty);
+    },
+  );
+
+  test(
+    'incognito reading does not persist a cursor or send a remote read receipt',
+    () async {
+      final store = await openStore();
+      final repository = FakeRepository()..telegramChannels = [_channel];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      await store.setIncognitoBrowse('all');
+      await controller.markRead(_channel, 100);
+      expect(store.telegram.preference(7).lastReadMessageId, 0);
+      expect(repository.telegramRequests, isNot(contains('tgMarkRead')));
+    },
+  );
+
+  test('Telegram proxy group roundtrips', () {
+    final settings = const ResourceSettings().withSourceProxy(
+      'telegram',
+      const SourceProxy('manual', 'socks5://127.0.0.1:1080'),
+    );
+    expect(
+      ResourceSettings.fromJson(
+        settings.toJson(),
+      ).sourceProxies['telegram']!.url,
+      'socks5://127.0.0.1:1080',
+    );
+  });
+
+  test(
+    'native bridge enforces profile browsing download and credential permissions',
+    () async {
+      final store = await openStore(viewerPreferences);
+      var requests = 0;
+      final repository = NativeRepository(
+        request: (body) async {
+          requests++;
+          return {'ok': true, 'data': const TelegramAuthStatus().toJson()};
+        },
+      )..access = store;
+      await repository.tgStatus();
+      expect(requests, 1);
+      await expectLater(
+        repository.tgSaveCredentials(apiId: 1, apiHash: 'a' * 32),
+        throwsA(isA<AppFailure>()),
+      );
+      await expectLater(repository.tgAuthStartQr(), throwsA(isA<AppFailure>()));
+      await expectLater(
+        repository.tgJoinChannel('@channel'),
+        throwsA(isA<AppFailure>()),
+      );
+      await expectLater(
+        repository.tgLeaveChannel(7),
+        throwsA(isA<AppFailure>()),
+      );
+      await expectLater(
+        repository.tgMarkRead(7, 100),
+        throwsA(isA<AppFailure>()),
+      );
+      await expectLater(
+        repository.tgSaveMedia('media'),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(requests, 1);
+      final admin = await openStore();
+      await admin.saveProfile(
+        name: 'No browse',
+        sources: const [],
+        download: true,
+        browse: false,
+      );
+      await admin.switchProfile(
+        admin.profiles.singleWhere((profile) => !profile.admin).id,
+      );
+      repository.access = admin;
+      await expectLater(repository.tgDialogs(), throwsA(isA<AppFailure>()));
+      expect(requests, 1);
+    },
+  );
+
+  test(
+    'private area can reuse profile password and relocks with profile',
+    () async {
+      final store = await openStore();
+      await store.saveProfile(
+        id: 'default',
+        name: 'Admin',
+        sources: const [],
+        download: true,
+        pin: '123456',
+      );
+      await store.unlockChannelVault('123456');
+      expect(store.channelVaultUnlocked, isTrue);
+      expect(store.telegram.vaultPinHash, isEmpty);
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      store.lock();
+      expect(store.channelVaultUnlocked, isFalse);
+      expect(store.telegram.preferences, isEmpty);
+      await store.switchProfile('default', pin: '123456');
+      expect(store.channelVaultUnlocked, isFalse);
+      await store.unlockChannelVault('123456');
+      expect(store.channelVaultUnlocked, isTrue);
+    },
+  );
+
+  test(
+    'corrupt channel storage is marked incomplete for safe cloud recovery',
+    () async {
+      final files = MemoryFiles();
+      final store = await openStore(const {}, null, files);
+      await files.write('users/default/channels.json', {
+        'schema': 1,
+        'groups': 'broken',
+      });
+      await store.reload();
+      expect(store.incompleteSyncShards, contains('channels'));
+      expect(store.telegram.preferences, isEmpty);
+      expect(
+        (await files.read('users/default/channels.json') as Map)['groups'],
+        'broken',
+      );
+      expect(
+        await store.applySyncChannels(
+          const TelegramStore().toJson(includeVaultLock: false),
+          epoch: store.profileEpoch,
+        ),
+        isTrue,
+      );
+      await store.markSyncShardsRestored({
+        'channels',
+      }, epoch: store.profileEpoch);
+      expect(store.incompleteSyncShards, isNot(contains('channels')));
+    },
+  );
+
+  test(
+    'locked vault blocks export backup and destructive imports but permits background sync',
+    () async {
+      final store = await openStore();
+      await store.setChannelVaultPin('4826');
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      await store.setChannelBookmark(_message, true);
+      final original = await store.exportChannels();
+      store.lockChannelVault();
+      await expectLater(store.exportChannels(), throwsStateError);
+      await expectLater(store.exportBackup(), throwsStateError);
+      expect((await store.exportSyncChannels())['bookmarks'], hasLength(1));
+      await expectLater(
+        store.importChannels(jsonEncode(const TelegramStore().toJson())),
+        throwsStateError,
+      );
+      final changed = jsonDecode(original) as Map<String, dynamic>;
+      (changed['preferences'] as Map)['7'] = const ChannelPreference().toJson();
+      await expectLater(
+        store.importChannels(jsonEncode(changed)),
+        throwsStateError,
+      );
+      final changedBookmark = jsonDecode(original) as Map<String, dynamic>;
+      changedBookmark['bookmarks'] = <Object>[];
+      await expectLater(
+        store.importChannels(jsonEncode(changedBookmark)),
+        throwsStateError,
+      );
+      final unchangedVault = jsonDecode(original) as Map<String, dynamic>;
+      (unchangedVault['preferences'] as Map)['8'] = const ChannelPreference(
+        alias: 'public',
+      ).toJson();
+      await store.importChannels(jsonEncode(unchangedVault));
+      expect(store.telegram.preference(8).alias, 'public');
+      final empty = await openStore();
+      await expectLater(empty.importChannels(original), throwsStateError);
+      await store.unlockChannelVault('4826');
+      expect(await store.exportBackup(), contains('channels'));
+    },
+  );
+
+  test('backup isolates malformed channel data for every profile', () async {
+    final files = MemoryFiles();
+    final store = await openStore(const {}, null, files);
+    await store.saveProfile(name: 'viewer', sources: const [], download: false);
+    final viewer = store.profiles.singleWhere((profile) => !profile.admin).id;
+    await files.write('users/default/channels.json', {
+      'schema': 1,
+      'groups': 'broken',
+    });
+    files.contents['users/$viewer/channels.json'] = 'not json';
+    final backup =
+        jsonDecode(await store.exportBackup()) as Map<String, dynamic>;
+    for (final library in (backup['libraries'] as Map).values) {
+      expect(
+        TelegramStore.fromJson(
+          Map<String, dynamic>.from((library as Map)['channels'] as Map),
+        ).preferences,
+        isEmpty,
+      );
+    }
+  });
+
+  test(
+    'administrator vault restrictions survive restart import sync and backup restore',
+    () async {
+      final store = await openStore();
+      await store.saveProfile(
+        name: 'viewer',
+        sources: const [],
+        download: false,
+      );
+      final viewer = store.profiles.singleWhere((profile) => !profile.admin).id;
+      await store.setChannelVaultPin('4826');
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      final backup = await store.exportBackup();
+      await store.switchProfile(viewer);
+      await store.setChannelBookmark(_message, true);
+      final restarted = await restartStore(store);
+      expect(restarted.isChannelRestricted(7), isTrue);
+      final repository = FakeRepository()
+        ..telegramChannels = [_channel, const TelegramChannel(channelId: 8)];
+      final controller = TelegramController(repository, restarted);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      expect(controller.channels.map((channel) => channel.channelId), [8]);
+      expect(controller.channelsFor().map((channel) => channel.channelId), [8]);
+      expect(controller.bookmarks, isEmpty);
+      expect(controller.aggregate(), isEmpty);
+      await expectLater(controller.loadMessages(_key(7)), throwsStateError);
+      await controller.hydrateBookmarks();
+      expect(repository.telegramHydrationRequests, isEmpty);
+      await restarted.switchProfile('default');
+      await restarted.unlockChannelVault('4826');
+      await restarted.importChannels(
+        jsonEncode(const TelegramStore().toJson()),
+      );
+      await restarted.switchProfile(viewer);
+      expect(restarted.isChannelRestricted(7), isFalse);
+      await restarted.switchProfile('default');
+      await restarted.applySyncChannels(
+        TelegramStore(
+          preferences: {
+            8: const ChannelPreference(visibility: ChannelVisibility.vault),
+          },
+        ).toJson(includeVaultLock: false),
+        epoch: restarted.profileEpoch,
+      );
+      await restarted.switchProfile(viewer);
+      expect(restarted.isChannelRestricted(8), isTrue);
+      await restarted.switchProfile('default');
+      await restarted.importBackup(backup);
+      await restarted.switchProfile(viewer);
+      expect(restarted.isChannelRestricted(7), isTrue);
+      expect(restarted.isChannelRestricted(8), isFalse);
+    },
+  );
+
+  test(
+    'unreadable administrator channel policy keeps guest access closed',
+    () async {
+      final files = MemoryFiles();
+      final store = await openStore(const {}, null, files);
+      await store.saveProfile(
+        name: 'viewer',
+        sources: const [],
+        download: false,
+      );
+      await store.switchProfile(
+        store.profiles.singleWhere((profile) => !profile.admin).id,
+      );
+      await files.write('users/default/channels.json', {
+        'schema': 1,
+        'groups': 'broken',
+      });
+      final restarted = await restartStore(store);
+      expect(restarted.isChannelRestricted(7), isTrue);
+      expect(restarted.isChannelRestricted(8), isTrue);
+    },
+  );
+
+  test('bookmark hydration keeps an album in a single native batch', () async {
+    final store = await openStore();
+    final messages = [
+      for (var id = 1; id <= 99; id++) ChannelMessage(channelId: 7, id: id),
+      const ChannelMessage(
+        channelId: 7,
+        id: 105,
+        groupedId: 10,
+        messageIds: [100, 101, 102, 103, 104, 105],
+      ),
+    ];
+    await store.importChannels(
+      jsonEncode(
+        TelegramStore(
+          bookmarks: [
+            for (final message in messages)
+              ChannelBookmark(message: message, createdAt: 1),
+          ],
+        ).toJson(),
+      ),
+    );
+    final repository = FakeRepository()
+      ..telegramChannels = [_channel]
+      ..telegramPages[7] = TelegramMessagesResult(items: messages);
+    final controller = TelegramController(repository, store);
+    addTearDown(controller.dispose);
+    await controller.refreshChannels();
+    await controller.hydrateBookmarks();
+    expect(
+      repository.telegramHydrationRequests.map((request) => request.ids.length),
+      [99, 6],
+    );
+    expect(controller.hydratedBookmark(controller.bookmarks.last)!.messageIds, [
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+    ]);
+  });
+
+  test('bookmarks reject runtime tokens and URLs from storage and WebDAV', () {
+    final clean = _message.sanitizedForStorage();
+    expect(clean.media.single.mediaKey, isEmpty);
+    expect(clean.media.single.streamUrl, isEmpty);
+    expect(clean.media.single.thumbUrl, isEmpty);
+    expect(clean.media.single.fileSize, _message.media.single.fileSize);
+    for (final key in ['mediaKey', 'thumbUrl', 'streamUrl']) {
+      final value = ChannelBookmark(message: clean, createdAt: 1).toJson();
+      ((value['message'] as Map)['media'] as List).single[key] =
+          'http://169.254.169.254/private';
+      expect(() => ChannelBookmark.fromJson(value), throwsFormatException);
+      final poisoned = SyncShard('channels', {
+        'bookmarks/7:100': SyncField(
+          value,
+          const HybridClock(physicalMs: 1, nodeId: 'remote'),
+        ),
+      });
+      expect(
+        SyncShard.decodeGzip('channels', poisoned.encodeGzip()).fields,
+        isEmpty,
+      );
+    }
+    final preview = ChannelBookmark(message: clean, createdAt: 1).toJson();
+    ((preview['message'] as Map)['linkPreview'] as Map)['thumbUrl'] =
+        'http://intranet/secret';
+    expect(() => ChannelBookmark.fromJson(preview), throwsFormatException);
+    expect(
+      const ChannelLinkPreview(
+        url: 'https://example.com',
+        thumbUrl: 'secret',
+      ).sanitizedForStorage().thumbUrl,
+      isEmpty,
+    );
+  });
+
+  test(
+    'bookmarks hydrate in bounded batches without persisting refreshed tokens',
+    () async {
+      final store = await openStore();
+      await store.setChannelVaultPin('4826');
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(visibility: ChannelVisibility.vault),
+      );
+      final messages = [
+        for (var id = 1; id <= 205; id++)
+          ChannelMessage(channelId: 7, id: id, media: _message.media),
+      ];
+      await store.importChannels(
+        jsonEncode(
+          TelegramStore(
+            preferences: {
+              7: const ChannelPreference(visibility: ChannelVisibility.vault),
+            },
+            bookmarks: [
+              for (final message in messages)
+                ChannelBookmark(
+                  message: message.sanitizedForStorage(),
+                  createdAt: 1,
+                ),
+            ],
+          ).toJson(),
+        ),
+      );
+      final repository = _TelegramRepository()
+        ..telegramChannels = [_channel]
+        ..telegramPages[7] = TelegramMessagesResult(items: messages);
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      await controller.hydrateBookmarks();
+      expect(
+        repository.telegramHydrationRequests.map(
+          (request) => request.ids.length,
+        ),
+        [100, 100, 5],
+      );
+      expect(
+        repository.telegramHydrationRequests.every(
+          (request) =>
+              request.private && request.accessHash == _channel.accessHash,
+        ),
+        isTrue,
+      );
+      final bookmark = controller.bookmarks.first;
+      expect(
+        controller.hydratedBookmark(bookmark)!.media.single.mediaKey,
+        'test-media',
+      );
+      expect(
+        jsonEncode(await store.exportSyncChannels()),
+        isNot(contains('test-media')),
+      );
+      await controller.hydrateBookmarks();
+      expect(repository.telegramHydrationRequests, hasLength(3));
+      store.lockChannelVault();
+      expect(controller.hydratedBookmark(bookmark), isNull);
+      await store.unlockChannelVault('4826');
+      repository.pendingHydration = Completer<List<ChannelMessage>>();
+      final pending = controller.hydrateBookmarks();
+      store.lockChannelVault();
+      await store.unlockChannelVault('4826');
+      repository.pendingHydration!.complete(messages);
+      await pending;
+      expect(controller.hydratedBookmark(bookmark), isNull);
+      expect(repository.telegramRequests, contains('tgClearMedia'));
+    },
+  );
+
+  test(
+    'vault async unlock and PIN replacement cannot override a later lock',
+    () async {
+      final files = MemoryFiles();
+      final hashing = Completer<String>();
+      final hashStarted = Completer<void>();
+      var delayHash = false;
+      final store = await openStore(const {}, (pin, salt) {
+        if (!delayHash) return hashProfilePin(pin, salt);
+        hashStarted.complete();
+        return hashing.future;
+      }, files);
+      await store.setChannelVaultPin('4826');
+      store.lockChannelVault();
+      final unlocking = store.unlockChannelVault('4826');
+      final rejectedUnlock = expectLater(unlocking, throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      store.lockChannelVault();
+      await rejectedUnlock;
+      expect(store.channelVaultUnlocked, isFalse);
+      await store.unlockChannelVault('4826');
+      delayHash = true;
+      final replacing = store.setChannelVaultPin('1234');
+      final rejectedPin = expectLater(replacing, throwsStateError);
+      await hashStarted.future;
+      store.lock();
+      hashing.complete('a' * 64);
+      await rejectedPin;
+      expect(store.channelVaultUnlocked, isFalse);
+      await store.unlockChannelVault('4826');
+    },
+  );
+
+  test(
+    'queued read cursor merges with the latest preferences and never decreases',
+    () async {
+      final store = await openStore();
+      final repository = FakeRepository()..telegramChannels = [_channel];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      final preferenceWrite = store.saveChannelPreference(
+        7,
+        const ChannelPreference(
+          alias: 'latest',
+          muted: true,
+          lastReadMessageId: 120,
+        ),
+      );
+      final read = controller.markRead(_channel, 100, remote: false);
+      await Future.wait([preferenceWrite, read]);
+      expect(store.telegram.preference(7).alias, 'latest');
+      expect(store.telegram.preference(7).muted, isTrue);
+      expect(store.telegram.preference(7).lastReadMessageId, 120);
+      await Future.wait([
+        store.updateChannelReadCursor(7, 150),
+        store.updateChannelReadCursor(7, 130),
+      ]);
+      expect(store.telegram.preference(7).lastReadMessageId, 150);
+      final viewer = await openStore(viewerPreferences);
+      final other = TelegramController(repository, viewer);
+      addTearDown(other.dispose);
+      await other.markRead(_channel, 200);
+      expect(viewer.telegram.preference(7).lastReadMessageId, 200);
+      expect(repository.telegramRequests, isNot(contains('tgMarkRead')));
+    },
+  );
+
+  test(
+    'authorization preempts status and cancel invalidates a late successful auth response',
+    () async {
+      final store = await openStore();
+      final repository = _AuthRepository()
+        ..pendingStatus = Completer<TelegramAuthStatus>()
+        ..pendingAuth = Completer<TelegramAuthStatus>();
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      final status = controller.syncStatus();
+      final auth = controller.startQr();
+      expect(controller.authorizing, isTrue);
+      await controller.cancelAuth();
+      expect(controller.authorizing, isFalse);
+      repository.pendingAuth!.complete(
+        const TelegramAuthStatus(
+          state: TelegramAuthState.authorized,
+          configured: true,
+        ),
+      );
+      repository.pendingStatus!.complete(
+        const TelegramAuthStatus(
+          state: TelegramAuthState.qrWaiting,
+          configured: true,
+        ),
+      );
+      await Future.wait([status, auth]);
+      expect(controller.status.state, TelegramAuthState.loggedOut);
+      repository.pendingStatus = null;
+      await controller.syncStatus();
+      expect(
+        repository.telegramRequests.where((request) => request == 'tgStatus'),
+        hasLength(2),
+      );
+      repository.pendingAuth = null;
+      await controller.startQr();
+      expect(controller.authorizing, isFalse);
+    },
+  );
+
+  test(
+    'logout reconciles a local success after a remote failure and releases authorization',
+    () async {
+      final store = await openStore();
+      final repository = _AuthRepository()
+        ..telegramChannels = [_channel]
+        ..failLogout = true;
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      await controller.logout();
+      expect(controller.status.state, TelegramAuthState.loggedOut);
+      expect(controller.channels, isEmpty);
+      expect(controller.authorizing, isFalse);
+      expect(controller.error, isEmpty);
+      expect(repository.telegramRequests, contains('tgStatus'));
+    },
+  );
+
+  test(
+    'incognito transitions clear feeds translations hydrated bookmarks and pending responses',
+    () async {
+      final store = await openStore();
+      await store.setChannelBookmark(_message, true);
+      final repository = _TelegramRepository()
+        ..telegramChannels = [_channel]
+        ..telegramPages[7] = const TelegramMessagesResult(items: [_message]);
+      final translation = ContentTranslation(
+        supportedOverride: true,
+        checkModel: () async => true,
+        translateText: (_) async => 'translated',
+      );
+      final controller = TelegramController(
+        repository,
+        store,
+        translation: translation,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(() => translation.sync(false));
+      await controller.refreshChannels();
+      await controller.loadMessages(_key(7));
+      await controller.hydrateBookmarks();
+      expect(await controller.translate(_message), 'translated');
+      final bookmark = controller.bookmarks.single;
+      for (final mode in ['all', 'off']) {
+        await store.setIncognitoBrowse(mode);
+        expect(controller.feed(_key(7)).items, isEmpty);
+        expect(controller.translated(_message), isNull);
+        expect(controller.hydratedBookmark(bookmark), isNull);
+        await controller.loadMessages(_key(7));
+        await controller.hydrateBookmarks();
+        expect(await controller.translate(_message), 'translated');
+      }
+      repository.pending = Completer<TelegramMessagesResult>();
+      final pending = controller.loadMessages(_key(7), refresh: true);
+      await store.setIncognitoBrowse('all');
+      repository.pending!.complete(
+        const TelegramMessagesResult(items: [_message]),
+      );
+      await pending;
+      expect(controller.feed(_key(7)).items, isEmpty);
+      expect(
+        repository.telegramRequests
+            .where((request) => request == 'tgClearMedia')
+            .length,
+        greaterThanOrEqualTo(3),
+      );
+    },
+  );
+
+  test(
+    'aggregate reaches later channel batches exposes errors and join skips resolve',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramChannels = [
+          for (var id = 1; id <= 70; id++) TelegramChannel(channelId: id),
+        ];
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.refreshChannels();
+      for (var batch = 0; batch < 3; batch++) {
+        await controller.loadAggregate();
+      }
+      expect(
+        repository.messageRequests.map((request) => request.id).toSet(),
+        hasLength(70),
+      );
+      repository.failMessages = true;
+      await controller.loadAggregate(refresh: true);
+      expect(controller.aggregateError(), contains('messages unavailable'));
+      repository.telegramRequests.clear();
+      await controller.join('https://t.me/+single-use', refresh: false);
+      expect(repository.telegramRequests, ['tgJoinChannel']);
+      await controller.join('@channel');
+      expect(repository.telegramRequests, [
+        'tgJoinChannel',
+        'tgJoinChannel',
+        'tgDialogs',
+      ]);
+    },
+  );
+}

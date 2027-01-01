@@ -27,6 +27,7 @@ import 'source_health.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
 import 'local_store_persistence.dart';
+import 'telegram_models.dart';
 import 'webdav_sync_data.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -180,6 +181,8 @@ abstract final class _NativeWorkers {
     'cached',
     'cachedRecommendations',
     'flushCatalog',
+    'tgAuthCancel',
+    'tgClearMedia',
   };
   static final _fastPool = NativeWorkerPool(maxActive: 2, spawn: _spawn);
   static final _normalPool = NativeWorkerPool(maxActive: 6, spawn: _spawn);
@@ -292,6 +295,87 @@ class CoverAsset {
 }
 
 abstract class AppRepository {
+  Future<TelegramAuthStatus> tgStatus() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgSaveCredentials({
+    required int apiId,
+    required String apiHash,
+    bool clear = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramConnectionResult> tgTestConnection() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthStartQr() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthSendCode(String phone) async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthVerifyCode(String code) async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthVerifyPassword(String password) async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthCancel() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramAuthStatus> tgAuthLogout() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramDialogsResult> tgDialogs({
+    bool all = true,
+    int limit = 100,
+    TelegramDialogCursor? cursor,
+    bool private = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramResolvedChannel> tgResolveChannel(
+    String target, {
+    bool private = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramJoinResult> tgJoinChannel(String target) async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<void> tgLeaveChannel(int channelId, {int accessHash = 0}) async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramMessagesResult> tgMessages(
+    int channelId, {
+    int accessHash = 0,
+    int offsetId = 0,
+    int limit = 30,
+    String query = '',
+    TelegramMediaFilter mediaFilter = TelegramMediaFilter.all,
+    String hashtag = '',
+    bool private = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<List<ChannelMessage>> tgMessagesByIds(
+    int channelId,
+    List<int> messageIds, {
+    int accessHash = 0,
+    bool private = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<void> tgClearMedia() async =>
+      throw UnsupportedError('Telegram is unavailable');
+
+  Future<void> tgMarkRead(
+    int channelId,
+    int messageId, {
+    int accessHash = 0,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
+  Future<TelegramSavedMedia> tgSaveMedia(
+    String mediaKey, {
+    String file = '',
+    bool private = false,
+  }) async => throw UnsupportedError('Telegram is unavailable');
+
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
   Future<void> recordVideoDiagnostic(
@@ -675,6 +759,8 @@ typedef _CoverScope = ({
 typedef _ActiveRead = ({int sequence, bool search, String scope});
 
 class NativeRepository extends AppRepository {
+  static const telegramApiId = String.fromEnvironment('TELEGRAM_API_ID');
+  static const telegramApiHash = String.fromEnvironment('TELEGRAM_API_HASH');
   static const _maxMemoryCoverBytes = 24 * 1024 * 1024;
   static final _coverDecoder = CoverDecoder();
   static final _fileCovers = <String, CoverAsset>{};
@@ -690,6 +776,216 @@ class NativeRepository extends AppRepository {
            ? _NativeWorkers.request
            : ((input) => request(jsonEncode(input)));
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) _request;
+
+  @override
+  Future<TelegramAuthStatus> tgStatus() async {
+    return TelegramAuthStatus.fromJson(await _call({'action': 'tgStatus'}));
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgSaveCredentials({
+    required int apiId,
+    required String apiHash,
+    bool clear = false,
+  }) async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(
+      await _call({
+        'action': 'tgSaveCredentials',
+        'apiId': apiId,
+        'apiHash': apiHash,
+        'clear': clear,
+      }),
+    );
+  }
+
+  @override
+  Future<TelegramConnectionResult> tgTestConnection() async {
+    return TelegramConnectionResult.fromJson(
+      await _call({'action': 'tgTestConnection'}),
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthStartQr() async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(
+      await _call({'action': 'tgAuthStartQr'}),
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthSendCode(String phone) async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(
+      await _call({'action': 'tgAuthSendCode', 'phone': phone}),
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthVerifyCode(String code) async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(
+      await _call({'action': 'tgAuthVerifyCode', 'code': code}),
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthVerifyPassword(String password) async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(
+      await _call({'action': 'tgAuthVerifyPassword', 'password': password}),
+    );
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthCancel() async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(await _call({'action': 'tgAuthCancel'}));
+  }
+
+  @override
+  Future<TelegramAuthStatus> tgAuthLogout() async {
+    _adminPermission();
+    return TelegramAuthStatus.fromJson(await _call({'action': 'tgAuthLogout'}));
+  }
+
+  @override
+  Future<TelegramDialogsResult> tgDialogs({
+    bool all = true,
+    int limit = 100,
+    TelegramDialogCursor? cursor,
+    bool private = false,
+  }) async {
+    return TelegramDialogsResult.fromJson(
+      await _call(
+        {
+          'action': 'tgDialogs',
+          'private': private,
+          'all': all,
+          'limit': limit,
+          if (cursor != null) 'cursor': cursor.toJson(),
+        },
+        timeout: all
+            ? const Duration(seconds: 620)
+            : const Duration(seconds: 70),
+      ),
+    );
+  }
+
+  @override
+  Future<TelegramResolvedChannel> tgResolveChannel(
+    String target, {
+    bool private = false,
+  }) async {
+    return TelegramResolvedChannel.fromJson(
+      await _call({
+        'action': 'tgResolveChannel',
+        'target': target,
+        'private': private,
+      }),
+    );
+  }
+
+  @override
+  Future<TelegramJoinResult> tgJoinChannel(String target) async {
+    _adminPermission();
+    return TelegramJoinResult.fromJson(
+      await _call({'action': 'tgJoinChannel', 'target': target}),
+    );
+  }
+
+  @override
+  Future<void> tgLeaveChannel(int channelId, {int accessHash = 0}) async {
+    _adminPermission();
+    await _call({
+      'action': 'tgLeaveChannel',
+      'channelId': channelId,
+      'accessHash': accessHash,
+    });
+  }
+
+  @override
+  Future<TelegramMessagesResult> tgMessages(
+    int channelId, {
+    int accessHash = 0,
+    int offsetId = 0,
+    int limit = 30,
+    String query = '',
+    TelegramMediaFilter mediaFilter = TelegramMediaFilter.all,
+    String hashtag = '',
+    bool private = false,
+  }) async {
+    return TelegramMessagesResult.fromJson(
+      await _call({
+        'action': 'tgMessages',
+        'private': private,
+        'channelId': channelId,
+        'accessHash': accessHash,
+        'offsetId': offsetId,
+        'limit': limit,
+        'query': query,
+        'mediaFilter': mediaFilter.name,
+        'hashtag': hashtag,
+      }),
+    );
+  }
+
+  @override
+  Future<void> tgMarkRead(
+    int channelId,
+    int messageId, {
+    int accessHash = 0,
+  }) async {
+    _adminPermission();
+    await _call({
+      'action': 'tgMarkRead',
+      'channelId': channelId,
+      'messageId': messageId,
+      'accessHash': accessHash,
+    });
+  }
+
+  @override
+  Future<TelegramSavedMedia> tgSaveMedia(
+    String mediaKey, {
+    String file = '',
+    bool private = false,
+  }) async {
+    return TelegramSavedMedia.fromJson(
+      await _call({
+        'action': 'tgSaveMedia',
+        'private': private,
+        'mediaKey': mediaKey,
+        if (file.isNotEmpty) 'file': file,
+      }, timeout: const Duration(hours: 24)),
+    );
+  }
+
+  @override
+  Future<List<ChannelMessage>> tgMessagesByIds(
+    int channelId,
+    List<int> messageIds, {
+    int accessHash = 0,
+    bool private = false,
+  }) async {
+    final result = await _call({
+      'action': 'tgMessagesByIds',
+      'channelId': channelId,
+      'accessHash': accessHash,
+      'messageIds': messageIds,
+      'private': private,
+    });
+    return List.unmodifiable([
+      for (final item in result['items'] as List)
+        ChannelMessage.fromJson(Map<String, dynamic>.from(item as Map)),
+    ]);
+  }
+
+  @override
+  Future<void> tgClearMedia() async {
+    await _call({'action': 'tgClearMedia'});
+  }
 
   Future<void> flushCatalog() async {
     if (_initialized) await _call({'action': 'flushCatalog'});
@@ -1693,6 +1989,7 @@ class NativeRepository extends AppRepository {
             'resetNetwork',
             'recordVideoDiagnostic',
             'setIncognito',
+            'tgClearMedia',
             'store',
             'playbackActivity',
             'flushCatalog',
@@ -1711,6 +2008,12 @@ class NativeRepository extends AppRepository {
       final epoch = access?.profileEpoch;
       if (!unrestricted && access?.locked == true) {
         throw AppFailure(tr('请先解锁当前用户'));
+      }
+      if (action.startsWith('tg') &&
+          action != 'tgClearMedia' &&
+          access != null) {
+        if (!access!.canBrowse) throw AppFailure(tr('当前用户不可浏览频道'));
+        if (action == 'tgSaveMedia') _downloadPermission();
       }
       if ({
         'catalog',
@@ -1808,6 +2111,7 @@ class NativeRepository extends AppRepository {
         }
         throw AppFailure(tr('用户已切换，请重新操作'));
       }
+      if (action == 'tgMessagesByIds') return {'items': data as List};
       if (data is Map<String, dynamic>) return data;
       return data is Map ? Map<String, dynamic>.from(data) : {};
     } on AppFailure {

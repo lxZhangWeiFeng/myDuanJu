@@ -11,6 +11,7 @@ import 'local_store.dart';
 import 'resource_settings.dart';
 import 'webdav_client.dart';
 import 'webdav_sync_data.dart';
+import 'telegram_store.dart';
 import 'local_profiles.dart';
 
 part 'webdav_sync_v2_controller.dart';
