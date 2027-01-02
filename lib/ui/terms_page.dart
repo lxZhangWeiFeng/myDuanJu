@@ -85,7 +85,7 @@ class TermsPage extends StatefulWidget {
 class _TermsPageState extends State<TermsPage> {
   final _checked = List.filled(_clauses.length, false);
   late final Timer _timer;
-  var _remaining = 15;
+  var _remaining = 5;
   var _busy = false;
 
   @override
@@ -108,6 +108,18 @@ class _TermsPageState extends State<TermsPage> {
   bool get _allChecked => _checked.every((checked) => checked);
 
   void _toggle(int index) => setState(() => _checked[index] = !_checked[index]);
+
+  void _toggleAll() =>
+      setState(() => _checked.fillRange(0, _checked.length, !_allChecked));
+
+  Widget _selectAllButton() => FocusRing(
+    radius: 24,
+    child: TextButton.icon(
+      onPressed: _busy ? null : _toggleAll,
+      icon: Icon(_allChecked ? Icons.deselect : Icons.done_all),
+      label: Text(tr(_allChecked ? '取消全选' : '一键勾选全部')),
+    ),
+  );
 
   Future<void> _accept() async {
     setState(() => _busy = true);
@@ -164,14 +176,22 @@ class _TermsPageState extends State<TermsPage> {
                             const CineEntryMark(),
                             CineEntryHeading(
                               title: tr('{0} 使用条款', [appName]),
-                              subtitle: tr('请逐条阅读并勾选，全部勾选后才能继续。'),
+                              subtitle: tr('请阅读使用条款，可逐条或一键勾选，全部勾选后才能继续。'),
                             ),
-                            CineBadge(
-                              label: tr('已勾选 {0} / {1}', [
-                                selectedCount,
-                                clauses.length,
-                              ]),
-                              tone: CineBadgeTone.accent,
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: CineSpace.spaceSM,
+                              children: [
+                                CineBadge(
+                                  label: tr('已勾选 {0} / {1}', [
+                                    selectedCount,
+                                    clauses.length,
+                                  ]),
+                                  tone: CineBadgeTone.accent,
+                                ),
+                                _selectAllButton(),
+                              ],
                             ),
                           ],
                         ),
@@ -264,12 +284,13 @@ class _TermsPageState extends State<TermsPage> {
                     ),
                   ),
                   Text(
-                    tr('请逐条阅读并勾选，全部勾选后才能继续。'),
+                    tr('请阅读使用条款，可逐条或一键勾选，全部勾选后才能继续。'),
                     textAlign: TextAlign.center,
                     style: body?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
+                  _selectAllButton(),
                   for (final (index, clause) in _clauses.indexed)
                     MergeSemantics(
                       child: FocusRing(
