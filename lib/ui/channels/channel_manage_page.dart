@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -84,27 +85,27 @@ Future<void> showChannelSettings(
         listenable: controller,
         builder: (context, _) {
           final store = controller.store;
-          if (epoch != store.profileEpoch ||
-              controller.channel(channel.channelId) == null) {
+          final current = controller.channel(channel.channelId);
+          if (epoch != store.profileEpoch || current == null) {
             return const SizedBox.shrink();
           }
-          final pref = store.telegram.preference(channel.channelId);
+          final pref = store.telegram.preference(current.channelId);
           Future<void> save(
             ChannelPreference Function(ChannelPreference) update,
           ) => channelAction(context, () async {
             if (epoch != store.profileEpoch) return;
-            await store.updateChannelPreference(channel.channelId, update);
+            await store.updateChannelPreference(current.channelId, update);
           });
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: ChannelAvatar(channel: channel),
-                title: Text(channelTitle(controller, channel)),
+                leading: ChannelAvatar(channel: current),
+                title: Text(channelTitle(controller, current)),
                 subtitle: Text(
-                  channel.about.isEmpty
-                      ? '@${channel.username}'
-                      : channel.about,
+                  current.about.isEmpty
+                      ? '@${current.username}'
+                      : current.about,
                   maxLines: 4,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -219,27 +220,32 @@ Future<void> showChannelSettings(
               ListTile(
                 title: Text(tr('标记全部已读')),
                 leading: const Icon(Icons.done_all),
-                onTap: () => channelAction(
-                  context,
-                  () => controller.markRead(channel, channel.topMessageId),
-                ),
+                enabled: current.topMessageId > 0,
+                onTap: current.topMessageId <= 0
+                    ? null
+                    : () => channelAction(
+                        context,
+                        () =>
+                            controller.markRead(current, current.topMessageId),
+                      ),
               ),
               if (store.profile.admin)
                 ListTile(
                   title: Text(tr('取消订阅')),
+                  subtitle: Text(tr('仅从本应用移除，不会退出 Telegram 频道')),
                   leading: const Icon(Icons.logout),
                   onTap: () async {
                     if (!await channelConfirm(
                           context,
                           tr('取消订阅'),
-                          channel.title,
+                          tr('仅从本应用移除「{0}」，不会退出 Telegram 频道', [channel.title]),
                         ) ||
                         !context.mounted) {
                       return;
                     }
                     await channelAction(
                       context,
-                      () => controller.leave(channel),
+                      () => controller.unsubscribe(channel),
                     );
                     if (panel.mounted) Navigator.pop(panel);
                   },
@@ -336,7 +342,13 @@ Future<void> showAddChannel(
   tr(controller.store.profile.admin ? '添加频道' : '预览频道'),
   (panel) => [
     SizedBox(
-      height: 560,
+      height:
+          (MediaQuery.sizeOf(panel).height -
+                  MediaQuery.viewInsetsOf(panel).bottom -
+                  MediaQuery.paddingOf(panel).vertical -
+                  180)
+              .clamp(0, 560)
+              .toDouble(),
       child: _AddChannelView(controller: controller, initial: initial),
     ),
   ],
@@ -352,9 +364,19 @@ class _AddChannelView extends StatefulWidget {
 
 class _AddChannelViewState extends State<_AddChannelView> {
   late final _input = TextEditingController(text: widget.initial);
+  final _directorySearch = TextEditingController();
   late final _epoch = widget.controller.store.profileEpoch;
   String _clipboard = '', _group = '', _error = '';
-  bool _joining = false;
+  bool _joining = false,
+      _accountMode = false,
+      _directoryLoading = false,
+      _directoryLoaded = false;
+  final _directory = <int, TelegramChannel>{};
+  final _selectedChannels = <int>{};
+  String _directoryQuery = '', _directoryError = '';
+  TelegramDialogCursor? _directoryCursor;
+  bool _directoryHasMore = false;
+  Object? _directoryToken;
   Object? _previewToken;
   String _previewTarget = '';
   bool get _busy => _joining || _previewToken != null;
@@ -400,8 +422,184 @@ class _AddChannelViewState extends State<_AddChannelView> {
 
   @override
   void dispose() {
+    widget.controller.cancelDirectoryReads();
     _input.dispose();
+    _directorySearch.dispose();
     super.dispose();
+  }
+
+  void _mode(bool account) {
+    setState(() => _accountMode = account);
+    if (account && !_directoryLoaded) {
+      unawaited(_loadDirectory());
+    } else if (!account) {
+      _directoryToken = null;
+      _directoryLoading = false;
+      widget.controller.cancelDirectoryReads();
+    }
+  }
+
+  Future<void> _loadDirectory() async {
+    if (_directoryLoading) return;
+    final token = Object();
+    setState(() {
+      _directoryToken = token;
+      _directoryLoading = true;
+      _directoryError = '';
+    });
+    try {
+      final result = await widget.controller.loadAccountChannels(
+        cursor: _directoryCursor,
+      );
+      if (!mounted ||
+          _directoryToken != token ||
+          widget.controller.store.profileEpoch != _epoch) {
+        return;
+      }
+      setState(() {
+        for (final channel in result.items) {
+          _directory[channel.channelId] = channel;
+        }
+        _directoryCursor = result.nextCursor;
+        _directoryHasMore = result.hasMore;
+        _directoryLoaded = true;
+      });
+    } catch (failure) {
+      if (mounted && _directoryToken == token) {
+        if (failure is StateError &&
+            failure.message == 'Telegram directory read canceled') {
+          return;
+        }
+        setState(() => _directoryError = '$failure');
+      }
+    } finally {
+      if (mounted && _directoryToken == token) {
+        setState(() => _directoryLoading = false);
+      }
+    }
+  }
+
+  String get _validGroup =>
+      widget.controller.store.telegram.groups.any((group) => group.id == _group)
+      ? _group
+      : '';
+
+  Future<void> _importDirectory(ChannelVisibility visibility) async {
+    if (_joining || _selectedChannels.isEmpty) return;
+    setState(() => _joining = true);
+    await channelAction(context, () async {
+      await widget.controller.subscribeChannels(
+        _selectedChannels.map((id) => _directory[id]!),
+        visibility: visibility,
+        groupId: _validGroup,
+      );
+      if (mounted && widget.controller.store.profileEpoch == _epoch) {
+        Navigator.pop(context);
+      }
+    });
+    if (mounted) setState(() => _joining = false);
+  }
+
+  Widget _groupPicker({bool disabled = false}) => DropdownButton<String>(
+    value: _validGroup,
+    isExpanded: true,
+    items: [
+      DropdownMenuItem(value: '', child: Text(tr('未分组'))),
+      for (final group in widget.controller.store.telegram.groups)
+        DropdownMenuItem(value: group.id, child: Text(group.name)),
+    ],
+    onChanged: disabled
+        ? null
+        : (value) {
+            if (value != null) setState(() => _group = value);
+          },
+  );
+
+  Widget _accountChannels() {
+    final items = _directory.values.where(
+      (channel) =>
+          channel.title.toLowerCase().contains(_directoryQuery) ||
+          channel.username.toLowerCase().contains(_directoryQuery),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        TextField(
+          controller: _directorySearch,
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded),
+            hintText: tr('搜索频道'),
+          ),
+          onChanged: (value) =>
+              setState(() => _directoryQuery = value.trim().toLowerCase()),
+        ),
+        if (_directoryLoading) const LinearProgressIndicator(),
+        if (_directoryError.isNotEmpty)
+          CineNotice(message: _directoryError, warning: true),
+        for (final channel in items)
+          Builder(
+            builder: (context) {
+              final subscribed =
+                  widget.controller.store.telegram
+                      .preference(channel.channelId)
+                      .subscription !=
+                  null;
+              final blocked = widget.controller.store.isChannelRestricted(
+                channel.channelId,
+              );
+              return CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: ChannelAvatar(channel: channel, size: 36),
+                title: Text(
+                  channel.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: subscribed
+                    ? Text(tr('已订阅'))
+                    : channel.isPrivate
+                    ? Text(tr('私有频道'))
+                    : null,
+                value: _selectedChannels.contains(channel.channelId),
+                onChanged: subscribed || blocked || _joining
+                    ? null
+                    : (value) => setState(() {
+                        if (value == true) {
+                          _selectedChannels.add(channel.channelId);
+                        } else {
+                          _selectedChannels.remove(channel.channelId);
+                        }
+                      }),
+              );
+            },
+          ),
+        if (!_directoryLoading && items.isEmpty)
+          CineNotice(message: tr('暂无匹配频道')),
+        if (!_directoryLoading &&
+            (_directoryHasMore ||
+                !_directoryLoaded ||
+                _directoryError.isNotEmpty))
+          TextButton(
+            onPressed: _loadDirectory,
+            child: Text(tr(_directoryError.isEmpty ? '加载更多' : '重试')),
+          ),
+        _groupPicker(disabled: _joining),
+        CineNotice(message: tr('订阅仅保存在本应用，不会更改 Telegram 的订阅')),
+        FilledButton(
+          onPressed: _joining || _selectedChannels.isEmpty
+              ? null
+              : () => _importDirectory(ChannelVisibility.visible),
+          child: Text(tr('添加并展示')),
+        ),
+        OutlinedButton(
+          onPressed: _joining || _selectedChannels.isEmpty
+              ? null
+              : () => _importDirectory(ChannelVisibility.hidden),
+          child: Text(tr('添加但默认隐藏')),
+        ),
+      ],
+    );
   }
 
   Future<void> _resolve() async {
@@ -455,28 +653,18 @@ class _AddChannelViewState extends State<_AddChannelView> {
       setState(() => _error = blocked);
       return;
     }
-    final target = _previewTarget;
-    final group = _group;
+    final group = _validGroup;
+    if (preview.channel.isPrivate && !preview.joined) {
+      setState(() => _error = tr('私有频道需要先在 Telegram 中加入，再添加到本应用'));
+      return;
+    }
     setState(() => _joining = true);
     await channelAction(context, () async {
-      if (preview.joined) {
-        await widget.controller.store.updateChannelPreference(
-          preview.channel.channelId,
-          (preference) =>
-              preference.copyWith(visibility: visibility, groupId: group),
-        );
-      } else {
-        final result = await widget.controller.join(
-          target,
-          visibility: visibility,
-          groupId: group,
-        );
-        if (!mounted || _epoch != widget.controller.store.profileEpoch) return;
-        if (!result.joined) {
-          if (mounted) channelNotice(context, tr('加入申请已发送，等待管理员批准'));
-          return;
-        }
-      }
+      await widget.controller.subscribe(
+        preview.channel,
+        visibility: visibility,
+        groupId: group,
+      );
       if (mounted && _epoch == widget.controller.store.profileEpoch) {
         Navigator.pop(context);
       }
@@ -501,79 +689,94 @@ class _AddChannelViewState extends State<_AddChannelView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            TextField(
-              controller: _input,
-              enabled: !_joining,
-              decoration: InputDecoration(
-                labelText: tr('频道用户名或邀请链接'),
-                hintText: '@username / t.me/…',
-              ),
-              onSubmitted: (_) => _resolve(),
-            ),
-            if (_clipboard.isNotEmpty)
-              TextButton.icon(
-                onPressed: _joining
+            if (widget.controller.store.profile.admin &&
+                widget.controller.status.state == TelegramAuthState.authorized)
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(value: false, label: Text(tr('手动输入'))),
+                  ButtonSegment(value: true, label: Text(tr('从账号选择'))),
+                ],
+                selected: {_accountMode},
+                onSelectionChanged: _joining
                     ? null
-                    : () {
-                        _input.text = _clipboard;
-                      },
-                icon: const Icon(Icons.content_paste),
-                label: Text(tr('填入剪贴板频道')),
+                    : (values) => _mode(values.single),
               ),
-            FilledButton(
-              onPressed: _busy ? null : _resolve,
-              child: Text(tr('预览频道')),
-            ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_error.isNotEmpty) CineNotice(message: _error, warning: true),
-            if (blocked.isNotEmpty) CineNotice(message: blocked, warning: true),
-            if (preview != null && blocked.isEmpty) ...[
-              ListTile(
-                leading: ChannelAvatar(channel: preview.channel),
-                title: Text(preview.channel.title),
-                subtitle: Text(
-                  tr('{0} 位订阅者', [preview.channel.participantsCount]),
+            if (_accountMode)
+              _accountChannels()
+            else ...[
+              TextField(
+                controller: _input,
+                enabled: !_joining,
+                decoration: InputDecoration(
+                  labelText: tr('频道用户名或邀请链接'),
+                  hintText: '@username / t.me/…',
                 ),
+                onSubmitted: (_) => _resolve(),
               ),
-              Text(preview.channel.about),
-              for (final message in preview.messages.take(3))
-                CineGroupedCard(
-                  child: Text(
-                    message.text,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
+              if (_clipboard.isNotEmpty)
+                TextButton.icon(
+                  onPressed: _joining
+                      ? null
+                      : () {
+                          _input.text = _clipboard;
+                        },
+                  icon: const Icon(Icons.content_paste),
+                  label: Text(tr('填入剪贴板频道')),
+                ),
+              FilledButton(
+                onPressed: _busy ? null : _resolve,
+                child: Text(tr('预览频道')),
+              ),
+              if (_busy) const LinearProgressIndicator(),
+              if (_error.isNotEmpty) CineNotice(message: _error, warning: true),
+              if (blocked.isNotEmpty)
+                CineNotice(message: blocked, warning: true),
+              if (preview != null && blocked.isEmpty) ...[
+                ListTile(
+                  leading: ChannelAvatar(channel: preview.channel),
+                  title: Text(preview.channel.title),
+                  subtitle: Text(
+                    tr('{0} 位订阅者', [preview.channel.participantsCount]),
                   ),
                 ),
-              if (widget.controller.store.profile.admin) ...[
-                DropdownButton<String>(
-                  value: _group,
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem(value: '', child: Text(tr('未分组'))),
-                    for (final group in widget.controller.store.telegram.groups)
-                      DropdownMenuItem(
-                        value: group.id,
-                        child: Text(group.name),
-                      ),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (value) {
-                          if (value != null) setState(() => _group = value);
-                        },
+                Text(preview.channel.about),
+                CineNotice(
+                  message: tr(
+                    preview.channel.channelId > 0 &&
+                            (!preview.channel.isPrivate || preview.joined)
+                        ? '订阅仅保存在本应用，不会更改 Telegram 的订阅'
+                        : '私有频道需要先在 Telegram 中加入，再添加到本应用',
+                  ),
                 ),
-                FilledButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _join(ChannelVisibility.visible),
-                  child: Text(tr('加入并展示')),
-                ),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _join(ChannelVisibility.hidden),
-                  child: Text(tr('加入但默认隐藏')),
-                ),
+                for (final message in preview.messages.take(3))
+                  CineGroupedCard(
+                    child: Text(
+                      message.text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                if (widget.controller.store.profile.admin) ...[
+                  _groupPicker(disabled: _busy),
+                  FilledButton(
+                    onPressed:
+                        _busy ||
+                            preview.channel.channelId <= 0 ||
+                            preview.channel.isPrivate && !preview.joined
+                        ? null
+                        : () => _join(ChannelVisibility.visible),
+                    child: Text(tr('订阅并展示')),
+                  ),
+                  OutlinedButton(
+                    onPressed:
+                        _busy ||
+                            preview.channel.channelId <= 0 ||
+                            preview.channel.isPrivate && !preview.joined
+                        ? null
+                        : () => _join(ChannelVisibility.hidden),
+                    child: Text(tr('订阅但默认隐藏')),
+                  ),
+                ],
               ],
             ],
           ],
@@ -607,11 +810,17 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
   void initState() {
     super.initState();
     _search.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(channelAction(context, controller.refreshChannelSnapshots));
+      }
+    });
   }
 
   void _changed() => setState(() {});
   @override
   void dispose() {
+    controller.cancelDirectoryReads();
     _search.dispose();
     super.dispose();
   }
@@ -636,10 +845,9 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
         return;
       }
       if (!mounted || _epoch != store.profileEpoch) return;
-      for (final id in ids) {
-        if (!mounted || _epoch != store.profileEpoch) return;
-        await store.updateChannelPreference(id, change);
-      }
+      await store.saveChannelPreferences({
+        for (final id in ids) id: change(store.telegram.preference(id)),
+      });
       if (mounted) {
         setState(() {
           _selected.clear();
@@ -765,7 +973,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
         if (!await channelConfirm(
               context,
               tr('导入频道配置'),
-              tr('导入将替换当前用户的频道分组、偏好与收藏'),
+              tr('导入将替换当前用户的频道订阅、分组、偏好与收藏'),
             ) ||
             !mounted ||
             _epoch != controller.store.profileEpoch) {
@@ -785,59 +993,44 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
         if (targets.length > 100) throw FormatException(tr('一次最多导入 100 个频道'));
         if (!await channelConfirm(
               context,
-              tr('批量加入频道'),
-              tr('将按顺序加入 {0} 个频道，默认隐藏', [targets.length]),
+              tr('批量订阅频道'),
+              tr('将添加 {0} 个本地订阅，默认隐藏，不更改 Telegram 订阅', [targets.length]),
             ) ||
             !mounted) {
           return;
         }
-        var joined = 0, pending = 0;
+        var subscribed = 0;
         final failures = <String>[];
         for (final target in targets) {
           if (!mounted || _epoch != controller.store.profileEpoch) return;
           try {
-            final result = await controller.join(
-              target,
-              visibility: ChannelVisibility.hidden,
-              refresh: false,
-            );
-            if (result.joined) {
-              joined++;
-            } else {
-              pending++;
+            final preview = await controller.resolve(target, private: true);
+            if (!mounted || _epoch != controller.store.profileEpoch) return;
+            if (preview.channel.isPrivate && !preview.joined) {
+              throw StateError(tr('私有频道需要先在 Telegram 中加入，再添加到本应用'));
             }
+            await controller.subscribe(
+              preview.channel,
+              visibility: ChannelVisibility.hidden,
+            );
+            subscribed++;
           } catch (error) {
             failures.add('$target: $error');
           }
         }
         if (!mounted || _epoch != controller.store.profileEpoch) return;
-        String refreshError = '';
-        try {
-          await controller.refreshChannels();
-          refreshError = controller.error;
-        } catch (error) {
-          refreshError = '$error';
-        }
-        if (!mounted || _epoch != controller.store.profileEpoch) return;
         await showDialog<void>(
           context: context,
           builder: (panel) => AlertDialog(
-            title: Text(tr('批量加入结果')),
+            title: Text(tr('批量订阅结果')),
             scrollable: true,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 12,
               children: [
-                Text(
-                  tr('成功 {0}，待审核 {1}，失败 {2}', [
-                    joined,
-                    pending,
-                    failures.length,
-                  ]),
-                ),
+                Text(tr('成功 {0}，失败 {1}', [subscribed, failures.length])),
                 for (final failure in failures) Text(failure),
-                if (refreshError.isNotEmpty) Text(refreshError),
               ],
             ),
             actions: [
@@ -868,7 +1061,6 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
       context,
       title: tr('更多'),
       choices: [
-        CineChoice('sync', tr('同步账号频道')),
         CineChoice('import', tr('导入频道配置')),
         CineChoice('export', tr('导出频道配置')),
         CineChoice('pin', tr('更改私密区解锁码')),
@@ -878,8 +1070,6 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
     );
     if (!mounted || _epoch != controller.store.profileEpoch) return;
     switch (value) {
-      case 'sync':
-        await channelAction(context, controller.refreshChannels);
       case 'import':
         await _import();
       case 'export':
@@ -916,8 +1106,16 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
         );
       }
       final all = controller.channels;
+      final groups = controller.store.telegram.groups;
+      final activeGroup =
+          _group != null && !groups.any((group) => group.id == _group)
+          ? null
+          : _group;
       final reorderable =
-          !_batch && _search.text.trim().isEmpty && _group == null;
+          !_batch &&
+          _visibility == null &&
+          _search.text.trim().isEmpty &&
+          activeGroup == null;
       final items =
           all.where((channel) {
             final preference = controller.store.telegram.preference(
@@ -925,7 +1123,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
             );
             return (_visibility == null ||
                     preference.visibility == _visibility) &&
-                (_group == null || preference.groupId == _group) &&
+                (activeGroup == null || preference.groupId == activeGroup) &&
                 ('${channelTitle(controller, channel)} ${channel.username}')
                     .toLowerCase()
                     .contains(_search.text.toLowerCase());
@@ -937,36 +1135,51 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                   controller.store.telegram.preference(b.channelId).order,
                 ),
           );
-      final directoryFooter = Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (controller.directoryError.isNotEmpty)
-              CineNotice(message: controller.directoryError, warning: true),
-            if (controller.loadingChannels)
-              const CircularProgressIndicator()
-            else if (controller.directoryError.isNotEmpty ||
-                controller.hasMoreChannels ||
-                !controller.directoryLoaded)
-              TextButton.icon(
-                onPressed:
-                    controller.directoryLoaded && !controller.hasMoreChannels
-                    ? controller.refreshChannels
-                    : controller.loadMoreChannels,
-                icon: const Icon(Icons.expand_more_rounded),
-                label: Text(tr('继续加载账号频道')),
+      final groupRibbon = groups.isEmpty
+          ? null
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                spacing: 6,
+                children: [
+                  CineFilterPill(
+                    label: tr('所有分组'),
+                    selected: activeGroup == null,
+                    onPressed: () => setState(() {
+                      _group = null;
+                      _selected.clear();
+                    }),
+                  ),
+                  for (final group in groups)
+                    CineFilterPill(
+                      label: group.name,
+                      selected: activeGroup == group.id,
+                      icon: group.visible
+                          ? Icons.folder_outlined
+                          : Icons.folder_off_outlined,
+                      onPressed: () => setState(() {
+                        _group = group.id;
+                        _selected.clear();
+                      }),
+                      onLongPress: () => channelAction(
+                        context,
+                        () => controller.store.setChannelGroupVisible(
+                          group.id,
+                          !group.visible,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
-        ),
-      );
+            );
       return CinePageFrame(
         title: tr('频道管理'),
         back: true,
         count: all.length,
         search: _search,
         searchHint: tr('搜索频道'),
-        busy: _busy || controller.loadingChannels,
+        busy: _busy,
         actions: [
           if (controller.store.profile.admin)
             CineRoundAction(
@@ -994,77 +1207,40 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
             onPressed: _more,
           ),
         ],
-        ribbon: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                spacing: 8,
-                children: [
-                  for (final visibility in [...ChannelVisibility.values, null])
-                    CineFilterPill(
-                      label: visibility == null
-                          ? tr('全部')
-                          : visibility == ChannelVisibility.vault &&
-                                !controller.store.channelVaultUnlocked
-                          ? visibilityTitle(visibility)
-                          : '${visibilityTitle(visibility)} (${all.where((channel) => controller.store.telegram.preference(channel.channelId).visibility == visibility).length})',
-                      icon:
-                          visibility == ChannelVisibility.vault &&
-                              !controller.store.channelVaultUnlocked
-                          ? Icons.lock_outline
-                          : null,
-                      selected: _visibility == visibility,
-                      onPressed: () async {
-                        if (visibility == ChannelVisibility.vault &&
-                            !await unlockChannelVault(
-                              context,
-                              controller.store,
-                            )) {
-                          return;
-                        }
-                        if (mounted) {
-                          setState(() {
-                            _visibility = visibility;
-                            _selected.clear();
-                          });
-                        }
-                      },
-                    ),
-                ],
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                spacing: 6,
-                children: [
-                  CineFilterPill(
-                    label: tr('所有分组'),
-                    selected: _group == null,
-                    onPressed: () => setState(() => _group = null),
-                  ),
-                  for (final group in controller.store.telegram.groups)
-                    CineFilterPill(
-                      label: group.name,
-                      selected: _group == group.id,
-                      icon: group.visible
-                          ? Icons.folder_outlined
-                          : Icons.folder_off_outlined,
-                      onPressed: () => setState(() => _group = group.id),
-                      onLongPress: () => channelAction(
-                        context,
-                        () => controller.store.setChannelGroupVisible(
-                          group.id,
-                          !group.visible,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
+        ribbon: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 8,
+            children: [
+              for (final visibility in [...ChannelVisibility.values, null])
+                CineFilterPill(
+                  label: visibility == null
+                      ? tr('全部')
+                      : visibility == ChannelVisibility.vault &&
+                            !controller.store.channelVaultUnlocked
+                      ? visibilityTitle(visibility)
+                      : '${visibilityTitle(visibility)} (${all.where((channel) => controller.store.telegram.preference(channel.channelId).visibility == visibility).length})',
+                  icon:
+                      visibility == ChannelVisibility.vault &&
+                          !controller.store.channelVaultUnlocked
+                      ? Icons.lock_outline
+                      : null,
+                  selected: _visibility == visibility,
+                  onPressed: () async {
+                    if (visibility == ChannelVisibility.vault &&
+                        !await unlockChannelVault(context, controller.store)) {
+                      return;
+                    }
+                    if (mounted) {
+                      setState(() {
+                        _visibility = visibility;
+                        _selected.clear();
+                      });
+                    }
+                  },
+                ),
+            ],
+          ),
         ),
         batch: _batch
             ? CineBatchBar(
@@ -1073,7 +1249,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                   for (final visibility in ChannelVisibility.values)
                     CineFilterPill(
                       label: visibilityTitle(visibility),
-                      onPressed: _busy
+                      onPressed: _busy || _selected.isEmpty
                           ? null
                           : () => _batchChange(
                               (pref) => pref.copyWith(visibility: visibility),
@@ -1081,7 +1257,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                     ),
                   CineFilterPill(
                     label: tr('移入分组'),
-                    onPressed: _busy
+                    onPressed: _busy || _selected.isEmpty
                         ? null
                         : () async {
                             final id = await showCineChoices<String>(
@@ -1089,8 +1265,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                               title: tr('所属分组'),
                               choices: [
                                 CineChoice('', tr('未分组')),
-                                for (final group
-                                    in controller.store.telegram.groups)
+                                for (final group in groups)
                                   CineChoice(group.id, group.name),
                               ],
                               selected: '',
@@ -1104,7 +1279,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                   ),
                   CineFilterPill(
                     label: tr('静音频道'),
-                    onPressed: _busy
+                    onPressed: _busy || _selected.isEmpty
                         ? null
                         : () => _batchChange(
                             (pref) => pref.copyWith(muted: true),
@@ -1112,7 +1287,7 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                   ),
                   CineFilterPill(
                     label: tr('模糊媒体封面'),
-                    onPressed: _busy
+                    onPressed: _busy || _selected.isEmpty
                         ? null
                         : () => _batchChange(
                             (pref) => pref.copyWith(blurMedia: true),
@@ -1121,158 +1296,185 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                 ],
               )
             : null,
-        body: (context, top, bottom, inset) => items.isEmpty
-            ? ListView(
-                padding: EdgeInsets.fromLTRB(inset, top + 20, inset, bottom),
-                children: [
-                  CineNotice(message: tr('此列表暂无频道')),
-                  directoryFooter,
-                ],
-              )
-            : ReorderableListView.builder(
-                padding: EdgeInsets.fromLTRB(inset, top, inset, bottom),
-                itemCount: items.length,
-                buildDefaultDragHandles: false,
-                footer: directoryFooter,
-                onReorderItem: (from, to) => channelAction(context, () async {
-                  if (!reorderable || _busy) return;
-                  setState(() => _busy = true);
-                  try {
-                    items.insert(to, items.removeAt(from));
-                    for (var index = 0; index < items.length; index++) {
-                      if (!mounted || _epoch != controller.store.profileEpoch) {
-                        return;
-                      }
-                      final order = index;
-                      await controller.store.updateChannelPreference(
-                        items[index].channelId,
-                        (preference) => preference.copyWith(order: order),
-                      );
-                    }
-                  } finally {
-                    if (mounted) setState(() => _busy = false);
-                  }
-                }),
-                itemBuilder: (context, index) {
-                  final channel = items[index];
-                  final pref = controller.store.telegram.preference(
-                    channel.channelId,
-                  );
-                  final group = controller.store.telegram.groups
-                      .where((group) => group.id == pref.groupId)
-                      .firstOrNull;
-                  return Padding(
-                    key: ValueKey(channel.channelId),
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: CineGroupedCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          if (_batch)
-                            Checkbox(
-                              value: _selected.contains(channel.channelId),
-                              onChanged: (value) => setState(() {
-                                if (value == true) {
-                                  _selected.add(channel.channelId);
-                                } else {
-                                  _selected.remove(channel.channelId);
-                                }
-                              }),
-                            )
-                          else if (reorderable)
-                            ReorderableDragStartListener(
-                              index: index,
-                              child: const Padding(
-                                padding: EdgeInsets.all(8),
-                                child: Icon(Icons.drag_handle),
-                              ),
-                            ),
-                          ChannelAvatar(channel: channel, size: 36),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: InkWell(
-                              onTap: () {
-                                Navigator.pop(context);
-                                widget.onBrowse(channel);
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      channelTitle(controller, channel),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppDesign.of(context).cardTitle,
-                                    ),
-                                    Text(
-                                      [
-                                        channel.isPrivate
-                                            ? tr('私密频道')
-                                            : '@${channel.username}',
-                                        if (group != null) group.name,
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: tr('置顶频道'),
-                            onPressed: () => channelAction(
-                              context,
-                              () => controller.store.updateChannelPreference(
-                                channel.channelId,
-                                (preference) => preference.copyWith(
-                                  pinned: !preference.pinned,
-                                ),
-                              ),
-                            ),
-                            icon: Icon(
-                              pref.pinned
-                                  ? Icons.push_pin
-                                  : Icons.push_pin_outlined,
-                            ),
-                          ),
-                          FocusRing(
-                            radius: 20,
-                            child: Switch(
-                              value:
-                                  pref.visibility == ChannelVisibility.visible,
-                              onChanged: (visible) => setChannelVisibility(
-                                context,
-                                controller,
-                                channel,
-                                visible
-                                    ? ChannelVisibility.visible
-                                    : ChannelVisibility.hidden,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: tr('频道设置'),
-                            onPressed: () => showChannelSettings(
-                              context,
-                              controller,
-                              channel,
-                            ),
-                            icon: const Icon(Icons.more_vert),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+        body: (context, top, bottom, inset) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (groupRibbon != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(inset, top + 8, inset, 0),
+                child: groupRibbon,
               ),
+            Expanded(
+              child: items.isEmpty
+                  ? ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        inset,
+                        groupRibbon == null ? top + 20 : 12,
+                        inset,
+                        bottom,
+                      ),
+                      children: [CineNotice(message: tr('此列表暂无频道'))],
+                    )
+                  : ReorderableListView.builder(
+                      padding: EdgeInsets.fromLTRB(
+                        inset,
+                        groupRibbon == null ? top : 0,
+                        inset,
+                        bottom,
+                      ),
+                      itemCount: items.length,
+                      buildDefaultDragHandles: false,
+                      onReorderItem: (from, to) => channelAction(
+                        context,
+                        () async {
+                          if (!reorderable || _busy) return;
+                          setState(() => _busy = true);
+                          try {
+                            items.insert(to, items.removeAt(from));
+                            await controller.store.saveChannelPreferences({
+                              for (var index = 0; index < items.length; index++)
+                                items[index].channelId: controller
+                                    .store
+                                    .telegram
+                                    .preference(items[index].channelId)
+                                    .copyWith(order: index),
+                            });
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
+                        },
+                      ),
+                      itemBuilder: (context, index) {
+                        final channel = items[index];
+                        final pref = controller.store.telegram.preference(
+                          channel.channelId,
+                        );
+                        final group = groups
+                            .where((group) => group.id == pref.groupId)
+                            .firstOrNull;
+                        return Padding(
+                          key: ValueKey(channel.channelId),
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: CineGroupedCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              children: [
+                                if (_batch)
+                                  Checkbox(
+                                    value: _selected.contains(
+                                      channel.channelId,
+                                    ),
+                                    onChanged: (value) => setState(() {
+                                      if (value == true) {
+                                        _selected.add(channel.channelId);
+                                      } else {
+                                        _selected.remove(channel.channelId);
+                                      }
+                                    }),
+                                  )
+                                else if (reorderable)
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(8),
+                                      child: Icon(Icons.drag_handle),
+                                    ),
+                                  ),
+                                ChannelAvatar(channel: channel, size: 36),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () {
+                                      Navigator.pop(context);
+                                      widget.onBrowse(channel);
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 12,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            channelTitle(controller, channel),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppDesign.of(
+                                              context,
+                                            ).cardTitle,
+                                          ),
+                                          Text(
+                                            [
+                                              channel.isPrivate
+                                                  ? tr('私密频道')
+                                                  : '@${channel.username}',
+                                              if (group != null) group.name,
+                                            ].join(' · '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: tr('置顶频道'),
+                                  onPressed: () => channelAction(
+                                    context,
+                                    () => controller.store
+                                        .updateChannelPreference(
+                                          channel.channelId,
+                                          (preference) => preference.copyWith(
+                                            pinned: !preference.pinned,
+                                          ),
+                                        ),
+                                  ),
+                                  icon: Icon(
+                                    pref.pinned
+                                        ? Icons.push_pin
+                                        : Icons.push_pin_outlined,
+                                  ),
+                                ),
+                                FocusRing(
+                                  radius: 20,
+                                  child: Switch(
+                                    value:
+                                        pref.visibility ==
+                                        ChannelVisibility.visible,
+                                    onChanged: (visible) =>
+                                        setChannelVisibility(
+                                          context,
+                                          controller,
+                                          channel,
+                                          visible
+                                              ? ChannelVisibility.visible
+                                              : ChannelVisibility.hidden,
+                                        ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: tr('频道设置'),
+                                  onPressed: () => showChannelSettings(
+                                    context,
+                                    controller,
+                                    channel,
+                                  ),
+                                  icon: const Icon(Icons.more_vert),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       );
     },
   );

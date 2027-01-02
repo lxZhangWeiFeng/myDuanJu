@@ -328,6 +328,59 @@ func (manager *telegramManager) dialogs(ctx context.Context, input nativeInput) 
 	return output, err
 }
 
+func (manager *telegramManager) channelSnapshots(ctx context.Context, input nativeInput) (telegramDialogsResult, error) {
+	output := telegramDialogsResult{Items: []telegramChannel{}}
+	if len(input.Channels) == 0 || len(input.Channels) > 100 {
+		return output, errors.New("Telegram 频道快照数量应为 1 至 100")
+	}
+	refs := make([]tg.InputChannelClass, 0, len(input.Channels))
+	requested := map[int64]bool{}
+	for _, channel := range input.Channels {
+		if channel.ChannelID <= 0 || channel.AccessHash == 0 {
+			return output, errors.New("Telegram 频道快照引用无效")
+		}
+		if !requested[channel.ChannelID] {
+			refs = append(refs, &tg.InputChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash})
+			requested[channel.ChannelID] = true
+		}
+	}
+	ctx = context.WithValue(ctx, telegramPrivateContextKey{}, true)
+	err := manager.withAPI(ctx, true, func(ctx context.Context, run *telegramRun) error {
+		result, err := run.api.ChannelsGetChannels(ctx, refs)
+		if err != nil {
+			return err
+		}
+		var chats []tg.ChatClass
+		switch page := result.(type) {
+		case *tg.MessagesChats:
+			chats = page.Chats
+		case *tg.MessagesChatsSlice:
+			chats = page.Chats
+		default:
+			return fmt.Errorf("Telegram 频道快照响应类型无效: %T", result)
+		}
+		manager.rememberEntities(ctx, chats, nil)
+		for _, chat := range chats {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			channel, ok := chat.(*tg.Channel)
+			if !ok || !requested[channel.ID] || !(channel.Broadcast || channel.Megagroup) {
+				continue
+			}
+			avatarCtx := context.WithValue(ctx, telegramMediaSourceContextKey{}, telegramMediaSource{channelID: channel.ID})
+			model := telegramChannelSummary(channel)
+			model.AvatarURL, err = manager.channelAvatar(avatarCtx, channel)
+			if err != nil {
+				return err
+			}
+			output.Items = append(output.Items, model)
+		}
+		return nil
+	})
+	return output, err
+}
+
 func (manager *telegramManager) resolve(ctx context.Context, input nativeInput) (telegramResolvedChannel, error) {
 	if input.Private {
 		ctx = context.WithValue(ctx, telegramPrivateContextKey{}, true)

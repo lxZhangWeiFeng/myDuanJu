@@ -19,6 +19,39 @@ String channelTitle(TelegramController controller, TelegramChannel channel) {
   return alias.isEmpty ? channel.title : alias;
 }
 
+String channelRelativeTime(int unixSeconds) {
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    unixSeconds * 1000,
+  ).toLocal();
+  final now = DateTime.now();
+  final elapsed = now.difference(date);
+  if (elapsed.inSeconds < 60) return tr('刚刚');
+  if (elapsed.inMinutes < 60) return tr('{0} 分钟前', [elapsed.inMinutes]);
+  String pad(int value) => value.toString().padLeft(2, '0');
+  final time = '${pad(date.hour)}:${pad(date.minute)}';
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(date.year, date.month, date.day);
+  if (day == today) return tr('今天 {0}', [time]);
+  final yesterday = DateTime(now.year, now.month, now.day - 1);
+  if (day == yesterday) return tr('昨天 {0}', [time]);
+  final monthDay = '${pad(date.month)}-${pad(date.day)}';
+  return date.year == now.year ? '$monthDay $time' : '${date.year}-$monthDay';
+}
+
+String channelCompactCount(int count) {
+  if (!englishActive) {
+    return count >= 10000
+        ? '${(count / 10000).toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')}万'
+        : '$count';
+  }
+  final (value, suffix) = count >= 1000000
+      ? (count / 1000000, 'M')
+      : (count / 1000, 'K');
+  return count >= 1000
+      ? '${value.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')}$suffix'
+      : '$count';
+}
+
 String channelDuration(double seconds) {
   final value = seconds.toInt();
   return '${value ~/ 60}:${(value % 60).toString().padLeft(2, '0')}';
@@ -181,15 +214,18 @@ class ChannelImage extends StatelessWidget {
   const ChannelImage({
     super.key,
     required this.url,
+    this.previewUrl = '',
     this.blur = false,
     this.fit = BoxFit.cover,
     this.label = '',
     this.radius = 16,
+    this.maxDecodeWidth = 720,
   });
-  final String url, label;
+  final String url, label, previewUrl;
   final bool blur;
   final BoxFit fit;
   final double radius;
+  final int maxDecodeWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -206,17 +242,30 @@ class ChannelImage extends StatelessWidget {
             builder: (context, constraints) => Image(
               image: TelegramImageCache.provider(
                 url,
-                width:
-                    ((constraints.hasBoundedWidth
-                                ? constraints.maxWidth
-                                : MediaQuery.sizeOf(context).width) *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .round()
-                        .clamp(64, 2048),
+                thumbnail: maxDecodeWidth <= 720,
+                width: TelegramImageCache.quantizeWidth(
+                  ((constraints.hasBoundedWidth
+                              ? constraints.maxWidth
+                              : MediaQuery.sizeOf(context).width) *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round()
+                      .clamp(64, maxDecodeWidth),
+                ),
               ),
               fit: fit,
+              gaplessPlayback: true,
               width: double.infinity,
               height: double.infinity,
+              frameBuilder: (context, child, frame, synchronous) =>
+                  frame != null || synchronous || previewUrl.isEmpty
+                  ? child
+                  : Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ChannelImage(url: previewUrl, fit: fit, radius: 0),
+                        const Center(child: CircularProgressIndicator()),
+                      ],
+                    ),
               errorBuilder: (_, _, _) =>
                   const Center(child: Icon(Icons.broken_image_outlined)),
             ),
@@ -254,6 +303,7 @@ class ChannelAvatar extends StatelessWidget {
             url: channel.avatarUrl,
             radius: size,
             label: channel.title,
+            maxDecodeWidth: 256,
           ),
   );
 }

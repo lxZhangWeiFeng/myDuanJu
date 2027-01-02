@@ -184,6 +184,7 @@ abstract final class _NativeWorkers {
     'tgAuthCancel',
     'tgClearMedia',
     'tgCancelSaves',
+    'tgPrefetchMedia',
   };
   static final _fastPool = NativeWorkerPool(maxActive: 2, spawn: _spawn);
   static final _normalPool = NativeWorkerPool(maxActive: 6, spawn: _spawn);
@@ -343,6 +344,10 @@ abstract class AppRepository {
     TelegramDialogCursor? cursor,
   }) async => throw UnsupportedError('Telegram is unavailable');
 
+  Future<List<TelegramChannel>> tgChannelSnapshots(
+    List<TelegramChannel> channels,
+  ) async => throw UnsupportedError('Telegram is unavailable');
+
   Future<void> cancelTelegramReads({TelegramReadScope? scope}) async {}
 
   Future<TelegramResolvedChannel> tgResolveChannel(
@@ -380,6 +385,8 @@ abstract class AppRepository {
   }) async => throw UnsupportedError('Telegram is unavailable');
 
   Future<void> cancelTelegramSaves() async {}
+
+  Future<void> tgPrefetchMedia(String mediaKey) async {}
 
   Future<void> tgMarkRead(
     int channelId,
@@ -880,6 +887,23 @@ class NativeRepository extends AppRepository {
   );
 
   @override
+  Future<List<TelegramChannel>> tgChannelSnapshots(
+    List<TelegramChannel> channels,
+  ) async {
+    final result = await _read('telegram-directory-snapshots', {
+      'action': 'tgChannelSnapshots',
+      'channels': [
+        for (final channel in channels)
+          {'channelId': channel.channelId, 'accessHash': channel.accessHash},
+      ],
+      'private': true,
+    });
+    return (result['items'] as List<dynamic>)
+        .map((item) => TelegramChannel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
   Future<void> cancelTelegramReads({TelegramReadScope? scope}) =>
       _cancelReads(scope == null ? 'telegram-' : 'telegram-${scope.name}');
 
@@ -1020,6 +1044,11 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> cancelTelegramSaves() async {
     await _call({'action': 'tgCancelSaves'});
+  }
+
+  @override
+  Future<void> tgPrefetchMedia(String mediaKey) async {
+    await _call({'action': 'tgPrefetchMedia', 'mediaKey': mediaKey});
   }
 
   Future<void> flushCatalog() async {
@@ -2033,6 +2062,7 @@ class NativeRepository extends AppRepository {
             'playbackActivity',
             'flushCatalog',
           }.contains(action) ||
+          action == 'tgPrefetchMedia' && input['mediaKey'] == '' ||
           action == 'workLease' && input['command'] == 'end' ||
           action == 'finishConversion' ||
           action == 'cast' &&
@@ -2051,6 +2081,7 @@ class NativeRepository extends AppRepository {
       if (action.startsWith('tg') &&
           action != 'tgClearMedia' &&
           action != 'tgCancelSaves' &&
+          !(action == 'tgPrefetchMedia' && input['mediaKey'] == '') &&
           access != null) {
         if (!access!.canBrowse) throw AppFailure(tr('当前用户不可浏览频道'));
         if (action == 'tgSaveMedia') _downloadPermission();
@@ -2171,6 +2202,7 @@ class NativeRepository extends AppRepository {
             'seekPreview',
             'preload',
             'tgDialogs',
+            'tgChannelSnapshots',
             'tgMessages',
             'tgMessagesByIds',
           }.contains(input['action'])) {

@@ -79,91 +79,97 @@ type LibraryDrama struct {
 	Badge          string   `json:"badge,omitempty"`
 }
 
+type telegramChannelReference struct {
+	ChannelID  int64 `json:"channelId"`
+	AccessHash int64 `json:"accessHash"`
+}
+
 type nativeInput struct {
-	APIID           int                     `json:"apiId"`
-	APIHash         string                  `json:"apiHash"`
-	Phone           string                  `json:"phone"`
-	Code            string                  `json:"code"`
-	Password        string                  `json:"password"`
-	Target          string                  `json:"target"`
-	ChannelID       int64                   `json:"channelId"`
-	ChannelIDs      []int64                 `json:"channelIds"`
-	AccessHash      int64                   `json:"accessHash"`
-	OffsetID        int                     `json:"offsetId"`
-	Limit           int                     `json:"limit"`
-	All             bool                    `json:"all"`
-	Cursor          telegramDialogCursor    `json:"cursor"`
-	MediaFilter     string                  `json:"mediaFilter"`
-	Hashtag         string                  `json:"hashtag"`
-	MediaKey        string                  `json:"mediaKey"`
-	MessageID       int                     `json:"messageId"`
-	MessageIDs      []int                   `json:"messageIds"`
-	Private         bool                    `json:"private"`
-	Transient       bool                    `json:"transient,omitempty"`
-	Filters         map[string]string       `json:"filters,omitempty"`
-	ProfileEpoch    uint64                  `json:"profileEpoch"`
-	Message         string                  `json:"message"`
-	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
-	Settings        nativeResourceSettings  `json:"settings"`
-	JobIDs          []string                `json:"jobIds"`
-	IncludeMissing  bool                    `json:"includeMissing"`
-	ExpectedCount   int                     `json:"expectedCount"`
-	PlaybackSession string                  `json:"playbackSession"`
-	StartMS         int64                   `json:"startMs"`
-	DurationMS      int64                   `json:"durationMs"`
-	Board           string                  `json:"board"`
-	Entries         []nativeDownloadEpisode `json:"entries"`
-	JobID           string                  `json:"jobId"`
-	Command         string                  `json:"command"`
-	Action          string                  `json:"action"`
-	Directory       string                  `json:"directory"`
-	Cache           string                  `json:"cache"`
-	Downloads       string                  `json:"downloads"`
-	Source          string                  `json:"source"`
-	Page            int                     `json:"page"`
-	Query           string                  `json:"query"`
-	Category        string                  `json:"category"`
-	Drama           LibraryDrama            `json:"drama"`
-	Chapter         Chapter                 `json:"chapter"`
-	Index           int                     `json:"index"`
-	Quality         int                     `json:"quality"`
-	RouteIndex      int                     `json:"routeIndex"`
-	RelayMode       string                  `json:"relayMode"`
-	Cover           string                  `json:"cover"`
-	Session         string                  `json:"session"`
-	Sequence        int64                   `json:"sequence"`
-	Force           bool                    `json:"force"`
-	Bundled         bool                    `json:"bundled"`
-	LowPower        bool                    `json:"lowPower"`
-	RepositoryID    string                  `json:"repositoryId"`
-	RepositoryURL   string                  `json:"repositoryUrl"`
-	Repository      ModuleRepository        `json:"repository"`
-	Repositories    []ModuleRepository      `json:"repositories"`
-	UpdatesOnly     bool                    `json:"updatesOnly"`
-	Version         string                  `json:"version"`
-	PackageName     string                  `json:"package"`
-	SHA256          string                  `json:"sha256"`
-	Since           string                  `json:"since"`
-	Account         json.RawMessage         `json:"account"`
-	Device          string                  `json:"device"`
-	File            string                  `json:"file"`
-	URL             string                  `json:"url"`
-	Address         string                  `json:"address"`
-	Token           string                  `json:"token"`
-	Tokens          []string                `json:"tokens"`
-	Credential      string                  `json:"credential"`
-	Incognito       string                  `json:"incognito"`
-	Clear           bool                    `json:"clear"`
-	HLSConcurrency  *int                    `json:"hlsConcurrency"`
-	SpeedLimitKBps  *int                    `json:"speedLimitKBps"`
-	PlaybackState   string                  `json:"playbackState"`
-	Bytes           int64                   `json:"bytes"`
-	Method          string                  `json:"method"`
-	Headers         map[string]string       `json:"headers"`
-	Body            string                  `json:"body"`
-	MaxBytes        int                     `json:"maxBytes"`
-	Volume          int                     `json:"volume"`
-	Muted           bool                    `json:"muted"`
+	Channels        []telegramChannelReference `json:"channels"`
+	APIID           int                        `json:"apiId"`
+	APIHash         string                     `json:"apiHash"`
+	Phone           string                     `json:"phone"`
+	Code            string                     `json:"code"`
+	Password        string                     `json:"password"`
+	Target          string                     `json:"target"`
+	ChannelID       int64                      `json:"channelId"`
+	ChannelIDs      []int64                    `json:"channelIds"`
+	AccessHash      int64                      `json:"accessHash"`
+	OffsetID        int                        `json:"offsetId"`
+	Limit           int                        `json:"limit"`
+	All             bool                       `json:"all"`
+	Cursor          telegramDialogCursor       `json:"cursor"`
+	MediaFilter     string                     `json:"mediaFilter"`
+	Hashtag         string                     `json:"hashtag"`
+	MediaKey        string                     `json:"mediaKey"`
+	MessageID       int                        `json:"messageId"`
+	MessageIDs      []int                      `json:"messageIds"`
+	Private         bool                       `json:"private"`
+	Transient       bool                       `json:"transient,omitempty"`
+	Filters         map[string]string          `json:"filters,omitempty"`
+	ProfileEpoch    uint64                     `json:"profileEpoch"`
+	Message         string                     `json:"message"`
+	SystemProxy     nativeSystemProxy          `json:"systemProxy"`
+	Settings        nativeResourceSettings     `json:"settings"`
+	JobIDs          []string                   `json:"jobIds"`
+	IncludeMissing  bool                       `json:"includeMissing"`
+	ExpectedCount   int                        `json:"expectedCount"`
+	PlaybackSession string                     `json:"playbackSession"`
+	StartMS         int64                      `json:"startMs"`
+	DurationMS      int64                      `json:"durationMs"`
+	Board           string                     `json:"board"`
+	Entries         []nativeDownloadEpisode    `json:"entries"`
+	JobID           string                     `json:"jobId"`
+	Command         string                     `json:"command"`
+	Action          string                     `json:"action"`
+	Directory       string                     `json:"directory"`
+	Cache           string                     `json:"cache"`
+	Downloads       string                     `json:"downloads"`
+	Source          string                     `json:"source"`
+	Page            int                        `json:"page"`
+	Query           string                     `json:"query"`
+	Category        string                     `json:"category"`
+	Drama           LibraryDrama               `json:"drama"`
+	Chapter         Chapter                    `json:"chapter"`
+	Index           int                        `json:"index"`
+	Quality         int                        `json:"quality"`
+	RouteIndex      int                        `json:"routeIndex"`
+	RelayMode       string                     `json:"relayMode"`
+	Cover           string                     `json:"cover"`
+	Session         string                     `json:"session"`
+	Sequence        int64                      `json:"sequence"`
+	Force           bool                       `json:"force"`
+	Bundled         bool                       `json:"bundled"`
+	LowPower        bool                       `json:"lowPower"`
+	RepositoryID    string                     `json:"repositoryId"`
+	RepositoryURL   string                     `json:"repositoryUrl"`
+	Repository      ModuleRepository           `json:"repository"`
+	Repositories    []ModuleRepository         `json:"repositories"`
+	UpdatesOnly     bool                       `json:"updatesOnly"`
+	Version         string                     `json:"version"`
+	PackageName     string                     `json:"package"`
+	SHA256          string                     `json:"sha256"`
+	Since           string                     `json:"since"`
+	Account         json.RawMessage            `json:"account"`
+	Device          string                     `json:"device"`
+	File            string                     `json:"file"`
+	URL             string                     `json:"url"`
+	Address         string                     `json:"address"`
+	Token           string                     `json:"token"`
+	Tokens          []string                   `json:"tokens"`
+	Credential      string                     `json:"credential"`
+	Incognito       string                     `json:"incognito"`
+	Clear           bool                       `json:"clear"`
+	HLSConcurrency  *int                       `json:"hlsConcurrency"`
+	SpeedLimitKBps  *int                       `json:"speedLimitKBps"`
+	PlaybackState   string                     `json:"playbackState"`
+	Bytes           int64                      `json:"bytes"`
+	Method          string                     `json:"method"`
+	Headers         map[string]string          `json:"headers"`
+	Body            string                     `json:"body"`
+	MaxBytes        int                        `json:"maxBytes"`
+	Volume          int                        `json:"volume"`
+	Muted           bool                       `json:"muted"`
 
 	PreserveTelegram bool `json:"preserveTelegram"`
 
@@ -221,6 +227,7 @@ type nativeEngine struct {
 	readMu              sync.Mutex
 	reads               map[string]nativeReadRequest
 	readCount           int
+	telegramReadCount   int
 	work                map[string]bool
 	downloads           *nativeDownloads
 	downloader          *Downloader
@@ -531,7 +538,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 		ctx = context.WithValue(ctx, telegramMediaEpochContextKey{}, engine.telegram.media.epoch)
 		engine.telegram.media.mu.Unlock()
 	}
-	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons" || input.Action == "tgDialogs" || input.Action == "tgMessages" || input.Action == "tgMessagesByIds") {
+	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons" || input.Action == "tgDialogs" || input.Action == "tgChannelSnapshots" || input.Action == "tgMessages" || input.Action == "tgMessagesByIds") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -552,6 +559,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.telegram.authAction(ctx, input)
 	case "tgAuthLogout":
 		return engine.telegram.logout(ctx)
+	case "tgChannelSnapshots":
+		return engine.telegram.channelSnapshots(ctx, input)
 	case "tgDialogs":
 		return engine.telegram.dialogs(ctx, input)
 	case "tgResolveChannel":
@@ -568,6 +577,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.telegram.markRead(ctx, input)
 	case "tgSaveMedia":
 		return engine.telegram.saveMedia(ctx, input)
+	case "tgPrefetchMedia":
+		return true, engine.telegram.media.prefetchMedia(ctx, input.MediaKey)
 	case "tgClearMedia":
 		if input.Private {
 			engine.telegram.media.clearPrivate(input.ChannelIDs)

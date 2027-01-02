@@ -3,6 +3,7 @@ part of 'local_store.dart';
 extension LocalStoreTelegram on LocalStore {
   TelegramStore get telegram => locked ? const TelegramStore() : _telegram;
   Listenable get telegramListenable => _telegramChanges;
+  Listenable get channelReadListenable => _channelReadChanges;
   bool get channelVaultUnlocked => !locked && _telegramVaultUnlocked;
   int get telegramVaultEpoch => _telegramVaultEpoch;
 
@@ -31,14 +32,29 @@ extension LocalStoreTelegram on LocalStore {
   Future<void> _changeTelegram(
     TelegramStore Function(TelegramStore) change, {
     bool notifySync = true,
+    bool mergePendingReadCursors = true,
   }) {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final next = change(_telegram);
+      final changed = change(_telegram);
+      final next = mergePendingReadCursors
+          ? _mergeChannelReadCursors(changed)
+          : changed;
       TelegramStore.fromJson(next.toJson());
       await _write(_userFile(_current, 'channels'), next.toJson());
-      _telegram = next;
+      if (!mergePendingReadCursors) {
+        _cancelChannelReadCursors();
+        _telegram = next;
+      } else {
+        _pendingChannelReadCursors.removeWhere(
+          (id, cursor) => cursor <= next.preference(id).lastReadMessageId,
+        );
+        if (_pendingChannelReadCursors.isEmpty) {
+          _cancelChannelReadCursors();
+        }
+        _telegram = _mergeChannelReadCursors(next);
+      }
       if (profile.admin) _updateAdminVaultChannels(next);
       _telegramChanges.emit();
       if (notifySync) _notifySync(immediate: true);
@@ -78,12 +94,113 @@ extension LocalStoreTelegram on LocalStore {
 
   Future<void> updateChannelReadCursor(int channelId, int messageId) {
     if (messageId <= 0) throw ArgumentError.value(messageId, 'messageId');
-    return updateChannelPreference(
-      channelId,
-      (preference) => preference.copyWith(
-        lastReadMessageId: max(preference.lastReadMessageId, messageId),
-      ),
+    if (locked) throw StateError(tr('请先解锁当前用户'));
+    final preference = _telegram.preference(channelId);
+    _validateChannelPreference(_telegram, channelId, preference);
+    if (messageId <= preference.lastReadMessageId) return Future.value();
+    _pendingChannelReadCursors[channelId] = messageId;
+    _telegram = _telegram.copyWith(
+      preferences: {
+        ..._telegram.preferences,
+        channelId: preference.copyWith(lastReadMessageId: messageId),
+      },
     );
+    _channelReadChanges.emit();
+    _channelReadDelaySeconds = 5;
+    _armChannelReadCursors();
+    return Future.value();
+  }
+
+  void _cancelChannelReadCursors() {
+    _channelReadTimer?.cancel();
+    _channelReadTimer = null;
+    _pendingChannelReadCursors.clear();
+    _channelReadDelaySeconds = 5;
+  }
+
+  void _armChannelReadCursors() {
+    if (_disposed ||
+        _erased ||
+        _configurationError != null ||
+        _pendingChannelReadCursors.isEmpty) {
+      return;
+    }
+    _channelReadTimer?.cancel();
+    final owner = _current;
+    _channelReadTimer = Timer(Duration(seconds: _channelReadDelaySeconds), () {
+      final timer = _channelReadTimer;
+      unawaited(
+        _queue(() async {
+          if (!_disposed &&
+              owner == _current &&
+              identical(timer, _channelReadTimer)) {
+            await _flushChannelReadCursors();
+          }
+        }).catchError((Object failure) {
+          DiaryService.add('[Telegram] 阅读进度保存失败：$failure');
+        }),
+      );
+    });
+  }
+
+  TelegramStore _mergeChannelReadCursors(TelegramStore data) {
+    if (_pendingChannelReadCursors.isEmpty) return data;
+    final preferences = Map<int, ChannelPreference>.of(data.preferences);
+    for (final entry in _pendingChannelReadCursors.entries) {
+      final preference = data.preference(entry.key);
+      if (entry.value > preference.lastReadMessageId) {
+        preferences[entry.key] = preference.copyWith(
+          lastReadMessageId: entry.value,
+        );
+      }
+    }
+    return data.copyWith(preferences: preferences);
+  }
+
+  Future<void> _flushChannelReadCursors() async {
+    _channelReadTimer?.cancel();
+    _channelReadTimer = null;
+    if (_pendingChannelReadCursors.isEmpty ||
+        _erased ||
+        _configurationError != null) {
+      return;
+    }
+    final pending = Map<int, int>.of(_pendingChannelReadCursors);
+    try {
+      await _write(_userFile(_current, 'channels'), _telegram.toJson());
+    } catch (_) {
+      _channelReadDelaySeconds = (_channelReadDelaySeconds * 2).clamp(5, 60);
+      _armChannelReadCursors();
+      rethrow;
+    }
+    _channelReadDelaySeconds = 5;
+    for (final entry in pending.entries) {
+      if (_pendingChannelReadCursors[entry.key] == entry.value) {
+        _pendingChannelReadCursors.remove(entry.key);
+      }
+    }
+    if (_pendingChannelReadCursors.isNotEmpty) {
+      _armChannelReadCursors();
+    }
+    _notifySync(immediate: false);
+  }
+
+  Future<void> updateChannelPreferences(
+    Map<int, ChannelPreference Function(ChannelPreference)> updates,
+  ) {
+    if (updates.isEmpty) return Future.value();
+    final builders = Map<int, ChannelPreference Function(ChannelPreference)>.of(
+      updates,
+    );
+    return _changeTelegram((data) {
+      final next = <int, ChannelPreference>{};
+      for (final entry in builders.entries) {
+        final updated = entry.value(data.preference(entry.key));
+        _validateChannelPreference(data, entry.key, updated);
+        next[entry.key] = updated;
+      }
+      return data.copyWith(preferences: {...data.preferences, ...next});
+    });
   }
 
   Future<void> saveChannelPreferences(Map<int, ChannelPreference> updates) {
@@ -260,7 +377,7 @@ extension LocalStoreTelegram on LocalStore {
         vaultSalt: data.vaultSalt,
         vaultPinHash: data.vaultPinHash,
       );
-    });
+    }, mergePendingReadCursors: false);
   }
 
   Future<Map<String, Object?>> exportSyncChannels() async {
@@ -275,13 +392,17 @@ extension LocalStoreTelegram on LocalStore {
   }) async {
     if (locked || epoch != _epoch) return false;
     final incoming = TelegramStore.fromJson(Map<String, dynamic>.from(data));
-    await _changeTelegram((current) {
-      lockChannelVault();
-      return incoming.copyWith(
-        vaultSalt: current.vaultSalt,
-        vaultPinHash: current.vaultPinHash,
-      );
-    }, notifySync: false);
+    await _changeTelegram(
+      (current) {
+        lockChannelVault();
+        return incoming.copyWith(
+          vaultSalt: current.vaultSalt,
+          vaultPinHash: current.vaultPinHash,
+        );
+      },
+      notifySync: false,
+      mergePendingReadCursors: false,
+    );
     return true;
   }
 }

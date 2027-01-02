@@ -15,6 +15,8 @@ import '../../playback_session.dart';
 
 bool _mediaKitInitialized = false;
 
+enum PlaybackProfile { standard, channel }
+
 String? _bundledLinuxLibmpv() {
   final libDir = path.join(path.dirname(Platform.resolvedExecutable), 'lib');
   for (final name in const ['libmpv.so', 'libmpv.so.2', 'libmpv.so.1']) {
@@ -32,10 +34,12 @@ void ensureMediaKitInitialized() {
   _mediaKitInitialized = true;
 }
 
-Player createMediaKitPlayer() {
+Player createMediaKitPlayer({
+  PlaybackProfile profile = PlaybackProfile.standard,
+}) {
   ensureMediaKitInitialized();
   final configuration = PlayerConfiguration(
-    bufferSize: 32 * 1024 * 1024,
+    bufferSize: (profile == PlaybackProfile.channel ? 8 : 32) * 1024 * 1024,
     logLevel: Platform.isIOS && !kReleaseMode
         ? MPVLogLevel.v
         : MPVLogLevel.error,
@@ -48,7 +52,11 @@ Player createMediaKitPlayer() {
   );
 }
 
-Player _exoPlayer({required bool software, required bool lowMemory}) {
+Player _exoPlayer({
+  required bool software,
+  required bool lowMemory,
+  required bool channelMode,
+}) {
   final configuration = const PlayerConfiguration();
   return Player(
     configuration: configuration,
@@ -56,8 +64,45 @@ Player _exoPlayer({required bool software, required bool lowMemory}) {
       configuration: configuration,
       software: software,
       lowMemory: lowMemory,
+      channelMode: channelMode,
     ),
   );
+}
+
+Player createAppPlayer(
+  PlaybackPreferences preferences, {
+  bool television = false,
+  PlaybackProfile profile = PlaybackProfile.standard,
+}) =>
+    Platform.isAndroid &&
+        preferences.androidEngine == AndroidPlayerEngine.exoplayer
+    ? _exoPlayer(
+        software: preferences.televisionDecoder == TelevisionDecoder.software,
+        lowMemory: television,
+        channelMode: profile == PlaybackProfile.channel,
+      )
+    : createMediaKitPlayer(profile: profile);
+
+VideoController? createAppVideoController(
+  Player player,
+  PlaybackPreferences preferences,
+) {
+  if (player.platform is AndroidExoPlayer) return null;
+  final decoder = preferences.televisionDecoder;
+  final configuration =
+      Platform.isAndroid && decoder == TelevisionDecoder.hardwareDirect
+      ? const VideoControllerConfiguration(
+          vo: 'mediacodec_embed',
+          hwdec: 'mediacodec',
+        )
+      : VideoControllerConfiguration(
+          enableHardwareAcceleration:
+              decoder != TelevisionDecoder.software &&
+              (!Platform.isIOS ||
+                  decoder == TelevisionDecoder.optimized ||
+                  decoder == TelevisionDecoder.hardwareDirect),
+        );
+  return VideoController(player, configuration: configuration);
 }
 
 class PlaybackHandle {
@@ -72,21 +117,17 @@ class PlaybackHandle {
     bool television = false,
   }) {
     final preferences = store.playbackPreferences;
-    final decoder = preferences.televisionDecoder;
     final useExoPlayer =
         Platform.isAndroid &&
         preferences.androidEngine == AndroidPlayerEngine.exoplayer;
     final Player main;
     final Player? standby;
     if (useExoPlayer) {
-      main = _exoPlayer(
-        software: decoder == TelevisionDecoder.software,
-        lowMemory: television,
-      );
+      main = createAppPlayer(preferences, television: television);
       standby = null;
     } else {
-      main = _mpv(decoder);
-      standby = preopen && !Platform.isIOS ? _mpv(decoder) : null;
+      main = _mpv(preferences);
+      standby = preopen && !Platform.isIOS ? _mpv(preferences) : null;
     }
     session = PlaybackSession(
       repository: repository,
@@ -94,7 +135,7 @@ class PlaybackHandle {
       detail: detail,
       player: main,
       standby: standby,
-      nativeFallback: useExoPlayer ? () => _mpv(decoder) : null,
+      nativeFallback: useExoPlayer ? () => _mpv(preferences) : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -108,21 +149,9 @@ class PlaybackHandle {
 
   VideoController? video(Player player) => _videos[player];
 
-  Player _mpv(TelevisionDecoder decoder) {
+  Player _mpv(PlaybackPreferences preferences) {
     final player = createMediaKitPlayer();
-    final configuration =
-        Platform.isAndroid && decoder == TelevisionDecoder.hardwareDirect
-        ? const VideoControllerConfiguration(
-            vo: 'mediacodec_embed',
-            hwdec: 'mediacodec',
-          )
-        : VideoControllerConfiguration(
-            enableHardwareAcceleration:
-                !Platform.isIOS ||
-                decoder == TelevisionDecoder.optimized ||
-                decoder == TelevisionDecoder.hardwareDirect,
-          );
-    _videos[player] = VideoController(player, configuration: configuration);
+    _videos[player] = createAppVideoController(player, preferences)!;
     return player;
   }
 

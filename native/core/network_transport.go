@@ -86,6 +86,12 @@ func (engine *nativeEngine) resetNetworkTransports() {
 	if engine == nil || engine.downloader == nil {
 		return
 	}
+	engine.mu.Lock()
+	stream := engine.stream
+	engine.mu.Unlock()
+	if stream != nil {
+		stream.invalidateLoopbackHealth()
+	}
 	engine.cast.mu.Lock()
 	active := engine.cast.active
 	engine.cast.mu.Unlock()

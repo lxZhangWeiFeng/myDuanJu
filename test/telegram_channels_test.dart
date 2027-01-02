@@ -67,10 +67,20 @@ TelegramFeedKey _key(
 }) => (channelId: id, query: query, filter: filter, hashtag: hashtag);
 
 class _TelegramRepository extends FakeRepository {
-  Completer<TelegramDialogsResult>? pendingDirectory;
-  final directoryPages = <TelegramDialogCursor?, TelegramDialogsResult>{};
   final directoryCursors = <TelegramDialogCursor?>[];
   final canceledReads = <TelegramReadScope?>[];
+  final mediaPrefetches = <String>[];
+  final snapshotRequests = <List<int>>[];
+  Completer<TelegramDialogsResult>? pendingDialogs;
+  Completer<List<TelegramChannel>>? pendingSnapshots;
+  List<TelegramChannel> snapshots = const [];
+  Completer<void>? pendingPrefetch;
+
+  @override
+  Future<void> tgPrefetchMedia(String mediaKey) async {
+    mediaPrefetches.add(mediaKey);
+    if (pendingPrefetch case final pending?) await pending.future;
+  }
 
   @override
   Future<TelegramDialogsResult> tgDialogs({
@@ -78,11 +88,16 @@ class _TelegramRepository extends FakeRepository {
     TelegramDialogCursor? cursor,
   }) {
     directoryCursors.add(cursor);
-    if (pendingDirectory != null) return pendingDirectory!.future;
-    if (directoryPages.containsKey(cursor)) {
-      return Future.value(directoryPages[cursor]);
-    }
-    return super.tgDialogs(limit: limit, cursor: cursor);
+    return pendingDialogs?.future ??
+        super.tgDialogs(limit: limit, cursor: cursor);
+  }
+
+  @override
+  Future<List<TelegramChannel>> tgChannelSnapshots(
+    List<TelegramChannel> channels,
+  ) {
+    snapshotRequests.add(channels.map((channel) => channel.channelId).toList());
+    return pendingSnapshots?.future ?? Future.value(snapshots);
   }
 
   @override
@@ -209,6 +224,14 @@ class _ChannelFiles extends MemoryFiles {
   }
 }
 
+Future<void> _subscribeChannels(LocalStore store, FakeRepository repository) =>
+    store.saveChannelPreferences({
+      for (final channel in repository.telegramChannels)
+        channel.channelId: store.telegram
+            .preference(channel.channelId)
+            .copyWith(subscription: channel),
+    });
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -305,6 +328,9 @@ void main() {
                 peerId: 7,
               ),
             ).toJson(),
+            'tgChannelSnapshots' => {
+              'items': [_channel.toJson()],
+            },
             'tgMessages' => const TelegramMessagesResult(
               items: [_message],
               nextOffsetId: 99,
@@ -325,6 +351,7 @@ void main() {
             'tgLeaveChannel' ||
             'tgMarkRead' ||
             'tgClearMedia' ||
+            'tgPrefetchMedia' ||
             'tgCancelSaves' => true,
             'tgSaveMedia' => {
               'file': '/downloads/video.mp4',
@@ -361,6 +388,10 @@ void main() {
       );
       expect(dialogs.items.single.channelId, 7);
       expect(dialogs.nextCursor!.peerId, 7);
+      expect(
+        (await repository.tgChannelSnapshots([_channel])).single.channelId,
+        7,
+      );
       expect(
         (await repository.tgResolveChannel(
           '@channel',
@@ -409,12 +440,20 @@ void main() {
       await repository.tgClearMedia();
       await repository.tgClearMedia(privateOnly: true, channelIds: [7, 8]);
       await repository.cancelTelegramSaves();
+      await repository.tgPrefetchMedia('next-media');
+      await repository.tgPrefetchMedia('');
+      expect(
+        requests
+            .where((input) => input['action'] == 'tgPrefetchMedia')
+            .map((input) => input['mediaKey']),
+        ['next-media', ''],
+      );
       expect(
         requests
             .map((input) => input['action'] as String)
             .where((action) => action.startsWith('tg'))
             .toSet(),
-        hasLength(19),
+        hasLength(21),
       );
       expect(
         requests.lastWhere((input) => input['action'] == 'tgClearMedia'),
@@ -428,6 +467,7 @@ void main() {
         'tgResolveChannel',
         'tgMessages',
         'tgMessagesByIds',
+        'tgChannelSnapshots',
         'tgSaveMedia',
       ]) {
         expect(
@@ -538,6 +578,235 @@ void main() {
     expect(notifications, 1);
     expect(syncs, 1);
   });
+
+  test(
+    'read cursors update unread counts without full notifications or writes',
+    () async {
+      final files = _ChannelFiles();
+      final store = await openStore(const {}, null, files);
+      final repository = FakeRepository()..telegramChannels = [_channel];
+      await _subscribeChannels(store, repository);
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      var storeChanges = 0, controllerChanges = 0, readChanges = 0;
+      final syncs = <bool>[];
+      store.telegramListenable.addListener(() => storeChanges++);
+      store.channelReadListenable.addListener(() => readChanges++);
+      controller.addListener(() => controllerChanges++);
+      store.addSyncListener(syncs.add);
+      files.channelWrites = 0;
+      expect(controller.unreadCount.value, 4);
+      final update = store.updateChannelReadCursor(7, 100);
+      expect(store.telegram.preference(7).lastReadMessageId, 100);
+      expect(controller.unreadCount.value, 0);
+      await update;
+      await store.updateChannelReadCursor(7, 120);
+      await store.updateChannelReadCursor(7, 110);
+      expect(readChanges, 2);
+      expect(storeChanges, 0);
+      expect(controllerChanges, 0);
+      expect(files.channelWrites, 0);
+      expect(syncs, isEmpty);
+      await store.flushPendingWrites();
+      expect(files.channelWrites, 1);
+      expect(syncs, [false]);
+      expect(
+        await files.read('users/default/channels.json'),
+        store.telegram.toJson(),
+      );
+      await store.flushPendingWrites();
+      expect(files.channelWrites, 1);
+    },
+  );
+
+  test(
+    'read cursors survive write failure and flush before switching users',
+    () async {
+      final files = _ChannelFiles();
+      final store = await openStore(const {}, null, files);
+      await store.updateChannelReadCursor(7, 100);
+      files.failChannelWrite = true;
+      await expectLater(store.flushPendingWrites(), throwsStateError);
+      expect(store.telegram.preference(7).lastReadMessageId, 100);
+      files.failChannelWrite = false;
+      await store.flushPendingWrites();
+      expect(
+        await files.read('users/default/channels.json'),
+        store.telegram.toJson(),
+      );
+      await store.updateChannelReadCursor(7, 150);
+      await store.saveProfile(
+        name: 'reader',
+        sources: const [],
+        download: true,
+      );
+      final profile = store.profiles.singleWhere((profile) => !profile.admin);
+      await store.switchProfile(profile.id);
+      expect(store.telegram.preference(7).lastReadMessageId, 0);
+      await store.switchProfile('default');
+      expect(store.telegram.preference(7).lastReadMessageId, 150);
+    },
+  );
+
+  test('full replacements discard old pending channel read cursors', () async {
+    final files = _ChannelFiles();
+    final store = await openStore(const {}, null, files);
+    for (final sync in [false, true]) {
+      await store.updateChannelReadCursor(7, 100);
+      await store.updateChannelReadCursor(8, 90);
+      final incoming = TelegramStore(
+        preferences: {
+          7: const ChannelPreference(alias: 'incoming', lastReadMessageId: 12),
+        },
+      ).toJson();
+      files.channelWrites = 0;
+      if (sync) {
+        expect(
+          await store.applySyncChannels(incoming, epoch: store.profileEpoch),
+          isTrue,
+        );
+      } else {
+        await store.importChannels(jsonEncode(incoming));
+      }
+      expect(store.telegram.preference(7).lastReadMessageId, 12);
+      expect(store.telegram.preference(7).alias, 'incoming');
+      expect(store.telegram.preferences.containsKey(8), isFalse);
+      await store.flushPendingWrites();
+      expect(files.channelWrites, 1);
+      expect(
+        await files.read('users/default/channels.json'),
+        store.telegram.toJson(),
+      );
+    }
+  });
+
+  test(
+    'preference save consumes merged cursors without a second disk write',
+    () async {
+      final files = _ChannelFiles();
+      final store = await openStore(const {}, null, files);
+      await store.updateChannelReadCursor(7, 120);
+      files.channelWrites = 0;
+      await store.saveChannelPreference(
+        7,
+        const ChannelPreference(alias: 'saved'),
+      );
+      expect(store.telegram.preference(7).lastReadMessageId, 120);
+      expect(files.channelWrites, 1);
+      await store.flushPendingWrites();
+      expect(files.channelWrites, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 5100));
+      expect(files.channelWrites, 1);
+    },
+  );
+
+  test(
+    'media prefetch stays idle before activation and cancels at lifecycle boundaries',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository();
+      final controller = TelegramController(repository, store);
+      controller.status = const TelegramAuthStatus(
+        state: TelegramAuthState.authorized,
+      );
+      await controller.prefetchMedia('idle');
+      expect(repository.mediaPrefetches, isEmpty);
+      controller.setTabActive(true);
+      await controller.prefetchMedia('first');
+      expect(repository.mediaPrefetches, ['first']);
+      controller.setTabActive(false);
+      await controller.cancelMediaPrefetch();
+      expect(repository.mediaPrefetches, ['first', '']);
+      controller.setTabActive(true);
+      await controller.prefetchMedia('second');
+      controller.setForeground(false);
+      await controller.cancelMediaPrefetch();
+      expect(repository.mediaPrefetches, ['first', '', 'second', '']);
+      await controller.prefetchMedia('background');
+      expect(repository.mediaPrefetches.last, '');
+      controller.setForeground(true);
+      await controller.prefetchMedia('third');
+      controller.dispose();
+      await controller.cancelMediaPrefetch();
+      expect(repository.mediaPrefetches, [
+        'first',
+        '',
+        'second',
+        '',
+        'third',
+        '',
+      ]);
+    },
+  );
+
+  test('privacy changes cancel pending media prefetch', () async {
+    final store = await openStore();
+    final repository = _TelegramRepository();
+    final controller = TelegramController(repository, store);
+    addTearDown(controller.dispose);
+    controller.status = const TelegramAuthStatus(
+      state: TelegramAuthState.authorized,
+    );
+    controller.setTabActive(true);
+    await controller.prefetchMedia('public-media');
+    await store.setIncognitoBrowse('all');
+    await controller.cancelMediaPrefetch();
+    expect(repository.mediaPrefetches, ['public-media', '']);
+  });
+
+  test(
+    'media prefetch cancellation remains available after the profile is locked',
+    () async {
+      final store = await openStore({
+        'profiles': jsonEncode([
+          LocalProfile(
+            id: 'default',
+            name: '管理员',
+            admin: true,
+            salt: '0' * 32,
+            pinHash: '1' * 64,
+          ).toJson(),
+        ]),
+      });
+      final requests = <Map<String, dynamic>>[];
+      final repository = NativeRepository(
+        request: (body) async {
+          requests.add(jsonDecode(body) as Map<String, dynamic>);
+          return {'ok': true, 'data': true};
+        },
+      )..access = store;
+      await expectLater(
+        repository.tgPrefetchMedia('blocked'),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(requests, isEmpty);
+      await repository.tgPrefetchMedia('');
+      expect(requests.single['action'], 'tgPrefetchMedia');
+      expect(requests.single['mediaKey'], '');
+    },
+  );
+
+  test(
+    'prefetch cancellation follows an in flight request and skips stale queued sources',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..pendingPrefetch = Completer<void>();
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      controller.status = const TelegramAuthStatus(
+        state: TelegramAuthState.authorized,
+      );
+      controller.setTabActive(true);
+      final first = controller.prefetchMedia('first');
+      await Future<void>.delayed(Duration.zero);
+      final stale = controller.prefetchMedia('stale');
+      final canceled = controller.cancelMediaPrefetch();
+      repository.pendingPrefetch!.complete();
+      await Future.wait([first, stale, canceled]);
+      expect(repository.mediaPrefetches, ['first', '']);
+    },
+  );
 
   test(
     'batch validation and write failures leave all preferences intact',
@@ -812,8 +1081,8 @@ void main() {
         5,
         const ChannelPreference(visibility: ChannelVisibility.vault),
       );
+      await _subscribeChannels(store, repository);
       store.lockChannelVault();
-      await controller.refreshChannels();
       expect(controller.channelsFor().map((channel) => channel.channelId), [
         2,
         1,
@@ -850,7 +1119,7 @@ void main() {
         ];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       repository.telegramPages[7] = const TelegramMessagesResult(
         items: [_message],
         nextOffsetId: 99,
@@ -902,7 +1171,7 @@ void main() {
       final repository = _TelegramRepository()..telegramChannels = [_channel];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       repository.pending = Completer<TelegramMessagesResult>();
       final pending = controller.loadMessages(_key(7));
       await store.switchProfile('default');
@@ -910,15 +1179,15 @@ void main() {
         const TelegramMessagesResult(items: [_message]),
       );
       await pending;
-      expect(controller.channels, isEmpty);
+      expect(controller.channels.single.channelId, 7);
       expect(controller.feed(_key(7)).items, isEmpty);
-      expect(controller.unreadCount.value, 0);
+      expect(controller.unreadCount.value, _channel.unreadCount);
       await store.setChannelVaultPin('2468');
       await store.saveChannelPreference(
         7,
         const ChannelPreference(visibility: ChannelVisibility.vault),
       );
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       repository.pending = Completer<TelegramMessagesResult>();
       final private = controller.loadMessages(_key(7));
       store.lockChannelVault();
@@ -987,6 +1256,7 @@ void main() {
         pollInterval: const Duration(milliseconds: 5),
       );
       addTearDown(controller.dispose);
+      controller.setTabActive(true);
       controller.start();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
@@ -1033,6 +1303,48 @@ void main() {
   );
 
   test(
+    'Telegram starts only in its active tab and stops polling when hidden',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramChannels = [_channel]
+        ..telegramStatus = const TelegramAuthStatus(
+          state: TelegramAuthState.qrWaiting,
+          configured: true,
+        );
+      final controller = TelegramController(
+        repository,
+        store,
+        pollInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(controller.dispose);
+      controller.setForeground(true);
+      expect(repository.telegramRequests, isEmpty);
+      controller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(repository.telegramRequests, isEmpty);
+      controller.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        repository.telegramRequests
+            .where((action) => action == 'tgStatus')
+            .length,
+        greaterThan(1),
+      );
+      controller.setTabActive(false);
+      expect(repository.canceledReads, contains(TelegramReadScope.bookmarks));
+      final count = repository.telegramRequests.length;
+      controller.setForeground(false);
+      controller.setForeground(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(repository.telegramRequests.length, count);
+      controller.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(repository.telegramRequests.length, greaterThan(count));
+    },
+  );
+
+  test(
     'directory never preloads messages and history cache is bounded',
     () async {
       final store = await openStore();
@@ -1042,7 +1354,7 @@ void main() {
         ];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       expect(repository.messageRequests, isEmpty);
       for (var id = 1; id <= 10; id++) {
         repository.telegramPages[id] = TelegramMessagesResult(
@@ -1063,7 +1375,7 @@ void main() {
       final repository = FakeRepository()..telegramChannels = [_channel];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       await store.setIncognitoBrowse('all');
       await controller.markRead(_channel, 100);
       expect(store.telegram.preference(7).lastReadMessageId, 0);
@@ -1283,7 +1595,7 @@ void main() {
         ..telegramChannels = [_channel, const TelegramChannel(channelId: 8)];
       final controller = TelegramController(repository, restarted);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(restarted, repository);
       expect(controller.channels.map((channel) => channel.channelId), [8]);
       expect(controller.channelsFor().map((channel) => channel.channelId), [8]);
       expect(controller.bookmarks, isEmpty);
@@ -1366,7 +1678,7 @@ void main() {
       ..telegramPages[7] = TelegramMessagesResult(items: messages);
     final controller = TelegramController(repository, store);
     addTearDown(controller.dispose);
-    await controller.refreshChannels();
+    await _subscribeChannels(store, repository);
     await controller.hydrateBookmarks(items: controller.bookmarks);
     expect(
       repository.telegramHydrationRequests.map((request) => request.ids.length),
@@ -1451,7 +1763,7 @@ void main() {
         ..telegramPages[7] = TelegramMessagesResult(items: messages);
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       await controller.hydrateBookmarks(items: controller.bookmarks);
       expect(
         repository.telegramHydrationRequests.map(
@@ -1511,7 +1823,7 @@ void main() {
         );
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       await controller.loadMessages(_key(7));
       await controller.loadMessages(_key(8));
       await controller.hydrateBookmarks(items: controller.bookmarks);
@@ -1544,7 +1856,7 @@ void main() {
       ..pending = pending;
     final controller = TelegramController(repository, store);
     addTearDown(controller.dispose);
-    await controller.refreshChannels();
+    await _subscribeChannels(store, repository);
     final load = controller.loadMessages(_key(7));
     store.lockChannelVault();
     pending.complete(const TelegramMessagesResult(items: [_message]));
@@ -1560,7 +1872,7 @@ void main() {
       ..telegramPages[7] = const TelegramMessagesResult(items: [_message]);
     final controller = TelegramController(repository, store);
     addTearDown(controller.dispose);
-    await controller.refreshChannels();
+    await _subscribeChannels(store, repository);
     await controller.loadMessages(_key(7));
     var notifications = 0;
     store.telegramListenable.addListener(() => notifications++);
@@ -1689,7 +2001,7 @@ void main() {
         ..failLogout = true;
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       await controller.logout();
       expect(controller.status.state, TelegramAuthState.loggedOut);
       expect(controller.channels, isEmpty);
@@ -1719,7 +2031,7 @@ void main() {
       );
       addTearDown(controller.dispose);
       addTearDown(() => translation.sync(false));
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       await controller.loadMessages(_key(7));
       await controller.hydrateBookmarks(items: controller.bookmarks);
       expect(await controller.translate(_message), 'translated');
@@ -1751,165 +2063,188 @@ void main() {
   );
 
   test(
-    'history errors stay local and joining skips resolving consumed invites',
+    'account directory loads on demand, cancels and refreshes channel snapshots once',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramChannels = [_channel]
+        ..snapshots = [
+          _channel.copyWith(
+            title: 'Fresh title',
+            avatarUrl: 'http://127.0.0.1/tg/avatar',
+          ),
+        ];
+      final controller = TelegramController(repository, store)
+        ..status = const TelegramAuthStatus(
+          state: TelegramAuthState.authorized,
+          configured: true,
+        );
+      addTearDown(controller.dispose);
+      controller.setTabActive(true);
+
+      final result = await controller.loadAccountChannels();
+      expect(result.items.single.channelId, 7);
+      expect(repository.directoryCursors, [null]);
+      await controller.subscribe(_channel);
+      await controller.refreshChannelSnapshots();
+      await controller.refreshChannelSnapshots();
+      expect(controller.channel(7)?.title, 'Fresh title');
+      expect(controller.channel(7)?.avatarUrl, 'http://127.0.0.1/tg/avatar');
+      expect(repository.snapshotRequests, [
+        [7],
+      ]);
+
+      repository.pendingDialogs = Completer<TelegramDialogsResult>();
+      final pending = controller.loadAccountChannels();
+      await Future<void>.delayed(Duration.zero);
+      controller.cancelDirectoryReads();
+      repository.pendingDialogs!.complete(const TelegramDialogsResult());
+      await expectLater(pending, throwsStateError);
+      expect(repository.canceledReads, contains(TelegramReadScope.directory));
+    },
+  );
+
+  test(
+    'refreshing channel messages updates the in-memory latest cursor',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..telegramPages[7] = const TelegramMessagesResult(
+          items: [ChannelMessage(id: 101, channelId: 7, date: 234)],
+        );
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.subscribe(_channel);
+      await controller.loadMessages(_key(7), refresh: true);
+      expect(controller.channel(7)?.topMessageId, 101);
+      expect(controller.channel(7)?.lastMessageDate, 234);
+    },
+  );
+
+  test(
+    'local subscriptions never join leave or import account dialogs',
     () async {
       final store = await openStore();
       final repository = _TelegramRepository()..telegramChannels = [_channel];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      expect(controller.channels, isEmpty);
+      await controller.subscribe(_channel);
+      expect(controller.channels.single.channelId, 7);
       repository.failMessages = true;
       await controller.loadMessages(_key(7));
       expect(controller.feed(_key(7)).error, contains('messages unavailable'));
-      expect(controller.directoryError, isEmpty);
-      repository.telegramRequests.clear();
-      await controller.join('https://t.me/+single-use', refresh: false);
-      expect(repository.telegramRequests, ['tgJoinChannel']);
-      await controller.join('@channel');
-      expect(repository.telegramRequests, [
-        'tgJoinChannel',
-        'tgJoinChannel',
-        'tgDialogs',
-      ]);
-    },
-  );
-
-  test('authorized startup leaves directory and history unloaded', () async {
-    final store = await openStore();
-    final repository = _TelegramRepository()
-      ..telegramStatus = const TelegramAuthStatus(
-        state: TelegramAuthState.authorized,
-        configured: true,
-      );
-    final controller = TelegramController(repository, store);
-    addTearDown(controller.dispose);
-    controller.start();
-    await Future<void>.delayed(Duration.zero);
-    expect(controller.status.state, TelegramAuthState.authorized);
-    expect(repository.directoryCursors, isEmpty);
-    expect(repository.messageRequests, isEmpty);
-  });
-
-  test(
-    'directory advances empty pages deduplicates and exposes stalled cursors',
-    () async {
-      final store = await openStore();
-      const first = TelegramDialogCursor(
-        offsetId: 100,
-        peerKind: 'user',
-        peerId: 3,
-        excludePinned: true,
-      );
-      const second = TelegramDialogCursor(
-        offsetId: 90,
-        peerKind: 'channel',
-        peerId: 7,
-        excludePinned: true,
-      );
-      final repository = _TelegramRepository()
-        ..directoryPages[null] = const TelegramDialogsResult(
-          items: [],
-          hasMore: true,
-          nextCursor: first,
-        )
-        ..directoryPages[first] = const TelegramDialogsResult(
-          items: [_channel],
-          hasMore: true,
-          nextCursor: second,
-        )
-        ..directoryPages[second] = const TelegramDialogsResult(
-          items: [_channel, TelegramChannel(channelId: 8)],
-        );
-      final controller = TelegramController(repository, store);
-      addTearDown(controller.dispose);
-      await controller.loadMoreChannels();
+      await controller.unsubscribe(_channel);
       expect(controller.channels, isEmpty);
-      expect(controller.hasMoreChannels, isTrue);
-      await controller.loadMoreChannels();
-      await controller.loadMoreChannels();
-      await controller.loadMoreChannels();
-      expect(controller.channels.map((channel) => channel.channelId), [7, 8]);
-      expect(repository.directoryCursors, [null, first, second]);
-      expect(repository.messageRequests, isEmpty);
-      repository.directoryPages[null] = const TelegramDialogsResult(
-        items: [_channel],
-        hasMore: true,
-        nextCursor: first,
-      );
-      repository.directoryPages[first] = const TelegramDialogsResult(
-        items: [],
-        hasMore: true,
-        nextCursor: first,
-      );
-      await controller.refreshChannels();
-      await controller.loadMoreChannels();
-      expect(controller.directoryError, contains('pagination did not advance'));
-      expect(controller.channels.single.channelId, 7);
+      expect(controller.feed(_key(7)).items, isEmpty);
+      expect(store.telegram.preference(7).subscription, isNull);
+      expect(repository.telegramRequests, isNot(contains('tgJoinChannel')));
+      expect(repository.telegramRequests, isNot(contains('tgLeaveChannel')));
+      expect(repository.directoryCursors, isEmpty);
     },
   );
 
   test(
-    'foreground resumes interrupted directory refresh and discards its old response',
+    'authorized startup does not import existing account subscriptions',
     () async {
       final store = await openStore();
       final repository = _TelegramRepository()
+        ..telegramChannels = [_channel]
         ..telegramStatus = const TelegramAuthStatus(
           state: TelegramAuthState.authorized,
           configured: true,
-        )
-        ..telegramChannels = [_channel];
+        );
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
+      controller.setTabActive(true);
       controller.start();
       await Future<void>.delayed(Duration.zero);
-      await controller.refreshChannels();
-      final oldPage = Completer<TelegramDialogsResult>();
-      repository.pendingDirectory = oldPage;
-      final interrupted = controller.refreshChannels();
-      controller.setForeground(false);
-      final currentPage = Completer<TelegramDialogsResult>();
-      repository.pendingDirectory = currentPage;
-      controller.setForeground(true);
-      expect(repository.directoryCursors, [null, null, null]);
-      currentPage.complete(
-        const TelegramDialogsResult(
-          items: [_channel, TelegramChannel(channelId: 8)],
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-      oldPage.complete(
-        const TelegramDialogsResult(items: [TelegramChannel(channelId: 9)]),
-      );
-      await interrupted;
-      expect(controller.channels.map((channel) => channel.channelId), [7, 8]);
-      expect(controller.directoryError, isEmpty);
+      expect(controller.status.state, TelegramAuthState.authorized);
+      expect(controller.channels, isEmpty);
+      expect(repository.directoryCursors, isEmpty);
+      expect(repository.messageRequests, isEmpty);
     },
   );
 
   test(
-    'leaving directory cancels reads and discards late page results',
+    'subscriptions survive restart backup and WebDAV without runtime URLs',
     () async {
       final store = await openStore();
-      final pending = Completer<TelegramDialogsResult>();
-      final repository = _TelegramRepository()..pendingDirectory = pending;
+      final repository = _TelegramRepository();
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      final load = controller.loadMoreChannels();
-      await controller.loadMoreChannels();
-      expect(repository.directoryCursors, hasLength(1));
-      controller.pauseDirectory();
-      expect(repository.canceledReads, [TelegramReadScope.directory]);
-      pending.complete(const TelegramDialogsResult(items: [_channel]));
-      await load;
-      expect(controller.channels, isEmpty);
-      expect(controller.directoryLoaded, isFalse);
-      expect(controller.loadingChannels, isFalse);
-      repository.pendingDirectory = null;
-      repository.telegramChannels = [_channel];
-      await controller.loadMoreChannels();
-      expect(controller.channels.single.channelId, 7);
+      final channel = TelegramChannel.fromJson({
+        ..._channel.toJson(),
+        'avatarUrl': 'http://127.0.0.1/tg/runtime',
+      });
+      await controller.subscribe(channel);
+      final restarted = await restartStore(store);
+      final restored = TelegramController(repository, restarted);
+      addTearDown(restored.dispose);
+      expect(restored.channels.single.channelId, 7);
+      expect(restored.channels.single.accessHash, _channel.accessHash);
+      expect(restored.channels.single.avatarUrl, isEmpty);
+      final backup = await store.exportChannels();
+      expect(backup, isNot(contains('/tg/runtime')));
+      expect(
+        TelegramStore.fromJson(
+          jsonDecode(backup) as Map<String, dynamic>,
+        ).preference(7).subscription!.channelId,
+        7,
+      );
+      final shard = createTelegramSyncShard(store.telegram, 'local');
+      final synced = telegramStoreFromShard(
+        SyncShard.decodeGzip('channels', shard.encodeGzip()),
+      );
+      expect(synced.preference(7).subscription!.channelId, 7);
+      expect(repository.directoryCursors, isEmpty);
     },
   );
+
+  test(
+    'unsubscribing preserves channel preferences and saved messages',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository();
+      final controller = TelegramController(repository, store);
+      addTearDown(controller.dispose);
+      await controller.subscribe(_channel);
+      await store.updateChannelPreference(
+        7,
+        (value) => value.copyWith(alias: '别名', pinned: true),
+      );
+      await store.setChannelBookmark(_message, true);
+      await controller.unsubscribe(_channel);
+      expect(store.telegram.preference(7).alias, '别名');
+      expect(store.telegram.preference(7).pinned, isTrue);
+      expect(store.telegram.bookmarks, hasLength(1));
+      await expectLater(
+        controller.subscribe(const TelegramChannel()),
+        throwsStateError,
+      );
+      expect(repository.telegramRequests, isEmpty);
+    },
+  );
+
+  test('stored subscription rejects mismatched IDs and runtime URLs', () {
+    final preference = ChannelPreference(subscription: _channel).toJson();
+    final mismatched = const TelegramStore().toJson()
+      ..['preferences'] = {'8': preference};
+    expect(() => TelegramStore.fromJson(mismatched), throwsFormatException);
+    final shard = SyncShard('channels', {
+      'preferences/8': SyncField(
+        preference,
+        const HybridClock(physicalMs: 1, nodeId: 'remote'),
+      ),
+    });
+    expect(
+      SyncShard.decodeGzip('channels', shard.encodeGzip()).fields,
+      isEmpty,
+    );
+    (preference['subscription'] as Map)['avatarUrl'] =
+        'http://127.0.0.1/tg/token';
+    expect(() => ChannelPreference.fromJson(preference), throwsFormatException);
+  });
 
   test(
     'switching channels cancels history without rebuilding the directory',
@@ -1919,7 +2254,7 @@ void main() {
         ..telegramChannels = [_channel, const TelegramChannel(channelId: 8)];
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       var directoryChanges = 0;
       controller.addListener(() => directoryChanges++);
       final first = Completer<TelegramMessagesResult>();
@@ -1967,7 +2302,7 @@ void main() {
         ..pendingHydration = pending;
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       final load = controller.hydrateBookmarks(
         items: controller.bookmarks.take(20),
       );
@@ -2013,7 +2348,7 @@ void main() {
       }
       final controller = TelegramController(repository, store);
       addTearDown(controller.dispose);
-      await controller.refreshChannels();
+      await _subscribeChannels(store, repository);
       final load = controller.hydrateBookmarks(items: bookmarks);
       expect(
         repository.telegramHydrationRequests.map(
@@ -2039,6 +2374,135 @@ void main() {
       expect(controller.hydratedBookmark(bookmarks[2]), isNotNull);
       expect(controller.isBookmarked(messages[2]), isTrue);
       expect(controller.bookmarkError, isEmpty);
+    },
+  );
+
+  test('pending read cursors flush even after locking the profile', () async {
+    final store = await openStore();
+    await store.saveProfile(
+      id: 'default',
+      name: 'Admin',
+      sources: const [],
+      download: true,
+      pin: '123456',
+    );
+    await store.saveChannelPreference(
+      7,
+      const ChannelPreference(subscription: _channel),
+    );
+    await store.updateChannelReadCursor(7, 88);
+    store.lock();
+    await store.flushPendingWrites();
+    final restarted = await restartStore(store);
+    await restarted.switchProfile('default', pin: '123456');
+    expect(restarted.telegram.preference(7).lastReadMessageId, 88);
+  });
+
+  test(
+    'locking vault or toggling incognito clears revoked avatars for refresh',
+    () async {
+      final store = await openStore();
+      await store.setChannelVaultPin('4826');
+      final repository = _TelegramRepository()
+        ..snapshots = [
+          _channel.copyWith(avatarUrl: 'http://127.0.0.1/tg/avatar-1'),
+        ];
+      final controller = TelegramController(repository, store)
+        ..status = const TelegramAuthStatus(
+          state: TelegramAuthState.authorized,
+          configured: true,
+        );
+      addTearDown(controller.dispose);
+      controller.setTabActive(true);
+      await controller.subscribe(_channel);
+      await controller.refreshChannelSnapshots();
+      expect(controller.channel(7)?.avatarUrl, 'http://127.0.0.1/tg/avatar-1');
+
+      store.lockChannelVault();
+      expect(controller.channel(7)?.avatarUrl, isEmpty);
+      expect(controller.hasPendingChannelSnapshots(), isTrue);
+      repository.snapshots = [
+        _channel.copyWith(avatarUrl: 'http://127.0.0.1/tg/avatar-2'),
+      ];
+      await controller.refreshChannelSnapshots();
+      expect(controller.channel(7)?.avatarUrl, 'http://127.0.0.1/tg/avatar-2');
+
+      await store.setIncognitoBrowse('all');
+      expect(controller.channel(7)?.avatarUrl, isEmpty);
+      expect(controller.hasPendingChannelSnapshots(), isTrue);
+    },
+  );
+
+  test(
+    'snapshots skip missing accessHash and filtered loads preserve top cursor',
+    () async {
+      final store = await openStore();
+      final repository = _TelegramRepository()
+        ..snapshots = [
+          _channel.copyWith(avatarUrl: 'http://127.0.0.1/tg/avatar'),
+        ]
+        ..telegramPages[7] = const TelegramMessagesResult(
+          items: [ChannelMessage(id: 50, channelId: 7, date: 100)],
+        );
+      final controller = TelegramController(repository, store)
+        ..status = const TelegramAuthStatus(
+          state: TelegramAuthState.authorized,
+          configured: true,
+        );
+      addTearDown(controller.dispose);
+      controller.setTabActive(true);
+      await controller.subscribe(_channel);
+      await controller.subscribe(
+        const TelegramChannel(channelId: 8, title: 'NoHash'),
+      );
+      await controller.refreshChannelSnapshots();
+      expect(repository.snapshotRequests, [
+        [7],
+      ]);
+      await controller.loadMessages((
+        channelId: 7,
+        query: 'filter',
+        filter: TelegramMediaFilter.all,
+        hashtag: '',
+      ), refresh: true);
+      expect(controller.channel(7)?.topMessageId, _channel.topMessageId);
+    },
+  );
+
+  test(
+    'disposing or unsubscribing during in-flight loadMessages does not throw',
+    () async {
+      final store = await openStore();
+      final pending = Completer<TelegramMessagesResult>();
+      final repository = _TelegramRepository()..pending = pending;
+      final controller = TelegramController(repository, store);
+      await controller.subscribe(_channel);
+      final load = controller.loadMessages(_key(7), refresh: true);
+      controller.dispose();
+      pending.complete(
+        const TelegramMessagesResult(
+          items: [ChannelMessage(id: 99, channelId: 7, date: 500)],
+        ),
+      );
+      await load;
+
+      final pending2 = Completer<TelegramMessagesResult>();
+      final repository2 = _TelegramRepository()..pending = pending2;
+      final controller2 = TelegramController(repository2, store);
+      addTearDown(controller2.dispose);
+      final load2 = controller2.loadMessages(_key(7), refresh: true);
+      await store.updateChannelPreference(
+        7,
+        (preference) => preference.copyWith(clearSubscription: true),
+      );
+      pending2.complete(
+        const TelegramMessagesResult(
+          items: [ChannelMessage(id: 99, channelId: 7, date: 500)],
+        ),
+      );
+      await load2;
+      expect(controller2.channel(7), isNull);
+      expect(controller2.feed(_key(7)).items, isEmpty);
     },
   );
 }

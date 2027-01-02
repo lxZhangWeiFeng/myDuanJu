@@ -120,6 +120,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   MergeQueue? _merges;
   FollowUpdater? _followUpdater;
   TelegramController? _telegram;
+  bool _channelsVisited = false;
   final _channels = GlobalKey<ChannelsPageState>();
 
   NavigatorState? get _navigator => _navigators[_tab.index].currentState;
@@ -164,10 +165,22 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _downloads = overview;
     }
-    _telegram ??= TelegramController(
-      AppScope.of(context).repository,
-      widget.store,
-    )..start();
+    if (_telegram == null) {
+      final controller = TelegramController(
+        AppScope.of(context).repository,
+        widget.store,
+      );
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+        controller.setForeground(false);
+      }
+      _telegram = controller;
+    }
+    if (_tab == AppTab.channels && !_channelsVisited) {
+      _channelsVisited = true;
+      _telegram!.setTabActive(true);
+      _telegram!.start();
+    }
     _converter ??= DownloadConverter(
       AppScope.of(context).repository,
       _downloads!,
@@ -234,6 +247,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     _barsShown.value = true;
     _scrollAccumulated = 0;
+    _telegram?.setTabActive(tab == AppTab.channels);
+    if (tab == AppTab.channels && !_channelsVisited) {
+      _channelsVisited = true;
+      _telegram?.start();
+    }
     setState(() => _tab = tab);
   }
 
@@ -364,7 +382,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final television = AppScope.of(context).television;
     final tabs = _tabs;
     final home = tabs.first;
-    if (!tabs.contains(_tab)) _tab = home;
+    if (!tabs.contains(_tab)) {
+      _tab = home;
+      final active = _tab == AppTab.channels;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _telegram?.setTabActive(active);
+      });
+    }
     final foreground = ModalRoute.of(context)?.isCurrent ?? true;
     final compact = isCompactUi(context);
     final covered = _covered = canPopCurrentTab;
@@ -373,7 +397,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       children: [
         for (final tab in AppTab.values)
           if ((tab == AppTab.explore || tab == AppTab.channels) &&
-              !widget.store.canBrowse)
+                  !widget.store.canBrowse ||
+              tab == AppTab.channels && !_channelsVisited)
             const SizedBox.shrink()
           else
             _TabFade(

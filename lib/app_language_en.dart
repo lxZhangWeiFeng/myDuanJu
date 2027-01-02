@@ -1,4 +1,25 @@
 const englishTexts = <String, String>{
+  '全部频道': 'All channels',
+  '暂无可见频道': 'No visible channels',
+  '暂无图片或视频': 'No photos or videos',
+  '暂无消息': 'No messages',
+  '链接': 'Links',
+  '加载失败': 'Could not load',
+  '手动输入': 'Enter manually',
+  '从账号选择': 'Choose from account',
+  '添加并展示': 'Add and show',
+  '添加但默认隐藏': 'Add hidden',
+  '已订阅': 'Subscribed',
+  '私有频道': 'Private channel',
+  '暂无匹配频道': 'No matching channels',
+  '代码': 'Code',
+  '已编辑': 'Edited',
+  '昨天 {0}': 'Yesterday {0}',
+  '上次阅读': 'Last read',
+  '亮度': 'Brightness',
+  '自适应画面': 'Fit to screen',
+  '铺满画面': 'Fill screen',
+  '2.0× 倍速播放中': 'Playing at 2.0×',
   '{0} 次浏览': '{0} views',
   '已结束': 'Closed',
   '查看回复的原消息': 'View the original message being replied to',
@@ -56,7 +77,7 @@ const englishTexts = <String, String>{
   '发现搜片': 'Search across sources',
   '发送验证码': 'Send verification code',
   '取消登录': 'Cancel sign-in',
-  '取消订阅': 'Leave channel',
+  '取消订阅': 'Unsubscribe',
   '同步账号频道': 'Sync account channels',
   '回到最新消息': 'Back to latest messages',
   '国际格式手机号': 'Phone number with country code',
@@ -2288,6 +2309,26 @@ const englishTexts = <String, String>{
   '频道收藏': 'Saved channel messages',
   '已加载全部收藏': 'All saved messages loaded',
   '刷新订阅目录': 'Refresh subscriptions',
+  '检查连接': 'Check connection',
+  '暂无可见订阅，请手动添加频道或在频道管理中显示已有订阅':
+      'No visible subscriptions. Add a channel or show existing subscriptions in channel management.',
+  '私有频道需要先在 Telegram 中加入，再添加到本应用':
+      'Join private channels in Telegram before adding them to this app.',
+  '仅从本应用移除，不会退出 Telegram 频道':
+      'Remove from this app only. You will stay in the Telegram channel.',
+  '仅从本应用移除「{0}」，不会退出 Telegram 频道':
+      'Remove “{0}” from this app only. You will stay in the Telegram channel.',
+  '订阅仅保存在本应用，不会更改 Telegram 的订阅':
+      'Subscriptions are saved in this app and do not change Telegram subscriptions.',
+  '订阅并展示': 'Subscribe and show',
+  '订阅但默认隐藏': 'Subscribe and hide by default',
+  '导入将替换当前用户的频道订阅、分组、偏好与收藏':
+      'Importing replaces the current profile’s channel subscriptions, groups, preferences and saved messages.',
+  '批量订阅频道': 'Subscribe to multiple channels',
+  '将添加 {0} 个本地订阅，默认隐藏，不更改 Telegram 订阅':
+      'Add {0} local subscriptions, hidden by default, without changing Telegram subscriptions.',
+  '批量订阅结果': 'Subscription results',
+  '成功 {0}，失败 {1}': 'Succeeded {0}, failed {1}',
   '部分收藏所属频道尚未加载，请返回订阅目录继续加载以查看媒体':
       'Some saved channels are not loaded. Load more subscriptions to view their media.',
 };

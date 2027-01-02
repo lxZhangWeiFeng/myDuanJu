@@ -24,6 +24,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     required super.configuration,
     this.software = false,
     this.lowMemory = false,
+    this.channelMode = false,
   }) {
     _ensureHandler();
     unawaited(_initialize());
@@ -48,6 +49,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
 
   final bool software;
   final bool lowMemory;
+  final bool channelMode;
   final ValueNotifier<int?> textureId = ValueNotifier<int?>(null);
   final ValueNotifier<bool> hasVideoFrame = ValueNotifier<bool>(false);
   final ValueNotifier<Rect> videoCrop = ValueNotifier<Rect>(
@@ -70,6 +72,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       final result = await _channel.invokeMapMethod<String, dynamic>('create', {
         'software': software,
         'lowMemory': lowMemory,
+        'channelMode': channelMode,
       });
       if (_disposed) {
         final createdId = result?['id'];
@@ -95,10 +98,25 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       configuration.ready?.call();
     } catch (error, stack) {
       _initError = error;
-      if (!completer.isCompleted) completer.completeError(error, stack);
+      if (!completer.isCompleted) {
+        if (_disposed) {
+          completer.complete();
+        } else {
+          completer.completeError(error, stack);
+        }
+      }
       if (!_disposed) {
         errorController.add(tr('ExoPlayer 初始化失败: {0}', [error]));
       }
+    }
+  }
+
+  Future<T?> _invoke<T>(String method, Map<String, Object?> arguments) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException catch (error) {
+      if (_disposed && error.code == 'missing_player') return null;
+      rethrow;
     }
   }
 
@@ -341,7 +359,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     }
     final tag = media.extras?['tag']?.toString();
     hasVideoFrame.value = false;
-    await _channel.invokeMethod<void>('open', {
+    await _invoke<void>('open', {
       'id': id,
       'url': media.uri,
       'headers': media.httpHeaders ?? const <String, String>{},
@@ -359,7 +377,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   }) async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('setNext', {
+    await _invoke<void>('setNext', {
       'id': id,
       'url': url,
       'headers': headers,
@@ -371,17 +389,14 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> clearNextItem() async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('clearNext', {'id': id});
+    await _invoke<void>('clearNext', {'id': id});
   }
 
   @override
   Future<bool> advanceNextItem({bool play = true}) async {
     final id = await _requireId();
     if (id == null) return false;
-    return await _channel.invokeMethod<bool>('advanceNext', {
-          'id': id,
-          'play': play,
-        }) ??
+    return await _invoke<bool>('advanceNext', {'id': id, 'play': play}) ??
         false;
   }
 
@@ -389,7 +404,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<int?> networkSpeedBytesPerSecond() async {
     final id = await _requireId();
     if (id == null) return null;
-    final value = await _channel.invokeMethod<num>('networkSpeed', {'id': id});
+    final value = await _invoke<num>('networkSpeed', {'id': id});
     return value?.toInt();
   }
 
@@ -397,13 +412,20 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<Map<String, Object?>?> videoDiagnostics() async {
     final id = await _requireId();
     if (id == null) return null;
-    return _channel.invokeMapMethod<String, Object?>('diagnostics', {'id': id});
+    try {
+      return await _channel.invokeMapMethod<String, Object?>('diagnostics', {
+        'id': id,
+      });
+    } on PlatformException catch (error) {
+      if (_disposed && error.code == 'missing_player') return null;
+      rethrow;
+    }
   }
 
   Future<void> setProgressInterval(Duration interval) async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('setProgressInterval', {
+    await _invoke<void>('setProgressInterval', {
       'id': id,
       'intervalMs': interval.inMilliseconds,
     });
@@ -413,14 +435,14 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> play() async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('play', {'id': id});
+    await _invoke<void>('play', {'id': id});
   }
 
   @override
   Future<void> pause() async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('pause', {'id': id});
+    await _invoke<void>('pause', {'id': id});
   }
 
   @override
@@ -431,7 +453,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     hasVideoFrame.value = false;
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('stop', {'id': id});
+    await _invoke<void>('stop', {'id': id});
   }
 
   @override
@@ -441,7 +463,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     final target = duration < Duration.zero ? Duration.zero : duration;
     state = state.copyWith(position: target);
     positionController.add(target);
-    await _channel.invokeMethod<void>('seek', {
+    await _invoke<void>('seek', {
       'id': id,
       'positionMs': target.inMilliseconds,
     });
@@ -451,24 +473,31 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> setRate(double rate) async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('setRate', {'id': id, 'rate': rate});
+    await _invoke<void>('setRate', {'id': id, 'rate': rate});
   }
 
   @override
   Future<void> setVolume(double volume) async {
     final id = await _requireId();
     if (id == null) return;
-    await _channel.invokeMethod<void>('setVolume', {
-      'id': id,
-      'volume': volume,
-    });
+    await _invoke<void>('setVolume', {'id': id, 'volume': volume});
   }
 
   @override
   Future<void> setPitch(double pitch) async {}
 
   @override
-  Future<void> setPlaylistMode(PlaylistMode playlistMode) async {}
+  Future<void> setPlaylistMode(PlaylistMode playlistMode) async {
+    final id = await _requireId();
+    if (id == null) return;
+    state = state.copyWith(playlistMode: playlistMode);
+    playlistModeController.add(playlistMode);
+    await _invoke<void>('setRepeatMode', {
+      'id': id,
+      'mode': playlistMode.name,
+      'single': playlistMode == PlaylistMode.single,
+    });
+  }
 
   @override
   Future<void> setShuffle(bool shuffle) async {}
@@ -490,7 +519,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> _setTrack(String method, String track) async {
     final id = await _requireId();
     if (id != null) {
-      await _channel.invokeMethod<void>(method, {'id': id, 'track': track});
+      await _invoke<void>(method, {'id': id, 'track': track});
     }
   }
 
@@ -501,6 +530,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    if (!completer.isCompleted) completer.complete();
     final id = _id;
     _id = null;
     if (id != null) {

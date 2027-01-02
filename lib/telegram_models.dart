@@ -146,6 +146,36 @@ class TelegramChannel {
   final bool isPrivate;
   final String avatarUrl;
 
+  TelegramChannel copyWith({
+    String? title,
+    String? username,
+    String? avatarUrl,
+    int? accessHash,
+    int? topMessageId,
+    int? lastMessageDate,
+    int? unreadCount,
+    bool? isPrivate,
+  }) => TelegramChannel(
+    id: id,
+    channelId: channelId,
+    accessHash: accessHash ?? this.accessHash,
+    title: title ?? this.title,
+    username: username ?? this.username,
+    about: about,
+    participantsCount: participantsCount,
+    unreadCount: unreadCount ?? this.unreadCount,
+    readInboxMaxId: readInboxMaxId,
+    topMessageId: topMessageId ?? this.topMessageId,
+    lastMessageDate: lastMessageDate ?? this.lastMessageDate,
+    lastMessagePreview: lastMessagePreview,
+    broadcast: broadcast,
+    megagroup: megagroup,
+    verified: verified,
+    restricted: restricted,
+    isPrivate: isPrivate ?? this.isPrivate,
+    avatarUrl: avatarUrl ?? this.avatarUrl,
+  );
+
   factory TelegramChannel.fromJson(Map<String, dynamic> json) =>
       TelegramChannel(
         id: json['id'] as String,
@@ -877,6 +907,7 @@ class ChannelGroup {
 
 class ChannelPreference {
   const ChannelPreference({
+    this.subscription,
     this.visibility = ChannelVisibility.visible,
     this.groupId = '',
     this.alias = '',
@@ -889,12 +920,15 @@ class ChannelPreference {
     this.defaultView = ChannelViewMode.feed,
     this.lastReadMessageId = 0,
   });
+  final TelegramChannel? subscription;
   final ChannelVisibility visibility;
   final String groupId, alias;
   final bool pinned, muted, includeInAll, blurMedia, autoTranslate;
   final int order, lastReadMessageId;
   final ChannelViewMode defaultView;
   ChannelPreference copyWith({
+    TelegramChannel? subscription,
+    bool clearSubscription = false,
     ChannelVisibility? visibility,
     String? groupId,
     String? alias,
@@ -907,6 +941,7 @@ class ChannelPreference {
     ChannelViewMode? defaultView,
     int? lastReadMessageId,
   }) => ChannelPreference(
+    subscription: clearSubscription ? null : subscription ?? this.subscription,
     visibility: visibility ?? this.visibility,
     groupId: groupId ?? this.groupId,
     alias: alias ?? this.alias,
@@ -920,6 +955,8 @@ class ChannelPreference {
     lastReadMessageId: lastReadMessageId ?? this.lastReadMessageId,
   );
   Map<String, dynamic> toJson() => {
+    if (subscription case final channel?)
+      'subscription': {...channel.toJson(), 'avatarUrl': ''},
     'visibility': visibility.name,
     'groupId': groupId,
     'alias': alias,
@@ -934,6 +971,11 @@ class ChannelPreference {
   };
   factory ChannelPreference.fromJson(Map<String, dynamic> json) {
     final value = ChannelPreference(
+      subscription: json['subscription'] == null
+          ? null
+          : TelegramChannel.fromJson(
+              Map<String, dynamic>.from(json['subscription'] as Map),
+            ),
       visibility: ChannelVisibility.values.byName(json['visibility'] as String),
       groupId: json['groupId'] as String,
       alias: json['alias'] as String,
@@ -947,6 +989,9 @@ class ChannelPreference {
       lastReadMessageId: json['lastReadMessageId'] as int,
     );
     if (value.alias.runes.length > 100 ||
+        value.subscription != null &&
+            (value.subscription!.channelId <= 0 ||
+                value.subscription!.avatarUrl.isNotEmpty) ||
         value.lastReadMessageId < 0 ||
         value.groupId.isNotEmpty &&
             !RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(value.groupId)) {

@@ -63,6 +63,10 @@ class TelegramStore {
       preferences[id] = ChannelPreference.fromJson(
         Map<String, dynamic>.from(entry.value as Map),
       );
+      final channel = preferences[id]!.subscription;
+      if (channel != null && channel.channelId != id) {
+        throw const FormatException('Telegram subscription ID mismatch');
+      }
     }
     final bookmarks = [
       for (final value in json['bookmarks'] as List)

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'app_language.dart';
 import 'content_translation.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
@@ -43,7 +44,9 @@ class TelegramController extends ChangeNotifier {
        _incognitoAll = store.incognitoBrowse == 'all' {
     store.sessionListenable.addListener(_sessionChanged);
     store.telegramListenable.addListener(_preferencesChanged);
+    store.channelReadListenable.addListener(_recount);
     this.translation.revision.addListener(_announce);
+    _restoreSubscriptions();
   }
 
   final AppRepository repository;
@@ -53,29 +56,26 @@ class TelegramController extends ChangeNotifier {
   final unreadCount = ValueNotifier(0);
   final _feeds = <TelegramFeedKey, TelegramFeed>{};
   final historyChanges = ValueNotifier(0);
+  final bookmarksChanges = ValueNotifier(0);
+  final channelChanges = ValueNotifier(0);
   final _hydratedBookmarks = <String, ChannelMessage>{};
   final _hydrationTokens = <int, Object>{};
   late Set<String> _bookmarkIds = {
     for (final bookmark in store.telegram.bookmarks) bookmark.id,
   };
   final _channels = <int, TelegramChannel>{};
+  final _snapshotDone = <int>{};
+  final _snapshotTokens = <int, Object>{};
+  int _directoryRevision = 0;
   List<TelegramChannel>? _visible;
-  TelegramDialogCursor? _dialogsCursor;
-  bool directoryLoaded = false;
-  bool get hasMoreChannels => _dialogsCursor != null;
-  String directoryError = '';
   String bookmarkError = '';
   TelegramFeedKey? _loadingFeed;
   Object? _feedToken;
   TelegramAuthStatus status = const TelegramAuthStatus();
   String error = '';
-  bool loadingChannels = false;
   bool get authorizing => _authToken != null;
   Object? _authToken;
   Object? _statusToken;
-  Object? _channelsToken;
-  bool _directoryRefreshing = false;
-  bool? _resumeDirectoryRefresh;
   bool _vaultUnlocked;
   bool _incognitoAll;
   Future<void>? _mediaClear;
@@ -84,8 +84,13 @@ class TelegramController extends ChangeNotifier {
   int _generation = 0;
   int _bookmarkGeneration = 0;
   Timer? _poll;
+  Timer? _imageTrim;
   bool _started = false;
+  bool _tabActive = false;
   bool _foreground = true;
+  String _prefetchKey = '';
+  int _prefetchRevision = 0;
+  Future<void> _mediaPrefetch = Future.value();
   static const _feedLimit = 5;
   static const _cachedMessages = 96;
 
@@ -120,23 +125,46 @@ class TelegramController extends ChangeNotifier {
   void start() {
     if (_started) return;
     _started = true;
-    setForeground(true);
+    setForeground(_foreground);
+  }
+
+  void setTabActive(bool active) {
+    if (_disposed || _tabActive == active) return;
+    _tabActive = active;
+    _imageTrim?.cancel();
+    _imageTrim = null;
+    if (!active) {
+      cancelDirectoryReads();
+      unawaited(cancelMediaPrefetch());
+      cancelHistory();
+      cancelBookmarks();
+      _poll?.cancel();
+      _poll = null;
+      _imageTrim = Timer(const Duration(seconds: 15), () {
+        _imageTrim = null;
+        TelegramImageCache.trim(keepThumbnails: 16);
+      });
+    } else if (_started && _foreground) {
+      setForeground(true);
+    }
   }
 
   void setForeground(bool foreground) {
     _foreground = foreground;
+    if (!foreground) {
+      cancelDirectoryReads();
+      unawaited(cancelMediaPrefetch());
+    }
     _poll?.cancel();
     _poll = null;
     if (!foreground && _started && !_disposed) {
-      pauseDirectory(remember: true);
       cancelHistory();
       cancelBookmarks();
     }
-    if (!_started || !foreground || !available || _disposed) return;
-    unawaited(syncStatus());
-    if (_resumeDirectoryRefresh case final refresh?) {
-      unawaited(_loadDirectory(refresh: refresh));
+    if (!_started || !_tabActive || !foreground || !available || _disposed) {
+      return;
     }
+    unawaited(syncStatus());
     _updatePolling();
   }
 
@@ -144,7 +172,12 @@ class TelegramController extends ChangeNotifier {
     final waiting =
         status.state == TelegramAuthState.connecting ||
         status.state == TelegramAuthState.qrWaiting;
-    if (!_started || !_foreground || !available || _disposed || !waiting) {
+    if (!_started ||
+        !_tabActive ||
+        !_foreground ||
+        !available ||
+        _disposed ||
+        !waiting) {
       _poll?.cancel();
       _poll = null;
       return;
@@ -174,11 +207,26 @@ class TelegramController extends ChangeNotifier {
     setForeground(_foreground);
   }
 
+  void _clearAvatars() {
+    var changed = false;
+    for (final entry in _channels.entries.toList()) {
+      if (entry.value.avatarUrl.isNotEmpty) {
+        _channels[entry.key] = entry.value.copyWith(avatarUrl: '');
+        changed = true;
+      }
+    }
+    if (changed) {
+      _syncVisible();
+      channelChanges.value++;
+    }
+  }
+
   void _clearRuntimeData() {
+    cancelDirectoryReads();
+    _snapshotDone.clear();
+    _clearAvatars();
+    unawaited(cancelMediaPrefetch());
     _generation++;
-    _channelsToken = null;
-    _resumeDirectoryRefresh = null;
-    loadingChannels = false;
     _loadingFeed = null;
     _feedToken = null;
     _feeds.clear();
@@ -196,11 +244,18 @@ class TelegramController extends ChangeNotifier {
     _clearRuntimeData();
     TelegramImageCache.clear();
     _channels.clear();
-    _dialogsCursor = null;
-    directoryLoaded = false;
-    directoryError = '';
     _visible = null;
+    channelChanges.value++;
     _recount();
+  }
+
+  void _syncVisible() {
+    final visible = _visible;
+    if (visible != null) {
+      _visible = List.unmodifiable([
+        for (final channel in visible) ?_channels[channel.channelId],
+      ]);
+    }
   }
 
   void _revokeMedia({bool privateOnly = false}) {
@@ -237,19 +292,33 @@ class TelegramController extends ChangeNotifier {
     if (lockedVault) {
       cancelBookmarks();
       translation.clearCache();
+      _snapshotDone.clear();
+      _clearAvatars();
       _revokeMedia(privateOnly: true);
     }
-    _feeds.removeWhere((key, _) => !_canRead(key.channelId));
-    if (_loadingFeed case final key? when !_canRead(key.channelId)) {
+    _restoreSubscriptions();
+    _feeds.removeWhere(
+      (key, _) =>
+          !_canRead(key.channelId) || !_channels.containsKey(key.channelId),
+    );
+    if (_loadingFeed case final key?
+        when !_canRead(key.channelId) ||
+            !_channels.containsKey(key.channelId)) {
       cancelHistory();
     }
     _visible = null;
-    final saved = _bookmarkIds = store.telegram.bookmarks
+    final previous = _bookmarkIds;
+    final saved = store.telegram.bookmarks
         .map((bookmark) => bookmark.id)
         .toSet();
+    if (saved.length != previous.length || !saved.containsAll(previous)) {
+      bookmarksChanges.value++;
+    }
+    _bookmarkIds = saved;
     _hydratedBookmarks.removeWhere(
       (id, message) => !_canRead(message.channelId) || !saved.contains(id),
     );
+    channelChanges.value++;
     _recount();
     _announce();
   }
@@ -260,6 +329,35 @@ class TelegramController extends ChangeNotifier {
         DiaryService.add('[Telegram] 取消读取失败：$failure');
       }),
     );
+  }
+
+  Future<void> prefetchMedia(String mediaKey) {
+    if (_disposed ||
+        !_tabActive ||
+        !_foreground ||
+        !available ||
+        status.state != TelegramAuthState.authorized) {
+      return Future.value();
+    }
+    return _queueMediaPrefetch(mediaKey);
+  }
+
+  Future<void> cancelMediaPrefetch() {
+    if (_prefetchKey.isEmpty) return _mediaPrefetch;
+    return _queueMediaPrefetch('');
+  }
+
+  Future<void> _queueMediaPrefetch(String mediaKey) {
+    _prefetchKey = mediaKey;
+    final revision = ++_prefetchRevision;
+    return _mediaPrefetch = _mediaPrefetch
+        .then((_) async {
+          if (revision != _prefetchRevision) return;
+          await repository.tgPrefetchMedia(mediaKey);
+        })
+        .catchError((Object failure) {
+          DiaryService.add('[Telegram] 媒体预取失败：$failure');
+        });
   }
 
   List<TelegramChannel> channelsFor({
@@ -368,6 +466,9 @@ class TelegramController extends ChangeNotifier {
         incoming.state == TelegramAuthState.unconfigured) {
       _clearAccountData();
     }
+    if (incoming.state == TelegramAuthState.authorized) {
+      _restoreSubscriptions();
+    }
     _updatePolling();
     _announce();
   }
@@ -442,101 +543,216 @@ class TelegramController extends ChangeNotifier {
     bool private = false,
   }) => repository.tgResolveChannel(target, private: private);
 
-  Future<void> refreshChannels() => _loadDirectory(refresh: true);
-
-  Future<void> loadMoreChannels() => _loadDirectory();
-
-  Future<void> _loadDirectory({bool refresh = false}) async {
-    if (!available ||
-        loadingChannels ||
-        _disposed ||
-        !refresh && directoryLoaded && !hasMoreChannels) {
-      return;
-    }
-    final generation = _generation;
-    final token = Object();
-    final cursor = refresh ? null : _dialogsCursor;
-    _directoryRefreshing = refresh;
-    _resumeDirectoryRefresh = null;
-    _channelsToken = token;
-    loadingChannels = true;
-    directoryError = '';
-    _announce();
-    try {
-      final page = await repository.tgDialogs(cursor: cursor);
-      if (!_current(generation) || _channelsToken != token) return;
-      if (page.hasMore &&
-          (page.nextCursor == null || page.nextCursor == cursor)) {
-        throw StateError('Telegram directory pagination did not advance');
-      }
-      if (refresh) _channels.clear();
-      for (final channel in page.items) {
-        _channels[channel.channelId] = channel;
-      }
-      _dialogsCursor = page.hasMore ? page.nextCursor : null;
-      directoryLoaded = true;
-      _visible = null;
-      _recount();
-    } catch (failure) {
-      if (_current(generation) && _channelsToken == token) {
-        directoryError = failure.toString();
-      }
-    } finally {
-      if (_channelsToken == token) {
-        loadingChannels = false;
-        _channelsToken = null;
-        _announce();
+  void _restoreSubscriptions() {
+    final saved = store.telegram.preferences;
+    _channels.removeWhere((id, _) {
+      final removed = saved[id]?.subscription == null;
+      if (removed) _snapshotDone.remove(id);
+      return removed;
+    });
+    for (final entry in saved.entries) {
+      if (entry.value.subscription case final channel?) {
+        final existing = _channels[entry.key];
+        if (existing == null) {
+          _channels[entry.key] = channel;
+        } else if (existing.accessHash != channel.accessHash) {
+          _channels[entry.key] = channel;
+          _snapshotDone.remove(entry.key);
+        } else if (existing.avatarUrl.isEmpty) {
+          _channels[entry.key] = existing.copyWith(
+            title: channel.title,
+            username: channel.username,
+            isPrivate: channel.isPrivate,
+          );
+        }
       }
     }
+    _visible = null;
+    _recount();
   }
 
-  void pauseDirectory({bool remember = false}) {
-    if (!remember) _resumeDirectoryRefresh = null;
-    if (!loadingChannels) return;
-    if (remember) _resumeDirectoryRefresh = _directoryRefreshing;
-    loadingChannels = false;
-    _channelsToken = null;
-    _cancelReads(scope: TelegramReadScope.directory);
-  }
+  bool get _directoryAvailable =>
+      !_disposed &&
+      available &&
+      _tabActive &&
+      _foreground &&
+      status.state == TelegramAuthState.authorized;
 
-  Future<TelegramJoinResult> join(
-    String target, {
-    ChannelVisibility visibility = ChannelVisibility.visible,
-    String groupId = '',
-    bool refresh = true,
+  Future<TelegramDialogsResult> loadAccountChannels({
+    TelegramDialogCursor? cursor,
   }) async {
-    final generation = _generation;
-    final result = await repository.tgJoinChannel(target);
-    if (!_current(generation) || !result.joined) return result;
-    if (result.channelId <= 0) {
-      throw StateError('Telegram join returned no channel ID');
+    if (!_directoryAvailable || !store.profile.admin) {
+      throw StateError('Telegram directory is unavailable');
     }
-    await store.updateChannelPreference(
-      result.channelId,
-      (preference) =>
-          preference.copyWith(visibility: visibility, groupId: groupId),
-    );
-    if (refresh && _current(generation)) await refreshChannels();
-    if (_current(generation)) {
-      _channels[result.channelId] = result.channel!;
-      _visible = null;
-      _recount();
-      _announce();
+    final revision = _directoryRevision;
+    final generation = _generation;
+    final result = await repository.tgDialogs(cursor: cursor);
+    if (!_current(generation) ||
+        revision != _directoryRevision ||
+        !_directoryAvailable) {
+      throw StateError('Telegram directory read canceled');
     }
     return result;
   }
 
-  Future<void> leave(TelegramChannel channel) async {
+  void cancelDirectoryReads() {
+    _directoryRevision++;
+    _snapshotTokens.clear();
+    _cancelReads(scope: TelegramReadScope.directory);
+  }
+
+  bool hasPendingChannelSnapshots({Iterable<int>? channelIds}) =>
+      _directoryAvailable &&
+      (channelIds ?? _channels.keys).any(
+        (id) =>
+            _canRead(id) &&
+            !_snapshotDone.contains(id) &&
+            !_snapshotTokens.containsKey(id) &&
+            (_channels[id]?.avatarUrl.isEmpty ?? false) &&
+            (_channels[id]?.accessHash ?? 0) != 0,
+      );
+
+  Future<void> refreshChannelSnapshots({Iterable<int>? channelIds}) async {
+    if (!_directoryAvailable) return;
+    final pending = <TelegramChannel>[
+      for (final id in channelIds ?? _channels.keys)
+        if (_canRead(id) &&
+            !_snapshotDone.contains(id) &&
+            !_snapshotTokens.containsKey(id))
+          if (_channels[id] case final channel?
+              when channel.avatarUrl.isEmpty && channel.accessHash != 0)
+            channel,
+    ];
+    if (pending.isEmpty) return;
+    final token = Object();
+    final revision = _directoryRevision;
     final generation = _generation;
-    await repository.tgLeaveChannel(
+    for (final channel in pending) {
+      _snapshotTokens[channel.channelId] = token;
+    }
+    try {
+      for (var offset = 0; offset < pending.length; offset += 100) {
+        if (!_current(generation) ||
+            revision != _directoryRevision ||
+            !_directoryAvailable) {
+          return;
+        }
+        final batch = pending.skip(offset).take(100).toList();
+        final result = await repository.tgChannelSnapshots(batch);
+        if (!_current(generation) ||
+            revision != _directoryRevision ||
+            !_directoryAvailable) {
+          return;
+        }
+        final requested = batch.map((channel) => channel.channelId).toSet();
+        for (final snapshot in result) {
+          final current = _channels[snapshot.channelId];
+          if (current == null ||
+              !requested.contains(snapshot.channelId) ||
+              !_canRead(snapshot.channelId)) {
+            continue;
+          }
+          _channels[snapshot.channelId] = current.copyWith(
+            title: snapshot.title,
+            username: snapshot.username,
+            avatarUrl: snapshot.avatarUrl,
+            accessHash: snapshot.accessHash,
+            isPrivate: snapshot.isPrivate,
+          );
+        }
+        _snapshotDone.addAll(requested);
+        _syncVisible();
+        channelChanges.value++;
+        _announce();
+      }
+    } finally {
+      for (final channel in pending) {
+        if (_snapshotTokens[channel.channelId] == token) {
+          _snapshotTokens.remove(channel.channelId);
+        }
+      }
+    }
+  }
+
+  Future<void> subscribeChannels(
+    Iterable<TelegramChannel> channels, {
+    ChannelVisibility visibility = ChannelVisibility.visible,
+    String groupId = '',
+  }) async {
+    if (!_directoryAvailable || !store.profile.admin) {
+      throw StateError('Telegram directory is unavailable');
+    }
+    final additions = {
+      for (final channel in channels)
+        if (store.telegram.preference(channel.channelId).subscription == null)
+          channel.channelId: channel,
+    };
+    if (additions.isEmpty) return;
+    final generation = _generation;
+    await store.updateChannelPreferences({
+      for (final entry in additions.entries)
+        entry.key: (preference) => preference.copyWith(
+          subscription: entry.value,
+          visibility: visibility,
+          groupId: groupId,
+        ),
+    });
+    if (!_current(generation)) return;
+    for (final entry in additions.entries) {
+      if (store.telegram.preference(entry.key).subscription != null) {
+        _channels[entry.key] = entry.value;
+        if (entry.value.avatarUrl.isEmpty) _snapshotDone.remove(entry.key);
+      }
+    }
+    _visible = null;
+    channelChanges.value++;
+    _recount();
+    _announce();
+  }
+
+  Future<void> subscribe(
+    TelegramChannel channel, {
+    ChannelVisibility visibility = ChannelVisibility.visible,
+    String groupId = '',
+  }) async {
+    if (channel.channelId <= 0) {
+      throw StateError(tr('私有频道需要先在 Telegram 中加入，再添加到本应用'));
+    }
+    final generation = _generation;
+    await store.updateChannelPreference(
       channel.channelId,
-      accessHash: channel.accessHash,
+      (preference) => preference.copyWith(
+        subscription: channel,
+        visibility: visibility,
+        groupId: groupId,
+      ),
     );
     if (!_current(generation)) return;
-    _channels.remove(channel.channelId);
+    if (store.telegram.preference(channel.channelId).subscription != null) {
+      _channels[channel.channelId] = channel;
+      if (channel.avatarUrl.isEmpty) _snapshotDone.remove(channel.channelId);
+    }
     _visible = null;
-    _feeds.removeWhere((key, _) => key.channelId == channel.channelId);
-    if (_loadingFeed?.channelId == channel.channelId) cancelHistory();
+    channelChanges.value++;
+    _recount();
+    _announce();
+  }
+
+  Future<void> unsubscribe(TelegramChannel channel) async {
+    final generation = _generation;
+    await store.updateChannelPreference(
+      channel.channelId,
+      (preference) => preference.copyWith(clearSubscription: true),
+    );
+    if (!_current(generation)) return;
+    if (store.telegram.preference(channel.channelId).subscription == null) {
+      _channels.remove(channel.channelId);
+      _snapshotDone.remove(channel.channelId);
+      _feeds.removeWhere((key, _) => key.channelId == channel.channelId);
+      if (_loadingFeed?.channelId == channel.channelId) cancelHistory();
+    }
+    _visible = null;
+    channelChanges.value++;
     _recount();
     _announce();
   }
@@ -613,6 +829,8 @@ class TelegramController extends ChangeNotifier {
           !_canRead(key.channelId)) {
         return;
       }
+      final current = _channels[key.channelId];
+      if (current == null) return;
       if (result.hasMore &&
           (result.nextOffsetId <= 0 ||
               !refresh &&
@@ -628,6 +846,28 @@ class TelegramController extends ChangeNotifier {
       };
       final items = merged.values.toList()
         ..sort((a, b) => b.id.compareTo(a.id));
+      final unfiltered =
+          key.query.isEmpty &&
+          key.filter == TelegramMediaFilter.all &&
+          key.hashtag.isEmpty;
+      if (refresh && unfiltered && items.isNotEmpty) {
+        final latest = items.first;
+        if (latest.id >= current.topMessageId) {
+          final dateChanged = latest.date != current.lastMessageDate;
+          _channels[key.channelId] = current.copyWith(
+            topMessageId: latest.id,
+            lastMessageDate: latest.date,
+          );
+          if (dateChanged) {
+            _visible = null;
+          } else {
+            _syncVisible();
+          }
+          channelChanges.value++;
+          _recount();
+          _announce();
+        }
+      }
       _feeds[key] = TelegramFeed(
         items: List.unmodifiable(items),
         nextOffsetId: result.nextOffsetId,
@@ -645,7 +885,7 @@ class TelegramController extends ChangeNotifier {
         );
       }
     } finally {
-      if (_feedToken == token) {
+      if (!_disposed && _feedToken == token) {
         _loadingFeed = null;
         _feedToken = null;
         historyChanges.value++;
@@ -815,13 +1055,21 @@ class TelegramController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _feedToken = null;
+    _loadingFeed = null;
+    cancelDirectoryReads();
+    unawaited(cancelMediaPrefetch());
     _poll?.cancel();
+    _imageTrim?.cancel();
     store.sessionListenable.removeListener(_sessionChanged);
     store.telegramListenable.removeListener(_preferencesChanged);
+    store.channelReadListenable.removeListener(_recount);
     translation.revision.removeListener(_announce);
     if (_started) _cancelReads();
     unreadCount.dispose();
     historyChanges.dispose();
+    bookmarksChanges.dispose();
+    channelChanges.dispose();
     super.dispose();
   }
 }

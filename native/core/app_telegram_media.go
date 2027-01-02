@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,31 +75,35 @@ type telegramMediaFlight struct {
 }
 
 type telegramMediaCache struct {
-	manager         *telegramManager
-	directory       string
-	mu              sync.Mutex
-	diskMu          sync.Mutex
-	assets          map[string]*telegramMediaAsset
-	identities      map[string]string
-	blocks          map[string]*list.Element
-	lru             list.List
-	bytes           int
-	flights         map[string]*telegramMediaFlight
-	gate            chan struct{}
-	prefetchGate    chan struct{}
-	ctx             context.Context
-	cancel          context.CancelFunc
-	epoch           uint64
-	clearEpoch      uint64
-	revokedChannels map[int64]bool
-	saves           map[uint64]context.CancelFunc
-	nextSave        uint64
-	fetch           func(context.Context, *telegramMediaAsset, int64, int) ([]byte, error)
+	manager             *telegramManager
+	directory           string
+	mu                  sync.Mutex
+	diskMu              sync.RWMutex
+	diskWriteBytes      int
+	diskWriteCount      int
+	assets              map[string]*telegramMediaAsset
+	identities          map[string]string
+	blocks              map[string]*list.Element
+	lru                 list.List
+	bytes               int
+	flights             map[string]*telegramMediaFlight
+	videoGate           chan struct{}
+	imageGate           chan struct{}
+	prefetchGate        chan struct{}
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	mediaPrefetchCancel context.CancelFunc
+	epoch               uint64
+	clearEpoch          uint64
+	revokedChannels     map[int64]bool
+	saves               map[uint64]context.CancelFunc
+	nextSave            uint64
+	fetch               func(context.Context, *telegramMediaAsset, int64, int) ([]byte, error)
 }
 
 func newTelegramMediaCache(manager *telegramManager) *telegramMediaCache {
 	ctx, cancel := context.WithCancel(context.Background())
-	cache := &telegramMediaCache{manager: manager, directory: filepath.Join(manager.engine.cacheDirectory, "tg-media-v1"), assets: map[string]*telegramMediaAsset{}, identities: map[string]string{}, blocks: map[string]*list.Element{}, flights: map[string]*telegramMediaFlight{}, gate: make(chan struct{}, 8), prefetchGate: make(chan struct{}, 2), ctx: ctx, cancel: cancel, saves: map[uint64]context.CancelFunc{}}
+	cache := &telegramMediaCache{manager: manager, directory: filepath.Join(manager.engine.cacheDirectory, "tg-media-v1"), assets: map[string]*telegramMediaAsset{}, identities: map[string]string{}, blocks: map[string]*list.Element{}, flights: map[string]*telegramMediaFlight{}, videoGate: make(chan struct{}, 6), imageGate: make(chan struct{}, 4), prefetchGate: make(chan struct{}, 4), ctx: ctx, cancel: cancel, saves: map[uint64]context.CancelFunc{}}
 	cache.fetch = cache.fetchTelegram
 	return cache
 }
@@ -169,7 +174,11 @@ func (cache *telegramMediaCache) register(ctx context.Context, identity string, 
 		key = hex.EncodeToString(token)
 		digest := sha256.Sum256([]byte(identity))
 		asset.diskKey = hex.EncodeToString(digest[:])
-		asset.key, asset.private, asset.lastUsed, asset.gate = key, private, time.Now(), make(chan struct{}, 2)
+		concurrency := 3
+		if asset.image {
+			concurrency = 2
+		}
+		asset.key, asset.private, asset.lastUsed, asset.gate = key, private, time.Now(), make(chan struct{}, concurrency)
 		asset.ctx, asset.cancel = context.WithCancel(cache.ctx)
 		cache.assets[key] = &asset
 		cache.identities[identity] = key
@@ -282,9 +291,25 @@ func (cache *telegramMediaCache) block(ctx context.Context, asset *telegramMedia
 	if data, ok := cache.cached(key); ok {
 		return data, nil
 	}
+	explicitPrivate, _ := ctx.Value(telegramPrivateContextKey{}).(bool)
+	mode, _ := ctx.Value(nativeIncognitoKey{}).(string)
+	disk := !asset.image && !asset.private && !asset.vault && !explicitPrivate && mode != "all"
 	return cache.shared(ctx, asset, key, func(ctx context.Context) ([]byte, error) {
 		if data, ok := cache.cached(key); ok {
 			return data, nil
+		}
+		file := filepath.Join(cache.directory, fmt.Sprintf("%s-%d.chunk", asset.diskKey, offset))
+		if disk {
+			data, err := cache.readDisk(file, telegramChunkSize)
+			if err == nil && len(data) > 0 && (asset.size <= 0 || int64(len(data)) == min(int64(telegramChunkSize), asset.size-offset)) {
+				cache.remember(ctx, key, data)
+				return data, nil
+			}
+			if !os.IsNotExist(err) {
+				cache.diskMu.Lock()
+				_ = os.Remove(file)
+				cache.diskMu.Unlock()
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -292,12 +317,16 @@ func (cache *telegramMediaCache) block(ctx context.Context, asset *telegramMedia
 		case asset.gate <- struct{}{}:
 		}
 		defer func() { <-asset.gate }()
+		gate := cache.videoGate
+		if asset.image {
+			gate = cache.imageGate
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case cache.gate <- struct{}{}:
+		case gate <- struct{}{}:
 		}
-		defer func() { <-cache.gate }()
+		defer func() { <-gate }()
 		data, err := cache.fetch(ctx, asset, offset, telegramChunkSize)
 		if err != nil {
 			return nil, err
@@ -308,7 +337,13 @@ func (cache *telegramMediaCache) block(ctx context.Context, asset *telegramMedia
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		cache.remember(ctx, key, data)
+		complete := len(data) > 0 && (asset.size <= 0 || offset < asset.size && int64(len(data)) == min(int64(telegramChunkSize), asset.size-offset))
+		if disk && complete {
+			_ = cache.writeDisk(ctx, file, data)
+		}
+		if complete || asset.image && asset.size == 0 {
+			cache.remember(ctx, key, data)
+		}
 		return data, nil
 	})
 }
@@ -332,6 +367,17 @@ func (cache *telegramMediaCache) fetchTelegram(ctx context.Context, asset *teleg
 }
 
 func (cache *telegramMediaCache) prefetch(ctx context.Context, asset *telegramMediaAsset, offset int64) bool {
+	if err := ctx.Err(); err != nil {
+		return false
+	}
+	key := fmt.Sprintf("%s:%d", asset.key, offset)
+	cache.mu.Lock()
+	_, cached := cache.blocks[key]
+	_, inFlight := cache.flights[key]
+	cache.mu.Unlock()
+	if cached || inFlight {
+		return true
+	}
 	select {
 	case <-ctx.Done():
 		return false
@@ -344,6 +390,58 @@ func (cache *telegramMediaCache) prefetch(ctx context.Context, asset *telegramMe
 	default:
 		return false
 	}
+}
+
+func (cache *telegramMediaCache) cancelMediaPrefetchLocked() {
+	if cache.mediaPrefetchCancel != nil {
+		cache.mediaPrefetchCancel()
+		cache.mediaPrefetchCancel = nil
+	}
+}
+
+func (cache *telegramMediaCache) prefetchMedia(ctx context.Context, mediaKey string) error {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.cancelMediaPrefetchLocked()
+	if mediaKey == "" {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	asset, ok := cache.assets[mediaKey]
+	if !ok {
+		return errors.New("Telegram 媒体已失效，请刷新消息")
+	}
+	if asset.image || asset.size <= 0 {
+		return nil
+	}
+	mode, _ := ctx.Value(nativeIncognitoKey{}).(string)
+	private, _ := ctx.Value(telegramPrivateContextKey{}).(bool)
+	work := context.WithValue(asset.ctx, nativeIncognitoKey{}, mode)
+	work = context.WithValue(work, telegramPrivateContextKey{}, private)
+	work, cancel := context.WithTimeout(work, 30*time.Second)
+	cache.mediaPrefetchCancel = cancel
+	go func() {
+		defer cancel()
+		offsets := []int64{0}
+		if asset.mime == "video/mp4" && asset.size > telegramChunkSize {
+			offsets = append(offsets, (asset.size-1)/telegramChunkSize*telegramChunkSize)
+		}
+		for _, offset := range offsets {
+			select {
+			case <-work.Done():
+				return
+			case cache.prefetchGate <- struct{}{}:
+			}
+			_, err := cache.block(work, asset, offset)
+			<-cache.prefetchGate
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return nil
 }
 
 func telegramGetFile(ctx context.Context, invoker tg.Invoker, fileDC func(context.Context, int) (tg.Invoker, error), location tg.InputFileLocationClass, offset int64, limit int, refresh func(context.Context) (tg.InputFileLocationClass, int, error)) ([]byte, error) {
@@ -467,23 +565,19 @@ func (cache *telegramMediaCache) image(ctx context.Context, asset *telegramMedia
 	}
 	explicitPrivate, _ := ctx.Value(telegramPrivateContextKey{}).(bool)
 	mode, _ := ctx.Value(nativeIncognitoKey{}).(string)
-	private := asset.private || explicitPrivate || mode == "all" || cache.manager.engine.downloader.incognitoMode() == "all"
+	private := asset.private || asset.vault || explicitPrivate || mode == "all"
 	return cache.shared(ctx, asset, key, func(ctx context.Context) ([]byte, error) {
 		file := filepath.Join(cache.directory, asset.diskKey+".blob")
 		if !private {
-			cache.diskMu.Lock()
-			data, err := telegramPrivateRead(file, telegramImageLimit)
-			if err == nil {
-				now := time.Now()
-				_ = os.Chtimes(file, now, now)
-			}
-			cache.diskMu.Unlock()
-			if err == nil {
+			data, err := cache.readDisk(file, telegramImageLimit)
+			if err == nil && len(data) > 0 && (asset.size <= 0 || int64(len(data)) == asset.size) {
 				cache.remember(ctx, key, data)
 				return data, nil
 			}
 			if !os.IsNotExist(err) {
-				return nil, err
+				cache.diskMu.Lock()
+				_ = os.Remove(file)
+				cache.diskMu.Unlock()
 			}
 		}
 		data, _ := cache.cached(asset.key + ":embedded")
@@ -514,23 +608,62 @@ func (cache *telegramMediaCache) image(ctx context.Context, asset *telegramMedia
 			return nil, err
 		}
 		if !private {
-			cache.diskMu.Lock()
-			defer cache.diskMu.Unlock()
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if cache.manager.engine.downloader.incognitoMode() != "all" {
-				if err := telegramPrivateWrite(file, data); err != nil {
-					return nil, err
-				}
-				if err := cache.pruneDisk(); err != nil {
-					return nil, err
-				}
-			}
+			_ = cache.writeDisk(ctx, file, data)
 		}
 		cache.remember(ctx, key, data)
 		return data, nil
 	})
+}
+
+func (cache *telegramMediaCache) readDisk(file string, limit int64) ([]byte, error) {
+	cache.diskMu.RLock()
+	defer cache.diskMu.RUnlock()
+	if cache.manager.engine.downloader.incognitoMode() == "all" {
+		return nil, os.ErrNotExist
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("Telegram 媒体缓存文件无效")
+	}
+	handle, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	data, err := io.ReadAll(io.LimitReader(handle, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("Telegram 媒体缓存文件过大")
+	}
+	return data, nil
+}
+
+func (cache *telegramMediaCache) writeDisk(ctx context.Context, file string, data []byte) error {
+	cache.diskMu.Lock()
+	defer cache.diskMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if cache.manager.engine.downloader.incognitoMode() == "all" {
+		return nil
+	}
+	if err := telegramCacheWrite(file, data); err != nil {
+		return err
+	}
+	cache.diskWriteBytes += len(data)
+	cache.diskWriteCount++
+	if cache.diskWriteBytes >= 16<<20 || cache.diskWriteCount >= 32 {
+		if err := cache.pruneDisk(); err != nil {
+			return err
+		}
+		cache.diskWriteBytes, cache.diskWriteCount = 0, 0
+	}
+	return nil
 }
 
 func (cache *telegramMediaCache) pruneDisk() error {
@@ -541,7 +674,7 @@ func (cache *telegramMediaCache) pruneDisk() error {
 	var files []os.FileInfo
 	var total int64
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".blob") {
+		if !strings.HasSuffix(entry.Name(), ".blob") && !strings.HasSuffix(entry.Name(), ".chunk") {
 			continue
 		}
 		info, err := entry.Info()
@@ -569,6 +702,7 @@ func (cache *telegramMediaCache) pruneDisk() error {
 
 func (cache *telegramMediaCache) clearMemory() {
 	cache.mu.Lock()
+	cache.cancelMediaPrefetchLocked()
 	cache.cancel()
 	cache.ctx, cache.cancel = context.WithCancel(context.Background())
 	cache.epoch++
@@ -586,6 +720,7 @@ func (cache *telegramMediaCache) clearMemory() {
 func (cache *telegramMediaCache) clearPrivate(channelIDs []int64) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	cache.cancelMediaPrefetchLocked()
 	cache.epoch++
 	cache.revokedChannels = make(map[int64]bool, len(channelIDs))
 	for _, id := range channelIDs {
@@ -633,6 +768,7 @@ func (cache *telegramMediaCache) clear() error {
 	cache.clearMemory()
 	cache.diskMu.Lock()
 	defer cache.diskMu.Unlock()
+	cache.diskWriteBytes, cache.diskWriteCount = 0, 0
 	return os.RemoveAll(cache.directory)
 }
 
@@ -701,7 +837,7 @@ func (reader *telegramMediaReader) Read(output []byte) (int, error) {
 			reader.prefetchNext = offset + telegramChunkSize
 		}
 		reader.prefetchNext = max(reader.prefetchNext, offset+telegramChunkSize)
-		for reader.prefetchNext < min(reader.asset.size, offset+3*telegramChunkSize) {
+		for reader.prefetchNext < min(reader.asset.size, offset+4*telegramChunkSize) {
 			if !reader.cache.prefetch(reader.prefetchCtx, reader.asset, reader.prefetchNext) {
 				break
 			}
@@ -739,8 +875,40 @@ func (cache *telegramMediaCache) serve(writer http.ResponseWriter, request *http
 		http.ServeContent(writer, request, asset.name, time.Time{}, bytes.NewReader(data))
 		return
 	}
+	if asset.mime == "video/mp4" && request.Method == http.MethodGet &&
+		telegramStartupMP4Range(request.Header.Get("Range")) &&
+		asset.size > telegramChunkSize {
+		tail := (asset.size - 1) / telegramChunkSize * telegramChunkSize
+		cache.prefetch(ctx, asset, tail)
+		if asset.size > 2*telegramChunkSize {
+			beforeTail := tail - telegramChunkSize
+			cache.prefetch(ctx, asset, beforeTail)
+			if beforeTail != telegramChunkSize {
+				cache.prefetch(ctx, asset, telegramChunkSize)
+			}
+		}
+	}
 	reader := &telegramMediaReader{ctx: ctx, cache: cache, asset: asset, readAhead: true}
 	http.ServeContent(writer, request, asset.name, time.Time{}, reader)
+}
+
+func telegramStartupMP4Range(header string) bool {
+	if header == "" {
+		return true
+	}
+	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return false
+	}
+	startText, endText, ok := strings.Cut(strings.TrimSpace(spec), "-")
+	if !ok || startText != "0" {
+		return false
+	}
+	if endText == "" {
+		return true
+	}
+	end, err := strconv.ParseInt(endText, 10, 64)
+	return err == nil && end >= 64<<10
 }
 
 func (manager *telegramManager) saveMedia(ctx context.Context, input nativeInput) (any, error) {

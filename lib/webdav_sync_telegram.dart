@@ -32,7 +32,12 @@ bool validTelegramSyncField(String key, SyncField field) {
       if (group.id != parts[1]) return false;
       clean = group.toJson();
     case 'preferences':
-      clean = ChannelPreference.fromJson(json).toJson();
+      final preference = ChannelPreference.fromJson(json);
+      if (preference.subscription case final channel?
+          when channel.channelId.toString() != parts[1]) {
+        return false;
+      }
+      clean = preference.toJson();
     case 'bookmarks':
       final bookmark = ChannelBookmark.fromJson(json);
       if (bookmark.id != parts[1]) return false;

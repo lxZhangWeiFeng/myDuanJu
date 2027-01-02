@@ -34,17 +34,21 @@ func (engine *nativeEngine) beginRead(ctx context.Context, input nativeInput) (c
 	if previous.cancel != nil {
 		previous.cancel()
 	}
-	if engine.readCount >= 16 || !engine.makeReadRoomLocked(input.Session) {
+	count, limit := &engine.readCount, 16
+	if input.Action == "tgDialogs" || input.Action == "tgChannelSnapshots" || input.Action == "tgMessages" || input.Action == "tgMessagesByIds" {
+		count, limit = &engine.telegramReadCount, 6
+	}
+	if *count >= limit || !engine.makeReadRoomLocked(input.Session) {
 		return nil, nil, errors.New("正在处理的请求较多，请稍后重试")
 	}
 	work, cancel := context.WithCancel(ctx)
 	engine.reads[input.Session] = nativeReadRequest{sequence: input.Sequence, cancel: cancel, updated: time.Now()}
-	engine.readCount++
+	*count++
 	finish := func() {
 		cancel()
 		engine.readMu.Lock()
 		defer engine.readMu.Unlock()
-		engine.readCount--
+		*count--
 		if request := engine.reads[input.Session]; request.sequence == input.Sequence {
 			request.cancel, request.updated = nil, time.Now()
 			engine.reads[input.Session] = request

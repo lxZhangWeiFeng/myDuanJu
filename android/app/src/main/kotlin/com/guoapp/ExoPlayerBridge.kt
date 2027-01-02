@@ -93,6 +93,7 @@ class ExoPlayerBridge(
                     handler = mainHandler,
                     software = software,
                     lowMemory = lowMemory,
+                    channelMode = call.argument<Boolean>("channelMode") == true,
                     useImageReader = software && shouldUseImageReaderSurface(),
                     emit = ::emitEvent,
                     onReleaseFinished = { pendingReleases.remove(it) },
@@ -162,6 +163,12 @@ class ExoPlayerBridge(
             "setVolume" -> withInstance(call, result) { instance ->
                 val volume = (call.argument<Number>("volume")?.toFloat() ?: 100f).coerceIn(0f, 100f)
                 instance.setVolume(volume)
+                result.success(null)
+            }
+            "setRepeatMode" -> withInstance(call, result) { instance ->
+                val mode = call.argument<String>("mode")
+                    ?: if (call.argument<Boolean>("single") == true) "single" else "none"
+                instance.setRepeatMode(mode)
                 result.success(null)
             }
             "setAudioTrack", "setSubtitleTrack" -> withInstance(call, result) { instance ->
@@ -261,6 +268,7 @@ private class ExoPlayerInstance(
     private val handler: Handler,
     private val software: Boolean,
     private val lowMemory: Boolean,
+    channelMode: Boolean,
     useImageReader: Boolean,
     private val emit: (Int, Map<String, Any?>) -> Unit,
     private val onReleaseFinished: (ExoPlayerInstance) -> Unit,
@@ -363,12 +371,16 @@ private class ExoPlayerInstance(
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (lowMemory) 8_000 else 15_000,
-                if (lowMemory) 20_000 else 35_000,
-                if (lowMemory) 1_000 else 1_500,
-                if (lowMemory) 2_500 else 4_000,
+                if (channelMode) 4_000 else if (lowMemory) 8_000 else 15_000,
+                if (channelMode) 12_000 else if (lowMemory) 20_000 else 35_000,
+                if (channelMode) 800 else if (lowMemory) 1_000 else 1_500,
+                if (channelMode) 1_500 else if (lowMemory) 2_500 else 4_000,
             )
-            .setTargetBufferBytes(if (lowMemory) 12 * 1024 * 1024 else 32 * 1024 * 1024)
+            .setTargetBufferBytes(
+                if (channelMode) 10 * 1024 * 1024
+                else if (lowMemory) 12 * 1024 * 1024
+                else 32 * 1024 * 1024,
+            )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -510,6 +522,15 @@ private class ExoPlayerInstance(
         if (disposed) return
         player.volume = (volume / 100f).coerceIn(0f, 1f)
         emit(id, mapOf("type" to "volume", "volume" to volume.toDouble()))
+    }
+
+    fun setRepeatMode(mode: String) {
+        if (disposed) return
+        player.repeatMode = when (mode) {
+            "single" -> Player.REPEAT_MODE_ONE
+            "loop" -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
     }
 
     fun setTrack(type: Int, id: String): Boolean {

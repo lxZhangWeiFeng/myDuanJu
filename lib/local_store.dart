@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
@@ -313,6 +312,10 @@ class LocalStore extends ChangeNotifier {
   Set<int> _adminVaultChannelIds = {};
   bool _adminVaultUnavailable = false;
   final _telegramChanges = _StoreSignal();
+  final _channelReadChanges = _StoreSignal();
+  final _pendingChannelReadCursors = <int, int>{};
+  Timer? _channelReadTimer;
+  int _channelReadDelaySeconds = 5;
   final List<void Function(bool immediate)> _syncListeners = [];
   Map<String, Object?> _settings = {};
   Map<String, Object?> _userSettings = {};
@@ -696,6 +699,7 @@ class LocalStore extends ChangeNotifier {
   }
 
   void _commitUser(_LoadedUser user) {
+    _cancelChannelReadCursors();
     _historyCache = null;
     _favoritesCache = null;
     _incompleteShards = user.incomplete;
@@ -747,6 +751,8 @@ class LocalStore extends ChangeNotifier {
 
   void _block(String message) {
     _cancelQuietHistory();
+    _cancelChannelReadCursors();
+    _telegram = const TelegramStore();
     _configurationError = message;
     _incompleteShards = {};
     _locked = true;
@@ -895,6 +901,7 @@ class LocalStore extends ChangeNotifier {
     await _queue(() async {
       _requireAdmin();
       await _flushQuietHistory();
+      _cancelChannelReadCursors();
       leftover = await wipe();
       _erased = true;
       await preferences.clear();
@@ -2227,7 +2234,10 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
-  Future<void> flushPendingWrites() => _queue(_flushQuietHistory);
+  Future<void> flushPendingWrites() => _queue(() async {
+    await _flushQuietHistory();
+    await _flushChannelReadCursors();
+  });
 
   Future<void> _flushQuietHistory() async {
     _quietHistoryTimer?.cancel();
@@ -2470,6 +2480,7 @@ class LocalStore extends ChangeNotifier {
     final target = _profiles.firstWhere((profile) => profile.id == id);
     await _checkPin(target, pin);
     await _flushQuietHistory();
+    await _flushChannelReadCursors();
     final user = await _readUser(id);
     await _saveUsers(_profiles, id, _forceLogin);
     _current = id;
@@ -3003,6 +3014,7 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> reload() => _queue(() async {
     await _flushQuietHistory();
+    await _flushChannelReadCursors();
     final previousProfiles = _configurationError == null
         ? jsonEncode(_profiles)
         : null;
@@ -3039,6 +3051,9 @@ class LocalStore extends ChangeNotifier {
   @override
   void dispose() {
     _telegramChanges.dispose();
+    _channelReadChanges.dispose();
+    _channelReadTimer?.cancel();
+    _channelReadTimer = null;
     _disposed = true;
     _quietHistoryTimer?.cancel();
     _quietHistoryTimer = null;

@@ -210,54 +210,59 @@ class _ExoVideoState extends State<_ExoVideo> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final platform = widget.platform;
-    return ListenableBuilder(
-      listenable: Listenable.merge([platform.textureId, platform.videoCrop]),
-      builder: (context, _) {
-        final textureId = platform.textureId.value;
-        if (textureId == null) return const ColoredBox(color: Colors.black);
-        final rotation =
-            (widget.player.state.videoParams.rotate ?? 0) +
-            widget.session.videoAdjustments.rotation;
-        final crop = platform.videoCrop.value;
-        final texture = Texture(
-          textureId: textureId,
-          filterQuality: FilterQuality.low,
+  Widget build(BuildContext context) => ExoVideoTexture(
+    platform: widget.platform,
+    rotation:
+        (widget.player.state.videoParams.rotate ?? 0) +
+        widget.session.videoAdjustments.rotation,
+  );
+}
+
+class ExoVideoTexture extends StatelessWidget {
+  const ExoVideoTexture({super.key, required this.platform, this.rotation = 0});
+  final AndroidExoPlayer platform;
+  final int rotation;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([platform.textureId, platform.videoCrop]),
+    builder: (context, _) {
+      final textureId = platform.textureId.value;
+      if (textureId == null) return const ColoredBox(color: Colors.black);
+      final crop = platform.videoCrop.value;
+      final texture = Texture(
+        textureId: textureId,
+        filterQuality: FilterQuality.low,
+      );
+      Widget content = texture;
+      if (crop.left > 0 || crop.top > 0 || crop.right < 1 || crop.bottom < 1) {
+        final widthFactor = (crop.right - crop.left).clamp(0.01, 1.0);
+        final heightFactor = (crop.bottom - crop.top).clamp(0.01, 1.0);
+        content = ClipRect(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth / widthFactor;
+              final height = constraints.maxHeight / heightFactor;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: -crop.left * width,
+                    top: -crop.top * height,
+                    width: width,
+                    height: height,
+                    child: texture,
+                  ),
+                ],
+              );
+            },
+          ),
         );
-        Widget content = texture;
-        if (crop.left > 0 ||
-            crop.top > 0 ||
-            crop.right < 1 ||
-            crop.bottom < 1) {
-          final widthFactor = (crop.right - crop.left).clamp(0.01, 1.0);
-          final heightFactor = (crop.bottom - crop.top).clamp(0.01, 1.0);
-          content = ClipRect(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final width = constraints.maxWidth / widthFactor;
-                final height = constraints.maxHeight / heightFactor;
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Positioned(
-                      left: -crop.left * width,
-                      top: -crop.top * height,
-                      width: width,
-                      height: height,
-                      child: texture,
-                    ),
-                  ],
-                );
-              },
-            ),
-          );
-        }
-        if (rotation % 360 == 0) return content;
-        return RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: content);
-      },
-    );
-  }
+      }
+      if (rotation % 360 == 0) return content;
+      return RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: content);
+    },
+  );
 }
 
 class _OutputSize extends StatefulWidget {

@@ -72,17 +72,18 @@ type nativeStreamSession struct {
 }
 
 type nativeStreamServer struct {
-	telegram   *telegramManager
-	mu         sync.Mutex
-	listenerMu sync.Mutex
-	lanMu      sync.Mutex
-	downloader *Downloader
-	address    string
-	sessions   map[string]*nativeStreamSession
-	server     *http.Server
-	lan        *http.Server
-	lanPort    int
-	lanListen  string
+	telegram           *telegramManager
+	mu                 sync.Mutex
+	listenerMu         sync.Mutex
+	lanMu              sync.Mutex
+	downloader         *Downloader
+	address            string
+	sessions           map[string]*nativeStreamSession
+	server             *http.Server
+	loopbackVerifiedAt time.Time
+	lan                *http.Server
+	lanPort            int
+	lanListen          string
 }
 
 func (stream *nativeStreamServer) ensureLAN(ctx context.Context) error {
@@ -221,10 +222,20 @@ func (stream *nativeStreamServer) startLoopback() error {
 	previous := stream.server
 	stream.server = server
 	stream.address = "http://" + listener.Addr().String()
+	stream.loopbackVerifiedAt = time.Now()
 	port := listener.Addr().(*net.TCPAddr).Port
 	recordStreamListener(stream.downloader, "listen_started", port, nil)
 	go func() {
-		recordStreamListener(stream.downloader, "listen_exited", port, server.Serve(listener))
+		err := server.Serve(listener)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			stream.listenerMu.Lock()
+			if stream.server == server {
+				stream.server = nil
+				stream.loopbackVerifiedAt = time.Time{}
+			}
+			stream.listenerMu.Unlock()
+		}
+		recordStreamListener(stream.downloader, "listen_exited", port, err)
 	}()
 	if previous != nil {
 		_ = previous.Close()
@@ -235,6 +246,14 @@ func (stream *nativeStreamServer) startLoopback() error {
 func (stream *nativeStreamServer) ensureLoopback(ctx context.Context) error {
 	stream.listenerMu.Lock()
 	defer stream.listenerMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := time.Now()
+	wall := now.Round(0).Sub(stream.loopbackVerifiedAt.Round(0))
+	if stream.server != nil && time.Since(stream.loopbackVerifiedAt) < 5*time.Second && wall >= 0 && wall < 5*time.Second {
+		return nil
+	}
 	// iOS can defunct a suspended app's listener without closing its descriptor.
 	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
 	conn, err := dialer.DialContext(ctx, "tcp4", strings.TrimPrefix(stream.address, "http://"))
@@ -245,12 +264,19 @@ func (stream *nativeStreamServer) ensureLoopback(ctx context.Context) error {
 		return ctx.Err()
 	}
 	if err == nil {
+		stream.loopbackVerifiedAt = time.Now()
 		return nil
 	}
 	_, portText, _ := net.SplitHostPort(strings.TrimPrefix(stream.address, "http://"))
 	port, _ := strconv.Atoi(portText)
 	recordStreamListener(stream.downloader, "listen_probe_failed", port, err)
 	return stream.startLoopback()
+}
+
+func (stream *nativeStreamServer) invalidateLoopbackHealth() {
+	stream.listenerMu.Lock()
+	stream.loopbackVerifiedAt = time.Time{}
+	stream.listenerMu.Unlock()
 }
 
 func recordStreamListener(d *Downloader, event string, port int, err error) {

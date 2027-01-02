@@ -46,6 +46,8 @@ class ChannelMessageCard extends StatefulWidget {
 class _ChannelMessageCardState extends State<ChannelMessageCard> {
   final _revealed = <int>{};
   final _recognizers = <TapGestureRecognizer>[];
+  Object? _spanKey;
+  List<InlineSpan> _cachedSpans = const [];
   bool _expanded = false, _translating = false;
   int? _audio;
   final _audioOwner = Object();
@@ -101,7 +103,14 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
     _autoTranslate();
     if (oldWidget.message.channelId != widget.message.channelId ||
         oldWidget.message.id != widget.message.id) {
-      _closeAudio();
+      _audio = null;
+      if (_activeChannelAudio.value == _audioOwner) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_activeChannelAudio.value == _audioOwner) {
+            _activeChannelAudio.value = null;
+          }
+        });
+      }
       _revealed.clear();
       _expanded = false;
     }
@@ -152,6 +161,22 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
   }
 
   List<InlineSpan> _spans() {
+    final colors = Theme.of(context).colorScheme;
+    final revealed = _revealed.toList()..sort();
+    final key = (
+      widget.message.channelId,
+      widget.message.id,
+      widget.message.text,
+      widget.message.entities,
+      revealed.join(','),
+      colors.primary,
+      colors.onSurfaceVariant,
+      colors.outlineVariant,
+      colors.surfaceContainerHighest,
+      englishActive,
+    );
+    if (_spanKey == key) return _cachedSpans;
+    _spanKey = key;
     for (final recognizer in _recognizers) {
       recognizer.dispose();
     }
@@ -174,102 +199,192 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
         entity.offset + entity.length,
       ],
     }.toList()..sort();
-    final colors = Theme.of(context).colorScheme;
-    return [
+    return _cachedSpans = [
       for (var index = 0; index + 1 < offsets.length; index++)
-        (() {
-          final start = offsets[index], end = offsets[index + 1];
-          final active = entities
-              .where(
-                (entity) =>
-                    entity.offset <= start &&
-                    entity.offset + entity.length >= end,
-              )
-              .toList();
-          final types = active.map((entity) => entity.type).toSet();
-          final spoiler = active
-              .where(
-                (entity) =>
-                    entity.type == 'spoiler' &&
-                    !_revealed.contains(entity.offset),
-              )
-              .firstOrNull;
-          final link = active
-              .where(
-                (entity) => {
-                  'text_url',
-                  'url',
-                  'hashtag',
-                  'mention',
-                  'mention_name',
-                  'email',
-                  'phone',
-                }.contains(entity.type),
-              )
-              .firstOrNull;
-          final code = types.contains('code') || types.contains('pre');
-          final inlineCode = active
-              .where((entity) => entity.type == 'code')
-              .firstOrNull;
-          final quoted = types.contains('blockquote');
-          VoidCallback? action;
-          if (spoiler != null) {
-            action = () => setState(() => _revealed.add(spoiler.offset));
-          } else if (link != null) {
-            final value = text.substring(
-              link.offset,
-              link.offset + link.length,
-            );
-            action = () {
-              if (link.type == 'hashtag') {
-                widget.onHashtag(value);
-              } else if (link.type == 'email' ||
-                  link.type == 'phone' ||
-                  link.type == 'mention_name') {
-                copyChannelText(context, value);
-              } else {
-                _link(link.type == 'text_url' ? link.url : value);
-              }
-            };
-          } else if (inlineCode != null) {
-            action = () => copyChannelText(
-              context,
-              text.substring(
-                inlineCode.offset,
-                inlineCode.offset + inlineCode.length,
+        if (!entities.any(
+          (entity) =>
+              entity.type == 'pre' &&
+              entity.offset < offsets[index] &&
+              entity.offset + entity.length > offsets[index],
+        ))
+          (() {
+            final block = entities
+                .where(
+                  (entity) =>
+                      entity.type == 'pre' && entity.offset == offsets[index],
+                )
+                .firstOrNull;
+            if (block != null) return WidgetSpan(child: _codeBlock(block));
+            final start = offsets[index], end = offsets[index + 1];
+            final active = entities
+                .where(
+                  (entity) =>
+                      entity.offset <= start &&
+                      entity.offset + entity.length >= end,
+                )
+                .toList();
+            final types = active.map((entity) => entity.type).toSet();
+            final spoiler = active
+                .where(
+                  (entity) =>
+                      entity.type == 'spoiler' &&
+                      !_revealed.contains(entity.offset),
+                )
+                .firstOrNull;
+            final link = active
+                .where(
+                  (entity) => {
+                    'text_url',
+                    'url',
+                    'hashtag',
+                    'mention',
+                    'mention_name',
+                    'email',
+                    'phone',
+                  }.contains(entity.type),
+                )
+                .firstOrNull;
+            final code = types.contains('code') || types.contains('pre');
+            final inlineCode = active
+                .where((entity) => entity.type == 'code')
+                .firstOrNull;
+            final quoted = types.contains('blockquote');
+            VoidCallback? action;
+            if (spoiler != null) {
+              action = () => setState(() => _revealed.add(spoiler.offset));
+            } else if (link != null) {
+              final value = text.substring(
+                link.offset,
+                link.offset + link.length,
+              );
+              action = () {
+                if (link.type == 'hashtag') {
+                  widget.onHashtag(value);
+                } else if (link.type == 'email' ||
+                    link.type == 'phone' ||
+                    link.type == 'mention_name') {
+                  copyChannelText(context, value);
+                } else {
+                  _link(link.type == 'text_url' ? link.url : value);
+                }
+              };
+            } else if (inlineCode != null) {
+              action = () => copyChannelText(
+                context,
+                text.substring(
+                  inlineCode.offset,
+                  inlineCode.offset + inlineCode.length,
+                ),
+              );
+            }
+            return TextSpan(
+              text: text.substring(start, end),
+              semanticsLabel: spoiler == null ? null : tr('剧透内容，点击揭晓'),
+              recognizer: action == null ? null : _tap(action),
+              style: TextStyle(
+                fontWeight: types.contains('bold') ? FontWeight.w700 : null,
+                fontStyle: types.contains('italic') || quoted
+                    ? FontStyle.italic
+                    : null,
+                fontFamily: code ? 'monospace' : null,
+                color: spoiler != null
+                    ? Colors.transparent
+                    : link != null
+                    ? colors.primary
+                    : quoted
+                    ? colors.onSurfaceVariant
+                    : null,
+                backgroundColor: spoiler != null
+                    ? colors.outlineVariant
+                    : code || quoted
+                    ? colors.surfaceContainerHighest
+                    : null,
+                decoration: TextDecoration.combine([
+                  if (types.contains('underline')) TextDecoration.underline,
+                  if (types.contains('strike')) TextDecoration.lineThrough,
+                ]),
               ),
             );
-          }
-          return TextSpan(
-            text: text.substring(start, end),
-            semanticsLabel: spoiler == null ? null : tr('剧透内容，点击揭晓'),
-            recognizer: action == null ? null : _tap(action),
-            style: TextStyle(
-              fontWeight: types.contains('bold') ? FontWeight.w700 : null,
-              fontStyle: types.contains('italic') || quoted
-                  ? FontStyle.italic
-                  : null,
-              fontFamily: code ? 'monospace' : null,
-              color: spoiler != null
-                  ? Colors.transparent
-                  : link != null
-                  ? colors.primary
-                  : quoted
-                  ? colors.onSurfaceVariant
-                  : null,
-              backgroundColor: spoiler != null
-                  ? colors.outlineVariant
-                  : code || quoted
-                  ? colors.surfaceContainerHighest
-                  : null,
-              decoration: TextDecoration.combine([
-                if (types.contains('underline')) TextDecoration.underline,
-                if (types.contains('strike')) TextDecoration.lineThrough,
-              ]),
-            ),
-          );
-        })(),
+          })(),
     ];
+  }
+
+  Widget _codeBlock(MessageEntity entity) {
+    final text = widget.message.text.substring(
+      entity.offset,
+      entity.offset + entity.length,
+    );
+    final colors = Theme.of(context).colorScheme;
+    final concealed = widget.message.entities.any(
+      (spoiler) =>
+          spoiler.type == 'spoiler' &&
+          spoiler.offset <= entity.offset &&
+          spoiler.offset + spoiler.length >= entity.offset + entity.length &&
+          !_revealed.contains(spoiler.offset),
+    );
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  entity.language.isEmpty ? tr('代码') : entity.language,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: tr('复制代码'),
+                onPressed: concealed
+                    ? null
+                    : () => copyChannelText(context, text),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+              ),
+            ],
+          ),
+          if (concealed)
+            TextButton(
+              onPressed: () => setState(() {
+                _revealed.addAll(
+                  widget.message.entities
+                      .where(
+                        (spoiler) =>
+                            spoiler.type == 'spoiler' &&
+                            spoiler.offset <= entity.offset &&
+                            spoiler.offset + spoiler.length >=
+                                entity.offset + entity.length,
+                      )
+                      .map((spoiler) => spoiler.offset),
+                );
+              }),
+              child: Text(tr('剧透内容，点击揭晓')),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Text(
+                text,
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _translate() async {
@@ -308,9 +423,6 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
         store.telegram.preference(message.channelId).visibility ==
         ChannelVisibility.vault;
     final bookmarked = widget.controller.isBookmarked(message);
-    final date = DateTime.fromMillisecondsSinceEpoch(
-      message.date * 1000,
-    ).toLocal();
     final translated = widget.controller.translated(message);
     final long =
         message.text.length > 500 || '\n'.allMatches(message.text).length > 8;
@@ -435,25 +547,6 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
               onPressed: () => setState(() => _expanded = !_expanded),
               child: Text(tr(_expanded ? '收起全文' : '展开全文')),
             ),
-          for (final entity in message.entities.where(
-            (entity) => entity.type == 'pre',
-          ))
-            if (entity.offset >= 0 &&
-                entity.offset + entity.length <= message.text.length)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () => copyChannelText(
-                    context,
-                    message.text.substring(
-                      entity.offset,
-                      entity.offset + entity.length,
-                    ),
-                  ),
-                  icon: const Icon(Icons.code, size: 16),
-                  label: Text(tr('复制代码')),
-                ),
-              ),
           if (visual.isNotEmpty)
             ChannelAlbumGrid(
               controller: widget.controller,
@@ -470,31 +563,15 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
           for (final (index, media) in message.media.indexed)
             if (!visual.contains(media))
               if (_audio == index)
-                SizedBox(
-                  height: 220,
-                  child: Column(
-                    children: [
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: IconButton(
-                          tooltip: tr('收起音频'),
-                          onPressed: _closeAudio,
-                          icon: const Icon(Icons.close),
-                        ),
-                      ),
-                      Expanded(
-                        child: ChannelVideoPlayer(
-                          key: ValueKey(
-                            '${message.channelId}:${message.id}:$index:${media.mediaKey}',
-                          ),
-                          controller: widget.controller,
-                          message: message,
-                          media: media,
-                          audioOnly: true,
-                        ),
-                      ),
-                    ],
+                ChannelVideoPlayer(
+                  key: ValueKey(
+                    '${message.channelId}:${message.id}:$index:${media.mediaKey}',
                   ),
+                  controller: widget.controller,
+                  message: message,
+                  media: media,
+                  audioOnly: true,
+                  onClose: _closeAudio,
                 )
               else
                 ListTile(
@@ -634,35 +711,44 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
               runSpacing: 6,
               children: [
                 for (final reaction in message.reactions)
-                  Chip(
-                    backgroundColor: reaction.chosen
-                        ? colors.primaryContainer
-                        : null,
-                    label: Text(
-                      '${reaction.emoticon.isEmpty ? '✦' : reaction.emoticon} ${reaction.count}',
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: reaction.chosen
+                          ? colors.primaryContainer
+                          : colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${reaction.emoticon.isEmpty ? '✦' : reaction.emoticon} ${channelCompactCount(reaction.count)}',
+                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
               ],
             ),
           if (translated != null)
             CineNotice(message: tr('[译] {0}', [translated])),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
+          Row(
             children: [
-              Text(
-                date.toString().substring(0, 16),
-                style: AppDesign.of(context).meta,
-              ),
-              if (message.views > 0)
-                Text(
-                  ' · ${tr('{0} 次浏览', [message.views])}',
+              Expanded(
+                child: Text(
+                  [
+                    channelRelativeTime(message.date),
+                    if (message.views > 0)
+                      tr('{0} 次浏览', [channelCompactCount(message.views)]),
+                    if (message.editDate > 0) tr('已编辑'),
+                  ].join(' · '),
                   style: AppDesign.of(context).meta,
                 ),
+              ),
               if (message.text.isNotEmpty)
-                TextButton(
+                IconButton(
+                  tooltip: tr(_translating ? '翻译中' : '译'),
                   onPressed: _translating ? null : _translate,
-                  child: Text(tr(_translating ? '翻译中' : '译')),
+                  icon: const Icon(Icons.translate_rounded, size: 18),
                 ),
               IconButton(
                 tooltip: tr('收藏'),
@@ -754,17 +840,34 @@ class ChannelAlbumGrid extends StatelessWidget {
       );
     }
     final count = math.min(9, media.length);
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: count,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: media.length <= 4 ? 2 : 3,
-        crossAxisSpacing: 4,
-        mainAxisSpacing: 4,
+    final columns = media.length <= 4 ? 2 : 3;
+    final rows = (count / columns).ceil();
+    return AspectRatio(
+      aspectRatio: columns / rows,
+      child: Column(
+        spacing: 4,
+        children: [
+          for (var row = 0; row < rows; row++)
+            Expanded(
+              child: Row(
+                spacing: 4,
+                children: [
+                  for (var column = 0; column < columns; column++)
+                    Expanded(
+                      child: row * columns + column < count
+                          ? _tile(
+                              row * columns + column,
+                              extra: row * columns + column == count - 1
+                                  ? media.length - count
+                                  : 0,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
-      itemBuilder: (context, index) =>
-          _tile(index, extra: index == count - 1 ? media.length - count : 0),
     );
   }
 }

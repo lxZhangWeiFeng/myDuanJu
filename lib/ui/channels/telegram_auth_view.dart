@@ -246,11 +246,11 @@ class _TelegramAuthViewState extends State<TelegramAuthView> {
                       ),
                     ),
                     FilledButton.icon(
-                      onPressed: controller.loadingChannels
+                      onPressed: busy
                           ? null
-                          : () => _run(controller.refreshChannels),
+                          : () => _run(controller.syncStatus),
                       icon: const Icon(Icons.sync),
-                      label: Text(tr('刷新订阅目录')),
+                      label: Text(tr('检查连接')),
                     ),
                     if (admin)
                       OutlinedButton(

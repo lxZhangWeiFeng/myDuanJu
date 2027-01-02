@@ -632,10 +632,11 @@ func TestTelegramGatewayDisconnectCancelsUpstream(t *testing.T) {
 	manager := telegramTestManager(t)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
+	var startOnce, cancelOnce sync.Once
 	manager.media.fetch = func(ctx context.Context, _ *telegramMediaAsset, _ int64, _ int) ([]byte, error) {
-		close(started)
+		startOnce.Do(func() { close(started) })
 		<-ctx.Done()
-		close(canceled)
+		cancelOnce.Do(func() { close(canceled) })
 		return nil, ctx.Err()
 	}
 	_, address, err := manager.media.register(context.Background(), "cancel-video", telegramMediaAsset{size: 8 << 20, name: "video.mp4", mime: "video/mp4"})
@@ -674,7 +675,7 @@ func TestTelegramGatewayDisconnectCancelsUpstream(t *testing.T) {
 	telegramEventually(t, func() bool {
 		manager.media.mu.Lock()
 		defer manager.media.mu.Unlock()
-		return len(manager.media.flights) == 0 && len(manager.media.gate) == 0
+		return len(manager.media.flights) == 0 && len(manager.media.videoGate) == 0 && len(manager.media.imageGate) == 0 && len(manager.media.prefetchGate) == 0
 	})
 }
 
@@ -1197,6 +1198,43 @@ func TestTelegramDialogsReturnSummariesWithoutDetailRPCs(t *testing.T) {
 	}
 }
 
+func TestTelegramChannelSnapshotsUseOnePrivateBatch(t *testing.T) {
+	manager := telegramTestManager(t)
+	var calls atomic.Int32
+	telegramTestRun(t, manager, func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		request, ok := input.(*tg.ChannelsGetChannelsRequest)
+		if !ok {
+			return fmt.Errorf("unexpected snapshot request %T", input)
+		}
+		if ctx.Value(telegramPrivateContextKey{}) != true {
+			t.Error("snapshot read did not retain private media context")
+		}
+		if calls.Add(1) != 1 || len(request.ID) != 2 {
+			t.Errorf("snapshot batch calls=%d ids=%d", calls.Load(), len(request.ID))
+		}
+		for index, reference := range request.ID {
+			channel := reference.(*tg.InputChannel)
+			if channel.ChannelID != int64(index+7) || channel.AccessHash != int64(index+17) {
+				t.Errorf("reference=%+v", channel)
+			}
+		}
+		output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{
+			&tg.Channel{ID: 7, AccessHash: 17, Title: "Seven", Username: "seven", Broadcast: true},
+			&tg.Channel{ID: 8, AccessHash: 18, Title: "Eight", Megagroup: true},
+		}}
+		return nil
+	})
+	result, err := manager.channelSnapshots(context.Background(), nativeInput{Channels: []telegramChannelReference{
+		{ChannelID: 7, AccessHash: 17}, {ChannelID: 8, AccessHash: 18},
+	}})
+	if err != nil || len(result.Items) != 2 || result.Items[0].Title != "Seven" || result.Items[1].Username != "" || calls.Load() != 1 {
+		t.Fatalf("snapshots=%+v calls=%d err=%v", result, calls.Load(), err)
+	}
+	if _, err := manager.channelSnapshots(context.Background(), nativeInput{Channels: []telegramChannelReference{{ChannelID: 7}}}); err == nil {
+		t.Fatal("invalid access hash was accepted")
+	}
+}
+
 func TestTelegramFFIInputAndUnconfiguredDispatch(t *testing.T) {
 	manager := telegramTestManager(t)
 	nativeState.Lock()
@@ -1292,14 +1330,14 @@ func TestTelegramConcurrentReadersRespectLimits(t *testing.T) {
 			}
 		}(index)
 	}
-	telegramEventually(t, func() bool { return active.Load() == 2 })
+	telegramEventually(t, func() bool { return active.Load() == 3 })
 	close(release)
 	workers.Wait()
 	close(failures)
 	for err := range failures {
 		t.Error(err)
 	}
-	if maxActive.Load() != 2 {
+	if maxActive.Load() != 3 {
 		t.Fatalf("concurrent file reads=%d", maxActive.Load())
 	}
 }

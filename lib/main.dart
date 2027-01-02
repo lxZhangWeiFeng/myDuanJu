@@ -21,7 +21,9 @@ import 'mini_edge_snap.dart';
 import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
+import 'telegram_image_cache.dart';
 import 'ui/app.dart';
+import 'ui/channels/channel_video_player.dart';
 import 'ui/player/playback_handle.dart';
 import 'ui/theme/app_theme.dart';
 import 'window_frame.dart';
@@ -32,8 +34,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final bootstrap = GlobalKey<_AppBootstrapState>();
   Future<void> prepareForExit() async {
-    await PlaybackSession.disposeForAppExit();
-    await bootstrap.currentState?._flushPendingData();
+    try {
+      await Future.wait([
+        PlaybackSession.disposeForAppExit(),
+        ChannelVideoPlayer.disposeForAppExit(),
+      ]);
+    } finally {
+      await bootstrap.currentState?._flushPendingData();
+    }
   }
 
   if (Platform.isMacOS || Platform.isLinux) {
@@ -229,10 +237,13 @@ class _AppBootstrapState extends State<AppBootstrap>
     _initialize();
   }
 
-  void _configureCache() => configureImageCache(
-    PaintingBinding.instance.imageCache,
-    lowPower: _lowPower,
-  );
+  void _configureCache() {
+    configureImageCache(
+      PaintingBinding.instance.imageCache,
+      lowPower: _lowPower,
+    );
+    TelegramImageCache.configure(lowPower: _lowPower);
+  }
 
   @override
   void didUpdateWidget(AppBootstrap oldWidget) {

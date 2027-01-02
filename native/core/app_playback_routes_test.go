@@ -60,6 +60,7 @@ func TestPlaybackReopensUnreachableLoopback(t *testing.T) {
 	if err := stream.server.Close(); err != nil {
 		t.Fatal(err)
 	}
+	stream.invalidateLoopbackHealth()
 
 	after, err := engine.nativeOpenPlayback(ctx, choice)
 	if err != nil {

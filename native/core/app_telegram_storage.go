@@ -60,7 +60,7 @@ func telegramPrivateRead(file string, maxBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-func telegramPrivateWrite(file string, data []byte) error {
+func telegramWriteFile(file string, data []byte, syncFile bool) error {
 	if err := telegramPrivateDirectory(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -78,14 +78,24 @@ func telegramPrivateWrite(file string, data []byte) error {
 		_ = temporary.Close()
 		return err
 	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return err
+	if syncFile {
+		if err := temporary.Sync(); err != nil {
+			_ = temporary.Close()
+			return err
+		}
 	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
 	return os.Rename(name, file)
+}
+
+func telegramPrivateWrite(file string, data []byte) error {
+	return telegramWriteFile(file, data, true)
+}
+
+func telegramCacheWrite(file string, data []byte) error {
+	return telegramWriteFile(file, data, false)
 }
 
 func (storage *telegramSessionStorage) LoadSession(ctx context.Context) ([]byte, error) {
