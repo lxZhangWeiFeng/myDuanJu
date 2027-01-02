@@ -518,7 +518,7 @@ const englishTexts = <String, String>{
       'The background download service failed to start. Make sure notifications are allowed and the system isn\'t restricting this app in the background, or keep the app in the foreground and try again.',
   '{0} 集下载中 · {1} MB': 'Downloading {0} episodes · {1} MB',
   '{0} 集正在处理': 'Processing {0} episodes',
-  '正在合并或迁移本地视频': 'Merging or moving local videos',
+  '正在处理或保存媒体文件': 'Processing or saving media files',
   '下载已完成或暂停': 'Downloads completed or paused',
   '正在等待下载任务': 'Waiting for download tasks',
   '{0} 已被其他程序占用': '{0} is already in use by another program',
@@ -2274,4 +2274,20 @@ const englishTexts = <String, String>{
   '开启手动导出后删除 App 内副本？': 'Delete in-app copies after manual export?',
   '导出成功后将删除 App 内的副本，无法再在 App 内离线播放。':
       'After a successful export, the in-app copy will be deleted and offline playback in the app will no longer be available.',
+  '全部订阅': 'All subscriptions',
+  '我的订阅': 'My subscriptions',
+  '点击浏览频道内容': 'Open channel',
+  '未读消息': 'Unread messages',
+  '继续加载账号频道': 'Load more subscriptions',
+  '已加载全部订阅': 'All subscriptions loaded',
+  '搜索已加载的订阅': 'Search loaded subscriptions',
+  '当前已加载的订阅中没有匹配频道': 'No matches in loaded subscriptions',
+  '暂无订阅，添加频道或继续加载账号频道':
+      'No subscriptions yet. Add a channel or load more subscriptions.',
+  '频道不可访问，请返回目录刷新': 'Channel unavailable. Return to subscriptions and refresh.',
+  '频道收藏': 'Saved channel messages',
+  '已加载全部收藏': 'All saved messages loaded',
+  '刷新订阅目录': 'Refresh subscriptions',
+  '部分收藏所属频道尚未加载，请返回订阅目录继续加载以查看媒体':
+      'Some saved channels are not loaded. Load more subscriptions to view their media.',
 };

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -11,6 +12,7 @@ import '../../telegram_models.dart';
 import '../components/cine_cards.dart';
 import '../components/cine_browse.dart';
 import '../cover_blur.dart';
+import '../shell/app_shell.dart' show ShellForeground;
 import '../theme/app_design.dart';
 import '../widgets/focus_ring.dart';
 import 'channel_media_viewer.dart';
@@ -47,11 +49,37 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
   bool _expanded = false, _translating = false;
   int? _audio;
   final _audioOwner = Object();
+  String? _autoTranslationText;
 
   @override
   void initState() {
     super.initState();
     _activeChannelAudio.addListener(_audioChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _autoTranslate();
+  }
+
+  void _autoTranslate() {
+    final message = widget.message;
+    if (_autoTranslationText == message.text ||
+        message.text.trim().isEmpty ||
+        !ShellForeground.of(context) ||
+        !(ModalRoute.of(context)?.isCurrent ?? true) ||
+        !widget.controller.store.telegram
+            .preference(message.channelId)
+            .autoTranslate) {
+      return;
+    }
+    _autoTranslationText = message.text;
+    unawaited(
+      channelAction(context, () async {
+        await widget.controller.translate(message);
+      }),
+    );
   }
 
   void _audioChanged() {
@@ -70,6 +98,7 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
   @override
   void didUpdateWidget(ChannelMessageCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _autoTranslate();
     if (oldWidget.message.channelId != widget.message.channelId ||
         oldWidget.message.id != widget.message.id) {
       _closeAudio();
@@ -278,11 +307,7 @@ class _ChannelMessageCardState extends State<ChannelMessageCard> {
     final private =
         store.telegram.preference(message.channelId).visibility ==
         ChannelVisibility.vault;
-    final bookmarked = widget.controller.bookmarks.any(
-      (item) =>
-          item.message.channelId == message.channelId &&
-          item.message.id == message.id,
-    );
+    final bookmarked = widget.controller.isBookmarked(message);
     final date = DateTime.fromMillisecondsSinceEpoch(
       message.date * 1000,
     ).toLocal();

@@ -214,6 +214,7 @@ extension LocalStoreTelegram on LocalStore {
 
   void lockChannelVault() {
     _telegramVaultEpoch++;
+    if (!_telegramVaultUnlocked) return;
     _telegramVaultUnlocked = false;
     _telegramChanges.emit();
   }

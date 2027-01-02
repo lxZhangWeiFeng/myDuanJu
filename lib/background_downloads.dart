@@ -64,7 +64,10 @@ class BackgroundDownloads {
             await repository.workLease('', '') > 0,
         pause: () => repository.controlDownloads('pauseAll'),
         cancelMedia: () async {
-          await FFmpegKit.cancel();
+          await Future.wait([
+            FFmpegKit.cancel(),
+            repository.cancelTelegramSaves(),
+          ]);
         },
       );
       AppDevice.handleBackgroundExpiration(() async {
@@ -232,7 +235,7 @@ class DownloadTaskHandler extends TaskHandler {
             : work > 0 && converting > 0
             ? tr('{0} 集正在处理', [converting])
             : work > 0
-            ? tr('正在合并或迁移本地视频')
+            ? tr('正在处理或保存媒体文件')
             : tr('下载已完成或暂停'),
       );
     } catch (_) {
@@ -247,7 +250,17 @@ class DownloadTaskHandler extends TaskHandler {
 
   @override
   void onNotificationButtonPressed(String id) {
-    if (id == 'pause') unawaited(repository.controlDownloads('pauseAll'));
+    if (id != 'pause') return;
+    unawaited(() async {
+      try {
+        await Future.wait([
+          repository.controlDownloads('pauseAll'),
+          repository.cancelTelegramSaves(),
+        ]);
+      } catch (failure) {
+        DiaryService.add('[Download] 暂停后台任务失败：$failure');
+      }
+    }());
   }
 
   @override
@@ -257,9 +270,15 @@ class DownloadTaskHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
-    if (isTimeout) {
-      await repository.controlDownloads('pauseAll');
-      await FFmpegKit.cancel();
+    if (!isTimeout) return;
+    try {
+      await Future.wait([
+        repository.controlDownloads('pauseAll'),
+        repository.cancelTelegramSaves(),
+        FFmpegKit.cancel(),
+      ]);
+    } catch (failure) {
+      DiaryService.add('[Download] 后台服务停止任务失败：$failure');
     }
   }
 }

@@ -76,6 +76,13 @@ func resetTransport(transport http.RoundTripper) {
 }
 
 func (engine *nativeEngine) resetNetwork() {
+	engine.resetNetworkTransports()
+	if engine != nil && engine.telegram != nil {
+		engine.telegram.resetNetwork()
+	}
+}
+
+func (engine *nativeEngine) resetNetworkTransports() {
 	if engine == nil || engine.downloader == nil {
 		return
 	}
@@ -83,9 +90,6 @@ func (engine *nativeEngine) resetNetwork() {
 	active := engine.cast.active
 	engine.cast.mu.Unlock()
 	engine.downloader.resetNetworkState(active)
-	if engine.telegram != nil {
-		engine.telegram.resetNetwork()
-	}
 }
 
 func (d *Downloader) resetNetwork() {

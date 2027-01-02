@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../telegram_controller.dart';
+import '../../telegram_image_cache.dart';
 import '../../telegram_models.dart';
 import '../app_scope.dart';
 import '../components/cine_browse.dart';
@@ -201,13 +202,24 @@ class ChannelImage extends StatelessWidget {
         uri.path.startsWith('/tg/');
     Widget image = !local || const bool.fromEnvironment('DISABLE_REMOTE_IMAGES')
         ? const Center(child: Icon(Icons.image_outlined))
-        : Image.network(
-            url,
-            fit: fit,
-            width: double.infinity,
-            height: double.infinity,
-            errorBuilder: (_, _, _) =>
-                const Center(child: Icon(Icons.broken_image_outlined)),
+        : LayoutBuilder(
+            builder: (context, constraints) => Image(
+              image: TelegramImageCache.provider(
+                url,
+                width:
+                    ((constraints.hasBoundedWidth
+                                ? constraints.maxWidth
+                                : MediaQuery.sizeOf(context).width) *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(64, 2048),
+              ),
+              fit: fit,
+              width: double.infinity,
+              height: double.infinity,
+              errorBuilder: (_, _, _) =>
+                  const Center(child: Icon(Icons.broken_image_outlined)),
+            ),
           );
     if (blur) {
       image = ImageFiltered(

@@ -119,11 +119,7 @@ class _ChannelMediaViewerState extends State<ChannelMediaViewer> {
         final playingMedia =
             {'video', 'gif', 'audio', 'voice'}.contains(media.kind) ||
             media.kind == 'sticker' && media.mimeType.startsWith('video/');
-        final saved = widget.controller.bookmarks.any(
-          (item) =>
-              item.message.channelId == message.channelId &&
-              item.message.id == message.id,
-        );
+        final saved = widget.controller.isBookmarked(message);
         return Theme(
           data: ThemeData.dark(),
           child: Material(

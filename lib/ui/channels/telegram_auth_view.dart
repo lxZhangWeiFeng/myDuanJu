@@ -250,7 +250,7 @@ class _TelegramAuthViewState extends State<TelegramAuthView> {
                           ? null
                           : () => _run(controller.refreshChannels),
                       icon: const Icon(Icons.sync),
-                      label: Text(tr('同步账号频道')),
+                      label: Text(tr('刷新订阅目录')),
                     ),
                     if (admin)
                       OutlinedButton(

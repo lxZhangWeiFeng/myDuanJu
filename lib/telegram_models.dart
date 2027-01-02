@@ -698,6 +698,7 @@ class TelegramDialogCursor {
     this.peerKind = '',
     this.peerId = 0,
     this.accessHash = 0,
+    this.excludePinned = false,
   });
 
   final int offsetId;
@@ -705,6 +706,27 @@ class TelegramDialogCursor {
   final String peerKind;
   final int peerId;
   final int accessHash;
+  final bool excludePinned;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TelegramDialogCursor &&
+      offsetId == other.offsetId &&
+      offsetDate == other.offsetDate &&
+      peerKind == other.peerKind &&
+      peerId == other.peerId &&
+      accessHash == other.accessHash &&
+      excludePinned == other.excludePinned;
+
+  @override
+  int get hashCode => Object.hash(
+    offsetId,
+    offsetDate,
+    peerKind,
+    peerId,
+    accessHash,
+    excludePinned,
+  );
 
   factory TelegramDialogCursor.fromJson(Map<String, dynamic> json) =>
       TelegramDialogCursor(
@@ -713,6 +735,7 @@ class TelegramDialogCursor {
         peerKind: json['peerKind'] as String,
         peerId: json['peerId'] as int,
         accessHash: json['accessHash'] as int,
+        excludePinned: json['excludePinned'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -721,6 +744,7 @@ class TelegramDialogCursor {
     'peerKind': peerKind,
     'peerId': peerId,
     'accessHash': accessHash,
+    'excludePinned': excludePinned,
   };
 }
 
@@ -794,16 +818,21 @@ class TelegramJoinResult {
   const TelegramJoinResult({
     required this.joined,
     required this.requestPending,
+    required this.channel,
     this.channelId = 0,
   });
   final bool joined;
   final bool requestPending;
   final int channelId;
+  final TelegramChannel? channel;
   factory TelegramJoinResult.fromJson(Map<String, dynamic> json) =>
       TelegramJoinResult(
         joined: json['joined'] as bool,
         requestPending: json['requestPending'] as bool,
         channelId: json['channelId'] as int? ?? 0,
+        channel: json['joined'] as bool
+            ? TelegramChannel.fromJson(json['channel'] as Map<String, dynamic>)
+            : null,
       );
 }
 

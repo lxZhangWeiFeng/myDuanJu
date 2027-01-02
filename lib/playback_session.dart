@@ -2787,7 +2787,11 @@ class PlaybackSession extends ChangeNotifier {
       _dropStandby();
       _dropQueuedNext();
       _preloader.clear();
-      unawaited(player.pause());
+      unawaited(
+        player.pause().catchError((Object failure) {
+          _diary('[Play] 后台暂停失败：${_diagnostic('$failure')}');
+        }),
+      );
       unawaited(saveProgress());
       _notify();
     } else {

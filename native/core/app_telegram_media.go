@@ -33,6 +33,7 @@ const (
 
 type telegramPrivateContextKey struct{}
 type telegramMediaSourceContextKey struct{}
+type telegramMediaEpochContextKey struct{}
 
 type telegramMediaSource struct {
 	channelID int64
@@ -51,10 +52,12 @@ type telegramMediaAsset struct {
 	mime      string
 	image     bool
 	private   bool
+	vault     bool
 	data      []byte
 	gate      chan struct{}
 	lastUsed  time.Time
 	ctx       context.Context
+	cancel    context.CancelFunc
 }
 
 type telegramCacheEntry struct {
@@ -71,25 +74,31 @@ type telegramMediaFlight struct {
 }
 
 type telegramMediaCache struct {
-	manager    *telegramManager
-	directory  string
-	mu         sync.Mutex
-	diskMu     sync.Mutex
-	assets     map[string]*telegramMediaAsset
-	identities map[string]string
-	blocks     map[string]*list.Element
-	lru        list.List
-	bytes      int
-	flights    map[string]*telegramMediaFlight
-	gate       chan struct{}
-	ctx        context.Context
-	cancel     context.CancelFunc
-	fetch      func(context.Context, *telegramMediaAsset, int64, int) ([]byte, error)
+	manager         *telegramManager
+	directory       string
+	mu              sync.Mutex
+	diskMu          sync.Mutex
+	assets          map[string]*telegramMediaAsset
+	identities      map[string]string
+	blocks          map[string]*list.Element
+	lru             list.List
+	bytes           int
+	flights         map[string]*telegramMediaFlight
+	gate            chan struct{}
+	prefetchGate    chan struct{}
+	ctx             context.Context
+	cancel          context.CancelFunc
+	epoch           uint64
+	clearEpoch      uint64
+	revokedChannels map[int64]bool
+	saves           map[uint64]context.CancelFunc
+	nextSave        uint64
+	fetch           func(context.Context, *telegramMediaAsset, int64, int) ([]byte, error)
 }
 
 func newTelegramMediaCache(manager *telegramManager) *telegramMediaCache {
 	ctx, cancel := context.WithCancel(context.Background())
-	cache := &telegramMediaCache{manager: manager, directory: filepath.Join(manager.engine.cacheDirectory, "tg-media-v1"), assets: map[string]*telegramMediaAsset{}, identities: map[string]string{}, blocks: map[string]*list.Element{}, flights: map[string]*telegramMediaFlight{}, gate: make(chan struct{}, 8), ctx: ctx, cancel: cancel}
+	cache := &telegramMediaCache{manager: manager, directory: filepath.Join(manager.engine.cacheDirectory, "tg-media-v1"), assets: map[string]*telegramMediaAsset{}, identities: map[string]string{}, blocks: map[string]*list.Element{}, flights: map[string]*telegramMediaFlight{}, gate: make(chan struct{}, 8), prefetchGate: make(chan struct{}, 2), ctx: ctx, cancel: cancel, saves: map[uint64]context.CancelFunc{}}
 	cache.fetch = cache.fetchTelegram
 	return cache
 }
@@ -109,10 +118,17 @@ func (cache *telegramMediaCache) register(ctx context.Context, identity string, 
 	}
 	explicitPrivate, _ := ctx.Value(telegramPrivateContextKey{}).(bool)
 	mode, _ := ctx.Value(nativeIncognitoKey{}).(string)
-	private := asset.private || explicitPrivate || cache.manager.engine.downloader.incognitoMode() == "all" || mode == "all"
+	vault := asset.private || explicitPrivate
+	private := vault || cache.manager.engine.downloader.incognitoMode() == "all" || mode == "all"
 	source, _ := ctx.Value(telegramMediaSourceContextKey{}).(telegramMediaSource)
+	if epoch, bound := ctx.Value(telegramMediaEpochContextKey{}).(uint64); bound && (epoch < cache.clearEpoch || epoch != cache.epoch && (vault || cache.revokedChannels[source.channelID])) {
+		return "", "", context.Canceled
+	}
 	asset.channelID, asset.messageID = source.channelID, source.messageID
-	if private {
+	asset.vault = vault
+	if vault {
+		identity += ":vault"
+	} else if private {
 		identity += ":private"
 	}
 	embedded := asset.data
@@ -127,6 +143,7 @@ func (cache *telegramMediaCache) register(ctx context.Context, identity string, 
 			asset.channelID, asset.messageID = old.channelID, old.messageID
 		}
 		asset.key, asset.diskKey, asset.private, asset.lastUsed, asset.gate, asset.ctx = key, old.diskKey, private, time.Now(), old.gate, old.ctx
+		asset.cancel = old.cancel
 		cache.assets[key] = &asset
 	} else {
 		if len(cache.assets) >= telegramAssetLimit {
@@ -136,6 +153,7 @@ func (cache *telegramMediaCache) register(ctx context.Context, identity string, 
 					oldest = token
 				}
 			}
+			cache.assets[oldest].cancel()
 			delete(cache.assets, oldest)
 			for name, token := range cache.identities {
 				if token == oldest {
@@ -151,7 +169,8 @@ func (cache *telegramMediaCache) register(ctx context.Context, identity string, 
 		key = hex.EncodeToString(token)
 		digest := sha256.Sum256([]byte(identity))
 		asset.diskKey = hex.EncodeToString(digest[:])
-		asset.key, asset.private, asset.lastUsed, asset.gate, asset.ctx = key, private, time.Now(), make(chan struct{}, 2), cache.ctx
+		asset.key, asset.private, asset.lastUsed, asset.gate = key, private, time.Now(), make(chan struct{}, 2)
+		asset.ctx, asset.cancel = context.WithCancel(cache.ctx)
 		cache.assets[key] = &asset
 		cache.identities[identity] = key
 	}
@@ -310,6 +329,21 @@ func (cache *telegramMediaCache) fetchTelegram(ctx context.Context, asset *teleg
 		return err
 	})
 	return data, err
+}
+
+func (cache *telegramMediaCache) prefetch(ctx context.Context, asset *telegramMediaAsset, offset int64) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case cache.prefetchGate <- struct{}{}:
+		go func() {
+			defer func() { <-cache.prefetchGate }()
+			_, _ = cache.block(ctx, asset, offset)
+		}()
+		return true
+	default:
+		return false
+	}
 }
 
 func telegramGetFile(ctx context.Context, invoker tg.Invoker, fileDC func(context.Context, int) (tg.Invoker, error), location tg.InputFileLocationClass, offset int64, limit int, refresh func(context.Context) (tg.InputFileLocationClass, int, error)) ([]byte, error) {
@@ -537,6 +571,9 @@ func (cache *telegramMediaCache) clearMemory() {
 	cache.mu.Lock()
 	cache.cancel()
 	cache.ctx, cache.cancel = context.WithCancel(context.Background())
+	cache.epoch++
+	cache.clearEpoch = cache.epoch
+	clear(cache.revokedChannels)
 	clear(cache.assets)
 	clear(cache.identities)
 	clear(cache.flights)
@@ -544,6 +581,52 @@ func (cache *telegramMediaCache) clearMemory() {
 	cache.lru.Init()
 	cache.bytes = 0
 	cache.mu.Unlock()
+}
+
+func (cache *telegramMediaCache) clearPrivate(channelIDs []int64) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.epoch++
+	cache.revokedChannels = make(map[int64]bool, len(channelIDs))
+	for _, id := range channelIDs {
+		cache.revokedChannels[id] = true
+	}
+	revoked := map[string]bool{}
+	for key, asset := range cache.assets {
+		if asset.vault || cache.revokedChannels[asset.channelID] {
+			asset.cancel()
+			revoked[key] = true
+			delete(cache.assets, key)
+		}
+	}
+	for identity, key := range cache.identities {
+		if revoked[key] {
+			delete(cache.identities, identity)
+		}
+	}
+	for key, entry := range cache.blocks {
+		token, _, _ := strings.Cut(key, ":")
+		if revoked[token] {
+			cache.bytes -= len(entry.Value.(telegramCacheEntry).data)
+			cache.lru.Remove(entry)
+			delete(cache.blocks, key)
+		}
+	}
+	for key, flight := range cache.flights {
+		token, _, _ := strings.Cut(key, ":")
+		if revoked[token] {
+			flight.cancel()
+			delete(cache.flights, key)
+		}
+	}
+}
+
+func (cache *telegramMediaCache) cancelSaves() {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for _, cancel := range cache.saves {
+		cancel()
+	}
 }
 
 func (cache *telegramMediaCache) clear() error {
@@ -554,10 +637,15 @@ func (cache *telegramMediaCache) clear() error {
 }
 
 type telegramMediaReader struct {
-	ctx      context.Context
-	cache    *telegramMediaCache
-	asset    *telegramMediaAsset
-	position int64
+	ctx            context.Context
+	cache          *telegramMediaCache
+	asset          *telegramMediaAsset
+	position       int64
+	readAhead      bool
+	readStart      int64
+	prefetchNext   int64
+	prefetchCtx    context.Context
+	cancelPrefetch context.CancelFunc
 }
 
 func (reader *telegramMediaReader) Seek(offset int64, whence int) (int64, error) {
@@ -573,6 +661,13 @@ func (reader *telegramMediaReader) Seek(offset int64, whence int) (int64, error)
 	}
 	if next < 0 {
 		return 0, errors.New("Telegram 文件偏移不能为负数")
+	}
+	if next != reader.position {
+		reader.readStart = next
+		if reader.cancelPrefetch != nil {
+			reader.cancelPrefetch()
+			reader.cancelPrefetch = nil
+		}
 	}
 	reader.position = next
 	return next, nil
@@ -600,6 +695,19 @@ func (reader *telegramMediaReader) Read(output []byte) (int, error) {
 	remaining := min(int64(len(data))-index, reader.asset.size-reader.position)
 	n := copy(output, data[index:index+remaining])
 	reader.position += int64(n)
+	if reader.readAhead && reader.position-reader.readStart >= 64<<10 {
+		if reader.cancelPrefetch == nil {
+			reader.prefetchCtx, reader.cancelPrefetch = context.WithCancel(reader.ctx)
+			reader.prefetchNext = offset + telegramChunkSize
+		}
+		reader.prefetchNext = max(reader.prefetchNext, offset+telegramChunkSize)
+		for reader.prefetchNext < min(reader.asset.size, offset+3*telegramChunkSize) {
+			if !reader.cache.prefetch(reader.prefetchCtx, reader.asset, reader.prefetchNext) {
+				break
+			}
+			reader.prefetchNext += telegramChunkSize
+		}
+	}
 	return n, nil
 }
 
@@ -631,7 +739,7 @@ func (cache *telegramMediaCache) serve(writer http.ResponseWriter, request *http
 		http.ServeContent(writer, request, asset.name, time.Time{}, bytes.NewReader(data))
 		return
 	}
-	reader := &telegramMediaReader{ctx: ctx, cache: cache, asset: asset}
+	reader := &telegramMediaReader{ctx: ctx, cache: cache, asset: asset, readAhead: true}
 	http.ServeContent(writer, request, asset.name, time.Time{}, reader)
 }
 
@@ -647,6 +755,16 @@ func (manager *telegramManager) saveMedia(ctx context.Context, input nativeInput
 	if input.Private {
 		ctx = context.WithValue(ctx, telegramPrivateContextKey{}, true)
 	}
+	manager.media.mu.Lock()
+	manager.media.nextSave++
+	saveID := manager.media.nextSave
+	manager.media.saves[saveID] = cancel
+	manager.media.mu.Unlock()
+	defer func() {
+		manager.media.mu.Lock()
+		delete(manager.media.saves, saveID)
+		manager.media.mu.Unlock()
+	}()
 	destination := input.File
 	if destination == "" {
 		manager.engine.downloads.mu.Lock()

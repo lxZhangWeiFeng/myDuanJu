@@ -107,11 +107,8 @@ class _ChannelReelsPageState extends State<ChannelReelsPage> {
                           fit: BoxFit.contain,
                         );
                       }
-                      final saved = widget.controller.bookmarks.any(
-                        (bookmark) =>
-                            bookmark.message.channelId ==
-                                item.message.channelId &&
-                            bookmark.message.id == item.message.id,
+                      final saved = widget.controller.isBookmarked(
+                        item.message,
                       );
                       return Stack(
                         fit: StackFit.expand,

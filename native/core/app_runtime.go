@@ -87,6 +87,7 @@ type nativeInput struct {
 	Password        string                  `json:"password"`
 	Target          string                  `json:"target"`
 	ChannelID       int64                   `json:"channelId"`
+	ChannelIDs      []int64                 `json:"channelIds"`
 	AccessHash      int64                   `json:"accessHash"`
 	OffsetID        int                     `json:"offsetId"`
 	Limit           int                     `json:"limit"`
@@ -163,6 +164,8 @@ type nativeInput struct {
 	MaxBytes        int                     `json:"maxBytes"`
 	Volume          int                     `json:"volume"`
 	Muted           bool                    `json:"muted"`
+
+	PreserveTelegram bool `json:"preserveTelegram"`
 
 	StoreValue json.RawMessage            `json:"value"`
 	StorePatch json.RawMessage            `json:"patch"`
@@ -505,7 +508,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "tgSaveMedia" {
 		duration = 24 * time.Hour
-	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" || input.Action == "tgDialogs" && input.All {
+	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
 	} else if input.Action == "prepareModule" || input.Action == "exportModuleBundle" {
 		duration = 3 * time.Minute
@@ -523,7 +526,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), nativeIncognitoKey{}, mode), duration)
 	defer cancel()
 	ctx = context.WithValue(ctx, telegramPrivateContextKey{}, input.Private)
-	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons") {
+	if strings.HasPrefix(input.Action, "tg") {
+		engine.telegram.media.mu.Lock()
+		ctx = context.WithValue(ctx, telegramMediaEpochContextKey{}, engine.telegram.media.epoch)
+		engine.telegram.media.mu.Unlock()
+	}
+	if input.Action == "seekPreview" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata" || input.Action == "detail" || input.Action == "seasons" || input.Action == "tgDialogs" || input.Action == "tgMessages" || input.Action == "tgMessagesByIds") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -561,7 +569,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "tgSaveMedia":
 		return engine.telegram.saveMedia(ctx, input)
 	case "tgClearMedia":
-		engine.telegram.media.clearMemory()
+		if input.Private {
+			engine.telegram.media.clearPrivate(input.ChannelIDs)
+		} else {
+			engine.telegram.media.clearMemory()
+		}
+		return true, nil
+	case "tgCancelSaves":
+		engine.telegram.media.cancelSaves()
 		return true, nil
 	case "recordVideoDiagnostic":
 		if engine.downloader == nil || engine.downloader.diagnostics == nil ||
@@ -575,7 +590,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "updateSystemProxy":
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resetNetwork":
-		engine.resetNetwork()
+		if input.PreserveTelegram {
+			engine.resetNetworkTransports()
+		} else {
+			engine.resetNetwork()
+		}
 		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil

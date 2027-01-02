@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -16,11 +15,12 @@ import (
 )
 
 type telegramDialogCursor struct {
-	OffsetID   int    `json:"offsetId"`
-	OffsetDate int    `json:"offsetDate"`
-	PeerKind   string `json:"peerKind"`
-	PeerID     int64  `json:"peerId"`
-	AccessHash int64  `json:"accessHash"`
+	OffsetID      int    `json:"offsetId"`
+	OffsetDate    int    `json:"offsetDate"`
+	PeerKind      string `json:"peerKind"`
+	PeerID        int64  `json:"peerId"`
+	AccessHash    int64  `json:"accessHash"`
+	ExcludePinned bool   `json:"excludePinned,omitempty"`
 }
 
 type telegramChannelDetail struct {
@@ -115,8 +115,12 @@ func (manager *telegramManager) channelByID(ctx context.Context, api *tg.Client,
 	return channel, nil
 }
 
+func telegramChannelSummary(channel *tg.Channel) telegramChannel {
+	return telegramChannel{ID: fmt.Sprintf("tg:%d", channel.ID), ChannelID: channel.ID, AccessHash: channel.AccessHash, Title: channel.Title, Username: channel.Username, ParticipantsCount: channel.ParticipantsCount, Broadcast: channel.Broadcast, Megagroup: channel.Megagroup, Verified: channel.Verified, Restricted: channel.Restricted, IsPrivate: channel.Username == ""}
+}
+
 func (manager *telegramManager) channelModel(ctx context.Context, api *tg.Client, channel *tg.Channel, fullInfo bool) (telegramChannel, error) {
-	output := telegramChannel{ID: fmt.Sprintf("tg:%d", channel.ID), ChannelID: channel.ID, AccessHash: channel.AccessHash, Title: channel.Title, Username: channel.Username, ParticipantsCount: channel.ParticipantsCount, Broadcast: channel.Broadcast, Megagroup: channel.Megagroup, Verified: channel.Verified, Restricted: channel.Restricted, IsPrivate: channel.Username == ""}
+	output := telegramChannelSummary(channel)
 	avatar, err := manager.channelAvatar(ctx, channel)
 	if err != nil {
 		return output, err
@@ -192,14 +196,69 @@ func telegramCursorPeer(cursor telegramDialogCursor) (tg.InputPeerClass, error) 
 	return nil, errors.New("Telegram 会话分页游标无效")
 }
 
-func (manager *telegramManager) dialogs(ctx context.Context, input nativeInput) (telegramDialogsResult, error) {
-	if input.Private {
-		ctx = context.WithValue(ctx, telegramPrivateContextKey{}, true)
+func telegramDialogDateAndPreview(items []tg.MessageClass, dialog *tg.Dialog) (int, string) {
+	for _, item := range items {
+		if item.GetID() != dialog.TopMessage {
+			continue
+		}
+		switch message := item.(type) {
+		case *tg.Message:
+			if telegramSamePeer(message.PeerID, dialog.Peer) {
+				return message.Date, Truncate(strings.TrimSpace(message.Message), 180)
+			}
+		case *tg.MessageService:
+			if telegramSamePeer(message.PeerID, dialog.Peer) {
+				return message.Date, ""
+			}
+		}
 	}
+	return 0, ""
+}
+
+func (manager *telegramManager) dialogOffset(dialog *tg.Dialog, date int, chats []tg.ChatClass, users []tg.UserClass) (telegramDialogCursor, bool) {
+	next := telegramDialogCursor{OffsetID: dialog.TopMessage, OffsetDate: date, ExcludePinned: true}
+	switch peer := dialog.Peer.(type) {
+	case *tg.PeerChannel:
+		for _, chat := range chats {
+			switch channel := chat.(type) {
+			case *tg.Channel:
+				if channel.ID == peer.ChannelID && channel.AccessHash != 0 {
+					next.PeerKind, next.PeerID, next.AccessHash = "channel", channel.ID, channel.AccessHash
+					return next, true
+				}
+			case *tg.ChannelForbidden:
+				if channel.ID == peer.ChannelID {
+					next.PeerKind, next.PeerID, next.AccessHash = "channel", channel.ID, channel.AccessHash
+					return next, true
+				}
+			}
+		}
+		manager.mu.Lock()
+		channel := manager.channels[peer.ChannelID]
+		manager.mu.Unlock()
+		if channel != nil && channel.AccessHash != 0 {
+			next.PeerKind, next.PeerID, next.AccessHash = "channel", channel.ID, channel.AccessHash
+			return next, true
+		}
+	case *tg.PeerUser:
+		for _, item := range users {
+			if user, ok := item.(*tg.User); ok && user.ID == peer.UserID {
+				next.PeerKind, next.PeerID, next.AccessHash = "user", user.ID, user.AccessHash
+				return next, true
+			}
+		}
+	case *tg.PeerChat:
+		next.PeerKind, next.PeerID = "chat", peer.ChatID
+		return next, true
+	}
+	return telegramDialogCursor{}, false
+}
+
+func (manager *telegramManager) dialogs(ctx context.Context, input nativeInput) (telegramDialogsResult, error) {
 	output := telegramDialogsResult{Items: []telegramChannel{}}
 	limit := input.Limit
 	if limit == 0 {
-		limit = 100
+		limit = 40
 	}
 	if limit < 1 || limit > 100 {
 		return output, errors.New("Telegram limit 应为 1 至 100")
@@ -210,157 +269,61 @@ func (manager *telegramManager) dialogs(ctx context.Context, input nativeInput) 
 		return output, err
 	}
 	err = manager.withAPI(ctx, true, func(ctx context.Context, run *telegramRun) error {
-		seen := map[int64]bool{}
-		for {
-			result, err := run.api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{OffsetDate: cursor.OffsetDate, OffsetID: cursor.OffsetID, OffsetPeer: peer, Limit: limit, ExcludePinned: cursor.OffsetID != 0})
-			if err != nil {
-				return err
+		result, err := run.api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+			OffsetDate: cursor.OffsetDate, OffsetID: cursor.OffsetID, OffsetPeer: peer, Limit: limit,
+			ExcludePinned: cursor.ExcludePinned || cursor.PeerKind != "",
+		})
+		if err != nil {
+			return err
+		}
+		page, ok := result.AsModified()
+		if !ok {
+			return errors.New("Telegram 会话返回了意外的未修改响应")
+		}
+		chats, users := page.GetChats(), page.GetUsers()
+		manager.rememberEntities(ctx, chats, nil)
+		channelIndex := make(map[int64]*tg.Channel, len(chats))
+		for _, item := range chats {
+			if channel, ok := item.(*tg.Channel); ok && !channel.Left && (channel.Broadcast || channel.Megagroup) {
+				channelIndex[channel.ID] = channel
 			}
-			page, ok := result.AsModified()
-			if !ok {
-				return errors.New("Telegram 会话返回了意外的未修改响应")
-			}
-			manager.rememberEntities(ctx, page.GetChats(), page.GetUsers())
-			messages := map[int64]map[int]*tg.Message{}
-			for _, item := range page.GetMessages() {
-				if message, ok := item.(*tg.Message); ok {
-					if channel, ok := message.PeerID.(*tg.PeerChannel); ok {
-						if messages[channel.ChannelID] == nil {
-							messages[channel.ChannelID] = map[int]*tg.Message{}
-						}
-						messages[channel.ChannelID][message.ID] = message
-					}
-				}
-			}
-			var channels []*tg.Channel
-			var dialogs []*tg.Dialog
-			var last *tg.Dialog
-			for _, item := range page.GetDialogs() {
-				dialog, ok := item.(*tg.Dialog)
-				if !ok {
-					continue
-				}
-				last = dialog
-				channelPeer, ok := dialog.Peer.(*tg.PeerChannel)
-				if !ok {
-					continue
-				}
-				manager.mu.Lock()
-				channel, ok := manager.channels[channelPeer.ChannelID]
-				manager.mu.Unlock()
-				if !ok || channel.Left || !channel.Broadcast && !channel.Megagroup || seen[channel.ID] {
-					continue
-				}
-				seen[channel.ID] = true
-				channels = append(channels, channel)
-				dialogs = append(dialogs, dialog)
-			}
-			models := make([]telegramChannel, len(channels))
-			work, cancel := context.WithCancel(ctx)
-			gate := make(chan struct{}, 4)
-			var workers sync.WaitGroup
-			var firstErr error
-			var errorMu sync.Mutex
-			for index, channel := range channels {
-				workers.Add(1)
-				go func(index int, channel *tg.Channel) {
-					defer workers.Done()
-					select {
-					case <-work.Done():
-						return
-					case gate <- struct{}{}:
-					}
-					defer func() { <-gate }()
-					model, err := manager.channelModel(work, run.api, channel, false)
-					if err != nil {
-						errorMu.Lock()
-						if firstErr == nil {
-							firstErr = err
-							cancel()
-						}
-						errorMu.Unlock()
-						return
-					}
-					dialog := dialogs[index]
-					model.UnreadCount, model.ReadInboxMaxID, model.TopMessageID = dialog.UnreadCount, dialog.ReadInboxMaxID, dialog.TopMessage
-					if message, ok := messages[channel.ID][dialog.TopMessage]; ok {
-						model.LastMessageDate, model.LastMessagePreview = message.Date, message.Message
-					}
-					models[index] = model
-				}(index, channel)
-			}
-			workers.Wait()
-			cancel()
-			if firstErr != nil {
-				return firstErr
-			}
+		}
+		var next *telegramDialogCursor
+		hasUnpinned := false
+		for _, item := range page.GetDialogs() {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			output.Items = append(output.Items, models...)
-			output.HasMore = len(page.GetDialogs()) >= limit
-			if _, complete := result.(*tg.MessagesDialogs); complete {
-				output.HasMore = false
+			dialog, ok := item.(*tg.Dialog)
+			if !ok {
+				continue
 			}
-			if last == nil {
-				output.HasMore = false
-			}
-			if !output.HasMore {
-				output.NextCursor = nil
-				return nil
-			}
-			next := telegramDialogCursor{OffsetID: last.TopMessage}
-			for _, item := range page.GetMessages() {
-				if item.GetID() == last.TopMessage {
-					var messagePeer tg.PeerClass
-					var date int
-					switch message := item.(type) {
-					case *tg.Message:
-						messagePeer, date = message.PeerID, message.Date
-					case *tg.MessageService:
-						messagePeer, date = message.PeerID, message.Date
-					}
-					if telegramSamePeer(messagePeer, last.Peer) {
-						next.OffsetDate = date
-						break
-					}
+			date, preview := telegramDialogDateAndPreview(page.GetMessages(), dialog)
+			if !dialog.Pinned {
+				hasUnpinned = true
+				if offset, ok := manager.dialogOffset(dialog, date, chats, users); ok {
+					next = &offset
 				}
 			}
-			switch value := last.Peer.(type) {
-			case *tg.PeerChannel:
-				manager.mu.Lock()
-				channel, ok := manager.channels[value.ChannelID]
-				manager.mu.Unlock()
-				if !ok {
-					return errors.New("Telegram 会话缺少频道访问凭据")
-				}
-				next.PeerKind, next.PeerID, next.AccessHash = "channel", channel.ID, channel.AccessHash
-			case *tg.PeerUser:
-				manager.mu.Lock()
-				user, ok := manager.users[value.UserID]
-				manager.mu.Unlock()
-				if !ok {
-					return errors.New("Telegram 会话缺少用户访问凭据")
-				}
-				next.PeerKind, next.PeerID, next.AccessHash = "user", user.ID, user.AccessHash
-			case *tg.PeerChat:
-				next.PeerKind, next.PeerID = "chat", value.ChatID
-			default:
-				return errors.New("Telegram 会话分页类型无效")
-			}
-			if next == cursor {
-				return errors.New("Telegram 会话分页未前进")
-			}
-			output.NextCursor = &next
-			if !input.All {
-				return nil
-			}
-			cursor = next
-			peer, err = telegramCursorPeer(cursor)
-			if err != nil {
-				return err
+			if peer, ok := dialog.Peer.(*tg.PeerChannel); ok && channelIndex[peer.ChannelID] != nil {
+				model := telegramChannelSummary(channelIndex[peer.ChannelID])
+				delete(channelIndex, peer.ChannelID)
+				model.UnreadCount, model.ReadInboxMaxID, model.TopMessageID = dialog.UnreadCount, dialog.ReadInboxMaxID, dialog.TopMessage
+				model.LastMessageDate, model.LastMessagePreview = date, preview
+				output.Items = append(output.Items, model)
 			}
 		}
+		if _, sliced := result.(*tg.MessagesDialogsSlice); !sliced || len(page.GetDialogs()) < limit {
+			return nil
+		}
+		if next == nil && !hasUnpinned && !cursor.ExcludePinned {
+			next = &telegramDialogCursor{ExcludePinned: true}
+		}
+		if next == nil || *next == cursor {
+			return errors.New("Telegram 会话分页未前进")
+		}
+		output.HasMore, output.NextCursor = true, next
+		return nil
 	})
 	return output, err
 }
@@ -527,8 +490,9 @@ func (manager *telegramManager) join(ctx context.Context, input nativeInput) (an
 	}
 	manager.mu.Lock()
 	clear(manager.details)
+	channel := telegramChannelSummary(manager.channels[joinedChannelID])
 	manager.mu.Unlock()
-	return map[string]any{"joined": true, "requestPending": false, "channelId": joinedChannelID}, nil
+	return map[string]any{"joined": true, "requestPending": false, "channelId": joinedChannelID, "channel": channel}, nil
 }
 
 func (manager *telegramManager) leave(ctx context.Context, input nativeInput) (bool, error) {

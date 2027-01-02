@@ -160,11 +160,14 @@ class FakeRepository extends AppRepository {
   List<TelegramChannel> telegramChannels = const [];
   final telegramPages = <int, TelegramMessagesResult>{};
   final telegramRequests = <String>[];
+  final telegramMediaRevocations =
+      <({bool privateOnly, List<int> channelIds})>[];
   TelegramResolvedChannel telegramResolved = const TelegramResolvedChannel();
   TelegramJoinResult telegramJoin = const TelegramJoinResult(
     joined: true,
     requestPending: false,
     channelId: 7,
+    channel: TelegramChannel(channelId: 7),
   );
   final telegramHydrationRequests =
       <({int channelId, int accessHash, List<int> ids, bool private})>[];
@@ -234,10 +237,8 @@ class FakeRepository extends AppRepository {
 
   @override
   Future<TelegramDialogsResult> tgDialogs({
-    bool all = true,
-    int limit = 100,
+    int limit = 40,
     TelegramDialogCursor? cursor,
-    bool private = false,
   }) async {
     telegramRequests.add('tgDialogs');
     return TelegramDialogsResult(items: telegramChannels);
@@ -324,8 +325,15 @@ class FakeRepository extends AppRepository {
   }
 
   @override
-  Future<void> tgClearMedia() async {
+  Future<void> tgClearMedia({
+    bool privateOnly = false,
+    List<int> channelIds = const [],
+  }) async {
     telegramRequests.add('tgClearMedia');
+    telegramMediaRevocations.add((
+      privateOnly: privateOnly,
+      channelIds: List.of(channelIds),
+    ));
   }
 
   List<CatalogCategory> categoryList = const [

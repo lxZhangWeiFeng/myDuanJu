@@ -301,5 +301,11 @@ func (engine *nativeEngine) workLease(id, command string) (int, error) {
 			delete(engine.work, id)
 		}
 	}
-	return len(engine.work) + len(manager.converting), nil
+	saving := 0
+	if engine.telegram != nil {
+		engine.telegram.media.mu.Lock()
+		saving = len(engine.telegram.media.saves)
+		engine.telegram.media.mu.Unlock()
+	}
+	return len(engine.work) + len(manager.converting) + saving, nil
 }

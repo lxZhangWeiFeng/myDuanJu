@@ -85,9 +85,7 @@ Future<void> showChannelSettings(
         builder: (context, _) {
           final store = controller.store;
           if (epoch != store.profileEpoch ||
-              !controller.channels.any(
-                (item) => item.channelId == channel.channelId,
-              )) {
+              controller.channel(channel.channelId) == null) {
             return const SizedBox.shrink();
           }
           final pref = store.telegram.preference(channel.channelId);
@@ -181,13 +179,6 @@ Future<void> showChannelSettings(
                 value: pref.muted,
                 onChanged: (value) =>
                     save((preference) => preference.copyWith(muted: value)),
-              ),
-              SwitchListTile(
-                title: Text(tr('参与全部聚合流')),
-                value: pref.includeInAll,
-                onChanged: (value) => save(
-                  (preference) => preference.copyWith(includeInAll: value),
-                ),
               ),
               SwitchListTile(
                 title: Text(tr('模糊媒体封面')),
@@ -946,6 +937,29 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
                   controller.store.telegram.preference(b.channelId).order,
                 ),
           );
+      final directoryFooter = Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (controller.directoryError.isNotEmpty)
+              CineNotice(message: controller.directoryError, warning: true),
+            if (controller.loadingChannels)
+              const CircularProgressIndicator()
+            else if (controller.directoryError.isNotEmpty ||
+                controller.hasMoreChannels ||
+                !controller.directoryLoaded)
+              TextButton.icon(
+                onPressed:
+                    controller.directoryLoaded && !controller.hasMoreChannels
+                    ? controller.refreshChannels
+                    : controller.loadMoreChannels,
+                icon: const Icon(Icons.expand_more_rounded),
+                label: Text(tr('继续加载账号频道')),
+              ),
+          ],
+        ),
+      );
       return CinePageFrame(
         title: tr('频道管理'),
         back: true,
@@ -1110,12 +1124,16 @@ class _ChannelManagePageState extends State<ChannelManagePage> {
         body: (context, top, bottom, inset) => items.isEmpty
             ? ListView(
                 padding: EdgeInsets.fromLTRB(inset, top + 20, inset, bottom),
-                children: [CineNotice(message: tr('此列表暂无频道'))],
+                children: [
+                  CineNotice(message: tr('此列表暂无频道')),
+                  directoryFooter,
+                ],
               )
             : ReorderableListView.builder(
                 padding: EdgeInsets.fromLTRB(inset, top, inset, bottom),
                 itemCount: items.length,
                 buildDefaultDragHandles: false,
+                footer: directoryFooter,
                 onReorderItem: (from, to) => channelAction(context, () async {
                   if (!reorderable || _busy) return;
                   setState(() => _busy = true);

@@ -268,7 +268,13 @@ class _AppBootstrapState extends State<AppBootstrap>
         unawaited(_refreshLowPower());
       }
       if (Platform.isAndroid || Platform.isIOS) {
-        unawaited(repository.resetNetwork().catchError((Object _) {}));
+        unawaited(
+          repository.resetNetwork(preserveTelegram: true).catchError((
+            Object failure,
+          ) {
+            DiaryService.add('[App] 恢复网络失败：$failure');
+          }),
+        );
       }
     }
     if (state == AppLifecycleState.paused ||

@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../app_language.dart';
 import '../../boss_key.dart';
+import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
 import '../../telegram_controller.dart';
@@ -41,6 +42,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
     with WidgetsBindingObserver {
   final _videoKey = GlobalKey<VideoState>();
   final _subscriptions = <StreamSubscription<dynamic>>[];
+  final _pendingCommands = <Future<void>>{};
   Player? _player;
   VideoController? _video;
   String _error = '';
@@ -50,6 +52,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
   bool _draggingSeek = false;
   late final _epoch = widget.controller.store.profileEpoch;
   bool _opening = false;
+  bool _disposing = false, _pausing = false;
   bool _muted = false;
   bool _foreground = false, _routeVisible = false, _resumed = true;
   bool _fullscreen = false, _openAgain = false;
@@ -68,6 +71,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
           widget.controller.store.channelVaultUnlocked);
 
   bool get _canPlay =>
+      !_disposing &&
       _allowed &&
       widget.active &&
       _resumed &&
@@ -99,7 +103,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
     if (!_canPlay) {
       _pause();
     } else if (_openedUrl != widget.media.streamUrl || _player == null) {
-      unawaited(_open());
+      _runPlayerCommand(_open);
     }
   }
 
@@ -190,7 +194,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
           _error.isEmpty &&
           (_openAgain || epoch == _playEpoch) &&
           _openedUrl != widget.media.streamUrl) {
-        unawaited(_open());
+        _runPlayerCommand(_open);
       }
     }
   }
@@ -202,14 +206,14 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
       case MediaCommand.pause:
         _pause();
       case MediaCommand.play:
-        if (_canPlay) unawaited(_play());
+        if (_canPlay) _runPlayerCommand(_play);
       case MediaCommand.toggle:
-        if (_canPlay) unawaited(_toggle());
+        if (_canPlay) _runPlayerCommand(_toggle);
       case MediaCommand.seek:
         if (_canPlay &&
             position != null &&
             player.state.duration > Duration.zero) {
-          unawaited(player.seek(position));
+          _runPlayerCommand(() => player.seek(position));
         }
       case MediaCommand.volume:
         if (_canPlay && volume != null) _setVolume(volume.toDouble());
@@ -222,7 +226,37 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
   void _pause() {
     _playEpoch++;
     final player = _player;
-    if (player != null) unawaited(player.pause());
+    if (player == null ||
+        _disposing ||
+        _pausing ||
+        !player.state.playing && !_opening) {
+      return;
+    }
+    _pausing = true;
+    _runPlayerCommand(() async {
+      try {
+        await player.pause();
+      } finally {
+        _pausing = false;
+      }
+    });
+  }
+
+  void _playerFailure(Object failure, StackTrace stack) {
+    DiaryService.add('[Telegram] 播放器操作失败：$failure');
+    if (mounted && !_disposing) setState(() => _error = '$failure');
+  }
+
+  void _runPlayerCommand(Future<void> Function() action) {
+    if (_disposing) return;
+    late final Future<void> task;
+    task = Future<void>.sync(action).catchError(_playerFailure).whenComplete(
+      () {
+        _pendingCommands.remove(task);
+      },
+    );
+    _pendingCommands.add(task);
+    unawaited(task);
   }
 
   Future<void> _play() async {
@@ -248,7 +282,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
 
   void _setVolume(double volume) {
     setState(() => _muted = volume <= 0);
-    unawaited(_player!.setVolume(volume));
+    _runPlayerCommand(() => _player!.setVolume(volume));
   }
 
   void _permissionsChanged() {
@@ -277,9 +311,9 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
     } else if (oldWidget.media.streamUrl != widget.media.streamUrl ||
         _player == null ||
         _openedUrl != widget.media.streamUrl) {
-      unawaited(_open());
+      _runPlayerCommand(_open);
     } else if (!oldWidget.active && !_opening && widget.autoplay) {
-      unawaited(_play());
+      _runPlayerCommand(_play);
     }
   }
 
@@ -298,29 +332,36 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
     if (preview != null &&
         _canPlay &&
         _player!.state.duration > Duration.zero) {
-      unawaited(
-        channelAction(
-          context,
-          () => _player!.seek(Duration(milliseconds: preview.round())),
-        ),
+      _runPlayerCommand(
+        () => _player!.seek(Duration(milliseconds: preview.round())),
       );
     }
   }
 
   @override
   void dispose() {
+    _disposing = true;
+    _playEpoch++;
     WidgetsBinding.instance.removeObserver(this);
     bossKeyHidden.removeListener(_pause);
     widget.controller.removeListener(_permissionsChanged);
     MediaControls.instance.release(this);
     final player = _player;
+    _player = null;
     final subscriptions = _subscriptions.toList();
-    unawaited(() async {
-      for (final subscription in subscriptions) {
-        await subscription.cancel();
-      }
-      await player?.dispose();
-    }());
+    final commands = _pendingCommands.toList();
+    unawaited(
+      (() async {
+        try {
+          await Future.wait<void>([
+            ...commands,
+            for (final subscription in subscriptions) subscription.cancel(),
+          ]);
+        } finally {
+          await player?.dispose();
+        }
+      })().catchError(_playerFailure),
+    );
     super.dispose();
   }
 
@@ -356,7 +397,7 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
                   child: IconButton(
                     tooltip: tr(state.playing ? '暂停' : '播放'),
                     onPressed: _canPlay
-                        ? () => channelAction(context, _toggle)
+                        ? () => _runPlayerCommand(_toggle)
                         : null,
                     icon: Icon(
                       state.playing
@@ -392,7 +433,8 @@ class _ChannelVideoPlayerState extends State<ChannelVideoPlayer>
                 PopupMenuButton<double>(
                   tooltip: tr('播放速度'),
                   initialValue: state.rate,
-                  onSelected: (rate) => unawaited(player.setRate(rate)),
+                  onSelected: (rate) =>
+                      _runPlayerCommand(() => player.setRate(rate)),
                   itemBuilder: (_) => [
                     for (final rate in [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0])
                       PopupMenuItem(value: rate, child: Text('$rate×')),

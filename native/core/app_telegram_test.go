@@ -1144,12 +1144,19 @@ func TestTelegramDialogsPaginationPrivateResolveJoinAndRead(t *testing.T) {
 			return fmt.Errorf("unexpected channel request %T", input)
 		}
 	})
-	dialogs, err := manager.dialogs(context.Background(), nativeInput{All: true, Limit: 2})
-	if err != nil || len(dialogs.Items) != 1 || dialogs.HasMore || calls.Load() != 2 {
+	dialogs, err := manager.dialogs(context.Background(), nativeInput{Limit: 2})
+	if err != nil || len(dialogs.Items) != 1 || !dialogs.HasMore || calls.Load() != 1 {
 		t.Fatalf("dialogs=%+v calls=%d err=%v", dialogs, calls.Load(), err)
 	}
 	if dialogs.Items[0].About != "" || fullCalls.Load() != 0 || dialogs.Items[0].UnreadCount != 4 || dialogs.Items[0].LastMessagePreview != "preview" {
 		t.Fatal(dialogs.Items)
+	}
+	if dialogs.NextCursor == nil || dialogs.NextCursor.PeerKind != "user" {
+		t.Fatalf("missing next cursor: %+v", dialogs)
+	}
+	next, err := manager.dialogs(context.Background(), nativeInput{Limit: 2, Cursor: *dialogs.NextCursor})
+	if err != nil || next.HasMore || next.NextCursor != nil || calls.Load() != 2 {
+		t.Fatalf("next=%+v calls=%d err=%v", next, calls.Load(), err)
 	}
 	resolved, err := manager.resolve(context.Background(), nativeInput{Target: "https://t.me/+abcdefgh_123"})
 	if err != nil || resolved.Joined || resolved.Channel.Title != "Private" || len(resolved.Messages) != 0 {
@@ -1163,7 +1170,7 @@ func TestTelegramDialogsPaginationPrivateResolveJoinAndRead(t *testing.T) {
 	}
 }
 
-func TestTelegramDialogsOnlyUseUnexpiredDetails(t *testing.T) {
+func TestTelegramDialogsReturnSummariesWithoutDetailRPCs(t *testing.T) {
 	manager := telegramTestManager(t)
 	manager.details[1] = telegramChannelDetail{full: &tg.ChannelFull{ID: 1, About: "cached", ParticipantsCount: 20, UnreadCount: 99}, fetched: time.Now()}
 	manager.details[2] = telegramChannelDetail{full: &tg.ChannelFull{ID: 2, About: "expired", ParticipantsCount: 30}, fetched: time.Now().Add(-2 * time.Minute)}
@@ -1183,12 +1190,8 @@ func TestTelegramDialogsOnlyUseUnexpiredDetails(t *testing.T) {
 	if err != nil || len(dialogs.Items) != 3 {
 		t.Fatalf("dialogs=%+v err=%v", dialogs, err)
 	}
-	for index, channel := range dialogs.Items {
-		expectedAbout, expectedParticipants := "", 10
-		if index == 0 {
-			expectedAbout, expectedParticipants = "cached", 20
-		}
-		if channel.About != expectedAbout || channel.ParticipantsCount != expectedParticipants || channel.UnreadCount != 4 {
+	for _, channel := range dialogs.Items {
+		if channel.About != "" || channel.AvatarURL != "" || channel.ParticipantsCount != 10 || channel.UnreadCount != 4 {
 			t.Fatalf("channel=%+v", channel)
 		}
 	}
@@ -1380,5 +1383,45 @@ func TestTelegramPrivateFilesExcludedFromBackup(t *testing.T) {
 		if strings.Contains(entry.Name, "telegram") {
 			t.Fatalf("private Telegram file exported: %s", entry.Name)
 		}
+	}
+}
+
+func TestTelegramDialogsPinnedPageDoesNotSkipUnpinnedHistory(t *testing.T) {
+	manager := telegramTestManager(t)
+	var calls int
+	telegramTestRun(t, manager, func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		request, ok := input.(*tg.MessagesGetDialogsRequest)
+		if !ok {
+			return fmt.Errorf("unexpected request %T", input)
+		}
+		calls++
+		if calls == 1 {
+			if request.ExcludePinned {
+				t.Fatal("first page excluded pinned dialogs")
+			}
+			output.(*tg.MessagesDialogsBox).Dialogs = &tg.MessagesDialogsSlice{
+				Count:    2,
+				Dialogs:  []tg.DialogClass{&tg.Dialog{Pinned: true, Peer: &tg.PeerChannel{ChannelID: 7}, TopMessage: 100}},
+				Chats:    []tg.ChatClass{&tg.Channel{ID: 7, AccessHash: 17, Broadcast: true}},
+				Messages: []tg.MessageClass{&tg.Message{ID: 100, PeerID: &tg.PeerChannel{ChannelID: 7}, Date: 123}},
+			}
+		} else {
+			if !request.ExcludePinned || request.OffsetID != 0 {
+				t.Fatalf("pinned cursor skipped history: %+v", request)
+			}
+			output.(*tg.MessagesDialogsBox).Dialogs = &tg.MessagesDialogs{
+				Dialogs: []tg.DialogClass{&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 8}, TopMessage: 200}},
+				Chats:   []tg.ChatClass{&tg.Channel{ID: 8, AccessHash: 18, Broadcast: true}},
+			}
+		}
+		return nil
+	})
+	first, err := manager.dialogs(context.Background(), nativeInput{Limit: 1})
+	if err != nil || !first.HasMore || first.NextCursor == nil || first.Items[0].ChannelID != 7 {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	next, err := manager.dialogs(context.Background(), nativeInput{Limit: 1, Cursor: *first.NextCursor})
+	if err != nil || next.HasMore || len(next.Items) != 1 || next.Items[0].ChannelID != 8 || calls != 2 {
+		t.Fatalf("next=%+v calls=%d err=%v", next, calls, err)
 	}
 }
